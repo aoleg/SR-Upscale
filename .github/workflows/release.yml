@@ -114,7 +114,7 @@ jobs:
         shell: pwsh
         run: |
           $name = '${{ steps.version.outputs.name }}'
-          $zip = "build/release/package/$name.zip"
+          $zip = Join-Path $PWD "build/release/package/$name.zip"   # absolute: .NET calls do not follow Set-Location
           if (-not (Test-Path $zip)) { throw "$zip was not made" }
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           # sha256sum format, so that "sha256sum -c" checks it
