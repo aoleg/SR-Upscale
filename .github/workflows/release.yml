@@ -83,11 +83,11 @@ jobs:
 
       - name: Build the engine and the command-line program
         shell: cmd
-        run: build.cmd release
+        run: .\build.cmd release
 
       - name: Build the desktop application and its launcher
         shell: cmd
-        run: src\app\build-app.cmd Release
+        run: .\src\app\build-app.cmd Release
 
       # Code signing goes here: after the programs are built and laid out in RELEASE\, before the archive is made.
       # It is off until a certificate exists. Files to sign: SRUpscale.exe, srupscale-cli.exe, res\SRUpscale.App.exe
@@ -105,7 +105,7 @@ jobs:
 
       - name: Make the archive
         shell: cmd
-        run: build.cmd package
+        run: .\build.cmd package
 
       - name: Write the SHA-256 file
         id: package
