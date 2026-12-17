@@ -1,3 +1,7 @@
 # Batch files need CRLF line endings, whatever core.autocrlf says on the machine that checks them out (a CI runner).
 *.cmd text eol=crlf
 *.bat text eol=crlf
+# The text files shipped in the release archive: CRLF, so that the archive is the same from any checkout.
+LICENSE text eol=crlf
+README.md text eol=crlf
+THIRD_PARTY_NOTICES.md text eol=crlf

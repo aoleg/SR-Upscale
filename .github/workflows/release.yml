@@ -23,6 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Ninja would run 6 jobs on the 4 vCPUs; nvcc needs several GB of memory for each CUTLASS and FlashAttention kernel.
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
   # CUDA Toolkit, from NVIDIA's redistributable archives. The SHA-256 is that of redistrib_<version>.json, which in turn
   # gives the SHA-256 of every archive (.github/scripts/install-cuda.ps1).
   CUDA_VERSION: 13.5.1
