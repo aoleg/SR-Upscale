@@ -1,0 +1,60 @@
+cmake_minimum_required(VERSION 3.26)
+
+project(SRUpscale VERSION 0.1.0 LANGUAGES CXX CUDA)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_STANDARD 20)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+if(NOT CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "52")
+    # RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0)
+    set(CMAKE_CUDA_ARCHITECTURES 86 89 120)
+endif()
+
+option(SRUP_FLASH_ATTENTION "Build the FlashAttention-2 forward kernel" ON)
+option(SRUP_INT8 "Build the fused INT8 ConvRot path (comfy-kitchen kernels)" ON)
+
+find_package(CUDAToolkit 12.8 REQUIRED)
+
+set(SRUP_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+set(CUTLASS_DIR ${SRUP_THIRD_PARTY}/cutlass)
+if(NOT EXISTS ${CUTLASS_DIR}/include/cutlass/cutlass.h)
+    message(FATAL_ERROR "CUTLASS not found. Run: git submodule update --init third_party/cutlass third_party/flash-attention third_party/comfy-kitchen")
+endif()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_subdirectory(src/engine)
+add_subdirectory(src/dll)
+add_subdirectory(src/cli)
+
+# The deliverable folder, filled by the release preset: the command-line program and the licence texts at the top, the engine DLL in res\ beside the desktop application (src\app\build-app.cmd puts
+# the application there and its launcher at the top). Whatever else is there (the application's files, settings, models) is left alone; package_release makes the archive from it, leaving out settings, logs
+# and the models folder.
+set(SRUP_RELEASE_DIR "" CACHE PATH "Folder to fill with the release files; empty for none")
+if(SRUP_RELEASE_DIR)
+    add_custom_target(release_folder ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}"
+        # earlier builds shipped cuBLASLt; the engine no longer uses it, so a copy left from them is removed
+        COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/cublasLt64_${CUDAToolkit_VERSION_MAJOR}.dll"
+        # the engine DLL used to sit at the top level; now it is in res\ only
+        COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/srupengine.dll"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
+                "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
+                "${SRUP_RELEASE_DIR}"
+        # the README's pictures, at the same relative path as in the repository
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/img" "${SRUP_RELEASE_DIR}/img"
+        DEPENDS srupscale srupengine
+        VERBATIM)
+    add_custom_target(package_release
+        COMMAND ${CMAKE_COMMAND} -DSRC=${SRUP_RELEASE_DIR} -DOUT_DIR=${CMAKE_BINARY_DIR}/package
+                -DNAME=SR-Upscale-${PROJECT_VERSION}-win-x64 -P ${CMAKE_SOURCE_DIR}/cmake/package.cmake
+        DEPENDS release_folder
+        VERBATIM)
+endif()
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/apihost/CMakeLists.txt)
+    add_subdirectory(tests/apihost)
+endif()

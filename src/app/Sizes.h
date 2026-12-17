@@ -1,0 +1,38 @@
+// Image size arithmetic shared by the options pane, the viewer and the queue: the pre-resize step (UI design 3.3) and
+// the upscaled size. Plain C++, testable on its own.
+#pragma once
+
+#include <cstdint>
+
+#include "Settings.h"
+
+namespace srup_app
+{
+    struct PixelSize
+    {
+        uint32_t w = 0;
+        uint32_t h = 0;
+        bool operator==(PixelSize const&) const = default;
+    };
+
+    // The size the engine receives after the pre-resize settings. Width or height alone keep the aspect ratio; width and
+    // height use the fit mode (proportional fits inside, stretch and crop give exactly that size); longest and shortest
+    // side scale that side to the size. "Only if larger" applies a resize only when it makes the image smaller (by area),
+    // "only if smaller" only when it makes it larger.
+    PixelSize PreResize(PixelSize source, ResizeSettings const& r);
+
+    // A rectangle in source pixels.
+    struct SourceRect
+    {
+        double x = 0, y = 0, w = 0, h = 0;
+    };
+
+    // The part of the source the output shows: all of it, except for "width and height" in crop mode, where the source
+    // is scaled to cover that size and the middle is kept.
+    SourceRect SourceRegion(PixelSize source, ResizeSettings const& r);
+
+    inline PixelSize Upscaled(PixelSize in, int32_t scale)
+    {
+        return {in.w * static_cast<uint32_t>(scale), in.h * static_cast<uint32_t>(scale)};
+    }
+}

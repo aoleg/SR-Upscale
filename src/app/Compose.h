@@ -1,0 +1,59 @@
+// The upscaled picture made from a job: the engine's blend of the tiles present, then the application's own operations
+// after the model (Fidelity, Color fix, Sharpen; UI design 3.3 and 5.3). Used for the viewer's "after" side,
+// piece by piece as tiles finish, and for the result that is saved. Plain C++ over the engine's thread-safe job calls;
+// runs on worker threads.
+#pragma once
+
+#include "Engine.h"
+#include "ImageOps.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace srup_app
+{
+    // A piece of the viewer's "after" side: premultiplied BGRA, transparent where no computed tile covers a pixel.
+    struct AfterPatch
+    {
+        uint32_t x = 0, y = 0, w = 0, h = 0; // in displayed pixels (the result times the reduction)
+        std::vector<uint8_t> bgra;           // w * h * 4
+    };
+
+    // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the
+    // result is shown reduced, UI design 5.5). The operations reach `OperationsMargin` pixels around a change, so the
+    // patch is that much larger than `changed`.
+    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out,
+                             srup_cancel* cancel = nullptr);
+
+    // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
+    // engine's own final blend, byte for byte.
+    EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel = nullptr);
+
+    // AdaIN's statistics (UI design 5.3): the input's own, and the model output's over the tiles present, sampled.
+    ColorStats MeasureColorStats(EngineJob const& job);
+
+    // One worker thread running functions in the order given: the viewer's patches must not overtake one another.
+    class SerialWorker
+    {
+    public:
+        SerialWorker();
+        ~SerialWorker(); // finishes the running function, drops the rest
+        SerialWorker(SerialWorker const&) = delete;
+        SerialWorker& operator=(SerialWorker const&) = delete;
+        void Post(std::function<void()> fn);
+        void Clear(); // drops what has not started
+
+    private:
+        void Main();
+        std::mutex m_mutex;
+        std::condition_variable m_wake;
+        std::deque<std::function<void()>> m_tasks;
+        bool m_stop = false;
+        std::thread m_thread;
+    };
+}

@@ -1,0 +1,12 @@
+namespace SRUpscale
+{
+    // One row of the queue list. The application's queue (Queue.h) owns the state; a row only shows it.
+    runtimeclass QueueRow : Microsoft.UI.Xaml.Data.INotifyPropertyChanged, Windows.Foundation.IStringable
+    {
+        QueueRow(UInt64 id, String name, String folder);
+        UInt64 Id { get; };
+        String Name { get; };
+        String Folder { get; };
+        String StateText;
+    }
+}

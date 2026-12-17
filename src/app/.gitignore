@@ -1,0 +1,4 @@
+# NuGet packages restored by build-app.cmd
+packages/
+# Local override of the engine include and binary folders (machine-specific)
+Engine.local.props

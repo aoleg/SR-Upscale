@@ -1,0 +1,59 @@
+// The tiled one-step upscaling pipeline: tiling, bicubic upsampling, encode, predict, decode, blending.
+#pragma once
+
+#include <filesystem>
+#include <memory>
+#include <vector>
+
+#include "dit.h"
+#include "vae.h"
+
+namespace srup {
+
+struct UpscaleOptions {
+    int scale = 4;
+    int creativity = 4;
+    float t = -1.0f;  // explicit timestep; < 0: from the creativity preset
+    double overlap = 0.25;
+    bool identity = false;  // test switch: skip encode/predict/decode (a tile's output is its bicubic input)
+};
+
+struct StageTimes {
+    double bicubic = 0, encode = 0, predict = 0, decode = 0, blend = 0, total = 0;
+    int tiles = 0;
+    // device memory, bytes: what was resident when the run started (weights and their small tables), the blend
+    // accumulators and the final image, the per-tile input/output buffers, and the run's peak; the rest of the
+    // peak is activation slots and scratch (transformer, VAE, GEMM workspace)
+    size_t mem_resident = 0, mem_blend = 0, mem_tile_io = 0, mem_peak = 0;
+};
+
+// Reference tiling helpers (CPU).
+std::vector<int> tile_positions(int length, int tile, int stride);
+// Replicate-pads planar [3, H, W] on the bottom/right to at least `tile` in each dimension.
+std::vector<float> pad_to_min_tile(const std::vector<float>& img, int H, int W, int tile, int& Hp, int& Wp);
+// Bicubic (PyTorch CPU upsample_bicubic2d, A = -0.75, align_corners = false) of the lq x lq crop at (top, left)
+// of planar [3, Hp, Wp] to out x out, then clamped to [0, 1]. out == lq copies the crop.
+void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst);
+
+class Upscaler {
+public:
+    // transformer / vae may be empty paths only for identity runs.
+    Upscaler(const std::filesystem::path& transformer, const std::filesystem::path& vae,
+             Int8Path int8 = Int8Path::Fused);
+    // Two-phase form, as Transformer: if open() throws, the parts loaded so far stay for the caller to release.
+    Upscaler() = default;
+    void open(const std::filesystem::path& transformer, const std::filesystem::path& vae,
+              Int8Path int8 = Int8Path::Fused);
+    Transformer* transformer() { return tr_.get(); }
+    Vae* vae() { return vae_.get(); }
+
+    float resolve_timestep(const UpscaleOptions& o) const;
+    // img: planar fp32 [3, H, W] in [0, 1]; returns planar fp32 [3, H*scale, W*scale].
+    std::vector<float> run(const std::vector<float>& img, int H, int W, const UpscaleOptions& o, StageTimes* times);
+
+private:
+    std::unique_ptr<Transformer> tr_;
+    std::unique_ptr<Vae> vae_;
+};
+
+}  // namespace srup

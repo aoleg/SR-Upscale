@@ -1,0 +1,226 @@
+#include "upscaler.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <thread>
+
+#include "dit_kernels.h"
+#include "upscale_kernels.h"
+
+// The bicubic weights and sums must round exactly like PyTorch's CPU kernel: no fused multiply-add.
+#pragma fp_contract(off)
+
+namespace srup {
+
+namespace {
+
+constexpr int kTile = 1024;  // output tile edge (128 x 128 latent)
+
+struct CubicTaps {
+    int idx[4];
+    float w[4];
+};
+
+float cubic1(float x, float A) { return ((A + 2) * x - (A + 3)) * x * x + 1; }
+float cubic2(float x, float A) { return ((A * x - 5 * A) * x + 8 * A) * x - 4 * A; }
+
+// PyTorch HelperInterpCubic::compute_indices_weights (align_corners = false, no explicit scale)
+std::vector<CubicTaps> cubic_taps(int in, int out) {
+    std::vector<CubicTaps> taps(out);
+    const float scale = static_cast<float>(in) / static_cast<float>(out);
+    const float A = -0.75f;
+    for (int i = 0; i < out; ++i) {
+        const float real = scale * (static_cast<float>(i) + 0.5f) - 0.5f;
+        const int64_t ii = std::min<int64_t>(static_cast<int64_t>(std::floor(real)), in - 1);
+        const float t = std::min(std::max(real - static_cast<float>(ii), 0.0f), 1.0f);
+        CubicTaps& c = taps[i];
+        const float x1 = t;
+        c.w[0] = cubic2(x1 + 1.0f, A);
+        c.w[1] = cubic1(x1, A);
+        const float x2 = 1.0f - t;
+        c.w[2] = cubic1(x2, A);
+        c.w[3] = cubic2(x2 + 1.0f, A);
+        for (int j = 0; j < 4; ++j)
+            c.idx[j] = static_cast<int>(std::max<int64_t>(std::min<int64_t>(ii - 1 + j, in - 1), 0));
+    }
+    return taps;
+}
+
+template <typename F>
+void parallel_rows(int rows, F&& fn) {
+    const int nt = std::max(1, std::min<int>(static_cast<int>(std::thread::hardware_concurrency()), 16));
+    std::vector<std::thread> th;
+    for (int k = 0; k < nt; ++k)
+        th.emplace_back([&, k] {
+            for (int r = k; r < rows; r += nt) fn(r);
+        });
+    for (auto& t : th) t.join();
+}
+
+}  // namespace
+
+std::vector<int> tile_positions(int length, int tile, int stride) {
+    if (length <= tile) return {0};
+    std::vector<int> p;
+    for (int v = 0; v < length - tile; v += stride) p.push_back(v);
+    if (p.back() + tile < length) p.push_back(length - tile);
+    return p;
+}
+
+std::vector<float> pad_to_min_tile(const std::vector<float>& img, int H, int W, int tile, int& Hp, int& Wp) {
+    Hp = std::max(H, tile);
+    Wp = std::max(W, tile);
+    if (Hp == H && Wp == W) return img;
+    std::vector<float> out(static_cast<size_t>(3) * Hp * Wp);
+    for (int c = 0; c < 3; ++c)
+        for (int y = 0; y < Hp; ++y)
+            for (int x = 0; x < Wp; ++x)
+                out[(static_cast<size_t>(c) * Hp + y) * Wp + x] =
+                    img[(static_cast<size_t>(c) * H + std::min(y, H - 1)) * W + std::min(x, W - 1)];
+    return out;
+}
+
+void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst) {
+    auto clamp01 = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
+    if (out == lq) {
+        for (int c = 0; c < 3; ++c)
+            for (int y = 0; y < lq; ++y)
+                for (int x = 0; x < lq; ++x)
+                    dst[(static_cast<size_t>(c) * out + y) * out + x] =
+                        clamp01(img[(static_cast<size_t>(c) * Hp + top + y) * Wp + left + x]);
+        return;
+    }
+    const std::vector<CubicTaps> taps = cubic_taps(lq, out);
+    parallel_rows(out, [&](int y) {
+        const CubicTaps& ty = taps[y];
+        for (int c = 0; c < 3; ++c) {
+            const float* plane = img + static_cast<size_t>(c) * Hp * Wp;
+            float* drow = dst + (static_cast<size_t>(c) * out + y) * out;
+            for (int x = 0; x < out; ++x) {
+                const CubicTaps& tx = taps[x];
+                float acc = 0.0f;
+                for (int i = 0; i < 4; ++i) {
+                    const float* row = plane + static_cast<size_t>(top + ty.idx[i]) * Wp + left;
+                    float s = row[tx.idx[0]] * tx.w[0];
+                    s += row[tx.idx[1]] * tx.w[1];
+                    s += row[tx.idx[2]] * tx.w[2];
+                    s += row[tx.idx[3]] * tx.w[3];
+                    if (i == 0) acc = s * ty.w[0];
+                    else acc += s * ty.w[i];
+                }
+                drow[x] = clamp01(acc);
+            }
+        }
+    });
+}
+
+Upscaler::Upscaler(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8) {
+    open(transformer, vae, int8);
+}
+
+void Upscaler::open(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8) {
+    if (!transformer.empty()) {
+        tr_ = std::make_unique<Transformer>();
+        tr_->open(transformer, int8);
+    }
+    if (!vae.empty()) {
+        vae_ = std::make_unique<Vae>();
+        vae_->open(vae);
+    }
+    // The VAE and the transformer run one after the other on each tile and never at the same time (each call leases
+    // the arena; see SharedArena), so they share one scratch arena, sized by the larger of the two.
+    if (tr_ && vae_) {
+        auto arena = std::make_shared<SharedArena>();
+        tr_->set_arena(arena);
+        vae_->set_arena(arena);
+    }
+}
+
+float Upscaler::resolve_timestep(const UpscaleOptions& o) const {
+    if (o.t > 0.0f) return o.t;
+    const auto& ts = creativity_timesteps(o.scale);
+    SRUP_REQUIRE(o.creativity >= 0 && o.creativity < static_cast<int>(ts.size()), "creativity must be 0..8");
+    return ts[o.creativity];
+}
+
+std::vector<float> Upscaler::run(const std::vector<float>& img, int H, int W, const UpscaleOptions& o,
+                                 StageTimes* times) {
+    SRUP_REQUIRE(o.scale == 1 || o.scale == 2 || o.scale == 4, "scale must be 1, 2 or 4");
+    SRUP_REQUIRE(o.overlap >= 0.0 && o.overlap < 1.0, "overlap must lie in [0, 1)");
+    StageTimes st;
+    Stopwatch total;
+    st.mem_resident = mem_stats().current;
+    reset_peak();
+    float t = 0.f;
+    if (!o.identity) {
+        SRUP_REQUIRE(tr_ && vae_, "upscale needs a transformer and a VAE");
+        const auto& sc = tr_->info().scales;
+        if (std::find(sc.begin(), sc.end(), o.scale) == sc.end())
+            throw std::runtime_error("this transformer file does not support x" + std::to_string(o.scale));
+        t = resolve_timestep(o);
+        tr_->timestep_index(t);  // throws if not baked
+    }
+    const int lq = kTile / o.scale;
+    const int stride = std::max(1, static_cast<int>(lq * (1.0 - o.overlap)));
+    int Hp = 0, Wp = 0;
+    const std::vector<float> padded = pad_to_min_tile(img, H, W, lq, Hp, Wp);
+    const std::vector<int> tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);
+    const int outH = Hp * o.scale, outW = Wp * o.scale;
+
+    const size_t plane = static_cast<size_t>(outH) * outW;
+    DeviceBuffer acc(3 * plane * 4), wts(plane * 4);
+    SRUP_CUDA(cudaMemset(acc.get(), 0, acc.bytes()));
+    SRUP_CUDA(cudaMemset(wts.get(), 0, wts.bytes()));
+    const size_t tile_n = static_cast<size_t>(3) * kTile * kTile;
+    const size_t lat_n = static_cast<size_t>(16) * (kTile / 8) * (kTile / 8);
+    DeviceBuffer d_tile(tile_n * 4), d_out(tile_n * 4), d_mode(lat_n * 2), d_lq(lat_n * 4), d_pred(lat_n * 4),
+        d_corr(lat_n * 4);
+    std::vector<float> h_tile(tile_n);
+    cudaStream_t s = nullptr;
+    st.mem_blend = acc.bytes() + wts.bytes();
+    st.mem_tile_io = d_tile.bytes() + d_out.bytes() + d_mode.bytes() + d_lq.bytes() + d_pred.bytes() + d_corr.bytes();
+
+    for (size_t r = 0; r < tops.size(); ++r)
+        for (size_t c = 0; c < lefts.size(); ++c) {
+            Stopwatch sw;
+            bicubic_tile(padded.data(), Hp, Wp, tops[r], lefts[c], lq, kTile, h_tile.data());
+            SRUP_CUDA(cudaMemcpyAsync(d_tile.get(), h_tile.data(), tile_n * 4, cudaMemcpyHostToDevice, s));
+            st.bicubic += sw.seconds();
+            const float* result = d_tile.as<float>();
+            if (!o.identity) {
+                SRUP_CUDA(cudaStreamSynchronize(s));
+                sw = Stopwatch();
+                vae_->encode(d_tile.as<float>(), kTile, kTile, d_mode.as<bf16>(), d_lq.as<float>(), s);
+                SRUP_CUDA(cudaStreamSynchronize(s));
+                st.encode += sw.seconds();
+                sw = Stopwatch();
+                tr_->predict(d_lq.as<float>(), t, d_pred.as<float>(), s);
+                dit_correct(d_lq.as<float>(), d_pred.as<float>(), t, d_corr.as<float>(), lat_n, s);
+                SRUP_CUDA(cudaStreamSynchronize(s));
+                st.predict += sw.seconds();
+                sw = Stopwatch();
+                vae_->decode(d_corr.as<float>(), kTile / 8, kTile / 8, d_out.as<float>(), s);
+                SRUP_CUDA(cudaStreamSynchronize(s));
+                st.decode += sw.seconds();
+                result = d_out.as<float>();
+            }
+            sw = Stopwatch();
+            blend_tile(acc.as<float>(), wts.as<float>(), outH, outW, result, kTile, tops[r] * o.scale,
+                       lefts[c] * o.scale, r == 0, r + 1 == tops.size(), c == 0, c + 1 == lefts.size(), s);
+            SRUP_CUDA(cudaStreamSynchronize(s));
+            st.blend += sw.seconds();
+            ++st.tiles;
+        }
+    const int H2 = H * o.scale, W2 = W * o.scale;
+    DeviceBuffer d_final(static_cast<size_t>(3) * H2 * W2 * 4);
+    st.mem_blend += d_final.bytes();
+    blend_finalize(acc.as<float>(), wts.as<float>(), outH, outW, d_final.as<float>(), H2, W2, s);
+    std::vector<float> out = download_f32(d_final.as<float>(), static_cast<size_t>(3) * H2 * W2);
+    st.total = total.seconds();
+    st.mem_peak = mem_stats().peak;
+    if (times) *times = st;
+    return out;
+}
+
+}  // namespace srup

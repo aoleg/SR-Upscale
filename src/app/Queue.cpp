@@ -1,0 +1,264 @@
+#include <windows.h>
+#include <shlwapi.h>
+
+#include "Queue.h"
+
+#include <algorithm>
+#include <cwctype>
+
+namespace srup_app
+{
+    namespace
+    {
+        std::wstring Lower(std::wstring_view s)
+        {
+            if (s.empty()) return {};
+            std::wstring out(s);
+            int n = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, s.data(), static_cast<int>(s.size()), out.data(),
+                                  static_cast<int>(out.size()), nullptr, nullptr, 0);
+            if (n <= 0) return std::wstring(s);
+            out.resize(static_cast<size_t>(n));
+            return out;
+        }
+
+        std::wstring_view FileNameOf(std::wstring_view path)
+        {
+            size_t p = path.find_last_of(L"\\/");
+            return p == std::wstring_view::npos ? path : path.substr(p + 1);
+        }
+
+        std::wstring_view ParentOf(std::wstring_view path)
+        {
+            size_t p = path.find_last_of(L"\\/");
+            return p == std::wstring_view::npos ? std::wstring_view{} : path.substr(0, p);
+        }
+
+        std::wstring_view StemOf(std::wstring_view fileName)
+        {
+            size_t dot = fileName.find_last_of(L'.');
+            return (dot == std::wstring_view::npos || dot == 0) ? fileName : fileName.substr(0, dot);
+        }
+
+        std::wstring Join(std::wstring_view a, std::wstring_view b)
+        {
+            if (a.empty()) return std::wstring(b);
+            if (b.empty()) return std::wstring(a);
+            std::wstring r(a);
+            if (r.back() != L'\\' && r.back() != L'/') r.push_back(L'\\');
+            r.append(b);
+            return r;
+        }
+
+        bool NaturalLess(std::wstring const& a, std::wstring const& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; }
+
+        bool IsDirectory(std::wstring const& path, bool& exists)
+        {
+            DWORD attr = GetFileAttributesW(path.c_str());
+            exists = attr != INVALID_FILE_ATTRIBUTES;
+            return exists && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        }
+
+        struct Scanner
+        {
+            ExtensionSet const& extensions;
+            std::wstring const& suffix;
+            RecordProbe const& hasRecord;
+            std::function<bool()> const& cancelled;
+            AddPlan& plan;
+
+            // Files of a folder first, then its subfolders, each in natural order; reparse points (junctions, links)
+            // are not followed, so a loop in the folder tree cannot trap the scan.
+            void Scan(std::wstring const& root, std::wstring const& dir, std::wstring const& rel)
+            {
+                if (cancelled && cancelled()) return;
+                WIN32_FIND_DATAW fd{};
+                HANDLE h = FindFirstFileExW(Join(dir, L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                            FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) return;
+                std::vector<std::wstring> files, dirs;
+                do
+                {
+                    std::wstring name = fd.cFileName;
+                    if (name == L"." || name == L"..") continue;
+                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) dirs.push_back(std::move(name));
+                    }
+                    else
+                    {
+                        files.push_back(std::move(name));
+                    }
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+                std::sort(files.begin(), files.end(), NaturalLess);
+                std::sort(dirs.begin(), dirs.end(), NaturalLess);
+                for (auto const& name : files)
+                {
+                    std::wstring full = Join(dir, name);
+                    if (!HasImageExtension(name, extensions)) continue; // other files in a folder are simply not images
+                    QueueItem item;
+                    item.path = full;
+                    item.root = root;
+                    item.relativeDir = rel;
+                    if (IsEarlierResultName(name, suffix) || (hasRecord && hasRecord(full))) plan.skipped.push_back(std::move(item));
+                    else plan.files.push_back(std::move(item));
+                }
+                for (auto const& name : dirs) Scan(root, Join(dir, name), Join(rel, name));
+            }
+        };
+    }
+
+    bool SamePath(std::wstring const& a, std::wstring const& b)
+    {
+        return a.size() == b.size() &&
+               CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+    }
+
+    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix)
+    {
+        if (suffix.empty()) return false;
+        std::wstring stem = Lower(StemOf(FileNameOf(fileName)));
+        std::wstring tail = L"_" + Lower(suffix);
+        if (stem.size() > tail.size() && stem.compare(stem.size() - tail.size(), tail.size(), tail) == 0) return true;
+        // Numbered form: "_<suffix>_<digits>".
+        size_t us = stem.find_last_of(L'_');
+        if (us == std::wstring::npos || us + 1 >= stem.size()) return false;
+        for (size_t i = us + 1; i < stem.size(); ++i)
+            if (!std::iswdigit(stem[i])) return false;
+        std::wstring head = stem.substr(0, us);
+        return head.size() > tail.size() && head.compare(head.size() - tail.size(), tail.size(), tail) == 0;
+    }
+
+    bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions)
+    {
+        std::wstring_view name = FileNameOf(path);
+        size_t dot = name.find_last_of(L'.');
+        if (dot == std::wstring_view::npos || dot == 0) return false;
+        return extensions.count(Lower(name.substr(dot))) != 0;
+    }
+
+    AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
+                    RecordProbe const& hasRecord, std::function<bool()> const& cancelled)
+    {
+        AddPlan plan;
+        bool const together = paths.size() > 1;
+        Scanner scanner{extensions, suffix, hasRecord, cancelled, plan};
+        for (auto const& raw : paths)
+        {
+            if (cancelled && cancelled()) break;
+            std::wstring path = raw;
+            while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+            bool exists = false;
+            if (IsDirectory(path, exists))
+            {
+                plan.hadFolder = true;
+                scanner.Scan(path, path, L"");
+                continue;
+            }
+            if (!exists)
+            {
+                plan.missing.push_back(path);
+                continue;
+            }
+            if (!HasImageExtension(path, extensions))
+            {
+                plan.notImages.push_back(path);
+                continue;
+            }
+            QueueItem item;
+            item.path = path;
+            if (together && (IsEarlierResultName(path, suffix) || (hasRecord && hasRecord(path)))) plan.skipped.push_back(std::move(item));
+            else plan.files.push_back(std::move(item));
+        }
+        return plan;
+    }
+
+    std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
+                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved)
+    {
+        std::wstring dir = (settings.outputLocation == OutputLocation::Folder && !settings.outputFolder.empty())
+                               ? Join(settings.outputFolder, item.relativeDir)
+                               : std::wstring(ParentOf(item.path));
+        std::wstring const base = std::wstring(StemOf(FileNameOf(item.path))) + L"_" + settings.suffix;
+        for (int n = 1;; ++n)
+        {
+            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) + L".png";
+            std::wstring full = Join(dir, name);
+            std::wstring key = Lower(full);
+            if (reserved.count(key) == 0 && !(exists && exists(full)))
+            {
+                reserved.insert(std::move(key));
+                return full;
+            }
+        }
+    }
+
+    QueueItem* Queue::Find(uint64_t id)
+    {
+        for (auto& it : m_items)
+            if (it.id == id) return &it;
+        return nullptr;
+    }
+
+    std::vector<uint64_t> Queue::Append(std::vector<QueueItem>&& files)
+    {
+        std::vector<uint64_t> added;
+        for (auto& f : files)
+        {
+            bool dup = std::any_of(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return SamePath(q.path, f.path); });
+            if (dup) continue;
+            f.id = m_nextId++;
+            f.state = ItemState::Waiting;
+            f.tileDone = f.tileCount = 0;
+            f.error.clear();
+            f.outputPath.clear();
+            added.push_back(f.id);
+            m_items.push_back(std::move(f));
+        }
+        return added;
+    }
+
+    std::vector<uint64_t> Queue::Add(AddPlan&& plan, bool running)
+    {
+        if (plan.files.empty() && plan.skipped.empty()) return {};
+        if (!running)
+        {
+            m_items.clear();
+            m_skipped.clear();
+        }
+        for (auto& s : plan.skipped)
+        {
+            bool dup = std::any_of(m_skipped.begin(), m_skipped.end(), [&](QueueItem const& q) { return SamePath(q.path, s.path); }) ||
+                       std::any_of(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return SamePath(q.path, s.path); });
+            if (!dup) m_skipped.push_back(std::move(s));
+        }
+        return Append(std::move(plan.files));
+    }
+
+    std::vector<uint64_t> Queue::IncludeSkipped()
+    {
+        std::vector<QueueItem> files = std::move(m_skipped);
+        m_skipped.clear();
+        return Append(std::move(files));
+    }
+
+    bool Queue::Remove(uint64_t id)
+    {
+        auto it = std::find_if(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return q.id == id; });
+        if (it == m_items.end()) return false;
+        if (it->state == ItemState::Decoding || it->state == ItemState::Running || it->state == ItemState::Saving) return false;
+        m_items.erase(it);
+        return true;
+    }
+
+    void Queue::Clear()
+    {
+        m_items.clear();
+        m_skipped.clear();
+    }
+
+    size_t Queue::CountIn(ItemState state) const
+    {
+        return static_cast<size_t>(std::count_if(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return q.state == state; }));
+    }
+}

@@ -1,0 +1,352 @@
+#include "device.h"
+
+#include <algorithm>
+#include <climits>
+#include <cstring>
+#include <string>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dxgi1_4.h>
+#pragma comment(lib, "dxgi.lib")
+
+namespace srup {
+
+MemStats& mem_stats() {
+    static MemStats s;
+    return s;
+}
+
+void reset_peak() { mem_stats().peak = mem_stats().current; }
+
+void cancel_now() {
+    cudaDeviceSynchronize();
+    cudaGetLastError();
+    throw Cancelled();
+}
+
+CancelPoints::~CancelPoints() {
+    for (cudaEvent_t e : ev_) cudaEventDestroy(e);
+}
+
+void CancelPoints::point(cudaStream_t stream) {
+    CancelFlag f = current_cancel();
+    if (!f) return;
+    if (cancel_requested(f)) cancel_now();
+    const size_t ring = static_cast<size_t>(depth_) + 1;
+    if (ev_.empty()) {
+        ev_.resize(ring, nullptr);
+        for (auto& e : ev_) SRUP_CUDA(cudaEventCreateWithFlags(&e, cudaEventDisableTiming));
+    }
+    if (n_ >= static_cast<size_t>(depth_)) SRUP_CUDA(cudaEventSynchronize(ev_[(n_ - depth_) % ring]));
+    SRUP_CUDA(cudaEventRecord(ev_[n_ % ring], stream));
+    ++n_;
+    if (cancel_requested(f)) cancel_now();
+}
+
+size_t device_used_bytes() {
+    size_t free_b = 0, total = 0;
+    SRUP_CUDA(cudaMemGetInfo(&free_b, &total));
+    return total - free_b;
+}
+
+namespace {
+thread_local bool t_spill_guard = false;
+std::string mib_text(uint64_t b) { return std::to_string((b + (1 << 19)) >> 20) + " MiB"; }
+}  // namespace
+
+size_t dedicated_free_bytes() {
+    size_t free_b = 0, total = 0;
+    SRUP_CUDA(cudaMemGetInfo(&free_b, &total));
+    return free_b;
+}
+
+namespace {
+// Windows recomputes the budget continually; one reading can be up to about 150 MiB low or high. Five readings
+// 10 ms apart: the highest, and whether any of them shows the process within its budget.
+struct FreeReadings {
+    size_t highest = 0;
+    bool any_within = false;
+};
+FreeReadings read_free_settled() {
+    FreeReadings r;
+    for (int k = 0; k < 5; ++k) {
+        if (k) {
+            check_cancel(current_cancel());  // inside a call with a token: a cancel ends the readings
+            Sleep(10);
+        }
+        const size_t f = dedicated_free_bytes();
+        r.highest = std::max(r.highest, f);
+        r.any_within = r.any_within || f > 0;
+    }
+    return r;
+}
+}  // namespace
+
+// Test aid, not part of the interface: with SRUP_TEST_NO_MEMORY_CHECK set in the process environment the
+// dedicated-memory checks are off, so that a test can see what the same load or run does without them (whether it
+// would spill). Read from the process environment block at every check, so a test can switch it between calls.
+bool memory_checks_enabled() {
+#ifdef SRUP_TEST_SWITCHES  // dev builds only: tests measure ground truth with the checks off
+    wchar_t v[8];
+    return GetEnvironmentVariableW(L"SRUP_TEST_NO_MEMORY_CHECK", v, 8) == 0;
+#else
+    return true;
+#endif
+}
+
+namespace {
+// The current device's DXGI local-segment budget minus usage, signed (cudaMemGetInfo stops at 0); false if unknown.
+bool dxgi_slack(long long* slack) {
+    int dev = 0;
+    cudaDeviceProp p{};
+    if (cudaGetDevice(&dev) != cudaSuccess || cudaGetDeviceProperties(&p, dev) != cudaSuccess) {
+        cudaGetLastError();
+        return false;
+    }
+    IDXGIFactory1* f = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&f)))) return false;
+    bool ok = false;
+    IDXGIAdapter1* a = nullptr;
+    for (UINT i = 0; !ok && f->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
+        DXGI_ADAPTER_DESC1 d{};
+        a->GetDesc1(&d);
+        if (std::memcmp(&d.AdapterLuid, p.luid, sizeof d.AdapterLuid) == 0) {
+            IDXGIAdapter3* a3 = nullptr;
+            if (SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3)))) {
+                DXGI_QUERY_VIDEO_MEMORY_INFO m{};
+                if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m))) {
+                    *slack = static_cast<long long>(m.Budget) - static_cast<long long>(m.CurrentUsage);
+                    ok = true;
+                }
+                a3->Release();
+            }
+        }
+        a->Release();
+    }
+    f->Release();
+    return ok;
+}
+}  // namespace
+
+namespace {
+// Over-budget test while the probe is held: DXGI's signed budget minus usage (cudaMemGetInfo's free figure is the
+// same quantity stopped at 0), five readings 10 ms apart. `within` if any reading is above 0; `best` is the highest.
+struct SlackReadings {
+    bool within = false;
+    bool known = false;
+    long long best = LLONG_MIN;
+};
+SlackReadings read_slack_settled() {
+    SlackReadings r;
+    for (int k = 0; k < 5; ++k) {
+        if (k) {
+            check_cancel(current_cancel());  // inside a call with a token: a cancel ends the readings
+            Sleep(10);
+        }
+        long long v = 0;
+        if (dxgi_slack(&v)) {
+            r.known = true;
+        } else {
+            v = static_cast<long long>(dedicated_free_bytes());  // 0 when over the budget
+        }
+        r.best = std::max(r.best, v);
+        r.within = r.within || v > 0;
+    }
+    return r;
+}
+}  // namespace
+
+void require_dedicated(size_t bytes, size_t margin) {
+    if (!memory_checks_enabled()) return;
+    // `need` is what the engine requires free: the allocation plus the reserve. Both figures a refusal reports are
+    // this need and a measured free figure, which is below it by construction (no adjustment).
+    const size_t need = bytes + margin;
+    auto refuse = [&](size_t free_now) {
+        throw DeviceOutOfMemory("not enough free GPU memory: needs " + mib_text(need) + " (including a " +
+                                    mib_text(margin) + " reserve), " + mib_text(free_now) +
+                                    " free; the driver would move the excess to system memory, many times slower",
+                                need, free_now);
+    };
+    // Cancellable throughout (the probe takes about 0.25 s for 8 GiB): the readings check between themselves, the
+    // probe at every piece; a cancel frees what the probe holds and returns SRUP_CANCELLED, never a refusal.
+    const CancelFlag cancel = current_cancel();
+    const size_t free0 = read_free_settled().highest;
+    if (free0 < need) refuse(free0);
+    // The free figure counts only resident memory: memory another holder has allocated but not yet used is not in
+    // it, and Windows lowers the budget once memory near it is written. So hold and write the need and stop at the
+    // first piece that takes the process over its budget (the rest would go to system memory, slowly). In pieces of
+    // 256 MiB, each allocated and written in turn: one block would be made resident at once by its first write
+    // (about 75 ms for 8 GiB, without a chance to cancel).
+    struct Probe {
+        std::vector<void*> parts;
+        void release() {
+            for (void* q : parts) cudaFree(q);
+            parts.clear();
+            cudaGetLastError();
+        }
+        ~Probe() { release(); }
+    } probe;
+    constexpr size_t kStep = size_t{256} << 20;
+    size_t held = 0;
+    bool over = false;
+    long long slack = 0;
+    while (held < need && !over) {
+        check_cancel(cancel);
+        const size_t n = std::min(kStep, need - held);
+        void* q = nullptr;
+        if (cudaMalloc(&q, n) != cudaSuccess) {
+            // The allocation failed although the free figure is high enough: memory committed elsewhere but not
+            // resident (the free figure does not show it) has used up what the driver can hand out. Free, measured:
+            // what could be allocated, in pieces of 256 MiB.
+            cudaGetLastError();
+            probe.release();
+            check_cancel(cancel);
+            refuse(held);
+        }
+        probe.parts.push_back(q);
+        cudaError_t s = cudaMemset(q, 0, n);
+        if (s == cudaSuccess) s = cudaDeviceSynchronize();
+        if (s != cudaSuccess) throw_cuda_error(s, "require_dedicated", __FILE__, __LINE__);
+        held += n;
+        if (dedicated_free_bytes() == 0) {  // over the budget now; make sure (jitter)
+            const SlackReadings r = read_slack_settled();
+            over = !r.within;
+            slack = r.best;
+        }
+    }
+    if (!over) {  // written in full: the budget may still drop a moment later
+        check_cancel(cancel);
+        const SlackReadings r = read_slack_settled();
+        over = !r.within;
+        slack = r.best;
+    }
+    probe.release();
+    check_cancel(cancel);
+    // Free, measured with the probe held: what it held plus the (negative) budget slack, or 0 when DXGI cannot say.
+    if (over) refuse(slack == LLONG_MIN || slack >= 0 ? 0 : static_cast<size_t>(std::max(0ll, static_cast<long long>(held) + slack)));
+}
+
+bool dedicated_slack(long long* slack) { return dxgi_slack(slack); }
+
+SpillGuard::SpillGuard() : prev_(t_spill_guard) { t_spill_guard = memory_checks_enabled(); }
+SpillGuard::~SpillGuard() { t_spill_guard = prev_; }
+
+void DeviceBuffer::alloc(size_t bytes) {
+    free();
+    if (bytes == 0) return;
+    cudaError_t e = cudaMalloc(&ptr_, bytes);
+    if (e != cudaSuccess) {
+        ptr_ = nullptr;
+        cudaGetLastError();  // an allocation failure is not sticky; clear it
+        size_t free_b = 0, total = 0;
+        cudaMemGetInfo(&free_b, &total);
+        cudaGetLastError();
+        const std::string msg = "out of GPU memory allocating " + mib_text(bytes) + " (engine holds " +
+                                mib_text(mem_stats().current) + ", " + mib_text(free_b) + " free): " +
+                                cudaGetErrorString(e);
+        if (e == cudaErrorMemoryAllocation)
+            throw DeviceOutOfMemory(msg, bytes, free_b);
+        throw CudaError(e, msg);
+    }
+    if (t_spill_guard) {
+        size_t free_b = 1, total = 0;
+        if (cudaMemGetInfo(&free_b, &total) == cudaSuccess && free_b == 0) {
+            cudaFree(ptr_);
+            ptr_ = nullptr;
+            throw DeviceOutOfMemory("not enough free GPU memory allocating " + mib_text(bytes) +
+                                        ": the allocation took the process over its dedicated-memory budget; the "
+                                        "driver would move the excess to system memory, many times slower",
+                                    bytes, 0);
+        }
+    }
+    bytes_ = bytes;
+    auto& s = mem_stats();
+    s.current += bytes;
+    if (s.current > s.peak) s.peak = s.current;
+}
+
+namespace {
+bool capturing(cudaStream_t stream) {
+    cudaStreamCaptureStatus st = cudaStreamCaptureStatusNone;
+    SRUP_CUDA(cudaStreamIsCapturing(stream, &st));
+    return st != cudaStreamCaptureStatusNone;
+}
+}  // namespace
+
+SharedArena::~SharedArena() {
+    if (done_) cudaEventDestroy(done_);
+}
+
+void SharedArena::free() {
+    SRUP_REQUIRE(!held_, "shared arena: freed while leased");
+    buf_.free();
+}
+
+char* SharedArena::acquire(size_t bytes, cudaStream_t stream) {
+    SRUP_REQUIRE(!held_, "shared arena: leased twice (two components would run at the same time)");
+    if (pending_ && !capturing(stream)) SRUP_CUDA(cudaStreamWaitEvent(stream, done_, 0));
+    buf_.ensure(bytes);  // a reallocation frees the old memory only after the device is idle (cudaFree synchronizes)
+    held_ = true;
+    return buf_.as<char>();
+}
+
+void SharedArena::release(cudaStream_t stream) noexcept {
+    held_ = false;
+    if (capturing(stream)) return;
+    if (!done_ && cudaEventCreateWithFlags(&done_, cudaEventDisableTiming) != cudaSuccess) {
+        done_ = nullptr;
+        pending_ = false;
+        cudaStreamSynchronize(stream);  // no event: order by waiting
+        return;
+    }
+    pending_ = cudaEventRecord(done_, stream) == cudaSuccess;
+    if (!pending_) cudaStreamSynchronize(stream);
+}
+
+void DeviceBuffer::free() {
+    if (ptr_) {
+        cudaFree(ptr_);
+        mem_stats().current -= bytes_;
+    }
+    ptr_ = nullptr;
+    bytes_ = 0;
+}
+
+DeviceBuffer upload(const void* host, size_t bytes) {
+    DeviceBuffer b(bytes);
+    SRUP_CUDA(cudaMemcpy(b.get(), host, bytes, cudaMemcpyHostToDevice));
+    return b;
+}
+
+std::vector<uint16_t> to_bf16_host(const std::vector<float>& v) {
+    std::vector<uint16_t> o(v.size());
+    for (size_t i = 0; i < v.size(); ++i) o[i] = f32_to_bf16(v[i]);
+    return o;
+}
+
+std::vector<float> download_f32(const float* d, size_t n) {
+    std::vector<float> h(n);
+    SRUP_CUDA(cudaMemcpy(h.data(), d, n * 4, cudaMemcpyDeviceToHost));
+    return h;
+}
+
+std::vector<uint16_t> download_bf16(const bf16* d, size_t n) {
+    std::vector<uint16_t> h(n);
+    SRUP_CUDA(cudaMemcpy(h.data(), d, n * 2, cudaMemcpyDeviceToHost));
+    return h;
+}
+
+std::vector<float> download_bf16_as_f32(const bf16* d, size_t n) {
+    auto h = download_bf16(d, n);
+    std::vector<float> f(n);
+    for (size_t i = 0; i < n; ++i) f[i] = bf16_to_f32(h[i]);
+    return f;
+}
+
+}  // namespace srup

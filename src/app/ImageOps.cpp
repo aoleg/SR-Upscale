@@ -1,0 +1,468 @@
+#include "ImageOps.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <thread>
+
+// Strengths and radii below are first choices, to be judged by eye (UI design 3.3, "Open, on Sharpen": the amount
+// scale was AGSoft's unsharp mask; what an amount means for each other method is still to be calibrated).
+
+namespace srup_app
+{
+    namespace
+    {
+        constexpr double kPi = 3.14159265358979323846;
+
+        // Splits [0, n) into bands, one per hardware thread, and runs them in parallel.
+        void ParallelFor(int32_t n, std::function<void(int32_t, int32_t)> const& fn)
+        {
+            unsigned const threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+            if (n < 64 || threads == 1)
+            {
+                fn(0, n);
+                return;
+            }
+            int32_t const per = (n + int32_t(threads) - 1) / int32_t(threads);
+            std::vector<std::thread> workers;
+            for (unsigned t = 0; t < threads; ++t)
+            {
+                int32_t const a = int32_t(t) * per, b = std::min(n, a + per);
+                if (a >= b) break;
+                workers.emplace_back([&fn, a, b] { fn(a, b); });
+            }
+            for (auto& w : workers) w.join();
+        }
+
+        FloatImage SameSize(FloatImage const& like)
+        {
+            FloatImage out;
+            out.w = like.w;
+            out.h = like.h;
+            out.px.resize(like.px.size());
+            return out;
+        }
+
+        // Separable convolution with a symmetric kernel (weights[0] is the centre), taps `dilation` pixels apart,
+        // edges repeated.
+        void Convolve(FloatImage const& in, FloatImage& out, std::vector<float> const& weights, int32_t dilation)
+        {
+            int32_t const r = int32_t(weights.size()) - 1, w = in.w, h = in.h;
+            FloatImage tmp = SameSize(in);
+            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float const* s = in.Row(y);
+                    float* d = tmp.Row(y);
+                    for (int32_t x = 0; x < w; ++x)
+                    {
+                        float acc[3] = {s[x * 3] * weights[0], s[x * 3 + 1] * weights[0], s[x * 3 + 2] * weights[0]};
+                        for (int32_t k = 1; k <= r; ++k)
+                        {
+                            int32_t const a = std::max(0, x - k * dilation), b = std::min(w - 1, x + k * dilation);
+                            for (int c = 0; c < 3; ++c) acc[c] += weights[k] * (s[a * 3 + c] + s[b * 3 + c]);
+                        }
+                        d[x * 3] = acc[0];
+                        d[x * 3 + 1] = acc[1];
+                        d[x * 3 + 2] = acc[2];
+                    }
+                }
+            });
+            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float* d = out.Row(y);
+                    float const* c0 = tmp.Row(y);
+                    for (int32_t i = 0; i < w * 3; ++i) d[i] = c0[i] * weights[0];
+                    for (int32_t k = 1; k <= r; ++k)
+                    {
+                        float const* a = tmp.Row(std::max(0, y - k * dilation));
+                        float const* b = tmp.Row(std::min(h - 1, y + k * dilation));
+                        float const wk = weights[k];
+                        for (int32_t i = 0; i < w * 3; ++i) d[i] += wk * (a[i] + b[i]);
+                    }
+                }
+            });
+        }
+
+        std::vector<float> GaussianWeights(double sigma, int32_t radius)
+        {
+            std::vector<float> w(size_t(radius) + 1);
+            double sum = 0;
+            for (int32_t k = 0; k <= radius; ++k)
+            {
+                w[k] = float(std::exp(-0.5 * k * k / (sigma * sigma)));
+                sum += k == 0 ? w[k] : 2.0 * w[k];
+            }
+            for (auto& v : w) v = float(v / sum);
+            return w;
+        }
+
+        int32_t GaussianRadius(double sigma) { return std::max(1, int32_t(std::ceil(3.0 * sigma))); }
+
+        FloatImage Gaussian(FloatImage const& in, double sigma)
+        {
+            FloatImage out = SameSize(in);
+            Convolve(in, out, GaussianWeights(sigma, GaussianRadius(sigma)), 1);
+            return out;
+        }
+
+        // One level of the a-trous wavelet: the 3 x 3 kernel [1 2 1]/4 x [1 2 1]/4 with taps `dilation` apart (the
+        // StableSR colour fix, edges repeated).
+        FloatImage AtrousBlur(FloatImage const& in, int32_t dilation)
+        {
+            FloatImage out = SameSize(in);
+            Convolve(in, out, {0.5f, 0.25f}, dilation);
+            return out;
+        }
+
+        // Edge-preserving smoothing: spatial Gaussian times a range weight on the difference in luma.
+        FloatImage Bilateral(FloatImage const& in, int32_t radius, double sigmaS, double sigmaR)
+        {
+            FloatImage out = SameSize(in);
+            int32_t const w = in.w, h = in.h, side = 2 * radius + 1;
+            std::vector<float> spatial(size_t(side) * side);
+            for (int32_t dy = -radius; dy <= radius; ++dy)
+                for (int32_t dx = -radius; dx <= radius; ++dx)
+                    spatial[size_t(dy + radius) * side + (dx + radius)] = float(std::exp(-0.5 * (dx * dx + dy * dy) / (sigmaS * sigmaS)));
+            constexpr int kLut = 4096; // range weight over the squared luma difference, 0..1 in kLut steps
+            std::vector<float> range(kLut);
+            for (int i = 0; i < kLut; ++i) range[i] = float(std::exp(-0.5 * (double(i) / kLut) / (sigmaR * sigmaR)));
+            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float* d = out.Row(y);
+                    for (int32_t x = 0; x < w; ++x)
+                    {
+                        float const* c = in.Row(y) + x * 3;
+                        float const yc = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+                        float acc[3] = {0, 0, 0}, wsum = 0;
+                        for (int32_t dy = -radius; dy <= radius; ++dy)
+                        {
+                            float const* row = in.Row(std::clamp(y + dy, 0, h - 1));
+                            float const* sp = spatial.data() + size_t(dy + radius) * side + radius;
+                            for (int32_t dx = -radius; dx <= radius; ++dx)
+                            {
+                                float const* p = row + std::clamp(x + dx, 0, w - 1) * 3;
+                                float const diff = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2] - yc;
+                                int const idx = std::min(kLut - 1, int(diff * diff * kLut));
+                                float const wt = sp[dx] * range[idx];
+                                acc[0] += wt * p[0];
+                                acc[1] += wt * p[1];
+                                acc[2] += wt * p[2];
+                                wsum += wt;
+                            }
+                        }
+                        d[x * 3] = acc[0] / wsum;
+                        d[x * 3 + 1] = acc[1] / wsum;
+                        d[x * 3 + 2] = acc[2] / wsum;
+                    }
+                }
+            });
+            return out;
+        }
+
+        // image += amount * (image - base)
+        void AddDetail(FloatImage& image, FloatImage const& base, float amount)
+        {
+            ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                for (size_t i = size_t(y0) * image.w * 3, e = size_t(y1) * image.w * 3; i < e; ++i)
+                    image.px[i] += amount * (image.px[i] - base.px[i]);
+            });
+        }
+
+        // Sharpening methods (UI design 3.3).
+        constexpr double kUnsharpSigma = 0.5; // the owner's "radius of about 0.5 px"
+        constexpr double kHighPassSigma = 2.0;
+        constexpr double kDeconvSigma = 0.7;
+        constexpr int kDeconvIterations = 3;
+        constexpr int32_t kBilateralRadius = 3;
+
+        void Sharpen(FloatImage& image, SharpenMethod method, float amount)
+        {
+            switch (method)
+            {
+            case SharpenMethod::Unsharp: AddDetail(image, Gaussian(image, kUnsharpSigma), amount); break;
+            case SharpenMethod::HighPass: AddDetail(image, Gaussian(image, kHighPassSigma), amount * 0.5f); break;
+            case SharpenMethod::Deconvolution:
+            {
+                // Van Cittert: f <- f + beta * (g - blur(f)), starting from g; beta grows with the amount.
+                FloatImage const g = image;
+                float const beta = amount * 0.5f;
+                for (int i = 0; i < kDeconvIterations; ++i)
+                {
+                    FloatImage const blurred = Gaussian(image, kDeconvSigma);
+                    ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                        for (size_t k = size_t(y0) * image.w * 3, e = size_t(y1) * image.w * 3; k < e; ++k)
+                            image.px[k] += beta * (g.px[k] - blurred.px[k]);
+                    });
+                }
+                break;
+            }
+            case SharpenMethod::Wavelet:
+            {
+                // Detail layers of three a-trous levels, finest weighted most.
+                FloatImage const l1 = AtrousBlur(image, 1);
+                FloatImage const l2 = AtrousBlur(l1, 2);
+                FloatImage const l3 = AtrousBlur(l2, 4);
+                ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                    for (size_t k = size_t(y0) * image.w * 3, e = size_t(y1) * image.w * 3; k < e; ++k)
+                    {
+                        float const d1 = image.px[k] - l1.px[k], d2 = l1.px[k] - l2.px[k], d3 = l2.px[k] - l3.px[k];
+                        image.px[k] += amount * (d1 + 0.5f * d2 + 0.25f * d3);
+                    }
+                });
+                break;
+            }
+            case SharpenMethod::Bilateral:
+            default:
+                // Edge-aware: the detail the bilateral filter removes is texture, not strong edges, so the edges get
+                // no halo.
+                AddDetail(image, Bilateral(image, kBilateralRadius, 1.5, 0.08), amount);
+                break;
+            }
+        }
+
+        int32_t SharpenReach(SharpenMethod method)
+        {
+            switch (method)
+            {
+            case SharpenMethod::Unsharp: return GaussianRadius(kUnsharpSigma);
+            case SharpenMethod::HighPass: return GaussianRadius(kHighPassSigma);
+            case SharpenMethod::Deconvolution: return kDeconvIterations * GaussianRadius(kDeconvSigma);
+            case SharpenMethod::Wavelet: return 1 + 2 + 4;
+            default: return kBilateralRadius;
+            }
+        }
+
+        constexpr int kWaveletLevels = 5; // the StableSR colour fix
+
+        double Lanczos3(double x)
+        {
+            x = std::fabs(x);
+            if (x < 1e-9) return 1.0;
+            if (x >= 3.0) return 0.0;
+            double const px = kPi * x;
+            return 3.0 * std::sin(px) * std::sin(px / 3.0) / (px * px);
+        }
+
+        // Taps of a 1-D resampling from `region` (start, length) of `size` source pixels to `count` pixels.
+        struct Taps
+        {
+            std::vector<int32_t> first;  // per destination pixel
+            std::vector<int32_t> count;
+            std::vector<float> weights;  // per destination pixel, `stride` entries
+            int32_t stride = 0;
+        };
+
+        Taps MakeTaps(double start, double length, int32_t size, int32_t count)
+        {
+            Taps t;
+            double const scale = length / count;
+            double const widen = std::max(1.0, scale);
+            double const support = 3.0 * widen;
+            t.stride = int32_t(std::ceil(support)) * 2 + 2;
+            t.first.resize(count);
+            t.count.resize(count);
+            t.weights.assign(size_t(count) * t.stride, 0.0f);
+            for (int32_t i = 0; i < count; ++i)
+            {
+                double const centre = start + (i + 0.5) * scale;
+                int32_t const lo = int32_t(std::floor(centre - support)), hi = int32_t(std::ceil(centre + support));
+                double sum = 0;
+                std::vector<double> w;
+                for (int32_t s = lo; s <= hi && int32_t(w.size()) < t.stride; ++s)
+                {
+                    double const v = Lanczos3((s + 0.5 - centre) / widen);
+                    w.push_back(v);
+                    sum += v;
+                }
+                t.first[i] = lo;
+                t.count[i] = int32_t(w.size());
+                for (size_t k = 0; k < w.size(); ++k) t.weights[size_t(i) * t.stride + k] = float(sum != 0 ? w[k] / sum : 0);
+                (void)size;
+            }
+            return t;
+        }
+    }
+
+    PostOptions PostOptionsFrom(UpscaleOptions const& o)
+    {
+        PostOptions p;
+        p.fidelity = o.fidelity;
+        p.sharpen = o.sharpen;
+        p.sharpenMethod = o.sharpenMethod;
+        p.colorFix = o.colorFix;
+        return p;
+    }
+
+    int32_t OperationsMargin(PostOptions const& post)
+    {
+        int32_t m = 0;
+        if (post.colorFix == ColorFix::Wavelet) m += (1 << kWaveletLevels) - 1;
+        if (post.sharpen > 0) m += SharpenReach(post.sharpenMethod);
+        return m;
+    }
+
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic)
+    {
+        if (post.IsIdentity() || image.w <= 0 || image.h <= 0) return;
+        bool const haveBicubic = bicubic.w == image.w && bicubic.h == image.h && !bicubic.px.empty();
+
+        if (post.colorFix == ColorFix::Wavelet && haveBicubic)
+        {
+            // The model's detail over the original's low frequencies: high(model) + low(bicubic).
+            FloatImage lowModel = image, lowRef = bicubic;
+            for (int i = 0; i < kWaveletLevels; ++i)
+            {
+                lowModel = AtrousBlur(lowModel, 1 << i);
+                lowRef = AtrousBlur(lowRef, 1 << i);
+            }
+            ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                for (size_t k = size_t(y0) * image.w * 3, e = size_t(y1) * image.w * 3; k < e; ++k)
+                    image.px[k] = image.px[k] - lowModel.px[k] + lowRef.px[k];
+            });
+        }
+        else if (post.colorFix == ColorFix::AdaIN && post.stats.valid)
+        {
+            float scale[3], shift[3];
+            for (int c = 0; c < 3; ++c)
+            {
+                double const s = post.stats.sourceStd[c] > 1e-6 ? post.stats.targetStd[c] / post.stats.sourceStd[c] : 1.0;
+                scale[c] = float(s);
+                shift[c] = float(post.stats.targetMean[c] - post.stats.sourceMean[c] * s);
+            }
+            ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float* r = image.Row(y);
+                    for (int32_t x = 0; x < image.w; ++x)
+                        for (int c = 0; c < 3; ++c) r[x * 3 + c] = r[x * 3 + c] * scale[c] + shift[c];
+                }
+            });
+        }
+
+        if (post.fidelity > 0 && haveBicubic)
+        {
+            float const f = float(std::clamp(post.fidelity, 0.0, 1.0));
+            ParallelFor(image.h, [&](int32_t y0, int32_t y1) {
+                for (size_t k = size_t(y0) * image.w * 3, e = size_t(y1) * image.w * 3; k < e; ++k)
+                    image.px[k] = image.px[k] * (1.0f - f) + bicubic.px[k] * f;
+            });
+        }
+
+        if (post.sharpen > 0) Sharpen(image, post.sharpenMethod, float(post.sharpen));
+    }
+
+    void FillUncovered(FloatImage& image, std::vector<uint8_t> const& covered)
+    {
+        int32_t const w = image.w, h = image.h;
+        std::vector<uint8_t> rowDone(size_t(h), 0);
+        bool any = false;
+        for (int32_t y = 0; y < h; ++y)
+        {
+            uint8_t const* cov = covered.data() + size_t(y) * w;
+            int32_t last = -1;
+            std::vector<int32_t> nearest(size_t(w), -1);
+            for (int32_t x = 0; x < w; ++x)
+            {
+                if (cov[x]) last = x;
+                nearest[x] = last;
+            }
+            if (last < 0) continue;
+            rowDone[y] = 1;
+            any = true;
+            int32_t next = -1;
+            float* r = image.Row(y);
+            for (int32_t x = w - 1; x >= 0; --x)
+            {
+                if (cov[x])
+                {
+                    next = x;
+                    continue;
+                }
+                int32_t const left = nearest[x];
+                int32_t const from = left < 0 ? next : next < 0 ? left : (x - left <= next - x ? left : next);
+                r[x * 3] = r[from * 3];
+                r[x * 3 + 1] = r[from * 3 + 1];
+                r[x * 3 + 2] = r[from * 3 + 2];
+            }
+        }
+        if (!any) return;
+        // Rows with nothing covered: the nearest row that has something.
+        int32_t last = -1;
+        std::vector<int32_t> above(size_t(h), -1);
+        for (int32_t y = 0; y < h; ++y)
+        {
+            if (rowDone[y]) last = y;
+            above[y] = last;
+        }
+        int32_t next = -1;
+        for (int32_t y = h - 1; y >= 0; --y)
+        {
+            if (rowDone[y])
+            {
+                next = y;
+                continue;
+            }
+            int32_t const up = above[y];
+            int32_t const from = up < 0 ? next : next < 0 ? up : (y - up <= next - y ? up : next);
+            std::copy(image.Row(from), image.Row(from) + size_t(w) * 3, image.Row(y));
+        }
+    }
+
+    std::vector<uint8_t> ResizeRgb8(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    {
+        std::vector<uint8_t> out(size_t(dw) * dh * 3);
+        if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return out;
+        Taps const tx = MakeTaps(region.x, region.w, sw, dw);
+        Taps const ty = MakeTaps(region.y, region.h, sh, dh);
+        // The source rows the vertical pass reads.
+        int32_t rowLo = sh, rowHi = -1;
+        for (int32_t i = 0; i < dh; ++i)
+        {
+            rowLo = std::min(rowLo, std::clamp(ty.first[i], 0, sh - 1));
+            rowHi = std::max(rowHi, std::clamp(ty.first[i] + ty.count[i] - 1, 0, sh - 1));
+        }
+        int32_t const rows = rowHi - rowLo + 1;
+        std::vector<float> mid(size_t(rows) * dw * 3);
+        ParallelFor(rows, [&](int32_t a, int32_t b) {
+            for (int32_t r = a; r < b; ++r)
+            {
+                uint8_t const* s = src + size_t(rowLo + r) * sw * 3;
+                float* d = mid.data() + size_t(r) * dw * 3;
+                for (int32_t x = 0; x < dw; ++x)
+                {
+                    float acc[3] = {0, 0, 0};
+                    float const* wt = tx.weights.data() + size_t(x) * tx.stride;
+                    for (int32_t k = 0; k < tx.count[x]; ++k)
+                    {
+                        uint8_t const* p = s + size_t(std::clamp(tx.first[x] + k, 0, sw - 1)) * 3;
+                        acc[0] += wt[k] * p[0];
+                        acc[1] += wt[k] * p[1];
+                        acc[2] += wt[k] * p[2];
+                    }
+                    d[x * 3] = acc[0];
+                    d[x * 3 + 1] = acc[1];
+                    d[x * 3 + 2] = acc[2];
+                }
+            }
+        });
+        ParallelFor(dh, [&](int32_t a, int32_t b) {
+            std::vector<float> acc(size_t(dw) * 3);
+            for (int32_t y = a; y < b; ++y)
+            {
+                std::fill(acc.begin(), acc.end(), 0.0f);
+                float const* wt = ty.weights.data() + size_t(y) * ty.stride;
+                for (int32_t k = 0; k < ty.count[y]; ++k)
+                {
+                    float const* m = mid.data() + size_t(std::clamp(ty.first[y] + k, 0, sh - 1) - rowLo) * dw * 3;
+                    for (size_t i = 0; i < acc.size(); ++i) acc[i] += wt[k] * m[i];
+                }
+                uint8_t* d = out.data() + size_t(y) * dw * 3;
+                for (size_t i = 0; i < acc.size(); ++i) d[i] = static_cast<uint8_t>(std::clamp(std::lround(acc[i]), 0l, 255l));
+            }
+        });
+        return out;
+    }
+}

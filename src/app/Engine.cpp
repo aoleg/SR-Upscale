@@ -1,0 +1,379 @@
+#include <windows.h>
+
+#include "Engine.h"
+
+namespace srup_app
+{
+    // ---- images and jobs --------------------------------------------------------------------------------------------
+
+    namespace
+    {
+        EngineImage WrapImage(EngineApi const& api, srup_image* image)
+        {
+            auto destroy = api.srup_image_destroy;
+            return EngineImage(image, [destroy](srup_image const* p) { destroy(const_cast<srup_image*>(p)); });
+        }
+    }
+
+    EngineImage LoadEngineImage(EngineApi const& api, std::wstring const& path, EngineError& error)
+    {
+        srup_image* image = nullptr;
+        error = CaptureError(api, api.srup_image_load(path.c_str(), &image));
+        return error.Ok() ? WrapImage(api, image) : EngineImage{};
+    }
+
+    EngineImage EngineImageFromPixels(EngineApi const& api, int32_t width, int32_t height, srup_pixel_format format,
+                                      void const* pixels, size_t stride, EngineError& error)
+    {
+        srup_image* image = nullptr;
+        error = CaptureError(api, api.srup_image_from_pixels(width, height, format, pixels, stride, &image));
+        return error.Ok() ? WrapImage(api, image) : EngineImage{};
+    }
+
+    std::shared_ptr<EngineJob> EngineJob::Create(EngineApi const& api, EngineImage image, srup_job_settings const& settings,
+                                                 EngineError& error)
+    {
+        std::shared_ptr<EngineJob> job(new EngineJob(api));
+        error = CaptureError(api, api.srup_job_create(image.get(), &settings, &job->m_job));
+        if (!error.Ok()) return {};
+        job->m_image = std::move(image);
+        job->m_grid.size = sizeof(srup_grid);
+        error = CaptureError(api, api.srup_job_get_grid(job->m_job, &job->m_grid));
+        if (!error.Ok()) return {};
+        return job;
+    }
+
+    EngineJob::~EngineJob()
+    {
+        // No run can use the job here: a run holds a reference until it has returned.
+        if (m_job) m_api.srup_job_destroy(m_job);
+    }
+
+    bool EngineJob::TileDone(int32_t index) const { return m_api.srup_job_tile_done(m_job, index) != 0; }
+    int32_t EngineJob::TilesDone() const { return m_api.srup_job_tiles_done(m_job); }
+
+    EngineError EngineJob::Blend(srup_blend_options const& options, srup_cancel* cancel) const
+    {
+        return CaptureError(m_api, m_api.srup_job_blend(m_job, &options, cancel));
+    }
+
+    // ---- tile order -------------------------------------------------------------------------------------------------
+
+    bool TileOrder::Set(std::vector<int32_t> indices)
+    {
+        std::lock_guard lock(m_mutex);
+        m_indices.assign(indices.begin(), indices.end());
+        return m_open;
+    }
+
+    int32_t TileOrder::Next()
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_indices.empty())
+        {
+            m_open = false; // the run ends now; a later Set must start another
+            return -1;
+        }
+        int32_t const index = m_indices.front();
+        m_indices.pop_front();
+        return index;
+    }
+
+    void TileOrder::Open()
+    {
+        std::lock_guard lock(m_mutex);
+        m_open = true;
+    }
+
+    void TileOrder::Close()
+    {
+        std::lock_guard lock(m_mutex);
+        m_open = false;
+    }
+
+    // ---- engine -----------------------------------------------------------------------------------------------------
+
+    namespace
+    {
+        // Load progress, on the engine thread: posted when it has moved by 1 % or reached the end.
+        struct LoadProgress
+        {
+            std::function<void(std::function<void()>)> post;
+            std::shared_ptr<Engine::LoadCallbacks> callbacks;
+            double last = -1;
+
+            static void Callback(void* user, double fraction)
+            {
+                auto* self = static_cast<LoadProgress*>(user);
+                if (!self->callbacks->progress) return;
+                if (fraction < self->last + 0.01 && fraction < 1.0) return;
+                self->last = fraction;
+                self->post([callbacks = self->callbacks, fraction] { callbacks->progress(fraction); });
+            }
+        };
+
+        // A run's callbacks, on the engine thread: they only take the next index or post, as the engine asks.
+        struct RunContext
+        {
+            std::function<void(std::function<void()>)> post;
+            std::shared_ptr<TileOrder> order;
+            std::shared_ptr<Engine::RunCallbacks> callbacks;
+
+            static int32_t Next(void* user, srup_job*) { return static_cast<RunContext*>(user)->order->Next(); }
+            static void Tile(void* user, srup_job*, srup_tile_result const* tile)
+            {
+                auto* self = static_cast<RunContext*>(user);
+                if (!self->callbacks->tile) return;
+                self->post([callbacks = self->callbacks, result = *tile] { callbacks->tile(result); });
+            }
+        };
+    }
+
+    Engine::Engine(EngineApi const& api, Post post) : m_api(api), m_post(std::move(post)), m_alive(std::make_shared<bool>(true))
+    {
+        m_worker = std::thread([this] { WorkerMain(); });
+    }
+
+    Engine::~Engine()
+    {
+        *m_alive = false; // posted callbacks still in the UI thread's queue do nothing now
+        CancelAll();
+        {
+            std::lock_guard lock(m_mutex);
+            m_tasks.push_back([this] { UnloadOnWorker(true); });
+            m_stop = true;
+        }
+        m_wake.notify_one();
+        if (m_worker.joinable()) m_worker.join();
+        for (auto& [id, token] : m_tokens) m_api.srup_cancel_destroy(token.cancel); // none left in practice
+    }
+
+    void Engine::PostToUi(std::function<void()> fn)
+    {
+        auto alive = m_alive;
+        m_post([alive, fn = std::move(fn)] {
+            if (*alive) fn();
+        });
+    }
+
+    void Engine::ReportState(State state)
+    {
+        PostToUi([this, state] {
+            m_uiState = state;
+            if (StateChanged) StateChanged(state);
+        });
+    }
+
+    void Engine::Enqueue(std::function<void()> task)
+    {
+        {
+            std::lock_guard lock(m_mutex);
+            m_tasks.push_back(std::move(task));
+        }
+        m_wake.notify_one();
+    }
+
+    void Engine::WorkerMain()
+    {
+        SetThreadDescription(GetCurrentThread(), L"SR Upscale engine");
+        for (;;)
+        {
+            std::function<void()> task;
+            {
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [this] { return m_stop || !m_tasks.empty(); });
+                if (m_tasks.empty()) return; // stopping, and everything queued has run
+                task = std::move(m_tasks.front());
+                m_tasks.pop_front();
+            }
+            task();
+        }
+    }
+
+    uint64_t Engine::Register(Kind kind, srup_cancel*& token, EngineError& error)
+    {
+        token = nullptr;
+        error = CaptureError(m_api, m_api.srup_cancel_create(&token));
+        if (!error.Ok()) return 0;
+        std::lock_guard lock(m_mutex);
+        uint64_t const id = ++m_nextId;
+        m_tokens[id] = Token{kind, token};
+        return id;
+    }
+
+    void Engine::Unregister(uint64_t id)
+    {
+        std::lock_guard lock(m_mutex);
+        auto it = m_tokens.find(id);
+        if (it == m_tokens.end()) return;
+        m_api.srup_cancel_destroy(it->second.cancel); // no call uses it any more, and Cancel needs the lock
+        m_tokens.erase(it);
+    }
+
+    void Engine::Cancel(uint64_t id)
+    {
+        std::lock_guard lock(m_mutex);
+        auto it = m_tokens.find(id);
+        if (it != m_tokens.end()) m_api.srup_cancel_request(it->second.cancel);
+    }
+
+    void Engine::CancelAll()
+    {
+        std::lock_guard lock(m_mutex);
+        for (auto& [id, token] : m_tokens) m_api.srup_cancel_request(token.cancel);
+    }
+
+    EngineError Engine::NoModel()
+    {
+        EngineError e;
+        e.status = SRUP_E_BUSY;
+        e.noModel = true;
+        e.message = "No model is loaded.";
+        return e;
+    }
+
+    void Engine::UnloadOnWorker(bool release)
+    {
+        if (m_engine)
+        {
+            m_api.srup_engine_destroy(m_engine);
+            m_engine = nullptr;
+        }
+        // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
+        if (release && m_deviceUsed)
+        {
+            m_api.srup_device_release(m_device);
+            m_deviceUsed = false;
+        }
+    }
+
+    uint64_t Engine::Load(LoadOptions options, LoadCallbacks callbacks)
+    {
+        auto shared = std::make_shared<LoadCallbacks>(std::move(callbacks));
+        srup_cancel* token = nullptr;
+        EngineError error;
+        uint64_t const id = Register(Kind::Load, token, error);
+        if (!token)
+        {
+            PostToUi([shared, error] {
+                if (shared->done) shared->done(error);
+            });
+            return 0;
+        }
+        Enqueue([this, options = std::move(options), shared, token, id] {
+            UnloadOnWorker(true);
+            EngineError result;
+            if (m_api.srup_cancel_requested(token))
+                result.status = SRUP_CANCELLED;
+            else
+            {
+                ReportState(State::Loading);
+                LoadProgress progress{[this](std::function<void()> fn) { PostToUi(std::move(fn)); }, shared};
+                srup_engine_options o{};
+                m_api.srup_engine_options_init(&o);
+                o.transformer_path = options.transformer.c_str();
+                o.vae_path = options.vae.c_str();
+                o.device = options.device;
+                o.int8 = options.int8;
+                o.progress = &LoadProgress::Callback;
+                o.progress_user = &progress;
+                m_device = options.device;
+                m_deviceUsed = true;
+                srup_engine* engine = nullptr;
+                srup_status const status = m_api.srup_engine_load(&o, token, &engine);
+                result = CaptureError(m_api, status);
+                if (status == SRUP_OK)
+                    m_engine = engine;
+                else
+                    UnloadOnWorker(true); // the attempt's CUDA context
+            }
+            Unregister(id);
+            ReportState(m_engine ? State::Ready : State::Empty);
+            PostToUi([shared, result] {
+                if (shared->done) shared->done(result);
+            });
+        });
+        return id;
+    }
+
+    uint64_t Engine::Run(RunRequest request, RunCallbacks callbacks)
+    {
+        auto shared = std::make_shared<RunCallbacks>(std::move(callbacks));
+        srup_cancel* token = nullptr;
+        EngineError error;
+        uint64_t const id = Register(Kind::Run, token, error);
+        if (!token || !request.job)
+        {
+            if (token) Unregister(id);
+            if (error.Ok()) error = CaptureError(m_api, SRUP_E_INVALID_ARGUMENT);
+            PostToUi([shared, error] {
+                if (shared->done) shared->done(error);
+            });
+            return 0;
+        }
+        if (request.order) request.order->Open(); // tiles set from now on go to this run
+        Enqueue([this, request = std::move(request), shared, token, id] {
+            EngineError result;
+            if (!m_engine)
+                result = NoModel();
+            else if (m_api.srup_cancel_requested(token))
+                result.status = SRUP_CANCELLED;
+            else
+            {
+                ReportState(State::Running);
+                RunContext context{[this](std::function<void()> fn) { PostToUi(std::move(fn)); }, request.order, shared};
+                srup_run_options o{};
+                m_api.srup_run_options_init(&o);
+                if (request.order)
+                    o.next_tile = &RunContext::Next;
+                else if (!request.tiles.empty())
+                {
+                    o.tiles = request.tiles.data();
+                    o.tile_count = static_cast<int32_t>(request.tiles.size());
+                }
+                o.on_tile = &RunContext::Tile;
+                o.user = &context;
+                srup_status const status = m_api.srup_engine_run(m_engine, request.job->Get(), &o, token);
+                result = CaptureError(m_api, status);
+                // A sticky CUDA error: the engine refuses further work and must be destroyed (engine API section 4).
+                if (status == SRUP_E_DEVICE_LOST) UnloadOnWorker(true);
+                ReportState(m_engine ? State::Ready : State::Empty);
+            }
+            if (request.order) request.order->Close();
+            Unregister(id);
+            PostToUi([shared, result] {
+                if (shared->done) shared->done(result);
+            });
+        });
+        return id;
+    }
+
+    void Engine::Eject(std::function<void()> done)
+    {
+        CancelAll(); // a load stops between tensors, a run at its next cancellation point
+        Enqueue([this, done = std::move(done)] {
+            UnloadOnWorker(true);
+            ReportState(State::Empty);
+            if (done) PostToUi(done);
+        });
+    }
+
+    void Engine::Trim()
+    {
+        Enqueue([this] {
+            if (m_engine) m_api.srup_engine_trim(m_engine);
+        });
+    }
+
+    void Engine::QueryMemory(std::function<void(srup_engine_memory const&, EngineError const&)> done)
+    {
+        Enqueue([this, done = std::move(done)] {
+            srup_engine_memory memory{};
+            memory.size = sizeof(memory);
+            EngineError result = m_engine ? CaptureError(m_api, m_api.srup_engine_get_memory(m_engine, &memory)) : NoModel();
+            PostToUi([done, memory, result] {
+                if (done) done(memory, result);
+            });
+        });
+    }
+}

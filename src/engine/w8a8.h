@@ -1,0 +1,20 @@
+// INT8 ConvRot linear layers with INT8 weights resident on the GPU: comfy-kitchen's ConvRot activation
+// quantizer (256-point Hadamard rotation per group, per-row absmax scale, INT8) followed by its CUTLASS INT8
+// GEMM with the dequantizing epilogue, the route the reference takes for these layers.
+#pragma once
+
+#include <cstdint>
+
+#include "device.h"
+
+namespace srup {
+
+// Whether this build contains the kernels (SRUP_INT8=ON).
+bool have_w8a8();
+
+// Y[M,N] = bf16((acc[m,n] * xs[m]) * ws[n] + bias[n]) in float32, acc = INT8 GEMM of the quantized rotated X
+// [M,K] (BF16) with Wq [N,K] (INT8, already rotated). bias may be null. xq [M,K] and xs [M] are scratch.
+void w8a8_linear(const bf16* X, const int8_t* Wq, const float* ws, const bf16* bias, bf16* Y, int8_t* xq,
+                 float* xs, int M, int N, int K, int group, cudaStream_t stream);
+
+}  // namespace srup

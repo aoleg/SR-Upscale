@@ -1,0 +1,33 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (Ninja, MSVC, nvcc)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_CUDA_ARCHITECTURES": "86;89;120",
+        "SRUP_RELEASE_DIR": "${sourceDir}/RELEASE",
+        "SRUP_TEST_SWITCHES": "OFF"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Release, this GPU's architecture only (faster builds)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/dev",
+      "cacheVariables": {
+        "CMAKE_CUDA_ARCHITECTURES": "native",
+        "SRUP_RELEASE_DIR": "",
+        "SRUP_TEST_SWITCHES": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" },
+    { "name": "dev", "configurePreset": "dev" }
+  ]
+}

@@ -1,0 +1,243 @@
+#include "ImageDecode.h"
+
+#include <windows.h>
+#include <wincodec.h>
+#include <propvarutil.h>
+
+#include <algorithm>
+#include <cstring>
+#include <new>
+#include <thread>
+
+namespace srup_app
+{
+    namespace
+    {
+        template <typename T>
+        struct Com
+        {
+            T* p = nullptr;
+            Com() = default;
+            Com(Com const&) = delete;
+            Com& operator=(Com const&) = delete;
+            ~Com()
+            {
+                if (p) p->Release();
+            }
+            T** put()
+            {
+                if (p) p->Release();
+                p = nullptr;
+                return &p;
+            }
+            T* operator->() const { return p; }
+            explicit operator bool() const { return p != nullptr; }
+        };
+
+        // Worker threads may have no COM apartment yet; join the multithreaded one for the call (WIC is free-threaded).
+        struct ComScope
+        {
+            bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+            ~ComScope()
+            {
+                if (initialized) CoUninitialize();
+            }
+        };
+
+        // EXIF orientation as a WIC transform (WIC flips first, then turns clockwise; checked by decode_test).
+        WICBitmapTransformOptions OrientationTransform(USHORT orientation)
+        {
+            switch (orientation)
+            {
+            case 2: return WICBitmapTransformFlipHorizontal;
+            case 3: return WICBitmapTransformRotate180;
+            case 4: return WICBitmapTransformFlipVertical;
+            case 5: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal);
+            case 6: return WICBitmapTransformRotate90;
+            case 7: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
+            case 8: return WICBitmapTransformRotate270;
+            default: return WICBitmapTransformRotate0;
+            }
+        }
+
+        USHORT ReadOrientation(IWICBitmapFrameDecode* frame)
+        {
+            USHORT o = 1;
+            Com<IWICMetadataQueryReader> query;
+            if (FAILED(frame->GetMetadataQueryReader(query.put()))) return o;
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            if (SUCCEEDED(query->GetMetadataByName(L"System.Photo.Orientation", &v)))
+            {
+                USHORT read = 0;
+                if (SUCCEEDED(PropVariantToUInt16(v, &read)) && read >= 1 && read <= 8) o = read;
+            }
+            PropVariantClear(&v);
+            return o;
+        }
+
+        // A source converted to sRGB through the file's embedded profile, or nullptr when there is none (or Windows
+        // cannot use it, in which case the colours are shown as stored).
+        bool ColourTransform(IWICImagingFactory* factory, IWICBitmapFrameDecode* frame, Com<IWICColorTransform>& out)
+        {
+            UINT count = 0;
+            if (FAILED(frame->GetColorContexts(0, nullptr, &count)) || count == 0) return false;
+            std::vector<IWICColorContext*> contexts(count, nullptr);
+            for (auto& c : contexts)
+                if (FAILED(factory->CreateColorContext(&c))) c = nullptr;
+            bool ok = false;
+            if (SUCCEEDED(frame->GetColorContexts(count, contexts.data(), &count)))
+            {
+                for (UINT i = 0; i < count && !ok; ++i)
+                {
+                    WICColorContextType type{};
+                    if (!contexts[i] || FAILED(contexts[i]->GetType(&type))) continue;
+                    if (type == WICColorContextExifColorSpace)
+                    {
+                        UINT space = 0;
+                        if (SUCCEEDED(contexts[i]->GetExifColorSpace(&space)) && space == 1) break; // already sRGB
+                        continue;
+                    }
+                    Com<IWICColorContext> srgb;
+                    if (FAILED(factory->CreateColorContext(srgb.put())) || FAILED(srgb->InitializeFromExifColorSpace(1))) continue;
+                    Com<IWICColorTransform> transform;
+                    if (FAILED(factory->CreateColorTransformer(transform.put()))) continue;
+                    if (FAILED(transform->Initialize(frame, contexts[i], srgb.p, GUID_WICPixelFormat32bppBGRA))) continue;
+                    out.p = transform.p;
+                    transform.p = nullptr;
+                    ok = true;
+                }
+            }
+            for (auto* c : contexts)
+                if (c) c->Release();
+            return ok;
+        }
+
+        void Downsample(HostImage const& src, HostImage& dst, uint32_t y0, uint32_t y1, uint32_t x0 = 0, uint32_t x1 = UINT32_MAX)
+        {
+            x1 = std::min(x1, dst.w);
+            for (uint32_t y = y0; y < y1; ++y)
+            {
+                uint8_t const* r0 = src.Row(std::min(2 * y, src.h - 1));
+                uint8_t const* r1 = src.Row(std::min(2 * y + 1, src.h - 1));
+                uint8_t* d = dst.Row(y);
+                for (uint32_t x = x0; x < x1; ++x)
+                {
+                    uint32_t const a = 2 * x * 4, b = std::min(2 * x + 1, src.w - 1) * 4;
+                    for (int c = 0; c < 4; ++c)
+                        d[x * 4 + c] = static_cast<uint8_t>((r0[a + c] + r0[b + c] + r1[a + c] + r1[b + c] + 2) / 4);
+                }
+            }
+        }
+    }
+
+    bool HostImage::Allocate(uint32_t width, uint32_t height)
+    {
+        w = width;
+        h = height;
+        stride = static_cast<size_t>(width) * 4;
+        px.reset(new (std::nothrow) uint8_t[stride * height]);
+        return px != nullptr;
+    }
+
+    bool HostImage::AllocateClear(uint32_t width, uint32_t height)
+    {
+        if (!Allocate(width, height)) return false;
+        std::memset(px.get(), 0, stride * height);
+        return true;
+    }
+
+    bool AllocatePyramid(ImagePyramid& pyramid, uint32_t width, uint32_t height, uint32_t smallest)
+    {
+        pyramid.levels.clear();
+        for (;;)
+        {
+            HostImage level;
+            if (!level.AllocateClear(width, height)) return false;
+            pyramid.levels.push_back(std::move(level));
+            if (std::max(width, height) <= smallest) return true;
+            width = (width + 1) / 2;
+            height = (height + 1) / 2;
+        }
+    }
+
+    void UpdatePyramid(ImagePyramid& pyramid, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
+    {
+        for (size_t l = 1; l < pyramid.levels.size(); ++l)
+        {
+            x0 /= 2;
+            y0 /= 2;
+            x1 = (x1 + 1) / 2;
+            y1 = (y1 + 1) / 2;
+            HostImage& dst = pyramid.levels[l];
+            Downsample(pyramid.levels[l - 1], dst, y0, std::min(y1, dst.h), x0, x1);
+        }
+    }
+
+    DecodeResult DecodeImage(std::wstring const& path, std::function<bool()> const& cancelled, HostImage& out)
+    {
+        ComScope com;
+        Com<IWICImagingFactory> factory;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put()))))
+            return DecodeResult::Unreadable;
+        Com<IWICBitmapDecoder> decoder;
+        if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put())))
+            return DecodeResult::Unreadable;
+        Com<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, frame.put()))) return DecodeResult::Unreadable;
+
+        IWICBitmapSource* source = frame.p;
+        Com<IWICColorTransform> colour;
+        if (ColourTransform(factory.p, frame.p, colour)) source = colour.p;
+
+        Com<IWICBitmapFlipRotator> rotator;
+        WICBitmapTransformOptions const transform = OrientationTransform(ReadOrientation(frame.p));
+        if (transform != WICBitmapTransformRotate0 && SUCCEEDED(factory->CreateBitmapFlipRotator(rotator.put())) &&
+            SUCCEEDED(rotator->Initialize(source, transform)))
+            source = rotator.p;
+
+        Com<IWICFormatConverter> converter;
+        if (FAILED(factory->CreateFormatConverter(converter.put())) ||
+            FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+            return DecodeResult::Unreadable;
+
+        UINT w = 0, h = 0;
+        if (FAILED(converter->GetSize(&w, &h)) || w == 0 || h == 0) return DecodeResult::Unreadable;
+        if (!out.Allocate(w, h)) return DecodeResult::OutOfMemory;
+        UINT const band = 256;
+        for (UINT y = 0; y < h; y += band)
+        {
+            if (cancelled && cancelled()) return DecodeResult::Cancelled;
+            UINT const rows = std::min(band, h - y);
+            WICRect rect{0, static_cast<INT>(y), static_cast<INT>(w), static_cast<INT>(rows)};
+            HRESULT hr = converter->CopyPixels(&rect, static_cast<UINT>(out.stride), static_cast<UINT>(out.stride * rows), out.Row(y));
+            if (hr == E_OUTOFMEMORY) return DecodeResult::OutOfMemory;
+            if (FAILED(hr)) return DecodeResult::Unreadable;
+        }
+        return DecodeResult::Ok;
+    }
+
+    bool BuildPyramid(ImagePyramid& pyramid, uint32_t smallest, std::function<bool()> const& cancelled)
+    {
+        if (pyramid.levels.empty()) return false;
+        unsigned const threads = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+        while (std::max(pyramid.levels.back().w, pyramid.levels.back().h) > smallest)
+        {
+            if (cancelled && cancelled()) return false;
+            HostImage next;
+            HostImage const& src = pyramid.levels.back();
+            if (!next.Allocate((src.w + 1) / 2, (src.h + 1) / 2)) return false;
+            std::vector<std::thread> workers;
+            uint32_t const per = (next.h + threads - 1) / threads;
+            for (unsigned t = 0; t < threads; ++t)
+            {
+                uint32_t const y0 = t * per, y1 = std::min(next.h, y0 + per);
+                if (y0 >= y1) break;
+                workers.emplace_back([&src, &next, y0, y1] { Downsample(src, next, y0, y1); });
+            }
+            for (auto& w : workers) w.join();
+            pyramid.levels.push_back(std::move(next));
+        }
+        return true;
+    }
+}

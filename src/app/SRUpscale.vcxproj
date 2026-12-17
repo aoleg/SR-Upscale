@@ -1,0 +1,270 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PkgDir>$(MSBuildThisFileDirectory)packages\</PkgDir>
+    <PkgSdkBuildTools>$(PkgDir)Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\</PkgSdkBuildTools>
+    <PkgMsix>$(PkgDir)Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\</PkgMsix>
+    <PkgBase>$(PkgDir)Microsoft.WindowsAppSDK.Base.2.7.2\build\native\</PkgBase>
+    <PkgCppWinRT>$(PkgDir)Microsoft.Windows.CppWinRT.3.1.261203.4\build\native\</PkgCppWinRT>
+    <PkgIX>$(PkgDir)Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.2\build\native\</PkgIX>
+    <PkgFoundation>$(PkgDir)Microsoft.WindowsAppSDK.Foundation.2.7.2\build\native\</PkgFoundation>
+    <PkgWinUI>$(PkgDir)Microsoft.WindowsAppSDK.WinUI.2.7.2\build\native\</PkgWinUI>
+    <PkgDWrite>$(PkgDir)Microsoft.WindowsAppSDK.DWrite.2.7.2\build\</PkgDWrite>
+    <PkgRuntime>$(PkgDir)Microsoft.WindowsAppSDK.Runtime.2.7.2\build\native\</PkgRuntime>
+    <PkgWebView2>$(PkgDir)Microsoft.Web.WebView2.1.0.3719.77\build\native\</PkgWebView2>
+  </PropertyGroup>
+  <!-- The engine: its header (include\srup.h) and its built file (srupengine.dll), by default from this
+       repository's own folders after build.cmd. Engine.local.props beside this file (not tracked) may set either property to
+       use an engine built elsewhere. -->
+  <Import Project="$(MSBuildThisFileDirectory)Engine.local.props" Condition="Exists('$(MSBuildThisFileDirectory)Engine.local.props')" />
+  <PropertyGroup>
+    <SrupIncludeDir Condition="'$(SrupIncludeDir)' == ''">$(MSBuildThisFileDirectory)..\..\include\</SrupIncludeDir>
+    <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release\bin\</SrupBinDir>
+  </PropertyGroup>
+  <Import Project="$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.props" Condition="Exists('$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.props')" />
+  <Import Project="$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.props" Condition="Exists('$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.props')" />
+  <Import Project="$(PkgBase)Microsoft.WindowsAppSDK.Base.props" Condition="Exists('$(PkgBase)Microsoft.WindowsAppSDK.Base.props')" />
+  <Import Project="$(PkgCppWinRT)Microsoft.Windows.CppWinRT.props" Condition="Exists('$(PkgCppWinRT)Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="$(PkgIX)Microsoft.WindowsAppSDK.InteractiveExperiences.props" Condition="Exists('$(PkgIX)Microsoft.WindowsAppSDK.InteractiveExperiences.props')" />
+  <Import Project="$(PkgFoundation)Microsoft.WindowsAppSDK.Foundation.props" Condition="Exists('$(PkgFoundation)Microsoft.WindowsAppSDK.Foundation.props')" />
+  <Import Project="$(PkgWinUI)Microsoft.WindowsAppSDK.WinUI.props" Condition="Exists('$(PkgWinUI)Microsoft.WindowsAppSDK.WinUI.props')" />
+  <Import Project="$(PkgDWrite)Microsoft.WindowsAppSDK.DWrite.props" Condition="Exists('$(PkgDWrite)Microsoft.WindowsAppSDK.DWrite.props')" />
+  <Import Project="$(PkgRuntime)Microsoft.WindowsAppSDK.Runtime.props" Condition="Exists('$(PkgRuntime)Microsoft.WindowsAppSDK.Runtime.props')" />
+  <PropertyGroup Label="Globals">
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{6B1C8A47-3E1D-4F2A-9C55-2D7E0B4A91C3}</ProjectGuid>
+    <ProjectName>SRUpscale</ProjectName>
+    <RootNamespace>SRUpscale</RootNamespace>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <AppContainerApplication>false</AppContainerApplication>
+    <AppxPackage>false</AppxPackage>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <ManagedAssembly>false</ManagedAssembly>
+    <IsNativeLanguage>true</IsNativeLanguage>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)'=='Debug'">
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <LinkIncremental>true</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration" Condition="'$(Configuration)'=='Release'">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- In the release folder this file sits in res\ under the launcher SRUpscale.exe (Layout.h). -->
+    <TargetName>SRUpscale.App</TargetName>
+    <OutDir>$(MSBuildThisFileDirectory)..\..\build\app\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)..\..\build\app\obj\$(Configuration)\</IntDir>
+    <GeneratedFilesDir>$(IntDir)Generated Files\</GeneratedFilesDir>
+    <XamlGeneratedOutputPath>$(GeneratedFilesDir)</XamlGeneratedOutputPath>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /permissive-</AdditionalOptions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;gdi32.lib;advapi32.lib;shlwapi.lib;d3d11.lib;dxgi.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;propsys.lib;comctl32.lib;bcrypt.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>%(AdditionalOptions) /NODEFAULTLIB:libucrtd.lib /DEFAULTLIB:ucrtd.lib</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalOptions>%(AdditionalOptions) /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="App.xaml.h"><DependentUpon>App.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="SettingsDialog.xaml.h"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="AppContext.h" />
+    <ClInclude Include="Settings.h" />
+    <ClInclude Include="Pickers.h" />
+    <ClInclude Include="Queue.h" />
+    <ClInclude Include="Sizes.h" />
+    <ClInclude Include="ImageInfo.h" />
+    <ClInclude Include="ImageDecode.h" />
+    <ClInclude Include="ViewMath.h" />
+    <ClInclude Include="ViewRenderer.h" />
+    <ClInclude Include="Divider.h" />
+    <ClInclude Include="CursorIds.h" />
+    <ClInclude Include="EngineApi.h" />
+    <ClInclude Include="Engine.h" />
+    <ClInclude Include="ModelCatalog.h" />
+    <ClInclude Include="ImageOps.h" />
+    <ClInclude Include="Compose.h" />
+    <ClInclude Include="Restore.h" />
+    <ClInclude Include="MemoryCheck.h" />
+    <ClInclude Include="RunPipeline.h" />
+    <ClInclude Include="Downloader.h" />
+    <ClInclude Include="ModelsHost.h" />
+    <ClInclude Include="QueueRow.h"><DependentUpon>QueueRow.idl</DependentUpon></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="MainWindow.xaml" />
+    <Page Include="SettingsDialog.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
+    <ClCompile Include="App.xaml.cpp"><DependentUpon>App.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.xaml.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Queue.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Input.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Viewer.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Engine.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Run.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Restore.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Clipboard.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Models.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="Divider.cpp" />
+    <ClCompile Include="ViewRenderer.cpp" />
+    <ClCompile Include="ViewMath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ImageDecode.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="EngineApi.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Engine.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ModelCatalog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ImageOps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Compose.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Restore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="MemoryCheck.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RunPipeline.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Downloader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SettingsDialog.xaml.cpp"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="AppContext.cpp" />
+    <ClCompile Include="Pickers.cpp" />
+    <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ImageInfo.cpp" />
+    <ClCompile Include="MainWindow.Shell.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="QueueRow.cpp"><DependentUpon>QueueRow.idl</DependentUpon></ClCompile>
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
+    <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.g.cpp" />
+    <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.Impl.g.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    
+    <Midl Include="MainWindow.idl"><DependentUpon>MainWindow.xaml</DependentUpon></Midl>
+    <Midl Include="SettingsDialog.idl"><DependentUpon>SettingsDialog.xaml</DependentUpon></Midl>
+    <Midl Include="QueueRow.idl" />
+  </ItemGroup>
+  <ItemGroup>
+    <PRIResource Include="Strings\en-US\Resources.resw" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="SRUpscale.rc" />
+    <None Include="Version.rc2" />
+    <ClInclude Include="Version.h" />
+    <ClInclude Include="IconIds.h" />
+    <ClInclude Include="Layout.h" />
+    <None Include="packages.config" />
+    <None Include="build-app.cmd" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.targets" Condition="Exists('$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.targets')" />
+    <Import Project="$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.targets" Condition="Exists('$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.targets')" />
+    <Import Project="$(PkgBase)Microsoft.WindowsAppSDK.Base.targets" Condition="Exists('$(PkgBase)Microsoft.WindowsAppSDK.Base.targets')" />
+    <Import Project="$(PkgCppWinRT)Microsoft.Windows.CppWinRT.targets" Condition="Exists('$(PkgCppWinRT)Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="$(PkgIX)Microsoft.WindowsAppSDK.InteractiveExperiences.targets" Condition="Exists('$(PkgIX)Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" />
+    <Import Project="$(PkgFoundation)Microsoft.WindowsAppSDK.Foundation.targets" Condition="Exists('$(PkgFoundation)Microsoft.WindowsAppSDK.Foundation.targets')" />
+    <Import Project="$(PkgWinUI)Microsoft.WindowsAppSDK.WinUI.targets" Condition="Exists('$(PkgWinUI)Microsoft.WindowsAppSDK.WinUI.targets')" />
+    <Import Project="$(PkgDWrite)Microsoft.WindowsAppSDK.DWrite.targets" Condition="Exists('$(PkgDWrite)Microsoft.WindowsAppSDK.DWrite.targets')" />
+    <Import Project="$(PkgRuntime)Microsoft.WindowsAppSDK.Runtime.targets" Condition="Exists('$(PkgRuntime)Microsoft.WindowsAppSDK.Runtime.targets')" />
+    <Import Project="$(PkgWebView2)Microsoft.Web.WebView2.targets" Condition="Exists('$(PkgWebView2)Microsoft.Web.WebView2.targets')" />
+  </ImportGroup>
+  <!-- These Build Tools have no "Windows Store" C++ application type, whose targets normally run the XAML compiler for C++.
+       The two passes are wired here instead: pass 1 before MIDL, pass 2 after the project's merged metadata exists, and the XAML-generated sources compiled and linked with the project's own. -->
+  <PropertyGroup>
+    <BeforeMidlCompileTargets>MarkupCompilePass1;$(BeforeMidlCompileTargets)</BeforeMidlCompileTargets>
+    <BeforeClCompileTargets>$(BeforeClCompileTargets);MarkupCompilePass2</BeforeClCompileTargets>
+    <MarkupCompilePass1DependsOn>SrupXamlReferences;$(MarkupCompilePass1DependsOn)</MarkupCompilePass1DependsOn>
+    <MarkupCompilePass2DependsOn>SrupXamlReferences;$(MarkupCompilePass2DependsOn)</MarkupCompilePass2DependsOn>
+  </PropertyGroup>
+  <Target Name="SrupXamlGeneratedInMainPass" AfterTargets="CppWinRTComputeXamlGeneratedCompileInputs">
+    <ItemGroup>
+      <ClCompile Condition="'%(ClCompile.CompilerIteration)' == 'XamlGenerated'">
+        <CompilerIteration></CompilerIteration>
+      </ClCompile>
+    </ItemGroup>
+  </Target>
+  <!-- The XAML compiler reads WinUI and Windows metadata from @(ReferencePath) (pass 1) and @(WinMDReferenceToCompile) (pass 2). -->
+  <Target Name="SrupXamlReferences" DependsOnTargets="ResolveAssemblyReferences;GetCppWinRTPlatformWinMDReferences">
+    <ItemGroup>
+      <ReferencePath Include="@(CppWinRTPlatformWinMDReferences)" Exclude="@(ReferencePath)" />
+      <WinMDReferenceToCompile Include="@(ReferencePath)" Condition="'%(Extension)' == '.winmd'" Exclude="@(WinMDReferenceToCompile)" />
+    </ItemGroup>
+  </Target>
+  <!-- WinUI's own texts in 85 languages (two .mui files each) are left out: the application is English only. en-us stays,
+       because Microsoft.ui.xaml.dll and Microsoft.UI.Xaml.Phone.dll keep their string tables only in the .mui files and
+       fall back to it. MicrosoftWindowsAppSDKFilesExcluded is the Windows App SDK's own list of payload files not to copy
+       (Microsoft.WindowsAppSDK.SelfContained.targets); this fills it just before the SDK reads it. -->
+  <Target Name="SrupLeaveOutXamlLanguages" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents" DependsOnTargets="GetWindowsAppSDKNativePlatform">
+    <ItemGroup>
+      <_SrupXamlMui Include="%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\**\*.mui" />
+      <MicrosoftWindowsAppSDKFilesExcluded Include="@(_SrupXamlMui)" Condition="'%(RecursiveDir)' != 'en-us\'" />
+    </ItemGroup>
+  </Target>
+  <!-- The engine's files go beside SRUpscale.exe, which loads srupengine.dll from its own folder at startup. Without them
+       the application still builds and starts, and says that the engine is missing. -->
+  <Target Name="SrupCopyEngine" AfterTargets="Build">
+    <ItemGroup>
+      <SrupEngineFile Include="$(SrupBinDir)srupengine.dll" />
+    </ItemGroup>
+    <Message Importance="high" Condition="!Exists('$(SrupBinDir)srupengine.dll')" Text="SRUpscale: no engine in $(SrupBinDir); run build.cmd, or set SrupBinDir in Engine.local.props. The application will report the engine as missing." />
+    <Copy Condition="Exists('$(SrupBinDir)srupengine.dll')" SourceFiles="@(SrupEngineFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
+  <Target Name="SrupCopyLicences" AfterTargets="Build">
+    <Copy SourceFiles="$(PkgRuntime)..\..\license.txt" DestinationFiles="$(OutDir)licenses\WindowsAppSDK-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(PkgRuntime)..\..\NOTICE.txt" DestinationFiles="$(OutDir)licenses\WindowsAppSDK-NOTICE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(PkgWebView2)..\..\NOTICE.txt" DestinationFiles="$(OutDir)licenses\WebView2-NOTICE.txt" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

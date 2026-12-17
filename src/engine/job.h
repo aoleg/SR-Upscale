@@ -1,0 +1,72 @@
+// A job of the C interface: one image with one set of pixel-affecting settings, its tile grid and its tile cache
+// (host memory only), and the CPU blend of cached tiles.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <vector>
+
+#include "common.h"
+#include "srup.h"
+#include "tiling.h"
+
+namespace srup {
+
+// The model a job's tiles were computed with: set by the first tile, checked by every later run.
+struct ModelBinding {
+    bool bound = false;
+    std::string transformer_fp, vae_fp;
+    int int8_path = 0;  // resolved: 1 fused, 2 dequant, 0 BF16 file
+    srup_file_info transformer{}, vae{};
+    std::string transformer_name, vae_name;  // file names, no folders
+    float timestep = 0;
+    std::string attention;                   // resolved backend name
+};
+
+class Job {
+public:
+    Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s);
+
+    const Grid& grid() const { return grid_; }
+    const srup_job_settings& settings() const { return set_; }
+    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255
+
+    bool has(int i) const;
+    int done() const { return done_.load(); }
+    // The tile's stored pixels (BF16 planar [3, 1024, 1024], clamp(v, -1, 1)), or null. Stable once stored.
+    const uint16_t* tile(int i) const;
+    void store(int i, std::unique_ptr<uint16_t[]> t);
+
+    // Tile pixels of one tile in an output format.
+    void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
+    // The CPU blend (see srup_job_blend).
+    void blend(const srup_blend_options& o, CancelFlag cancel) const;
+
+    // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
+    std::atomic<bool> running{false};
+    std::atomic<int> users{0};
+    ModelBinding binding;  // written only by the run holding `running`
+    mutable std::mutex binding_mutex;
+
+private:
+    Grid grid_;
+    srup_job_settings set_{};
+    std::vector<float> padded_;
+    mutable std::shared_mutex m_;
+    std::vector<std::unique_ptr<uint16_t[]>> tiles_;
+    std::atomic<int> done_{0};
+};
+
+// The blend window's base values for T = 1024, as the GPU blend kernel computes them.
+const float* window_table();
+// Checks window_table() against the GPU kernel (test aid); returns the number of differing entries.
+int window_table_mismatches();
+
+// Writes float32 pixel values in an output format (truncating conversion for 8-bit formats, as the reference).
+uint8_t to_u8(float v);
+
+}  // namespace srup

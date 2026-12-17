@@ -1,0 +1,311 @@
+#include "Compose.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace srup_app
+{
+    namespace
+    {
+        srup_rect Clip(srup_rect r, int32_t w, int32_t h)
+        {
+            int32_t const x0 = std::clamp(r.x, 0, w), y0 = std::clamp(r.y, 0, h);
+            int32_t const x1 = std::clamp(r.x + r.width, 0, w), y1 = std::clamp(r.y + r.height, 0, h);
+            return {x0, y0, x1 - x0, y1 - y0};
+        }
+
+        srup_rect Grow(srup_rect r, int32_t m) { return {r.x - m, r.y - m, r.width + 2 * m, r.height + 2 * m}; }
+
+        EngineError BlendInto(EngineJob const& job, srup_rect region, srup_blend_mode mode, srup_layer layer, srup_pixel_format format, void* pixels,
+                              size_t stride, uint8_t* coverage, srup_cancel* cancel)
+        {
+            srup_blend_options o{};
+            job.Api().srup_blend_options_init(&o);
+            o.region = region;
+            o.mode = mode;
+            o.layer = layer;
+            o.format = format;
+            o.pixels = pixels;
+            o.stride = stride;
+            o.coverage = coverage;
+            o.coverage_stride = coverage ? size_t(region.width) : 0;
+            return job.Blend(o, cancel);
+        }
+
+        // `region` of the result with the operations applied, as premultiplied BGRA (alpha 0 where not covered).
+        EngineError ComposeBgra(EngineJob const& job, srup_rect region, PostOptions const& post, std::vector<uint8_t>& bgra, srup_cancel* cancel)
+        {
+            srup_grid const& g = job.Grid();
+            size_t const n = size_t(region.width) * region.height;
+            bgra.assign(n * 4, 0);
+            std::vector<uint8_t> coverage(n, 0);
+            if (post.IsIdentity())
+            {
+                EngineError e = BlendInto(job, region, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_BGRA8, bgra.data(), size_t(region.width) * 4,
+                                          coverage.data(), cancel);
+                if (!e.Ok()) return e;
+            }
+            else
+            {
+                // The operations read up to their margin around each pixel: compose a larger area and keep the middle.
+                srup_rect const area = Clip(Grow(region, OperationsMargin(post)), g.output_width, g.output_height);
+                size_t const an = size_t(area.width) * area.height;
+                FloatImage model, bicubic;
+                model.w = bicubic.w = area.width;
+                model.h = bicubic.h = area.height;
+                model.px.assign(an * 3, 0.0f);
+                std::vector<uint8_t> areaCoverage(an, 0);
+                EngineError e = BlendInto(job, area, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12,
+                                          areaCoverage.data(), cancel);
+                if (!e.Ok()) return e;
+                FillUncovered(model, areaCoverage);
+                if (post.NeedsBicubic())
+                {
+                    bicubic.px.assign(an * 3, 0.0f);
+                    e = BlendInto(job, area, SRUP_BLEND_PARTIAL, SRUP_LAYER_BICUBIC, SRUP_FORMAT_RGB_F32, bicubic.px.data(), size_t(area.width) * 12,
+                                  nullptr, cancel);
+                    if (!e.Ok()) return e;
+                    FillUncovered(bicubic, areaCoverage);
+                }
+                ApplyOperations(post, model, bicubic);
+                for (int32_t y = 0; y < region.height; ++y)
+                {
+                    int32_t const ay = region.y - area.y + y;
+                    float const* s = model.Row(ay) + size_t(region.x - area.x) * 3;
+                    uint8_t const* c = areaCoverage.data() + size_t(ay) * area.width + (region.x - area.x);
+                    uint8_t* d = bgra.data() + size_t(y) * region.width * 4;
+                    std::copy(c, c + region.width, coverage.data() + size_t(y) * region.width);
+                    for (int32_t x = 0; x < region.width; ++x)
+                    {
+                        d[x * 4] = ToByte(s[x * 3 + 2]);
+                        d[x * 4 + 1] = ToByte(s[x * 3 + 1]);
+                        d[x * 4 + 2] = ToByte(s[x * 3]);
+                    }
+                }
+            }
+            for (size_t i = 0; i < n; ++i)
+            {
+                if (coverage[i]) bgra[i * 4 + 3] = 255;
+                else bgra[i * 4] = bgra[i * 4 + 1] = bgra[i * 4 + 2] = bgra[i * 4 + 3] = 0;
+            }
+            return {};
+        }
+    }
+
+    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out, srup_cancel* cancel)
+    {
+        srup_grid const& g = job.Grid();
+        srup_rect const affected = Clip(Grow(changed, post.IsIdentity() ? 0 : OperationsMargin(post)), g.output_width, g.output_height);
+        out = {};
+        if (affected.width <= 0 || affected.height <= 0) return {};
+        if (reduction >= 1)
+        {
+            out.x = uint32_t(affected.x);
+            out.y = uint32_t(affected.y);
+            out.w = uint32_t(affected.width);
+            out.h = uint32_t(affected.height);
+            return ComposeBgra(job, affected, post, out.bgra, cancel);
+        }
+
+        // Shown reduced: each displayed pixel averages the result pixels in its footprint.
+        int32_t const dw = std::max(1, int32_t(std::lround(g.output_width * reduction)));
+        int32_t const dh = std::max(1, int32_t(std::lround(g.output_height * reduction)));
+        double const fx = double(g.output_width) / dw, fy = double(g.output_height) / dh;
+        int32_t const dx0 = std::clamp(int32_t(std::floor(affected.x / fx)), 0, dw), dy0 = std::clamp(int32_t(std::floor(affected.y / fy)), 0, dh);
+        int32_t const dx1 = std::clamp(int32_t(std::ceil((affected.x + affected.width) / fx)), 0, dw);
+        int32_t const dy1 = std::clamp(int32_t(std::ceil((affected.y + affected.height) / fy)), 0, dh);
+        if (dx1 <= dx0 || dy1 <= dy0) return {};
+        auto srcX = [&](int32_t d) { return std::clamp(int32_t(std::floor(d * fx)), 0, g.output_width); };
+        auto srcY = [&](int32_t d) { return std::clamp(int32_t(std::floor(d * fy)), 0, g.output_height); };
+        srup_rect const source{srcX(dx0), srcY(dy0), srcX(dx1) - srcX(dx0), srcY(dy1) - srcY(dy0)};
+        std::vector<uint8_t> full;
+        EngineError e = ComposeBgra(job, source, post, full, cancel);
+        if (!e.Ok()) return e;
+        out.x = uint32_t(dx0);
+        out.y = uint32_t(dy0);
+        out.w = uint32_t(dx1 - dx0);
+        out.h = uint32_t(dy1 - dy0);
+        out.bgra.assign(size_t(out.w) * out.h * 4, 0);
+        for (int32_t dy = dy0; dy < dy1; ++dy)
+        {
+            int32_t const sy0 = srcY(dy) - source.y, sy1 = std::max(sy0 + 1, srcY(dy + 1) - source.y);
+            uint8_t* d = out.bgra.data() + size_t(dy - dy0) * out.w * 4;
+            for (int32_t dx = dx0; dx < dx1; ++dx)
+            {
+                int32_t const sx0 = srcX(dx) - source.x, sx1 = std::max(sx0 + 1, srcX(dx + 1) - source.x);
+                uint32_t acc[4] = {0, 0, 0, 0}, count = 0;
+                for (int32_t sy = sy0; sy < std::min(sy1, source.height); ++sy)
+                {
+                    uint8_t const* s = full.data() + (size_t(sy) * source.width + sx0) * 4;
+                    for (int32_t sx = sx0; sx < std::min(sx1, source.width); ++sx, s += 4)
+                    {
+                        acc[0] += s[0];
+                        acc[1] += s[1];
+                        acc[2] += s[2];
+                        acc[3] += s[3];
+                        ++count;
+                    }
+                }
+                if (count)
+                    for (int c = 0; c < 4; ++c) d[(dx - dx0) * 4 + c] = uint8_t((acc[c] + count / 2) / count);
+            }
+        }
+        return {};
+    }
+
+    EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel)
+    {
+        srup_grid const& g = job.Grid();
+        size_t const rowBytes = size_t(g.output_width) * 3;
+        rgb.assign(rowBytes * g.output_height, 0);
+        srup_rect const whole{0, 0, g.output_width, g.output_height};
+        if (post.IsIdentity()) return BlendInto(job, whole, SRUP_BLEND_FINAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB8, rgb.data(), rowBytes, nullptr, cancel);
+
+        // In bands of rows, each composed with the operations' margin above and below.
+        int32_t const margin = OperationsMargin(post);
+        constexpr int32_t kBand = 512;
+        for (int32_t y0 = 0; y0 < g.output_height; y0 += kBand)
+        {
+            int32_t const y1 = std::min(g.output_height, y0 + kBand);
+            srup_rect const area = Clip({0, y0 - margin, g.output_width, (y1 - y0) + 2 * margin}, g.output_width, g.output_height);
+            FloatImage model, bicubic;
+            model.w = bicubic.w = area.width;
+            model.h = bicubic.h = area.height;
+            model.px.assign(size_t(area.width) * area.height * 3, 0.0f);
+            EngineError e = BlendInto(job, area, SRUP_BLEND_FINAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12, nullptr,
+                                      cancel);
+            if (!e.Ok()) return e;
+            if (post.NeedsBicubic())
+            {
+                bicubic.px.assign(model.px.size(), 0.0f);
+                e = BlendInto(job, area, SRUP_BLEND_FINAL, SRUP_LAYER_BICUBIC, SRUP_FORMAT_RGB_F32, bicubic.px.data(), size_t(area.width) * 12, nullptr,
+                              cancel);
+                if (!e.Ok()) return e;
+            }
+            ApplyOperations(post, model, bicubic);
+            for (int32_t y = y0; y < y1; ++y)
+            {
+                float const* s = model.Row(y - area.y);
+                uint8_t* d = rgb.data() + size_t(y) * rowBytes;
+                for (size_t i = 0; i < rowBytes; ++i) d[i] = ToByte(s[i]);
+            }
+        }
+        return {};
+    }
+
+    ColorStats MeasureColorStats(EngineJob const& job)
+    {
+        ColorStats st;
+        EngineApi const& api = job.Api();
+        srup_image const* image = job.Image().get();
+        int32_t const iw = api.srup_image_width(image), ih = api.srup_image_height(image);
+        uint8_t const* rgb = api.srup_image_rgb8(image);
+        double sum[3]{}, sq[3]{};
+        double count = 0;
+        for (int32_t y = 0; y < ih; y += 4)
+            for (int32_t x = 0; x < iw; x += 4)
+            {
+                uint8_t const* p = rgb + (size_t(y) * iw + x) * 3;
+                for (int c = 0; c < 3; ++c)
+                {
+                    double const v = p[c] / 255.0;
+                    sum[c] += v;
+                    sq[c] += v * v;
+                }
+                ++count;
+            }
+        if (count == 0) return st;
+        for (int c = 0; c < 3; ++c)
+        {
+            st.targetMean[c] = sum[c] / count;
+            st.targetStd[c] = std::sqrt(std::max(0.0, sq[c] / count - st.targetMean[c] * st.targetMean[c]));
+            sum[c] = sq[c] = 0;
+        }
+        count = 0;
+
+        // The model's output: every 8th row of the result, where a computed tile covers it.
+        srup_grid const& g = job.Grid();
+        std::vector<float> row(size_t(g.output_width) * 3);
+        std::vector<uint8_t> coverage(size_t(g.output_width));
+        for (int32_t y = 0; y < g.output_height; y += 8)
+        {
+            std::fill(coverage.begin(), coverage.end(), uint8_t(0));
+            srup_blend_options o{};
+            api.srup_blend_options_init(&o);
+            o.region = {0, y, g.output_width, 1};
+            o.mode = SRUP_BLEND_PARTIAL;
+            o.format = SRUP_FORMAT_RGB_F32;
+            o.pixels = row.data();
+            o.stride = row.size() * sizeof(float);
+            o.coverage = coverage.data();
+            o.coverage_stride = coverage.size();
+            if (!job.Blend(o).Ok()) return st;
+            for (int32_t x = 0; x < g.output_width; x += 4)
+            {
+                if (!coverage[x]) continue;
+                for (int c = 0; c < 3; ++c)
+                {
+                    double const v = row[size_t(x) * 3 + c];
+                    sum[c] += v;
+                    sq[c] += v * v;
+                }
+                ++count;
+            }
+        }
+        if (count == 0) return st;
+        for (int c = 0; c < 3; ++c)
+        {
+            st.sourceMean[c] = sum[c] / count;
+            st.sourceStd[c] = std::sqrt(std::max(0.0, sq[c] / count - st.sourceMean[c] * st.sourceMean[c]));
+        }
+        st.valid = true;
+        return st;
+    }
+
+    SerialWorker::SerialWorker() : m_thread([this] { Main(); }) {}
+
+    SerialWorker::~SerialWorker()
+    {
+        {
+            std::lock_guard lock(m_mutex);
+            m_stop = true;
+            m_tasks.clear();
+        }
+        m_wake.notify_all();
+        m_thread.join();
+    }
+
+    void SerialWorker::Post(std::function<void()> fn)
+    {
+        {
+            std::lock_guard lock(m_mutex);
+            m_tasks.push_back(std::move(fn));
+        }
+        m_wake.notify_one();
+    }
+
+    void SerialWorker::Clear()
+    {
+        std::lock_guard lock(m_mutex);
+        m_tasks.clear();
+    }
+
+    void SerialWorker::Main()
+    {
+        SetThreadDescription(GetCurrentThread(), L"SR Upscale compositor");
+        for (;;)
+        {
+            std::function<void()> fn;
+            {
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [this] { return m_stop || !m_tasks.empty(); });
+                if (m_stop) return;
+                fn = std::move(m_tasks.front());
+                m_tasks.pop_front();
+            }
+            fn();
+        }
+    }
+}

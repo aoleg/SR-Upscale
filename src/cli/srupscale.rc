@@ -1,0 +1,7 @@
+// Resources of the command-line tool: its icon (assets\icons\cli.ico) and the version block shared with the
+// application, so that both report the same product and version.
+#define SRUP_FILE_DESCRIPTION "SR Upscale command-line tool"
+#define SRUP_ORIGINAL_FILENAME "srupscale-cli.exe"
+#include "../app/Version.rc2"
+
+1 ICON "../../assets/icons/cli.ico"

@@ -1,0 +1,569 @@
+// The main window's files and queue: Open, Open folder, drag and drop, paste, the queue list and the sizes shown for
+// the current file (UI design, sections 4 and 6). Folder scans and size reads run on the thread pool; their results
+// come back to the UI thread through the window's dispatcher queue.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+#include "QueueRow.h"
+
+#include "AppContext.h"
+#include "ImageInfo.h"
+#include "Pickers.h"
+
+#include <shlobj_core.h>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace Windows::ApplicationModel::DataTransfer;
+using namespace srup_app;
+
+namespace
+{
+
+    std::wstring FileName(std::wstring const& path)
+    {
+        size_t p = path.find_last_of(L"\\/");
+        return p == std::wstring::npos ? path : path.substr(p + 1);
+    }
+
+    std::wstring ParentFolder(std::wstring const& path)
+    {
+        size_t p = path.find_last_of(L"\\/");
+        return p == std::wstring::npos ? std::wstring() : path.substr(0, p);
+    }
+
+    std::vector<std::wstring> PathsOf(Windows::Foundation::Collections::IVectorView<Windows::Storage::IStorageItem> const& items)
+    {
+        std::vector<std::wstring> paths;
+        for (auto const& item : items)
+        {
+            std::wstring p(item.Path());
+            if (!p.empty()) paths.push_back(std::move(p)); // virtual items (no file system path) cannot be opened
+        }
+        return paths;
+    }
+}
+
+namespace winrt::SRUpscale::implementation
+{
+    // ---- adding files ------------------------------------------------------------------------------------------
+
+    void MainWindow::OnOpenClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& s = Ctx().settings;
+        std::vector<FileFilter> filters{{std::wstring(Str(L"FilterImages")), ExtensionPattern(m_extensions)},
+                                        {std::wstring(Str(L"FilterAllFiles")), L"*.*"}};
+        auto files = PickOpenFiles(m_hwnd, std::wstring(Str(L"OpenDialogTitle")), filters, s.lastOpenFolder, true);
+        if (files.empty()) return;
+        s.lastOpenFolder = ParentFolder(files.front());
+        AddPaths(std::move(files));
+    }
+
+    void MainWindow::OnOpenFolderClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& s = Ctx().settings;
+        auto folder = PickFolder(m_hwnd, std::wstring(Str(L"OpenFolderDialogTitle")), s.lastFolderFolder);
+        if (folder.empty()) return;
+        s.lastFolderFolder = folder;
+        AddPaths({folder});
+    }
+
+    void MainWindow::OnDragOver(IInspectable const&, DragEventArgs const& e)
+    {
+        if (!e.DataView().Contains(StandardDataFormats::StorageItems())) return;
+        e.AcceptedOperation(DataPackageOperation::Copy);
+        e.DragUIOverride().Caption(Str(m_running ? L"DropCaptionAdd" : L"DropCaptionOpen"));
+        e.Handled(true);
+    }
+
+    fire_and_forget MainWindow::OnDrop(IInspectable const&, DragEventArgs const& e)
+    {
+        if (!e.DataView().Contains(StandardDataFormats::StorageItems())) co_return;
+        e.Handled(true);
+        auto weak = get_weak();
+        auto deferral = e.GetDeferral();
+        auto items = co_await e.DataView().GetStorageItemsAsync();
+        deferral.Complete();
+        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+    }
+
+    fire_and_forget MainWindow::PasteFromClipboard()
+    {
+        // Files copied in Explorer are pasted like a drop. Pasting a picture itself (no file behind it) needs an
+        // in-memory source and comes with the upscale flow (milestone 5).
+        auto content = Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
+        if (!content.Contains(StandardDataFormats::StorageItems()))
+        {
+            if (content.Contains(StandardDataFormats::Bitmap())) PastePicture(content);
+            co_return;
+        }
+        auto weak = get_weak();
+        auto items = co_await content.GetStorageItemsAsync();
+        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+    }
+
+    // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
+    // thread. A newer add makes an unfinished scan stop and its result be dropped.
+    fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths)
+    {
+        if (paths.empty()) co_return;
+        auto weak = get_weak();
+        auto generation = m_addGeneration;
+        uint64_t const mine = ++*generation;
+        ExtensionSet extensions = m_extensions;
+        std::wstring suffix = Ctx().settings.suffix;
+        auto dispatcher = DispatcherQueue();
+        RunStatusText().Text(Str(L"QueueScanning"));
+
+        co_await resume_background();
+        // A single upscaled PNG on its own restores its settings instead of being queued (UI design 6.2).
+        if (paths.size() == 1)
+        {
+            DWORD const attributes = GetFileAttributesW(paths.front().c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                DroppedResult d = ReadDroppedResult(paths.front());
+                if (generation->load() != mine) co_return;
+                if (d.state == SRUP_RECORD_VALID || d.state == SRUP_RECORD_NEWER)
+                {
+                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine]() mutable {
+                        auto self = weak.get();
+                        if (!self || generation->load() != mine) return;
+                        self->RunStatusText().Text(L"");
+                        self->OnResultDropped(std::move(d));
+                    });
+                    co_return;
+                }
+            }
+        }
+        auto plan = std::make_shared<AddPlan>(
+            PlanAdd(paths, extensions, suffix, HasResultRecord, [generation, mine] { return generation->load() != mine; }));
+        if (generation->load() != mine) co_return;
+        dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine] {
+            auto self = weak.get();
+            if (!self || generation->load() != mine) return;
+            self->RunStatusText().Text(L"");
+            self->ApplyPlan(std::move(*plan), paths);
+        });
+    }
+
+    void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths)
+    {
+        // At most one message: why nothing was added, or what was left out.
+        if (plan.files.empty() && plan.skipped.empty())
+        {
+            if (plan.hadFolder && paths.size() == 1) ShowMessage(StrF(L"MsgNoImagesInFolder", {FileName(paths.front())}), InfoBarSeverity::Warning);
+            else if (plan.notImages.size() == 1 && paths.size() == 1) ShowMessage(StrF(L"MsgNotImageOne", {FileName(plan.notImages.front())}), InfoBarSeverity::Warning);
+            else if (plan.missing.size() == 1 && paths.size() == 1) ShowMessage(StrF(L"MsgMissingOne", {plan.missing.front()}), InfoBarSeverity::Warning);
+            else ShowMessage(Str(L"MsgNothingToOpen"), InfoBarSeverity::Warning);
+            return;
+        }
+        if (plan.files.empty() && plan.hadFolder && paths.size() == 1)
+            ShowMessage(StrF(L"MsgOnlyResultsInFolder", {FileName(paths.front())}), InfoBarSeverity::Informational);
+        else if (plan.notImages.size() == 1)
+            ShowMessage(StrF(L"MsgNotImageOne", {FileName(plan.notImages.front())}), InfoBarSeverity::Warning);
+        else if (plan.notImages.size() > 1)
+            ShowMessage(StrF(L"MsgNotImagesMany", {std::to_wstring(plan.notImages.size())}), InfoBarSeverity::Warning);
+        else if (plan.missing.size() == 1)
+            ShowMessage(StrF(L"MsgMissingOne", {plan.missing.front()}), InfoBarSeverity::Warning);
+        else if (plan.missing.size() > 1)
+            ShowMessage(StrF(L"MsgMissingMany", {std::to_wstring(plan.missing.size())}), InfoBarSeverity::Warning);
+        else
+            MessageBar().IsOpen(false);
+
+        bool const replacing = !m_running;
+        auto added = m_queue.Add(std::move(plan), m_running);
+        for (uint64_t id : added)
+            if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
+        if (replacing)
+        {
+            StopPreview();
+            m_work.clear(); // the tiles of the files replaced
+            m_sizeById.clear();
+            m_current = 0;
+        }
+        RefreshQueueRows();
+        if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
+        UpdateQueueSummary();
+    }
+
+    void MainWindow::OnIncludeSkippedClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto added = m_queue.IncludeSkipped();
+        RefreshQueueRows();
+        if (m_current == 0 && !added.empty()) ShowItem(added.front());
+        UpdateQueueSummary();
+    }
+
+    // ---- the queue list ----------------------------------------------------------------------------------------
+
+    hstring MainWindow::StateText(QueueItem const& item) const
+    {
+        if (item.viewOnly) return Str(L"QueueStateResult");
+        switch (item.state)
+        {
+        case ItemState::Waiting: return Str(L"QueueStateWaiting");
+        case ItemState::Decoding: return Str(L"QueueStateDecoding");
+        case ItemState::Decoded: return Str(L"QueueStateDecoded");
+        case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
+        case ItemState::Saving: return Str(L"QueueStateSaving");
+        case ItemState::Saved: return Str(m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+        case ItemState::Finished: return Str(L"QueueStateFinished");
+        case ItemState::Failed: return StrF(L"QueueStateFailed", {item.error});
+        case ItemState::Cancelled: return Str(L"QueueStateCancelled");
+        }
+        return {};
+    }
+
+    // Rebuilds the rows from the queue in one change, keeping the row objects of files already listed.
+    void MainWindow::RefreshQueueRows()
+    {
+        std::vector<IInspectable> rows;
+        std::unordered_map<uint64_t, SRUpscale::QueueRow> byId;
+        rows.reserve(m_queue.Items().size());
+        for (auto const& item : m_queue.Items())
+        {
+            SRUpscale::QueueRow row{nullptr};
+            if (auto it = m_rowById.find(item.id); it != m_rowById.end()) row = it->second;
+            else row = make<QueueRow>(item.id, hstring(FileName(item.path)), hstring(item.relativeDir));
+            row.StateText(StateText(item));
+            byId.emplace(item.id, row);
+            rows.push_back(row);
+        }
+        m_rowById = std::move(byId);
+        m_selectingRow = true;
+        m_rows.ReplaceAll(rows);
+        for (uint32_t i = 0; i < m_rows.Size(); ++i)
+            if (m_rows.GetAt(i).as<SRUpscale::QueueRow>().Id() == m_current) QueueList().SelectedIndex(static_cast<int32_t>(i));
+        m_selectingRow = false;
+    }
+
+    // "Queue: 12 files, 1 done, 5 earlier results skipped". A single file is a queue of one with the list hidden.
+    void MainWindow::UpdateQueueSummary()
+    {
+        UpdateUpscaleUi(); // Upscale is available when the queue has a file to upscale
+        size_t const n = m_queue.Items().size();
+        size_t const done = m_queue.CountIn(ItemState::Saved);
+        size_t const skipped = m_queue.Skipped().size();
+        std::wstring text = n == 1 ? std::wstring(Str(L"QueueFilesOne")) : std::wstring(StrF(L"QueueFilesMany", {std::to_wstring(n)}));
+        if (done > 0) text += StrF(L"QueueDone", {std::to_wstring(done)});
+        if (skipped == 1) text += Str(L"QueueSkippedOne");
+        else if (skipped > 1) text += StrF(L"QueueSkippedMany", {std::to_wstring(skipped)});
+        QueueSummaryText().Text(text);
+        IncludeSkippedButton().Visibility(skipped > 0 ? Visibility::Visible : Visibility::Collapsed);
+        QueuePanel().Visibility(n > 1 || skipped > 0 ? Visibility::Visible : Visibility::Collapsed);
+        EmptyHint().Visibility(n == 0 ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    uint64_t MainWindow::SelectedItemId()
+    {
+        if (auto row = QueueList().SelectedItem().try_as<SRUpscale::QueueRow>()) return row.Id();
+        return 0;
+    }
+
+    void MainWindow::OnQueueSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_selectingRow) return;
+        uint64_t id = SelectedItemId();
+        if (id != 0 && id != m_current) ShowItem(id);
+    }
+
+    // The queue menu, as native context menus behave:
+    // - A right-click opens it where the button is released, wherever the mouse moved while the button was down (the
+    //   system's right-tap gesture gives up after a small movement). It acts on the row under the pointer, which is
+    //   selected first; opened below the rows it offers only Clear all.
+    // - A right-click while the menu is open closes it and opens it again where the new click landed.
+    // - The menu key, Shift+F10 and a touch long-press come through ContextRequested.
+
+    MenuFlyout MainWindow::QueueMenu()
+    {
+        return QueueList().Resources().Lookup(box_value(L"QueueRowMenu")).as<MenuFlyout>();
+    }
+
+    ListViewItem MainWindow::QueueRowAt(Windows::Foundation::Point windowPoint)
+    {
+        for (auto const& element : Media::VisualTreeHelper::FindElementsInHostCoordinates(windowPoint, QueueList()))
+            if (auto row = element.try_as<ListViewItem>()) return row;
+        return nullptr;
+    }
+
+    void MainWindow::ShowQueueMenu(ListViewItem const& row, Windows::Foundation::Point const* at, bool retry)
+    {
+        m_menuShownAt = GetTickCount64();
+        m_menuRow = row;
+        m_menuHasPoint = at != nullptr;
+        if (at) m_menuPoint = *at;
+        auto menu = QueueMenu();
+        if (menu.IsOpen())
+        {
+            // Close the open menu first; it opens again at the new place once it has closed (OnQueueMenuClosed).
+            m_reopenMenu = true;
+            menu.Hide();
+            return;
+        }
+        if (m_menuAwaitingOpen && GetTickCount64() - m_menuRequestedAt > 1000)
+        {
+            // An earlier request never opened and never closed; start over.
+            menu.Hide();
+        }
+        m_menuAwaitingOpen = true;
+        m_menuRequestedAt = GetTickCount64();
+        if (!retry) m_menuRetried = false;
+        m_menuItemId = 0;
+        if (row)
+        {
+            QueueList().SelectedItem(QueueList().ItemFromContainer(row));
+            m_menuItemId = SelectedItemId();
+        }
+        if (at)
+        {
+            Primitives::FlyoutShowOptions options;
+            options.Position(*at);
+            menu.ShowAt(QueueList(), options);
+        }
+        else
+        {
+            menu.ShowAt(row ? row.as<FrameworkElement>() : QueueList().as<FrameworkElement>());
+        }
+    }
+
+    void MainWindow::OnQueueMenuOpened()
+    {
+        m_menuAwaitingOpen = false;
+        FixPopupCursor();
+        // Once more after the pop-up has been shown and laid out.
+        DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()] {
+            if (auto self = weak.get()) self->FixPopupCursor();
+        });
+    }
+
+    // Opens the menu again after it closed: at a new place when a right-click landed while it was open, or once more
+    // at the same place when it closed before it ever opened (a scroll still settling can cancel a menu being opened).
+    void MainWindow::OnQueueMenuClosed()
+    {
+        bool const reopen = std::exchange(m_reopenMenu, false);
+        bool const retry = !reopen && m_menuAwaitingOpen && !m_menuRetried;
+        m_menuAwaitingOpen = false;
+        if (!reopen && !retry) return;
+        if (retry) m_menuRetried = true;
+        auto row = m_menuRow;
+        auto point = m_menuPoint;
+        bool const hasPoint = m_menuHasPoint;
+        // Opened from the dispatcher so the closing menu has finished before it opens again.
+        DispatcherQueue().TryEnqueue([weak = get_weak(), row, point, hasPoint, retry] {
+            if (auto self = weak.get()) self->ShowQueueMenu(row, hasPoint ? &point : nullptr, retry);
+        });
+    }
+
+    // The right button's release comes as PointerReleased, or as PointerMoved when another button is still held down
+    // at that moment (a mouse utility holding a button while it scrolls, for example): XAML reports a second button's
+    // press and release as movement with a button change.
+    void MainWindow::OnQueuePointerMoved(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)
+    {
+        if (e.GetCurrentPoint(nullptr).Properties().PointerUpdateKind() == Microsoft::UI::Input::PointerUpdateKind::RightButtonReleased)
+            OnQueuePointerReleased(sender, e);
+    }
+
+    void MainWindow::OnQueuePointerReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto point = e.GetCurrentPoint(nullptr);
+        if (point.Properties().PointerUpdateKind() != Microsoft::UI::Input::PointerUpdateKind::RightButtonReleased) return;
+        e.Handled(true);
+        auto local = e.GetCurrentPoint(QueueList()).Position();
+        ShowQueueMenu(QueueRowAt(point.Position()), &local);
+    }
+
+    void MainWindow::OnQueueContextRequested(IInspectable const&, Input::ContextRequestedEventArgs const& e)
+    {
+        e.Handled(true);
+        if (GetTickCount64() - m_menuShownAt < 500) return; // the same right-click, already answered on release
+        Windows::Foundation::Point at{};
+        if (e.TryGetPosition(nullptr, at))
+        {
+            Windows::Foundation::Point local{};
+            e.TryGetPosition(QueueList(), local);
+            ShowQueueMenu(QueueRowAt(at), &local);
+            return;
+        }
+        // From the keyboard: the focused row, else the selected one.
+        ListViewItem row{nullptr};
+        for (auto element = Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<DependencyObject>(); element && !row;
+             element = Media::VisualTreeHelper::GetParent(element))
+            row = element.try_as<ListViewItem>();
+        if (!row && QueueList().SelectedIndex() >= 0)
+            row = QueueList().ContainerFromIndex(QueueList().SelectedIndex()).try_as<ListViewItem>();
+        ShowQueueMenu(row, nullptr);
+    }
+
+    void MainWindow::OnQueueMenuOpening(IInspectable const& sender, IInspectable const&)
+    {
+        auto items = sender.as<MenuFlyout>().Items();
+        QueueItem* item = m_queue.Find(m_menuItemId);
+        auto busy = [](QueueItem const& q) {
+            return q.state == ItemState::Decoding || q.state == ItemState::Running || q.state == ItemState::Saving;
+        };
+        items.GetAt(0).as<MenuFlyoutItem>().IsEnabled(item && item->state == ItemState::Saved && !item->outputPath.empty());
+        items.GetAt(1).as<MenuFlyoutItem>().IsEnabled(item && !busy(*item));
+        auto const& all = m_queue.Items();
+        items.GetAt(2).as<MenuFlyoutItem>().IsEnabled(!m_queue.Skipped().empty() ||
+                                                      std::any_of(all.begin(), all.end(), [&](QueueItem const& q) { return !busy(q); }));
+    }
+
+    void MainWindow::OnQueueKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
+    {
+        if (e.Key() != Windows::System::VirtualKey::Delete) return;
+        uint64_t id = SelectedItemId();
+        if (id != 0) RemoveItem(id);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnQueueRemoveClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_menuItemId != 0) RemoveItem(m_menuItemId);
+    }
+
+    // Empties the queue. During a run the files in progress stay; everything else goes.
+    void MainWindow::OnQueueClearClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        std::vector<uint64_t> ids;
+        for (auto const& item : m_queue.Items()) ids.push_back(item.id);
+        for (uint64_t id : ids)
+            if (m_queue.Remove(id))
+            {
+                m_pipeline.Removed(id);
+                m_sizeById.erase(id);
+                if (id == m_previewItem) StopPreview();
+                m_work.erase(id);
+            }
+        if (m_queue.Items().empty()) m_queue.Clear(); // also forgets the skipped files
+        if (!m_queue.Find(m_current)) m_current = m_queue.Items().empty() ? 0 : m_queue.Items().front().id;
+        RefreshQueueRows();
+        ShowItem(m_current);
+        UpdateQueueSummary();
+        MessageBar().IsOpen(false);
+    }
+
+    void MainWindow::RemoveItem(uint64_t id)
+    {
+        auto const& items = m_queue.Items();
+        auto it = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id; });
+        if (it == items.end()) return;
+        size_t const index = static_cast<size_t>(it - items.begin());
+        if (!m_queue.Remove(id)) return; // a file in progress stays until it finishes or is cancelled
+        m_pipeline.Removed(id);
+        m_sizeById.erase(id);
+        if (id == m_previewItem) StopPreview();
+        m_work.erase(id);
+        if (m_current == id)
+        {
+            m_current = 0;
+            if (!items.empty()) m_current = items[std::min(index, items.size() - 1)].id; // the next row, or the new last
+        }
+        RefreshQueueRows();
+        ShowItem(m_current);
+        UpdateQueueSummary();
+        QueueList().Focus(FocusState::Keyboard);
+    }
+
+    // Explorer opens the result's folder with the result selected.
+    void MainWindow::OnQueueShowInFolderClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        QueueItem* item = m_queue.Find(m_menuItemId);
+        if (!item || item->outputPath.empty()) return;
+        if (PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(item->outputPath.c_str()))
+        {
+            SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+            ILFree(pidl);
+        }
+    }
+
+    // ---- the current file --------------------------------------------------------------------------------------
+
+    // Shows a queue item in the viewer (the viewer itself is milestone 3): its name and sizes, read on the thread pool.
+    void MainWindow::ShowItem(uint64_t id)
+    {
+        uint64_t const previous = m_current;
+        m_current = id;
+        if (previous != id)
+        {
+            if (previous == m_previewItem) StopPreview();
+            ReleaseWork(previous);
+        }
+        QueueItem* item = m_queue.Find(id);
+        if (!item)
+        {
+            m_current = 0;
+            UpdateSizesText();
+            LoadViewerImage(0);
+            return;
+        }
+        if (auto row = m_rowById.find(id); row != m_rowById.end() && QueueList().SelectedItem() != row->second)
+        {
+            m_selectingRow = true;
+            QueueList().SelectedItem(row->second);
+            m_selectingRow = false;
+        }
+        UpdateSizesText();
+        LoadViewerImage(id);
+        if (m_sizeById.count(id)) return;
+        auto weak = get_weak();
+        auto dispatcher = DispatcherQueue();
+        std::wstring path = item->path;
+        [](std::wstring path, uint64_t id, weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+            co_await resume_background();
+            PixelSize size = ReadImageSize(path);
+            dispatcher.TryEnqueue([weak, id, size] {
+                auto self = weak.get();
+                if (!self) return;
+                self->m_sizeById[id] = size;
+                if (self->m_current == id) self->UpdateSizesText();
+            });
+        }(std::move(path), id, weak, dispatcher);
+    }
+
+    // The viewer's size line and the pre-resize result line in the options pane, for the current file.
+    void MainWindow::UpdateSizesText()
+    {
+        UpdateViewerGeometry();
+        UpdateSeedUsed();
+        QueueItem* item = m_queue.Find(m_current);
+        auto const& o = Ctx().settings.options;
+        if (!item)
+        {
+            ViewerSizeText().Text(L"");
+            ResizeResultText().Text(o.resize.mode == ResizeMode::None ? L"" : Str(L"ResizeResultNoImage"));
+            return;
+        }
+        std::wstring const name = FileName(item->path);
+        auto known = m_sizeById.find(m_current);
+        if (known == m_sizeById.end())
+        {
+            ViewerSizeText().Text(name);
+            return;
+        }
+        PixelSize const src = known->second;
+        if (src.w == 0)
+        {
+            ViewerSizeText().Text(StrF(L"ViewerUnreadable", {name}));
+            ResizeResultText().Text(L"");
+            return;
+        }
+        if (item->viewOnly)
+        {
+            ViewerSizeText().Text(StrF(L"ViewerSizeResult", {name, std::to_wstring(src.w), std::to_wstring(src.h)}));
+            ResizeResultText().Text(L"");
+            UpdateRunEstimate();
+            return;
+        }
+        PixelSize const in = PreResize(src, o.resize);
+        PixelSize const out = Upscaled(in, o.scale);
+        auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
+        hstring sizes = StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
+        if (m_shownReduction < 1) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
+        ViewerSizeText().Text(sizes);
+        if (o.resize.mode == ResizeMode::None) ResizeResultText().Text(L"");
+        else if (in == src) ResizeResultText().Text(StrF(L"ResizeResultUnchanged", {dim(src), dim(out)}));
+        else ResizeResultText().Text(StrF(L"ResizeResult", {dim(src), dim(in), dim(out)}));
+        UpdateRunEstimate();
+    }
+}

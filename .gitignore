@@ -1,0 +1,34 @@
+# Local only: plans, notes, tests and their reference data
+docs/
+tests/
+work/
+
+# Build output
+build/
+build-*/
+!build-docs/
+out/
+RELEASE/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# Model weights are downloaded, never committed
+models/
+*.safetensors
+*.sft
+*.gguf
+
+# Python reference environment and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vs/
+.vscode/
+CMakeUserPresets.json
+Thumbs.db

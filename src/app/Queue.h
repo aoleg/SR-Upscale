@@ -1,0 +1,104 @@
+// The file queue and its rules (UI design, sections 4 and 6): what a drop or an Open adds, which files of a folder are
+// earlier results and skipped, and where a result is written. Plain C++ with no WinRT dependency, so it can be tested.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Settings.h"
+
+namespace srup_app
+{
+    enum class ItemState
+    {
+        Waiting,   // not started
+        Decoding,  // being read from disk
+        Decoded,   // read, waiting for the GPU
+        Running,   // tiles in progress (tileDone of tileCount)
+        Saving,    // result being written
+        Saved,     // result on disk (outputPath)
+        Finished,  // upscaled, not saved (saving automatically is off): Save as writes it
+        Failed,    // error holds the reason; the queue goes on
+        Cancelled, // stopped by Cancel; finished tiles are kept for the next run
+    };
+
+    struct QueueItem
+    {
+        uint64_t id = 0;
+        std::wstring path;        // full path of the source image
+        std::wstring root;        // folder that was scanned, empty for files added one by one
+        std::wstring relativeDir; // folder of the file below root ("" at the top or for single files)
+        ItemState state = ItemState::Waiting;
+        int32_t tileDone = 0;
+        int32_t tileCount = 0;
+        std::wstring error;
+        std::wstring outputPath;
+        std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)
+        bool viewOnly = false;
+        bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
+    };
+
+    // Answers "does this file carry an SR Upscale record?" (section 6.1).
+    using RecordProbe = std::function<bool(std::wstring const& path)>;
+
+    // A file name (with or without folder) whose stem ends in "_<suffix>" or "_<suffix>_<n>", ignoring case:
+    // the name of an earlier result. An empty suffix matches nothing.
+    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix);
+
+    // Lower-case extensions with the dot (".jpg"); Windows decides which types it can decode.
+    using ExtensionSet = std::set<std::wstring>;
+    bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions);
+
+    // What a drop, a paste or an Open of several items amounts to.
+    struct AddPlan
+    {
+        std::vector<QueueItem> files;   // to be queued (id, state not yet set)
+        std::vector<QueueItem> skipped; // earlier results, offered with "Include them"
+        std::vector<std::wstring> notImages; // files Windows cannot decode, by extension
+        std::vector<std::wstring> missing;   // paths that no longer exist or cannot be read
+        bool hadFolder = false;
+    };
+
+    // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
+    // results skipped; files given together are skipped by the same rule; a single file given alone is always queued
+    // (a single result is handled by its record, section 6.2). `cancelled` is polled during long scans.
+    AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
+                    RecordProbe const& hasRecord, std::function<bool()> const& cancelled = {});
+
+    // Where the result of `item` goes: beside the source, or in the output folder with the scanned subfolders mirrored.
+    // "<stem>_<suffix>.png", then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
+    // file of this run (`reserved`, which receives the returned path).
+    std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
+                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
+
+    class Queue
+    {
+    public:
+        std::vector<QueueItem> const& Items() const { return m_items; }
+        std::vector<QueueItem> const& Skipped() const { return m_skipped; }
+        QueueItem* Find(uint64_t id);
+
+        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4). Files already in
+        // the queue are not added twice. Returns the ids added.
+        std::vector<uint64_t> Add(AddPlan&& plan, bool running);
+        // "Include them": the skipped files join the queue as waiting files.
+        std::vector<uint64_t> IncludeSkipped();
+        bool Remove(uint64_t id);
+        void Clear();
+
+        size_t CountIn(ItemState state) const;
+
+    private:
+        std::vector<uint64_t> Append(std::vector<QueueItem>&& files);
+        std::vector<QueueItem> m_items;
+        std::vector<QueueItem> m_skipped;
+        uint64_t m_nextId = 1;
+    };
+
+    // Case-insensitive comparison of two paths in the file system's sense.
+    bool SamePath(std::wstring const& a, std::wstring const& b);
+}

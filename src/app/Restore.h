@@ -1,0 +1,52 @@
+// Dropping an upscaled PNG (UI design 6.2): the parameter record read back into settings, and the original looked
+// for beside the result by its recorded name and confirmed by its recorded hash. Plain C++, testable on its own.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Settings.h"
+
+namespace srup_app
+{
+    // A JSON value: enough of JSON for the record (no surrogate pairs beyond the basic plane needed, but decoded).
+    struct JsonValue
+    {
+        enum class Type { Null, Bool, Number, String, Array, Object } type = Type::Null;
+        bool boolean = false;
+        double number = 0;
+        std::string string; // UTF-8
+        std::vector<JsonValue> items;
+        std::vector<std::pair<std::string, JsonValue>> members;
+
+        JsonValue const* Find(std::string_view key) const; // object member, or nullptr
+        JsonValue const* Path(std::initializer_list<std::string_view> keys) const;
+    };
+    bool ParseJson(std::string_view text, JsonValue& out);
+
+    // What a record says about the picture, in the application's terms.
+    struct RecordSettings
+    {
+        UpscaleOptions options;                  // every field the record holds; the rest keep their defaults
+        bool hasOverlap = false;
+        double overlap = 0.25;
+        std::string sourceName, sourceSha256;    // the original
+        std::string modelName, modelFingerprint; // the checkpoint that made it
+        std::string modelPrecision;              // "bf16", "int8-convrot"
+        std::string modelGeneration;             // "A", "B"
+        std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
+        int32_t outputWidth = 0, outputHeight = 0;
+    };
+    // False when a required field is missing (the engine's reader has checked the rest).
+    bool ReadRecordSettings(std::string_view json, RecordSettings& out);
+
+    // Lower-case hex SHA-256 of a file's bytes (Windows CNG), or "" when it cannot be read.
+    std::string Sha256OfFile(std::wstring const& path);
+
+    // The original of a result: `name` in the result's folder whose SHA-256 is `sha256`. "" when not found.
+    std::wstring FindOriginal(std::wstring const& resultPath, std::string const& name, std::string const& sha256);
+}

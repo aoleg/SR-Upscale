@@ -1,0 +1,454 @@
+#include "dit.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cstdio>
+#include <cmath>
+#include <stdexcept>
+
+#include "dit_kernels.h"
+#include "kernels.h"
+#include "mea_attention.h"
+#ifdef SRUP_HAVE_FLASH2
+#include "flash2.h"
+#endif
+#include "safetensors.h"
+#include "int8_attention.h"
+#include "linear_backend.h"
+#include "w8a8.h"
+
+namespace srup {
+
+namespace {
+
+constexpr int kHeadDim = 128;
+constexpr int kPatchFeatures = 64;  // 2 x 2 x 16
+constexpr float kLnEps = 1e-5f;
+constexpr int kHeadsPerChunk = 5;  // naive attention: 5 score matrices of 4096 x 4096 fp32 at a time
+
+// BF16 copy of a tensor on the device (F32 tensors are rounded to BF16, as autocast does; INT8 ConvRot
+// linear weights are dequantized, with their `.weight_scale` rows and the given rotation group).
+void put_bf16(const SafeTensors& st, const std::string& name, size_t numel, bf16* dst, int convrot_group = 0) {
+    const TensorInfo& ti = st.info(name);
+    if (static_cast<size_t>(ti.numel()) != numel)
+        throw std::runtime_error("transformer: tensor " + name + " has shape " + ti.shape_str());
+    if (ti.dtype == DType::I8) {
+        const std::string suffix = ".weight";
+        if (convrot_group <= 0 || ti.shape.size() != 2 || name.size() <= suffix.size() ||
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+            throw std::runtime_error("transformer: unexpected INT8 tensor " + name);
+        const std::string scale_name = name.substr(0, name.size() - suffix.size()) + ".weight_scale";
+        const TensorInfo& si = st.info(scale_name);
+        const int N = static_cast<int>(ti.shape[0]), K = static_cast<int>(ti.shape[1]);
+        if (si.dtype != DType::F32 || si.numel() != N)
+            throw std::runtime_error("transformer: " + scale_name + " must be float32 with one value per row");
+        DeviceBuffer q(ti.bytes()), s(si.bytes());
+        SRUP_CUDA(cudaMemcpy(q.get(), st.data(ti), ti.bytes(), cudaMemcpyHostToDevice));
+        SRUP_CUDA(cudaMemcpy(s.get(), st.data(si), si.bytes(), cudaMemcpyHostToDevice));
+        dit_dequant_convrot(static_cast<const int8_t*>(q.get()), s.as<float>(), N, K, convrot_group, dst, nullptr);
+        SRUP_CUDA(cudaDeviceSynchronize());
+        return;
+    }
+    if (ti.dtype == DType::BF16) {
+        SRUP_CUDA(cudaMemcpy(dst, st.data(ti), ti.bytes(), cudaMemcpyHostToDevice));
+    } else {
+        auto h = to_bf16_host(st.read_f32(name));
+        SRUP_CUDA(cudaMemcpy(dst, h.data(), h.size() * 2, cudaMemcpyHostToDevice));
+    }
+}
+
+// An INT8 ConvRot linear weight [N, K] as stored (already rotated) and its per-row fp32 scales.
+void put_i8(const SafeTensors& st, const std::string& name, int64_t N, int64_t K, int8_t* q, float* s) {
+    const TensorInfo& ti = st.info(name + ".weight");
+    const TensorInfo& si = st.info(name + ".weight_scale");
+    if (ti.dtype != DType::I8 || ti.shape.size() != 2 || ti.shape[0] != N || ti.shape[1] != K)
+        throw std::runtime_error("transformer: " + name + ".weight must be INT8 [" + std::to_string(N) + ", " +
+                                 std::to_string(K) + "], found " + ti.shape_str());
+    if (si.dtype != DType::F32 || si.numel() != N)
+        throw std::runtime_error("transformer: " + name + ".weight_scale must be float32 with one value per row");
+    SRUP_CUDA(cudaMemcpy(q, st.data(ti), ti.bytes(), cudaMemcpyHostToDevice));
+    SRUP_CUDA(cudaMemcpy(s, st.data(si), si.bytes(), cudaMemcpyHostToDevice));
+}
+
+DeviceBuffer up_bf16(const SafeTensors& st, const std::string& name, size_t numel, size_t& total,
+                     int convrot_group = 0) {
+    DeviceBuffer b(numel * 2);
+    put_bf16(st, name, numel, b.as<bf16>(), convrot_group);
+    total += numel * 2;
+    return b;
+}
+
+}  // namespace
+
+Int8Path parse_int8_path(const std::string& name) {
+    if (name == "dequant") return Int8Path::Dequant;
+    if (name == "fused") {
+        if (!have_w8a8()) throw std::runtime_error("this build has no INT8 kernels (SRUP_INT8=OFF); use --int8 dequant");
+        return Int8Path::Fused;
+    }
+    throw std::runtime_error("unknown INT8 path " + name + " (fused|dequant)");
+}
+
+Transformer::Transformer(const std::filesystem::path& file, Int8Path int8) { open(file, int8); }
+
+void Transformer::open(const std::filesystem::path& file, Int8Path int8) {
+    SafeTensors st(file);
+    info_ = require_transformer(st);
+    D_ = info_.model_dim;
+    F_ = info_.ff_dim;
+    heads_ = info_.heads;
+    T_ = static_cast<int>(info_.timesteps.size());
+    SRUP_REQUIRE(info_.head_dim == kHeadDim, "transformer: head size must be 128");
+    SRUP_REQUIRE(info_.in_channels == 16, "transformer: 16 latent channels expected");
+    load(st, int8);
+}
+
+int Transformer::timestep_index(float t) const {
+    for (int i = 0; i < T_; ++i)
+        if (std::fabs(info_.timesteps[i] - t) <= 1e-6f) return i;
+    std::string list;
+    for (float v : info_.timesteps) list += (list.empty() ? "" : ", ") + std::to_string(v);
+    throw std::runtime_error("timestep " + std::to_string(t) + " is not baked into this file; available: " + list);
+}
+
+void Transformer::load(const SafeTensors& st, Int8Path int8) {
+    const size_t D = D_, F = F_;
+    size_t& tot = weight_bytes_;
+    // INT8 ConvRot files: the block linears either stay INT8 (W8A8) or are dequantized to BF16 at load
+    const bool int8_file = info_.precision == Precision::Int8ConvRot;
+    w8a8_ = int8_file && int8 == Int8Path::Fused && have_w8a8();
+    group_ = info_.convrot_group;
+    if (w8a8_ && group_ != 256)
+        throw std::runtime_error("transformer: the fused INT8 path needs ConvRot group 256, the file has " +
+                                 std::to_string(group_) + "; use --int8 dequant");
+    const int cg = int8_file && !w8a8_ ? info_.convrot_group : 0;
+    cudaStream_t s = nullptr;
+    emb_w_ = up_bf16(st, "visual_embeddings.in_layer.weight", D * kPatchFeatures, tot);
+    emb_b_ = up_bf16(st, "visual_embeddings.in_layer.bias", D, tot);
+    out_w_ = up_bf16(st, "out_layer.out_layer.weight", kPatchFeatures * D, tot);
+    out_b_ = up_bf16(st, "out_layer.out_layer.bias", kPatchFeatures, tot);
+
+    // SiLU(time embedding) in BF16, the input of every modulation linear under autocast
+    const size_t tdim = info_.time_dim;
+    DeviceBuffer te = upload_vec(st.read_f32("time_embed_table"));
+    DeviceBuffer te_silu(T_ * tdim * 2);
+    dit_silu_to_bf16(te.as<float>(), te_silu.as<bf16>(), T_ * tdim, s);
+
+    // Output-layer modulation, one row per timestep (the reference evaluates one timestep at a time)
+    {
+        DeviceBuffer w = up_bf16(st, "out_layer.modulation.out_layer.weight", 2 * D * tdim, tot);
+        DeviceBuffer b = up_bf16(st, "out_layer.modulation.out_layer.bias", 2 * D, tot);
+        tot -= (2 * D * tdim + 2 * D) * 2;
+        out_mod_.alloc(T_ * 2 * D * 2);
+        for (int i = 0; i < T_; ++i)
+            gemm_.linear(te_silu.as<bf16>() + i * tdim, w.as<bf16>(), b.as<bf16>(), out_mod_.as<bf16>() + i * 2 * D,
+                         1, static_cast<int>(2 * D), static_cast<int>(tdim), s);
+        weight_bytes_ += out_mod_.bytes();
+    }
+
+    blocks_.resize(info_.blocks);
+    DeviceBuffer gen_a_w, gen_a_b, gen_a_row;
+    for (int bi = 0; bi < info_.blocks; ++bi) {
+        Block& B = blocks_[bi];
+        const std::string p = "visual_transformer_blocks." + std::to_string(bi) + ".";
+        const std::string a = p + "self_attention.";
+        if (w8a8_) {
+            // Q, K and V quantize the same input identically, so one GEMM over the stacked rows computes
+            // exactly the three separate linears of the reference
+            auto i8 = [&](DeviceBuffer& q, DeviceBuffer& s, const std::string& name, size_t N, size_t K) {
+                q.alloc(N * K);
+                s.alloc(N * 4);
+                put_i8(st, name, N, K, q.as<int8_t>(), s.as<float>());
+                tot += N * K + N * 4;
+            };
+            B.qkv_q.alloc(3 * D * D);
+            B.qkv_s.alloc(3 * D * 4);
+            const char* qkv_names[3] = {"to_query", "to_key", "to_value"};
+            for (int j = 0; j < 3; ++j)
+                put_i8(st, a + qkv_names[j], D, D, B.qkv_q.as<int8_t>() + j * D * D, B.qkv_s.as<float>() + j * D);
+            tot += 3 * D * D + 3 * D * 4;
+            i8(B.o_q, B.o_s, a + "out_layer", D, D);
+            i8(B.ffi_q, B.ffi_s, p + "feed_forward.in_layer", F, D);
+            i8(B.ffo_q, B.ffo_s, p + "feed_forward.out_layer", D, F);
+        } else {
+            B.qkv_w.alloc(3 * D * D * 2);
+            put_bf16(st, a + "to_query.weight", D * D, B.qkv_w.as<bf16>(), cg);
+            put_bf16(st, a + "to_key.weight", D * D, B.qkv_w.as<bf16>() + D * D, cg);
+            put_bf16(st, a + "to_value.weight", D * D, B.qkv_w.as<bf16>() + 2 * D * D, cg);
+            tot += 3 * D * D * 2;
+            B.o_w = up_bf16(st, a + "out_layer.weight", D * D, tot, cg);
+            B.ff_in = up_bf16(st, p + "feed_forward.in_layer.weight", F * D, tot, cg);
+            B.ff_out = up_bf16(st, p + "feed_forward.out_layer.weight", D * F, tot, cg);
+        }
+        B.qkv_b.alloc(3 * D * 2);
+        put_bf16(st, a + "to_query.bias", D, B.qkv_b.as<bf16>());
+        put_bf16(st, a + "to_key.bias", D, B.qkv_b.as<bf16>() + D);
+        put_bf16(st, a + "to_value.bias", D, B.qkv_b.as<bf16>() + 2 * D);
+        tot += 3 * D * 2;
+        B.o_b = up_bf16(st, a + "out_layer.bias", D, tot);
+        B.q_norm = up_bf16(st, a + "query_norm.weight", kHeadDim, tot);
+        B.k_norm = up_bf16(st, a + "key_norm.weight", kHeadDim, tot);
+        B.xbias = upload_vec(st.read_f32(p + "xattn_bias_table"));
+        tot += B.xbias.bytes();
+        if (info_.generation == 'B') {
+            B.mod = up_bf16(st, p + "visual_modulation_table", T_ * 6 * D, tot);
+        } else {
+            // generation A: modulation = Linear(SiLU(time_embed)) -> 9*D; keep attention (0..3D) and
+            // feed-forward (6D..9D) parameters, as the reference's baking does.
+            gen_a_w.ensure(9 * D * tdim * 2);
+            gen_a_b.ensure(9 * D * 2);
+            gen_a_row.ensure(9 * D * 2);
+            put_bf16(st, p + "visual_modulation.out_layer.weight", 9 * D * tdim, gen_a_w.as<bf16>());
+            put_bf16(st, p + "visual_modulation.out_layer.bias", 9 * D, gen_a_b.as<bf16>());
+            B.mod.alloc(T_ * 6 * D * 2);
+            for (int i = 0; i < T_; ++i) {
+                gemm_.linear(te_silu.as<bf16>() + i * tdim, gen_a_w.as<bf16>(), gen_a_b.as<bf16>(),
+                             gen_a_row.as<bf16>(), 1, static_cast<int>(9 * D), static_cast<int>(tdim), s);
+                bf16* dst = B.mod.as<bf16>() + static_cast<size_t>(i) * 6 * D;
+                SRUP_CUDA(cudaMemcpyAsync(dst, gen_a_row.as<bf16>(), 3 * D * 2, cudaMemcpyDeviceToDevice, s));
+                SRUP_CUDA(cudaMemcpyAsync(dst + 3 * D, gen_a_row.as<bf16>() + 6 * D, 3 * D * 2,
+                                          cudaMemcpyDeviceToDevice, s));
+            }
+            tot += B.mod.bytes();
+        }
+    }
+    SRUP_CUDA(cudaDeviceSynchronize());
+
+    // RoPE: axes (t, h, w) with (32, 48, 48) dims -> (16, 24, 24) rotary pairs, positions (0, row, col)
+    const int ax[3] = {16, 24, 24};
+    const float neg_log = static_cast<float>(-std::log(10000.0));
+    std::vector<float> freq[3];
+    for (int a2 = 0; a2 < 3; ++a2)
+        for (int k = 0; k < ax[a2]; ++k)
+            freq[a2].push_back(std::exp((neg_log * static_cast<float>(k)) / static_cast<float>(ax[a2])));
+    const int side = kLatent / 2;
+    std::vector<float> args(static_cast<size_t>(kTokens) * 64);
+    for (int i = 0; i < side; ++i)
+        for (int j = 0; j < side; ++j) {
+            float* r = &args[(static_cast<size_t>(i) * side + j) * 64];
+            int o = 0;
+            for (int k = 0; k < ax[0]; ++k) r[o++] = 0.0f * freq[0][k];
+            for (int k = 0; k < ax[1]; ++k) r[o++] = static_cast<float>(i) * freq[1][k];
+            for (int k = 0; k < ax[2]; ++k) r[o++] = static_cast<float>(j) * freq[2][k];
+        }
+    DeviceBuffer dargs = upload_vec(args);
+    rope_.alloc(args.size() * sizeof(float2));
+    dit_rope_table(dargs.as<float>(), rope_.as<float2>(), args.size(), s);
+    SRUP_CUDA(cudaDeviceSynchronize());
+}
+
+void Transformer::release_scratch() {
+    arena_->free();
+}
+
+bool Transformer::tap_block(int b) const {
+    if (!dbg_) return false;
+    for (int v : dbg_blocks_)
+        if (v == b) return true;
+    return false;
+}
+
+void Transformer::tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,
+                      cudaStream_t stream) {
+    if (!dbg_) return;
+    SRUP_CUDA(cudaStreamSynchronize(stream));
+    std::vector<uint8_t> h(bytes);
+    SRUP_CUDA(cudaMemcpy(h.data(), p, bytes, cudaMemcpyDeviceToHost));
+    dbg_->add(name, dt, std::move(shape), h.data(), bytes);
+}
+
+AttentionKind parse_attention(const std::string& name) {
+    if (name == "naive") return AttentionKind::Naive;
+    if (name == "mea") return AttentionKind::Mea;
+    if (name == "flash2") {
+#ifdef SRUP_HAVE_FLASH2
+        return AttentionKind::Flash2;
+#else
+        throw std::runtime_error("this build has no FlashAttention-2 (SRUP_FLASH_ATTENTION=OFF)");
+#endif
+    }
+    if (name == "int8") {
+        if (!have_int8_attention()) throw std::runtime_error("this build has no INT8 kernels (SRUP_INT8=OFF)");
+        return AttentionKind::Int8;
+    }
+    throw std::runtime_error("unknown attention backend " + name + " (naive|mea|flash2|int8)");
+}
+
+// Naive attention (the correctness baseline): per group of heads, S = QK^T/sqrt(d) in fp32 (BF16 inputs,
+// fp32 accumulation), row softmax in fp32, O = P V in plain fp32 with V widened to fp32, then BF16.
+// This is the arithmetic of PyTorch's MATH backend for BF16 inputs.
+void Transformer::attention(const bf16* qkv, bf16* out, cudaStream_t stream) {
+    const int L = kTokens, D = D_;
+    if (attention_ == AttentionKind::Mea) {
+        // the scale PyTorch passes: 1/sqrt(head size) in double, then float
+        mea_attention_bf16_hdim128(qkv, qkv + D, qkv + 2 * D, 3 * D, out, D, L, heads_,
+                                   static_cast<float>(1.0 / std::sqrt(static_cast<double>(kHeadDim))), stream);
+        return;
+    }
+    if (attention_ == AttentionKind::Int8) {
+        int8_attention_bf16(qkv, qkv + D, qkv + 2 * D, 3 * static_cast<int64_t>(D), out, D, L, heads_,
+                            static_cast<float>(1.0 / std::sqrt(static_cast<double>(kHeadDim))), att8_, stream);
+        return;
+    }
+#ifdef SRUP_HAVE_FLASH2
+    if (attention_ == AttentionKind::Flash2) {
+        static const Flash2Variant variant = [] {
+            int dev = 0, major = 0, minor = 0;
+            SRUP_CUDA(cudaGetDevice(&dev));
+            SRUP_CUDA(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev));
+            SRUP_CUDA(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
+            return flash2_default_variant(major, minor);
+        }();
+        Flash2Args a{};
+        a.q = qkv, a.k = qkv + D, a.v = qkv + 2 * D, a.o = out;
+        a.lse = lse_;
+        a.batch = 1, a.heads = heads_, a.seqlen_q = L, a.seqlen_k = L;
+        a.q_row_stride = a.k_row_stride = a.v_row_stride = 3 * static_cast<int64_t>(D);
+        a.o_row_stride = D;
+        a.q_batch_stride = a.k_batch_stride = a.v_batch_stride = 3 * static_cast<int64_t>(D) * L;
+        a.o_batch_stride = static_cast<int64_t>(D) * L;
+        a.head_stride = kHeadDim;
+        a.scale = static_cast<float>(1.0 / std::sqrt(static_cast<double>(kHeadDim)));
+        a.variant = variant;
+        flash2_forward_bf16_hdim128(a, stream);
+        return;
+    }
+#endif
+    const int64_t ld = 3 * static_cast<int64_t>(D);
+    float* sc = scores_;
+    dit_bf16_to_f32_2d(qkv + 2 * D, ld, v32_, L, D, stream);
+    for (int h0 = 0; h0 < heads_; h0 += kHeadsPerChunk) {
+        const int hc = std::min(kHeadsPerChunk, heads_ - h0);
+        GemmDesc s;
+        s.M = L, s.N = L, s.K = kHeadDim;
+        s.A = qkv + h0 * kHeadDim, s.lda = ld, s.stride_a = kHeadDim;
+        s.B = qkv + D + h0 * kHeadDim, s.ldb = ld, s.stride_b = kHeadDim, s.trans_b = true;
+        s.C = sc, s.ldc = L, s.stride_c = static_cast<int64_t>(L) * L, s.out = OutType::F32;
+        s.alpha = 1.0f / std::sqrt(static_cast<float>(kHeadDim));
+        s.batch = hc;
+        gemm_.run(s, stream);
+        softmax_rows_inplace_f32(sc, hc * L, L, stream);
+        GemmDesc o;
+        o.in = InType::F32;
+        o.M = L, o.N = kHeadDim, o.K = L;
+        o.A = reinterpret_cast<const bf16*>(sc), o.lda = L, o.stride_a = static_cast<int64_t>(L) * L;
+        o.B = reinterpret_cast<const bf16*>(v32_ + h0 * kHeadDim), o.ldb = D, o.stride_b = kHeadDim;
+        o.trans_b = false;
+        o.C = o32_ + h0 * kHeadDim, o.ldc = D, o.stride_c = kHeadDim, o.out = OutType::F32;
+        o.batch = hc;
+        gemm_.run(o, stream);
+    }
+    dit_f32_to_bf16(o32_, out, static_cast<size_t>(L) * D, stream);
+}
+
+void Transformer::linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
+                         const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream) {
+    if (w8a8_)
+        w8a8_linear(X, wq.as<int8_t>(), ws.as<float>(), bias, Y, xq_, xs_, kTokens, N, K,
+                    group_, stream);
+    else
+        tile_linear(X, w.as<bf16>(), bias, Y, N, K, stream);
+}
+
+void Transformer::tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int N, int K,
+                              cudaStream_t stream) {
+    const LinearBackend b = linear_backend();
+    if (cutlass_linear(b, X, W, bias, Y, kTokens, N, K, gemm_.workspace(), gemm_.workspace_bytes(), stream)) return;
+    gemm_.linear(X, W, bias, Y, kTokens, N, K, stream);
+}
+
+void Transformer::predict(const float* lq, float t, float* pred, cudaStream_t stream) {
+    const int idx = timestep_index(t);
+    const int L = kTokens, D = D_, F = F_;
+    const size_t LD = static_cast<size_t>(L) * D;
+    // scratch: offsets in a fixed order, 256-byte aligned, all of it leased from the arena for this call
+    size_t total = 0;
+    auto take = [&](size_t bytes) {
+        const size_t o = total;
+        total += (bytes + 255) / 256 * 256;
+        return o;
+    };
+    const size_t o_tok_in = take(static_cast<size_t>(L) * kPatchFeatures * 2), o_x = take(LD * 2),
+                 o_h = take(LD * 2), o_qkv = take(3 * LD * 2), o_att = take(LD * 2),
+                 o_ff = take(static_cast<size_t>(L) * F * 2), o_tok_out = take(static_cast<size_t>(L) * kPatchFeatures * 2);
+    size_t o_xq = 0, o_xs = 0, o_att8 = 0, o_lse = 0, o_scores = 0, o_v32 = 0, o_o32 = 0;
+    if (w8a8_) {
+        o_xq = take(static_cast<size_t>(L) * std::max(D, F));
+        o_xs = take(static_cast<size_t>(L) * 4);
+    }
+    if (attention_ == AttentionKind::Int8) {
+        o_att8 = take(int8_attention_scratch_bytes(L, heads_));
+    } else if (attention_ == AttentionKind::Flash2) {
+        o_lse = take(static_cast<size_t>(heads_) * L * 4);
+    } else if (attention_ == AttentionKind::Naive) {
+        o_scores = take(static_cast<size_t>(kHeadsPerChunk) * L * L * 4);
+        o_v32 = take(static_cast<size_t>(L) * D * 4);
+        o_o32 = take(static_cast<size_t>(L) * D * 4);
+    }
+    ArenaLease lease(*arena_, total, stream);
+    char* base = lease.base();
+    tok_in_ = reinterpret_cast<bf16*>(base + o_tok_in);
+    x_ = reinterpret_cast<bf16*>(base + o_x);
+    h_ = reinterpret_cast<bf16*>(base + o_h);
+    qkv_ = reinterpret_cast<bf16*>(base + o_qkv);
+    att_ = reinterpret_cast<bf16*>(base + o_att);
+    ff_ = reinterpret_cast<bf16*>(base + o_ff);
+    tok_out_ = reinterpret_cast<bf16*>(base + o_tok_out);
+    xq_ = w8a8_ ? reinterpret_cast<int8_t*>(base + o_xq) : nullptr;
+    xs_ = w8a8_ ? reinterpret_cast<float*>(base + o_xs) : nullptr;
+    att8_ = attention_ == AttentionKind::Int8 ? base + o_att8 : nullptr;
+    lse_ = attention_ == AttentionKind::Flash2 ? reinterpret_cast<float*>(base + o_lse) : nullptr;
+    scores_ = attention_ == AttentionKind::Naive ? reinterpret_cast<float*>(base + o_scores) : nullptr;
+    v32_ = attention_ == AttentionKind::Naive ? reinterpret_cast<float*>(base + o_v32) : nullptr;
+    o32_ = attention_ == AttentionKind::Naive ? reinterpret_cast<float*>(base + o_o32) : nullptr;
+    bf16* x = x_;
+    bf16* h = h_;
+    bf16* qkv = qkv_;
+    bf16* att = att_;
+    bf16* ff = ff_;
+
+    cancel_points_.reset();
+    cancel_points_.point(stream);
+    dit_patchify(lq, tok_in_, 16, kLatent, kLatent, stream);
+    tile_linear(tok_in_, emb_w_.as<bf16>(), emb_b_.as<bf16>(), x, D, kPatchFeatures, stream);
+    tap("patch_embed", x, DType::BF16, {1, L, D}, LD * 2, stream);
+
+    for (int bi = 0; bi < static_cast<int>(blocks_.size()); ++bi) {
+        cancel_points_.point(stream);
+        const Block& B = blocks_[bi];
+        const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        const bool tp = bi == 0 && dbg_;
+        dit_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
+        if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
+        linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, 3 * D, D, stream);
+        dit_qk_norm_rope(qkv, L, heads_, 3 * D, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
+                         FLT_EPSILON, stream);
+        if (tp) tap("b0_qkv", qkv, DType::BF16, {1, L, 3 * D}, 3 * LD * 2, stream);
+        attention(qkv, att, stream);
+        if (tp) tap("b0_attn_core", att, DType::BF16, {1, L, D}, LD * 2, stream);
+        linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, D, D, stream);
+        if (tp) tap("b0_attn_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
+        dit_gated_residual(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, L, D, stream);
+        dit_ln_modulate(x, h, L, D, m + 3 * D, m + 4 * D, kLnEps, stream);
+        if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
+        linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, F, D, stream);
+        if (tp) tap("b0_ff_mid", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
+        dit_gelu(ff, static_cast<size_t>(L) * F, stream);
+        if (tp) tap("b0_ff_act", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
+        linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, D, F, stream);
+        if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
+        dit_gated_residual(x, h, m + 5 * D, nullptr, L, D, stream);
+        if (tap_block(bi)) {
+            char name[32];
+            std::snprintf(name, sizeof name, "block%02d_out", bi);
+            tap(name, x, DType::BF16, {1, L, D}, LD * 2, stream);
+        }
+    }
+    tap("final_in", x, DType::BF16, {1, L, D}, LD * 2, stream);
+    const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
+    dit_ln_modulate(x, h, L, D, om, om + D, kLnEps, stream);
+    tile_linear(h, out_w_.as<bf16>(), out_b_.as<bf16>(), tok_out_, kPatchFeatures, D, stream);
+    dit_unpatchify(tok_out_, pred, 16, kLatent, kLatent, stream);
+}
+
+}  // namespace srup

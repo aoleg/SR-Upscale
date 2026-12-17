@@ -1,0 +1,362 @@
+#include "Restore.h"
+
+#include <windows.h>
+#include <bcrypt.h>
+
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+
+#pragma comment(lib, "bcrypt.lib")
+
+namespace srup_app
+{
+    namespace
+    {
+        struct Parser
+        {
+            std::string_view s;
+            size_t i = 0;
+            int depth = 0;
+
+            void Space()
+            {
+                while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
+            }
+
+            bool Literal(std::string_view word)
+            {
+                if (s.substr(i, word.size()) != word) return false;
+                i += word.size();
+                return true;
+            }
+
+            static void PutUtf8(std::string& out, uint32_t c)
+            {
+                if (c < 0x80) out += char(c);
+                else if (c < 0x800)
+                {
+                    out += char(0xC0 | (c >> 6));
+                    out += char(0x80 | (c & 0x3F));
+                }
+                else if (c < 0x10000)
+                {
+                    out += char(0xE0 | (c >> 12));
+                    out += char(0x80 | ((c >> 6) & 0x3F));
+                    out += char(0x80 | (c & 0x3F));
+                }
+                else
+                {
+                    out += char(0xF0 | (c >> 18));
+                    out += char(0x80 | ((c >> 12) & 0x3F));
+                    out += char(0x80 | ((c >> 6) & 0x3F));
+                    out += char(0x80 | (c & 0x3F));
+                }
+            }
+
+            bool Hex4(uint32_t& v)
+            {
+                if (i + 4 > s.size()) return false;
+                v = 0;
+                for (int k = 0; k < 4; ++k)
+                {
+                    char const c = s[i++];
+                    v <<= 4;
+                    if (c >= '0' && c <= '9') v |= uint32_t(c - '0');
+                    else if (c >= 'a' && c <= 'f') v |= uint32_t(c - 'a' + 10);
+                    else if (c >= 'A' && c <= 'F') v |= uint32_t(c - 'A' + 10);
+                    else return false;
+                }
+                return true;
+            }
+
+            bool String(std::string& out)
+            {
+                if (i >= s.size() || s[i] != '"') return false;
+                ++i;
+                while (i < s.size())
+                {
+                    char const c = s[i++];
+                    if (c == '"') return true;
+                    if (c != '\\')
+                    {
+                        out += c;
+                        continue;
+                    }
+                    if (i >= s.size()) return false;
+                    char const e = s[i++];
+                    switch (e)
+                    {
+                    case '"': out += '"'; break;
+                    case '\\': out += '\\'; break;
+                    case '/': out += '/'; break;
+                    case 'b': out += '\b'; break;
+                    case 'f': out += '\f'; break;
+                    case 'n': out += '\n'; break;
+                    case 'r': out += '\r'; break;
+                    case 't': out += '\t'; break;
+                    case 'u':
+                    {
+                        uint32_t c1;
+                        if (!Hex4(c1)) return false;
+                        if (c1 >= 0xD800 && c1 < 0xDC00 && s.substr(i, 2) == "\\u")
+                        {
+                            i += 2;
+                            uint32_t c2;
+                            if (!Hex4(c2)) return false;
+                            c1 = 0x10000 + ((c1 - 0xD800) << 10) + (c2 - 0xDC00);
+                        }
+                        PutUtf8(out, c1);
+                        break;
+                    }
+                    default: return false;
+                    }
+                }
+                return false;
+            }
+
+            bool Value(JsonValue& v)
+            {
+                if (++depth > 64) return false;
+                Space();
+                if (i >= s.size()) return false;
+                char const c = s[i];
+                bool ok = false;
+                if (c == '{')
+                {
+                    v.type = JsonValue::Type::Object;
+                    ++i;
+                    Space();
+                    if (i < s.size() && s[i] == '}')
+                    {
+                        ++i;
+                        ok = true;
+                    }
+                    else
+                        for (;;)
+                        {
+                            Space();
+                            std::string key;
+                            if (!String(key)) break;
+                            Space();
+                            if (i >= s.size() || s[i] != ':') break;
+                            ++i;
+                            JsonValue member;
+                            if (!Value(member)) break;
+                            v.members.emplace_back(std::move(key), std::move(member));
+                            Space();
+                            if (i < s.size() && s[i] == ',')
+                            {
+                                ++i;
+                                continue;
+                            }
+                            if (i < s.size() && s[i] == '}')
+                            {
+                                ++i;
+                                ok = true;
+                            }
+                            break;
+                        }
+                }
+                else if (c == '[')
+                {
+                    v.type = JsonValue::Type::Array;
+                    ++i;
+                    Space();
+                    if (i < s.size() && s[i] == ']')
+                    {
+                        ++i;
+                        ok = true;
+                    }
+                    else
+                        for (;;)
+                        {
+                            JsonValue item;
+                            if (!Value(item)) break;
+                            v.items.push_back(std::move(item));
+                            Space();
+                            if (i < s.size() && s[i] == ',')
+                            {
+                                ++i;
+                                continue;
+                            }
+                            if (i < s.size() && s[i] == ']')
+                            {
+                                ++i;
+                                ok = true;
+                            }
+                            break;
+                        }
+                }
+                else if (c == '"')
+                {
+                    v.type = JsonValue::Type::String;
+                    ok = String(v.string);
+                }
+                else if (Literal("true"))
+                {
+                    v.type = JsonValue::Type::Bool;
+                    v.boolean = ok = true;
+                }
+                else if (Literal("false"))
+                {
+                    v.type = JsonValue::Type::Bool;
+                    ok = true;
+                }
+                else if (Literal("null"))
+                {
+                    ok = true;
+                }
+                else
+                {
+                    size_t const start = i;
+                    while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '-' || s[i] == '+' || s[i] == '.' || s[i] == 'e' || s[i] == 'E'))
+                        ++i;
+                    std::string const text(s.substr(start, i - start));
+                    char* end = nullptr;
+                    v.type = JsonValue::Type::Number;
+                    v.number = std::strtod(text.c_str(), &end);
+                    ok = !text.empty() && end == text.c_str() + text.size() && std::isfinite(v.number);
+                }
+                --depth;
+                return ok;
+            }
+        };
+
+        double NumberOr(JsonValue const* v, double fallback) { return v && v->type == JsonValue::Type::Number ? v->number : fallback; }
+        std::string StringOr(JsonValue const* v, std::string fallback = {}) { return v && v->type == JsonValue::Type::String ? v->string : fallback; }
+    }
+
+    JsonValue const* JsonValue::Find(std::string_view key) const
+    {
+        if (type != Type::Object) return nullptr;
+        for (auto const& [k, v] : members)
+            if (k == key) return &v;
+        return nullptr;
+    }
+
+    JsonValue const* JsonValue::Path(std::initializer_list<std::string_view> keys) const
+    {
+        JsonValue const* v = this;
+        for (auto k : keys)
+            if (!v || !(v = v->Find(k))) return nullptr;
+        return v;
+    }
+
+    bool ParseJson(std::string_view text, JsonValue& out)
+    {
+        Parser p{text};
+        out = {};
+        if (!p.Value(out)) return false;
+        p.Space();
+        return p.i == text.size();
+    }
+
+    bool ReadRecordSettings(std::string_view json, RecordSettings& r)
+    {
+        JsonValue root;
+        if (!ParseJson(json, root) || root.type != JsonValue::Type::Object) return false;
+        JsonValue const* scale = root.Path({"upscale", "scale"});
+        if (!scale || scale->type != JsonValue::Type::Number) return false;
+        r = {};
+        auto& o = r.options;
+        o.scale = int32_t(scale->number);
+        o.creativity = int32_t(NumberOr(root.Path({"upscale", "creativity"}), o.creativity));
+        o.seed = int64_t(NumberOr(root.Path({"upscale", "seed"}), double(o.seed)));
+        if (JsonValue const* ov = root.Path({"upscale", "overlap"}); ov && ov->type == JsonValue::Type::Number)
+        {
+            r.hasOverlap = true;
+            r.overlap = ov->number;
+        }
+        // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
+        o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
+        o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);
+        std::string const method = StringOr(root.Path({"options", "sharpen", "method"}), "bilateral");
+        o.sharpenMethod = method == "unsharp_mask" ? SharpenMethod::Unsharp
+                          : method == "deconvolution" ? SharpenMethod::Deconvolution
+                          : method == "high_pass"     ? SharpenMethod::HighPass
+                          : method == "wavelet"       ? SharpenMethod::Wavelet
+                                                      : SharpenMethod::Bilateral;
+        std::string const fix = StringOr(root.Path({"options", "color_fix"}), "none");
+        o.colorFix = fix == "wavelet" ? ColorFix::Wavelet : fix == "adain" ? ColorFix::AdaIN : ColorFix::None;
+        if (JsonValue const* rs = root.Path({"options", "resize"}))
+        {
+            std::string const mode = StringOr(rs->Find("mode"), "none");
+            o.resize.mode = mode == "width"              ? ResizeMode::Width
+                            : mode == "height"           ? ResizeMode::Height
+                            : mode == "width_and_height" ? ResizeMode::WidthAndHeight
+                            : mode == "longest_side"     ? ResizeMode::LongestSide
+                            : mode == "shortest_side"    ? ResizeMode::ShortestSide
+                                                         : ResizeMode::None;
+            o.resize.width = int32_t(NumberOr(rs->Find("width"), o.resize.width));
+            o.resize.height = int32_t(NumberOr(rs->Find("height"), o.resize.height));
+            std::string const fit = StringOr(rs->Find("fit"), "proportional");
+            o.resize.fit = fit == "stretch" ? FitMode::Stretch : fit == "crop" ? FitMode::Crop : FitMode::Proportional;
+            std::string const cond = StringOr(rs->Find("condition"), "only_if_larger");
+            o.resize.condition = cond == "always" ? ResizeCondition::Always : cond == "only_if_smaller" ? ResizeCondition::OnlyIfSmaller : ResizeCondition::OnlyIfLarger;
+        }
+        r.sourceName = StringOr(root.Path({"source", "name"}));
+        r.sourceSha256 = StringOr(root.Path({"source", "sha256"}));
+        r.modelName = StringOr(root.Path({"model", "name"}));
+        r.modelFingerprint = StringOr(root.Path({"model", "fingerprint"}));
+        r.modelPrecision = StringOr(root.Path({"model", "precision"}));
+        r.modelGeneration = StringOr(root.Path({"model", "generation"}));
+        r.engineAttention = StringOr(root.Path({"engine", "attention"}));
+        r.engineInt8 = StringOr(root.Path({"engine", "int8_path"}));
+        r.outputWidth = int32_t(NumberOr(root.Path({"output", "width"}), 0));
+        r.outputHeight = int32_t(NumberOr(root.Path({"output", "height"}), 0));
+        return true;
+    }
+
+    std::string Sha256OfFile(std::wstring const& path)
+    {
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return {};
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        std::string hex;
+        if (BCRYPT_SUCCESS(BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, nullptr, 0, nullptr, 0, 0)))
+        {
+            std::vector<uint8_t> buffer(1 << 20);
+            bool ok = true;
+            for (;;)
+            {
+                DWORD read = 0;
+                if (!ReadFile(file, buffer.data(), DWORD(buffer.size()), &read, nullptr))
+                {
+                    ok = false;
+                    break;
+                }
+                if (read == 0) break;
+                if (!BCRYPT_SUCCESS(BCryptHashData(hash, buffer.data(), read, 0)))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            uint8_t digest[32];
+            if (ok && BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0)))
+            {
+                static char const digits[] = "0123456789abcdef";
+                for (uint8_t b : digest)
+                {
+                    hex += digits[b >> 4];
+                    hex += digits[b & 15];
+                }
+            }
+            BCryptDestroyHash(hash);
+        }
+        CloseHandle(file);
+        return hex;
+    }
+
+    std::wstring FindOriginal(std::wstring const& resultPath, std::string const& name, std::string const& sha256)
+    {
+        if (name.empty() || name.find_first_of("\\/") != std::string::npos) return {};
+        size_t const slash = resultPath.find_last_of(L"\\/");
+        std::wstring const folder = slash == std::wstring::npos ? std::wstring() : resultPath.substr(0, slash + 1);
+        std::wstring const candidate = folder + FromUtf8(name);
+        if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES) return {};
+        if (!sha256.empty() && _stricmp(Sha256OfFile(candidate).c_str(), sha256.c_str()) != 0) return {};
+        return candidate;
+    }
+}

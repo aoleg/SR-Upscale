@@ -1,0 +1,120 @@
+#include "pch.h"
+#include "AppContext.h"
+
+#include "Layout.h"
+
+#include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
+
+#include <cstdio>
+
+namespace srup_app
+{
+    AppContext& Ctx()
+    {
+        static AppContext ctx;
+        return ctx;
+    }
+
+    void AppContext::Load()
+    {
+        wchar_t buf[32768];
+        DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+        std::wstring exe(buf, n);
+        exeDir = exe.substr(0, exe.find_last_of(L"\\/") + 1);
+        homeDir = exeDir;
+        launcherPath = exe;
+        // In the release folder the exe sits in res\ under the launcher: the launcher's folder is home, however the
+        // exe was started.
+        std::wstring const inner = exeDir.substr(0, exeDir.size() - 1);
+        size_t const cut = inner.find_last_of(L"\\/");
+        if (cut != std::wstring::npos && _wcsicmp(inner.c_str() + cut + 1, srup_layout::kAppFolder) == 0)
+        {
+            std::wstring const parent = inner.substr(0, cut + 1);
+            DWORD const a = GetFileAttributesW((parent + srup_layout::kLauncherName).c_str());
+            if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                homeDir = parent;
+                launcherPath = parent + srup_layout::kLauncherName;
+            }
+        }
+        settingsPath = homeDir + kSettingsFileName;
+        settings = LoadSettings(settingsPath);
+    }
+
+    bool AppContext::Save()
+    {
+        settingsWritable = SaveSettings(settingsPath, settings);
+        return settingsWritable;
+    }
+
+    std::wstring AppContext::ModelsFolder() const
+    {
+        if (!settings.modelsFolder.empty()) return ResolvedPath(settings.modelsFolder);
+        return DefaultModelsFolder();
+    }
+
+    std::wstring AppContext::StoredPath(std::wstring const& path) const
+    {
+        if (path.size() > homeDir.size() && _wcsnicmp(path.c_str(), homeDir.c_str(), homeDir.size()) == 0) return path.substr(homeDir.size());
+        return path;
+    }
+
+    std::wstring AppContext::ResolvedPath(std::wstring const& stored) const
+    {
+        if (stored.empty()) return stored;
+        bool const absolute = (stored.size() >= 2 && stored[1] == L':') || (stored.size() >= 2 && stored[0] == L'\\' && stored[1] == L'\\');
+        return absolute ? stored : homeDir + stored;
+    }
+
+    namespace
+    {
+        winrt::Microsoft::Windows::ApplicationModel::Resources::ResourceLoader& Loader()
+        {
+            static winrt::Microsoft::Windows::ApplicationModel::Resources::ResourceLoader loader{nullptr};
+            if (!loader) loader = winrt::Microsoft::Windows::ApplicationModel::Resources::ResourceLoader();
+            return loader;
+        }
+    }
+
+    winrt::hstring Str(std::wstring_view key)
+    {
+        try
+        {
+            winrt::hstring s = Loader().GetString(winrt::hstring(key));
+            if (!s.empty()) return s;
+        }
+        catch (...)
+        {
+        }
+        return winrt::hstring(key); // a missing string shows its key, which is visible in testing
+    }
+
+    winrt::hstring StrF(std::wstring_view key, std::initializer_list<std::wstring_view> args)
+    {
+        std::wstring s(Str(key));
+        size_t i = 0;
+        for (auto a : args)
+        {
+            std::wstring token = L"{" + std::to_wstring(i++) + L"}";
+            for (size_t p = s.find(token); p != std::wstring::npos; p = s.find(token, p + a.size()))
+                s.replace(p, token.size(), a);
+        }
+        return winrt::hstring(s);
+    }
+
+    winrt::Windows::Globalization::NumberFormatting::DecimalFormatter MakeValueFormatter(int decimals)
+    {
+        winrt::Windows::Globalization::NumberFormatting::DecimalFormatter f;
+        f.IntegerDigits(1);
+        f.FractionDigits(decimals);
+        f.IsGrouped(false);
+        return f;
+    }
+
+    std::wstring FormatNumber(double v, int decimals)
+    {
+        wchar_t buf[64];
+        swprintf_s(buf, L"%.*f", decimals, v);
+        return buf;
+    }
+}

@@ -1,0 +1,416 @@
+#pragma once
+#include "MainWindow.g.h"
+
+#include "Compose.h"
+#include "Divider.h"
+#include "Downloader.h"
+#include "Engine.h"
+#include "ImageDecode.h"
+#include "ModelCatalog.h"
+#include "ModelsHost.h"
+#include "Restore.h"
+#include "RunPipeline.h"
+#include "Queue.h"
+#include "Settings.h"
+#include "Sizes.h"
+#include "ViewMath.h"
+#include "ViewRenderer.h"
+
+#include <atomic>
+#include <chrono>
+#include <set>
+#include <ShObjIdl_core.h>
+#include <map>
+#include <memory>
+#include <unordered_map>
+
+namespace winrt::SRUpscale::implementation
+{
+    // A single PNG given on its own: its record, if any, and its original (UI design 6.2).
+    struct DroppedResult
+    {
+        std::wstring path;
+        srup_record_state state = SRUP_RECORD_NONE;
+        bool parsed = false;
+        srup_app::RecordSettings settings;
+        std::wstring original; // "" when not found beside it with the recorded hash
+    };
+    DroppedResult ReadDroppedResult(std::wstring const& path); // any thread
+    bool HasResultRecord(std::wstring const& path);           // any thread
+}
+
+namespace winrt::SRUpscale::implementation
+{
+    struct MainWindow : MainWindowT<MainWindow>, srup_app::ModelsHost
+    {
+        MainWindow();
+        void InitializeComponent();
+
+        // Command row
+        void OnOpenClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnOpenFolderClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSaveAsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+        // Keyboard accelerators
+        void OnAcceleratorOpen(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorOpenFolder(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorSaveAs(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorUpscale(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorCancel(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorPaste(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+        void OnAcceleratorCopy(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+
+        // Options pane
+        void OnModelChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnModelDropDownOpened(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnModelDropDownClosed(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnScaleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSliderChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnValueBoxChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+
+        // Divider between the options pane and the viewer
+        void OnBodySizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+        void OnSplitterPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterReleased(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterCaptureLost(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterEntered(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterExited(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSplitterKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnSplitterDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+        void OnSeedChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnDiceClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnComboChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnResizeNumberChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnResizeExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
+        void OnResizeCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
+        void OnParallelChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnSaveAutoToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnUpscaleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+        // Viewer, messages, queue
+        void OnZoomModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnIncludeSkippedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnQueueKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnQueueMenuOpening(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnQueueShowInFolderClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueRemoveClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueClearClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueMenuClosed();
+        Microsoft::UI::Xaml::Controls::MenuFlyout QueueMenu();
+        void OnQueuePointerMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnQueuePointerReleased(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnQueueContextRequested(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+        void ShowQueueMenu(Microsoft::UI::Xaml::Controls::ListViewItem const& row, Windows::Foundation::Point const* at, bool retry = false);
+        void OnQueueMenuOpened();
+        Microsoft::UI::Xaml::Controls::ListViewItem QueueRowAt(Windows::Foundation::Point windowPoint);
+
+        // Mouse messages posted straight to the window by mouse utilities (MainWindow.Input.cpp)
+        void InstallLegacyMouseHook();
+        void FixPopupCursor();
+        static LRESULT CALLBACK LegacyMouseProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+        Windows::Foundation::Point XamlPointFromScreen(POINT screen);
+        bool LegacyContextMenu(POINT screen);
+        bool LegacyWheel(POINT screen, int delta, bool horizontal);
+
+        // Viewer (MainWindow.Viewer.cpp)
+        void OnViewerPointerPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnViewerPointerMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnViewerPointerReleased(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnViewerPointerCanceled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnViewerWheel(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnViewerKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        bool ViewerWheelAt(Windows::Foundation::Point windowPoint, int delta);
+
+        // Drag and drop anywhere on the window
+        void OnDragOver(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        winrt::fire_and_forget OnDrop(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+
+        // srup_app::ModelsHost: the Settings dialog's view of the models and downloads (MainWindow.Models.cpp).
+        srup_app::ModelCatalog const& Catalog() const override { return m_catalog; }
+        bool CatalogPending() const override { return m_scanPending; }
+        bool Installed(srup_app::OfficialId id) const override;
+        std::optional<srup_app::Downloader::Status> DownloadState(srup_app::OfficialId id) const override;
+        void StartDownload(srup_app::OfficialId id) override;
+        void PauseDownload(srup_app::OfficialId id) override;
+        void CancelDownload(srup_app::OfficialId id) override;
+        void ChangeModelsFolder(std::wstring const& folder) override;
+        void ChangeVaeFolder(std::wstring const& folder) override;
+        void RescanModelsNow() override { RescanModels(false, true); }
+        srup_app::ModelFile const* Selected() const override { return SelectedModel(); }
+        void SetModelsListener(std::function<void(bool)> listener) override { m_modelsListener = std::move(listener); }
+
+    private:
+        void SetupWindow();
+        void SetTaskbarIdentity(bool set);
+        void SetWindowIcon(UINT dpi = 0);
+        void OpenCommandLineFiles();
+        void RestorePlacement();
+        void RememberPlacement();
+        void ApplyTheme(srup_app::Theme theme);
+        void LoadOptionsToUi();
+        void SyncValueControls();
+        void ComputePaneMinimum();
+        void ApplyPaneWidth();
+        double PaneMaximum();
+        void SetPaneWidth(double requested);
+        void UpdateScaleButtons();
+        void UpdateResizeUi();
+        void RefreshModelList();
+        // The engine and the models (MainWindow.Engine.cpp).
+        enum class ModelState { NoEngine, Scanning, NotLoaded, Loading, Loaded, Failed, Ejecting, Ejected };
+        void StartEngine();
+        void OnEngineApiLoaded(std::shared_ptr<srup_app::EngineApi> api, srup_app::ApiLoad result, std::wstring detail);
+        void RescanModels(bool loadAfter, bool quiet = false);
+        void OnModelsScanned(srup_app::ModelCatalog catalog, bool loadAfter);
+        srup_app::ModelFile const* SelectedModel() const;
+        void CheckScaleForModel();
+        void LoadSelectedModel(std::function<void(bool)> then = {});
+        void OnModelLoaded(uint64_t request, srup_app::EngineError const& e, std::wstring const& model, std::wstring const& vae, bool bf16);
+        void OnModelReady() { RequestPreview(); }
+        void RefreshModelMemory();
+        void UpdateModelUi();
+        void UpdateModelStatus();
+        // The drop-down's commands, the banner's actions, downloads (MainWindow.Models.cpp).
+        bool RebuildModelCombo(); // false when the list is unchanged
+        void RunModelCommand(std::wstring const& tag);
+        void ChooseModelsFolder();
+        void ChooseVaeFolder();
+        std::wstring VaeTarget() const;
+        void OnDownloadChanged(srup_app::Downloader::Status const& s, bool removed);
+        void ReportDownloadFailure(srup_app::Downloader::Status const& s);
+        void UpdateDownloadUi();
+        void UpdateBannerActions(bool noModel, bool folderMissing);
+        void NotifyModelsListener(bool catalogChanged);
+        std::vector<std::pair<winrt::hstring, std::function<void()>>> ModelActions(bool folder, bool downloads);
+
+        // Upscaling (MainWindow.Run.cpp).
+        struct ItemWork
+        {
+            srup_app::EngineImage source;              // the file as the engine read it (hash, metadata)
+            srup_app::EngineImage input;               // after the pre-resize
+            std::shared_ptr<srup_app::EngineJob> job;  // the tiles
+            std::wstring key;                          // JobKey() the job was made for
+            int64_t seed = 0;                          // the seed used
+            bool preparing = false;
+            std::wstring preparingKey;
+            std::vector<std::function<void(bool)>> waiters;
+            std::wstring error;
+        };
+        std::wstring JobKey() const;
+        srup_attention JobAttention() const;
+        void PrepareJob(uint64_t id, std::function<void(bool)> then);
+        void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
+                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error);
+        void DropStaleJobs();
+        void StartRun();
+        void PumpRun();
+        void PrepareAhead(uint64_t id);
+        void ReadRunSizes();
+        bool InFlight(uint64_t id) const;
+        void ReleaseWork(uint64_t id);
+        void RunItem(uint64_t id);
+        void OnRunTile(uint64_t id, srup_tile_result const& t, bool fullRun);
+        void OnRunDone(uint64_t id, uint64_t generation, srup_app::EngineError const& e);
+        void CancelRun();
+        void FinishRun(bool cancelled);
+        std::wstring SecondsPerTileKey() const;
+        double SecondsPerTile() const;
+        void UpdateRunProgress();
+        void UpdateRunEstimate();
+        void UpdateUpscaleUi();
+        void RefreshRow(uint64_t id);
+        ITaskbarList3* Taskbar();
+        bool SaveResult(uint64_t id); // true when its PNG is being written
+        void WriteResult(uint64_t id, std::wstring const& path, bool saveAs);
+        void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs);
+        bool CanSaveCurrent() const;
+        void SyncAfter();
+        void ResyncAfter();
+        void ShowSavedResult(uint64_t id, std::wstring const& path);
+        void ComposeAfter(uint64_t id, srup_rect changed);
+        void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
+        void OnPostOptionsChanged();
+        void OnJobOptionsChanged();
+        void RequestPreview();
+        void StopPreview();
+        void UpdatePreview();
+        int32_t TilesUnderView(std::vector<int32_t>* wanted);
+
+        // A dropped upscaled PNG (MainWindow.Restore.cpp).
+        void OnResultDropped(DroppedResult d);
+        void ApplyDroppedSettings(uint64_t id);
+        void UndoRestore();
+        void UseAsSource(uint64_t id);
+        void ShowMessageActions(winrt::hstring const& text, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity,
+                                std::vector<std::pair<winrt::hstring, std::function<void()>>> actions);
+        bool CurrentViewOnly() const;
+        void ShowMessage(winrt::hstring const& text, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity);
+
+        // Files and queue (milestone 2)
+        winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths);
+        winrt::fire_and_forget PasteFromClipboard();
+        // Pictures through the clipboard (MainWindow.Clipboard.cpp).
+        winrt::fire_and_forget CopyResult();
+        winrt::fire_and_forget PastePicture(Windows::ApplicationModel::DataTransfer::DataPackageView content);
+        std::wstring PasteFolder() const;
+        void RemovePastedFiles();
+        uint32_t m_pasteCounter = 0;
+        std::set<std::wstring> m_pastedPaths; // pictures pasted in this session, as files in PasteFolder()
+        void ApplyPlan(srup_app::AddPlan&& plan, std::vector<std::wstring> const& paths);
+        void RefreshQueueRows();
+        void UpdateQueueSummary();
+        void ShowItem(uint64_t id);
+        void UpdateSizesText();
+        void UpdateSeedUsed();
+        // Whether the loaded engine has randomness a seed drives. The engine does not report it yet; this one has
+        // none (owner, 2026-12-17), so Seed is hidden and the job's seed is a fixed value.
+        static bool EngineStochastic() { return false; }
+        uint64_t SelectedItemId();
+        void RemoveItem(uint64_t id);
+        winrt::hstring StateText(srup_app::QueueItem const& item) const;
+
+        // Viewer (milestone 3)
+        enum class ViewCursor { None, Arrow, Zoom, Open, Closed };
+        void SetupViewer();
+        void RequestRender();
+        void RenderViewer();
+        void OnViewerSizeChanged();
+        void LoadViewerImage(uint64_t id);
+        void OnViewerImageDecoded(uint64_t id, uint64_t generation, srup_app::DecodeResult result, std::shared_ptr<srup_app::ImagePyramid> pyramid);
+        void UpdateViewerGeometry();
+        void UpdateZoomUi();
+        void SetViewerCursor(ViewCursor kind);
+        void UpdateViewerCursor(Windows::Foundation::Point at);
+        Windows::Foundation::Point ViewerPoint(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+
+        HWND m_hwnd{nullptr};
+        HICON m_iconSmall{nullptr};
+        HICON m_iconBig{nullptr};
+        Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
+        std::unique_ptr<srup_app::Engine> m_engine; // set once srupengine.dll has loaded
+        std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
+        bool m_closing = false;
+        std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();
+        srup_app::ModelCatalog m_catalog;
+        bool m_scanPending = false;
+        std::unique_ptr<srup_app::Downloader> m_downloader; // made at the first download
+        std::function<void(bool)> m_modelsListener;          // the open Settings dialog
+        int32_t m_comboIndex = -1;                           // the model shown in the drop-down (commands never stay)
+        bool m_comboOpen = false;                            // its list is open: a command runs on a click or Enter only
+        std::vector<std::wstring> m_comboSignature;          // what the drop-down holds, to leave it alone when nothing changed
+        struct DownloadRow
+        {
+            Microsoft::UI::Xaml::Controls::StackPanel panel{nullptr};
+            Microsoft::UI::Xaml::Controls::TextBlock text{nullptr};
+            Microsoft::UI::Xaml::Controls::ProgressBar bar{nullptr};
+            Microsoft::UI::Xaml::Controls::HyperlinkButton pause{nullptr}, cancel{nullptr};
+        };
+        std::map<int, DownloadRow> m_downloadRows;
+        std::wstring m_bannerActions; // the banner's buttons as built, to leave them alone when unchanged
+        ModelState m_modelState = ModelState::Scanning;
+        double m_loadProgress = 0;
+        std::wstring m_loadedModel, m_loadedVae, m_loadingModel, m_loadingVae;
+        bool m_loadedFused = true, m_loadingFused = true; // the INT8 path the model was loaded with
+        uint64_t m_loadRequest = 0;
+        uint64_t m_modelVram = 0;
+        winrt::hstring m_modelProblem;
+        winrt::hstring m_scaleNote;
+        bool m_ejected = false;
+        std::function<void(bool)> m_afterLoad; // waits for the model being loaded
+        std::unordered_map<uint64_t, ItemWork> m_work;
+        std::vector<uint64_t> m_runIds;
+        srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
+        std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
+        uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
+        size_t m_runSaved = 0, m_runFailed = 0;
+        std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
+        std::set<std::wstring> m_reserved; // output names given in this run
+        std::set<uint64_t> m_writesPending;
+        uint64_t m_writeCounter = 0;
+        winrt::com_ptr<ITaskbarList3> m_taskbar;
+        std::unordered_map<uint64_t, DroppedResult> m_dropped; // rows made from a dropped result, with its record
+        struct RestoreUndo
+        {
+            srup_app::UpscaleOptions options;
+            double overlap = 0.25;
+            std::wstring model;
+            bool valid = false;
+        } m_restoreUndo;
+        std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
+        std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+        std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
+        std::wstring m_afterSignature;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
+        uint64_t m_previewRequest = 0, m_previewItem = 0;
+        std::shared_ptr<srup_app::TileOrder> m_previewOrder;
+        bool m_previewFocusSet = false;
+        double m_previewFocusX = 0, m_previewFocusY = 0; // output pixels: the last click on the image
+        winrt::hstring m_engineProblemTitle, m_engineProblem; // why there is no engine; empty while loading or when it works
+        bool m_loading = true; // true until the stored values are in the controls: XAML loading fires change events (a slider coerced to its minimum)
+        bool m_settingsOpen = false;
+        double m_paneMin = 0.0;       // effective pixels: the width at which the pane's drop-downs show their longest entry
+        bool m_splitDragging = false;
+        double m_splitStartX = 0.0;
+        double m_splitStartWidth = 0.0;
+
+        srup_app::Queue m_queue;
+        srup_app::ExtensionSet m_extensions;      // what Windows can decode, read once at start
+        Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> m_rows{nullptr};
+        std::unordered_map<uint64_t, SRUpscale::QueueRow> m_rowById;
+        std::unordered_map<uint64_t, srup_app::PixelSize> m_sizeById; // displayed sizes read so far ({0,0}: unreadable)
+        uint64_t m_current = 0;                   // the item shown in the viewer
+        bool m_running = false;                   // a run is in progress (milestone 5); drops then append
+        bool m_selectingRow = false;
+        // The latest request to show the queue menu, kept to reopen or retry it (OnQueueMenuClosed)
+        Microsoft::UI::Xaml::Controls::ListViewItem m_menuRow{nullptr};
+        Windows::Foundation::Point m_menuPoint{};
+        bool m_menuHasPoint = false;
+        bool m_reopenMenu = false;                // a right-click landed while the menu was open
+        bool m_menuAwaitingOpen = false;          // shown, but not yet opened
+        uint64_t m_menuRequestedAt = 0;
+        bool m_menuRetried = false;
+        uint64_t m_menuShownAt = 0;               // tick count when a right-button release showed the queue menu
+        bool m_mouseHookInstalled = false;
+        Microsoft::UI::Xaml::Controls::ScrollViewer m_wheelViewer{nullptr};
+        double m_wheelTarget = 0.0;
+        uint64_t m_wheelAt = 0;
+        uint64_t m_menuItemId = 0;                // the row the queue menu acts on (0: none, for a click below the rows)
+        std::unique_ptr<srup_app::ViewRenderer> m_renderer;
+        srup_app::ViewState m_view;
+        std::shared_ptr<srup_app::ImagePyramid const> m_image; // the decoded current file
+        uint64_t m_imageId = 0;
+        std::shared_ptr<std::atomic<uint64_t>> m_decodeGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+        double m_shownReduction = 1;              // below 1 when the output is over what a graphics card shows in one piece
+        winrt::com_ptr<BeforeAfterDivider> m_divider;
+        bool m_holdBefore = false;                // B held: the "before" side everywhere
+        bool m_renderPending = false;
+        winrt::event_token m_renderingToken{};
+        bool m_viewPressed = false, m_viewMoved = false, m_viewDragging = false;
+        Windows::Foundation::Point m_pressAt{};
+        double m_pressOx = 0, m_pressOy = 0;
+        std::map<uint32_t, Windows::Foundation::Point> m_touches;
+        bool m_pinching = false;
+        double m_pinchDistance = 1, m_pinchZoom = 1;
+        Windows::Foundation::Point m_pinchMid{};
+        ViewCursor m_cursorKind = ViewCursor::None;
+        HCURSOR m_cursorZoom = nullptr, m_cursorOpen = nullptr, m_cursorClosed = nullptr;
+    public:
+        HCURSOR m_viewCursor = nullptr;           // the viewer's own cursor while the pointer is over it (nullptr: WinUI's)
+    private:
+        std::shared_ptr<std::atomic<uint64_t>> m_addGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+        winrt::event_token m_closingToken{};
+    };
+}
+
+namespace winrt::SRUpscale::factory_implementation
+{
+    struct MainWindow : MainWindowT<MainWindow, implementation::MainWindow>
+    {
+    };
+}

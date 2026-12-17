@@ -1,0 +1,459 @@
+// The viewer (UI design 5): the current file decoded off the UI thread, zoom and pan by mouse, wheel, keyboard and
+// touch, the before | after divider, and drawing on demand once per frame.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+#include "CursorIds.h"
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    namespace
+    {
+        constexpr double kMaxShown = 16384; // the largest picture a graphics card shows in one piece (UI design 5.5)
+
+        std::wstring FileNameOf(std::wstring const& path)
+        {
+            size_t slash = path.find_last_of(L"\\/");
+            return slash == std::wstring::npos ? path : path.substr(slash + 1);
+        }
+
+        // The viewer's own cursors (SRUpscale.rc) at the size Windows uses for cursors at the window's DPI.
+        HCURSOR LoadViewerCursor(wchar_t const* name, HWND hwnd)
+        {
+            UINT const dpi = hwnd ? GetDpiForWindow(hwnd) : 96;
+            int const size = GetSystemMetricsForDpi(SM_CXCURSOR, dpi);
+            return static_cast<HCURSOR>(LoadImageW(GetModuleHandleW(nullptr), name, IMAGE_CURSOR, size, size, 0));
+        }
+    }
+
+    void MainWindow::SetupViewer()
+    {
+        m_renderer = std::make_unique<ViewRenderer>(ViewerPanel());
+        // Set through WM_SETCURSOR (MainWindow.Input.cpp): InputDesktopNamedResourceCursor does not find standard
+        // cursor resources in this executable.
+        m_cursorOpen = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_OPEN), m_hwnd);
+        m_cursorClosed = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_CLOSED), m_hwnd);
+        m_cursorZoom = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_ZOOM_IN), m_hwnd);
+
+        auto panel = ViewerPanel();
+        panel.SizeChanged([this](auto const&, auto const&) { OnViewerSizeChanged(); });
+        panel.CompositionScaleChanged([this](auto const&, auto const&) { OnViewerSizeChanged(); });
+        panel.PointerPressed({this, &MainWindow::OnViewerPointerPressed});
+        panel.PointerMoved({this, &MainWindow::OnViewerPointerMoved});
+        panel.PointerReleased({this, &MainWindow::OnViewerPointerReleased});
+        panel.PointerCanceled({this, &MainWindow::OnViewerPointerCanceled});
+        panel.PointerCaptureLost({this, &MainWindow::OnViewerPointerCanceled});
+        panel.PointerExited([this](auto const&, auto const&) {
+            if (!m_viewPressed) SetViewerCursor(ViewCursor::Arrow);
+        });
+        panel.PointerWheelChanged({this, &MainWindow::OnViewerWheel});
+        panel.KeyDown({this, &MainWindow::OnViewerKeyDown});
+
+        // The divider is a control of this application's own (Divider.cpp), created here because XAML only builds
+        // registered types. It sits above the picture and below the bottom bar.
+        m_divider = make_self<BeforeAfterDivider>();
+        auto divider = m_divider.as<Control>();
+        divider.Template(ViewerHost().Resources().Lookup(box_value(L"DividerTemplate")).as<ControlTemplate>());
+        divider.HorizontalAlignment(HorizontalAlignment::Stretch);
+        divider.VerticalAlignment(VerticalAlignment::Stretch);
+        divider.Visibility(Visibility::Collapsed);
+        Automation::AutomationProperties::SetName(divider, Str(L"DividerName"));
+        ViewerHost().Children().InsertAt(1, divider);
+        m_divider->Moved = [this](double) { RequestRender(); };
+
+        // Holding B shows the "before" side everywhere (except while typing in a field).
+        RootGrid().AddHandler(UIElement::KeyDownEvent(), box_value(Input::KeyEventHandler([this](IInspectable const&, Input::KeyRoutedEventArgs const& e) {
+                                  if (e.Key() != Windows::System::VirtualKey::B || m_holdBefore) return;
+                                  if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
+                                  m_holdBefore = true;
+                                  RequestRender();
+                              })),
+                              true);
+        RootGrid().AddHandler(UIElement::KeyUpEvent(), box_value(Input::KeyEventHandler([this](IInspectable const&, Input::KeyRoutedEventArgs const& e) {
+                                  if (e.Key() != Windows::System::VirtualKey::B || !m_holdBefore) return;
+                                  m_holdBefore = false;
+                                  RequestRender();
+                              })),
+                              true);
+
+        // The swap chain has to leave the panel while XAML still exists: release the renderer when the window closes.
+        Closed([this](auto const&, auto const&) {
+            if (m_renderPending) Media::CompositionTarget::Rendering(m_renderingToken);
+            m_renderPending = false;
+            ++*m_decodeGeneration; // a decode still running stops
+            m_renderer.reset();
+        });
+    }
+
+    // ---- drawing -----------------------------------------------------------------------------------------------
+
+    // Draws at the next frame; several requests within one frame draw once.
+    void MainWindow::RequestRender()
+    {
+        if (m_divider)
+        {
+            double left = 0, right = 1;
+            PictureSpan(m_view, left, right);
+            m_divider->Limits(left, right); // the divider stays on the picture
+        }
+        if (m_renderPending || !m_renderer) return;
+        m_renderPending = true;
+        m_renderingToken = Media::CompositionTarget::Rendering([weak = get_weak()](auto const&, auto const&) {
+            if (auto self = weak.get()) self->RenderViewer();
+        });
+    }
+
+    void MainWindow::RenderViewer()
+    {
+        Media::CompositionTarget::Rendering(m_renderingToken);
+        m_renderPending = false;
+        if (!m_renderer) return;
+        m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, m_holdBefore);
+    }
+
+    void MainWindow::OnViewerSizeChanged()
+    {
+        auto panel = ViewerPanel();
+        float const sx = panel.CompositionScaleX(), sy = panel.CompositionScaleY();
+        double const w = std::round(panel.ActualWidth() * sx), h = std::round(panel.ActualHeight() * sy);
+        if (w <= 0 || h <= 0 || !m_renderer) return;
+        m_renderer->Resize(static_cast<uint32_t>(w), static_cast<uint32_t>(h), sx, sy);
+        ResizeView(m_view, w, h);
+        UpdateZoomUi();
+        RequestRender();
+        RequestPreview();
+    }
+
+    // ---- the image ---------------------------------------------------------------------------------------------
+
+    // Decodes the file shown (on the thread pool), unless it is already decoded. 0 shows nothing.
+    void MainWindow::LoadViewerImage(uint64_t id)
+    {
+        if (!m_renderer) return;
+        if (id != 0 && id == m_imageId && m_image) return;
+        uint64_t const generation = ++*m_decodeGeneration;
+        m_image = nullptr;
+        m_imageId = 0;
+        m_renderer->SetSource(nullptr);
+        UpdateViewerGeometry();
+        QueueItem* item = m_queue.Find(id);
+        if (!item)
+        {
+            ViewerMessage().Visibility(Visibility::Collapsed);
+            return;
+        }
+        std::wstring path = item->path;
+        ViewerMessage().Text(StrF(L"ViewerLoading", {FileNameOf(path)}));
+        ViewerMessage().Visibility(Visibility::Visible);
+        [](std::wstring path, uint64_t id, uint64_t generation, std::shared_ptr<std::atomic<uint64_t>> current, weak_ref<MainWindow> weak,
+           Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+            co_await resume_background();
+            auto cancelled = [current, generation] { return current->load() != generation; };
+            auto pyramid = std::make_shared<ImagePyramid>();
+            pyramid->levels.emplace_back();
+            DecodeResult result = DecodeImage(path, cancelled, pyramid->levels[0]);
+            if (result == DecodeResult::Ok && !BuildPyramid(*pyramid, 512, cancelled))
+                result = cancelled() ? DecodeResult::Cancelled : DecodeResult::OutOfMemory;
+            if (result == DecodeResult::Cancelled) co_return;
+            dispatcher.TryEnqueue([weak, id, generation, result, pyramid]() mutable {
+                if (auto self = weak.get()) self->OnViewerImageDecoded(id, generation, result, std::move(pyramid));
+            });
+        }(std::move(path), id, generation, m_decodeGeneration, get_weak(), DispatcherQueue());
+    }
+
+    void MainWindow::OnViewerImageDecoded(uint64_t id, uint64_t generation, DecodeResult result, std::shared_ptr<ImagePyramid> pyramid)
+    {
+        if (generation != m_decodeGeneration->load() || id != m_current || !m_renderer) return;
+        ViewerMessage().Visibility(Visibility::Collapsed);
+        QueueItem* item = m_queue.Find(id);
+        if (!item) return;
+        if (result == DecodeResult::Ok)
+        {
+            m_image = std::move(pyramid);
+            m_imageId = id;
+            m_sizeById[id] = {m_image->Width(), m_image->Height()}; // the decoder's size is the size as displayed
+            m_renderer->SetSource(m_image);
+            UpdateSizesText(); // also sets the geometry
+            if (m_divider) m_divider->Position(0.5); // each picture starts with the divider in the middle
+            m_previewFocusSet = false;
+            RequestPreview();
+            return;
+        }
+        if (result == DecodeResult::Unreadable)
+        {
+            m_sizeById[id] = {};
+            UpdateSizesText();
+            return;
+        }
+        ShowMessage(StrF(L"ViewerTooLarge", {FileNameOf(item->path)}), InfoBarSeverity::Warning);
+    }
+
+    // The displayed image for the current options: the output size (source after pre-resize, times scale), reduced to
+    // fit what a graphics card can show in one piece. A new size starts again at fit.
+    void MainWindow::UpdateViewerGeometry()
+    {
+        if (!m_renderer) return;
+        bool const shown = m_image != nullptr;
+        bool const viewOnly = CurrentViewOnly();
+        if (shown)
+        {
+            auto const& o = Ctx().settings.options;
+            PixelSize const src{m_image->Width(), m_image->Height()};
+            // A result shown on its own is not upscaled again: it is displayed at its own size (UI design 6.2).
+            ResizeSettings const resize = viewOnly ? ResizeSettings{} : o.resize;
+            PixelSize const out = viewOnly ? src : Upscaled(PreResize(src, resize), o.scale);
+            m_shownReduction = std::min(1.0, kMaxShown / std::max(out.w, out.h));
+            double const dw = std::max(1.0, std::round(out.w * m_shownReduction)), dh = std::max(1.0, std::round(out.h * m_shownReduction));
+            m_renderer->SetGeometry(SourceRegion(src, resize), dw, dh);
+            if (dw != m_view.imageW || dh != m_view.imageH) SetImage(m_view, dw, dh);
+        }
+        else
+        {
+            m_shownReduction = 1;
+            SetImage(m_view, 0, 0);
+        }
+        // Without an original the divider is inactive and the pane is a viewer.
+        auto const visibility = shown && !viewOnly ? Visibility::Visible : Visibility::Collapsed;
+        BeforeLabel().Visibility(visibility);
+        AfterLabel().Visibility(visibility);
+        if (m_divider) m_divider.as<Control>().Visibility(visibility);
+        UpdateZoomUi();
+        RequestRender();
+        SyncAfter();
+    }
+
+    void MainWindow::UpdateZoomUi()
+    {
+        bool const shown = m_image != nullptr && HasImage(m_view);
+        FitButton().IsEnabled(shown);
+        ActualButton().IsEnabled(shown);
+        FitButton().IsChecked(shown && m_view.fit);
+        ActualButton().IsChecked(shown && std::abs(m_view.zoom - 1) < 1e-6);
+        std::wstring percent = shown ? std::to_wstring(std::lround(m_view.zoom * m_shownReduction * 100)) : L"";
+        ZoomText().Text(shown ? hstring(percent + L" %") : hstring());
+        Automation::AutomationProperties::SetItemStatus(
+            ViewerPanel(), shown ? StrF(m_view.fit ? L"ViewerStatusFit" : L"ViewerStatusZoom", {percent}) : hstring());
+    }
+
+    void MainWindow::OnZoomModeClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        bool const fit = unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) == L"fit";
+        if (fit) SetFit(m_view);
+        else ZoomAt(m_view, 1, m_view.viewW / 2, m_view.viewH / 2);
+        UpdateZoomUi();
+        RequestRender();
+        RequestPreview();
+    }
+
+    // ---- input -------------------------------------------------------------------------------------------------
+
+    Windows::Foundation::Point MainWindow::ViewerPoint(Input::PointerRoutedEventArgs const& e)
+    {
+        auto p = e.GetCurrentPoint(ViewerPanel()).Position();
+        return {p.X * ViewerPanel().CompositionScaleX(), p.Y * ViewerPanel().CompositionScaleY()};
+    }
+
+    void MainWindow::SetViewerCursor(ViewCursor kind)
+    {
+        if (kind == m_cursorKind) return;
+        m_cursorKind = kind;
+        HCURSOR cursor = nullptr; // the arrow, set by WinUI
+        if (kind == ViewCursor::Zoom) cursor = m_cursorZoom;
+        else if (kind == ViewCursor::Open) cursor = m_cursorOpen;
+        else if (kind == ViewCursor::Closed) cursor = m_cursorClosed;
+        m_viewCursor = cursor;
+        SetCursor(cursor ? cursor : LoadCursorW(nullptr, IDC_ARROW));
+    }
+
+    // Magnifier at fit (a click zooms), open hand over a zoomed image, closed hand while dragging it.
+    void MainWindow::UpdateViewerCursor(Windows::Foundation::Point at)
+    {
+        if (m_viewDragging)
+        {
+            SetViewerCursor(ViewCursor::Closed);
+            return;
+        }
+        bool const over = m_image && HasImage(m_view) && at.X >= m_view.ox && at.Y >= m_view.oy && at.X < m_view.ox + m_view.imageW * m_view.zoom &&
+                          at.Y < m_view.oy + m_view.imageH * m_view.zoom;
+        if (!over) SetViewerCursor(ViewCursor::Arrow);
+        else if (!m_view.fit) SetViewerCursor(ViewCursor::Open);
+        else if (std::max(1.0, CoverZoom(m_view)) > FitZoom(m_view) + 1e-9) SetViewerCursor(ViewCursor::Zoom);
+        else SetViewerCursor(ViewCursor::Arrow);
+    }
+
+    void MainWindow::OnViewerPointerPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto const point = e.GetCurrentPoint(ViewerPanel());
+        bool const touch = e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Touch;
+        if (!touch && !point.Properties().IsLeftButtonPressed()) return;
+        ViewerPanel().Focus(FocusState::Pointer);
+        auto const at = ViewerPoint(e);
+        if (touch)
+        {
+            m_touches[e.Pointer().PointerId()] = at;
+            if (m_touches.size() == 2)
+            {
+                // Pinch: the zoom follows the distance between the two fingers, around their midpoint.
+                auto a = m_touches.begin()->second, b = std::next(m_touches.begin())->second;
+                m_pinchDistance = std::max(1.0, std::hypot(double(a.X - b.X), double(a.Y - b.Y)));
+                m_pinchZoom = m_view.zoom;
+                m_pinchMid = {(a.X + b.X) / 2, (a.Y + b.Y) / 2};
+                m_pinching = true;
+                m_viewPressed = false;
+                m_viewDragging = false;
+                ViewerPanel().CapturePointer(e.Pointer());
+                e.Handled(true);
+                return;
+            }
+        }
+        if (m_pinching) return;
+        m_viewPressed = true;
+        m_viewMoved = false;
+        m_viewDragging = false;
+        m_pressAt = at;
+        m_pressOx = m_view.ox;
+        m_pressOy = m_view.oy;
+        ViewerPanel().CapturePointer(e.Pointer());
+        e.Handled(true);
+    }
+
+    void MainWindow::OnViewerPointerMoved(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto const at = ViewerPoint(e);
+        if (m_pinching)
+        {
+            auto it = m_touches.find(e.Pointer().PointerId());
+            if (it == m_touches.end() || m_touches.size() < 2) return;
+            it->second = at;
+            auto a = m_touches.begin()->second, b = std::next(m_touches.begin())->second;
+            double const distance = std::max(1.0, std::hypot(double(a.X - b.X), double(a.Y - b.Y)));
+            Windows::Foundation::Point const mid{(a.X + b.X) / 2, (a.Y + b.Y) / 2};
+            ZoomAt(m_view, std::clamp(m_pinchZoom * distance / m_pinchDistance, FitZoom(m_view), std::max(kMaxZoom, FitZoom(m_view))), mid.X, mid.Y);
+            PanBy(m_view, mid.X - m_pinchMid.X, mid.Y - m_pinchMid.Y);
+            m_pinchMid = mid;
+            UpdateZoomUi();
+            RequestRender();
+            e.Handled(true);
+            return;
+        }
+        if (m_viewPressed)
+        {
+            // Past the system's drag threshold a press is no longer a click; on a zoomed image it drags the image.
+            double const threshold = GetSystemMetrics(SM_CXDRAG) * ViewerPanel().CompositionScaleX();
+            if (!m_viewMoved && std::hypot(double(at.X - m_pressAt.X), double(at.Y - m_pressAt.Y)) > threshold)
+            {
+                m_viewMoved = true;
+                m_viewDragging = !m_view.fit;
+            }
+            if (m_viewDragging)
+            {
+                m_view.ox = m_pressOx + (at.X - m_pressAt.X);
+                m_view.oy = m_pressOy + (at.Y - m_pressAt.Y);
+                Clamp(m_view);
+                RequestRender();
+            }
+            e.Handled(true);
+        }
+        UpdateViewerCursor(at);
+    }
+
+    void MainWindow::OnViewerPointerReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto const at = ViewerPoint(e);
+        if (m_touches.erase(e.Pointer().PointerId()) && m_pinching)
+        {
+            if (m_touches.empty()) m_pinching = false; // the finger left last starts nothing
+            e.Handled(true);
+            return;
+        }
+        if (!m_viewPressed) return;
+        m_viewPressed = false;
+        bool const click = !m_viewMoved;
+        m_viewDragging = false;
+        ViewerPanel().ReleasePointerCapture(e.Pointer());
+        if (click && m_image)
+        {
+            // Tiles nearest the clicked point are computed first (UI design 5.3).
+            double const z = m_view.zoom * m_shownReduction;
+            m_previewFocusX = (at.X - m_view.ox) / z;
+            m_previewFocusY = (at.Y - m_view.oy) / z;
+            m_previewFocusSet = true;
+            ToggleZoomAt(m_view, at.X, at.Y);
+            UpdateZoomUi();
+            RequestRender();
+        }
+        RequestPreview();
+        UpdateViewerCursor(at);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnViewerPointerCanceled(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        m_touches.erase(e.Pointer().PointerId());
+        if (m_touches.empty()) m_pinching = false;
+        m_viewPressed = false;
+        m_viewDragging = false;
+        SetViewerCursor(ViewCursor::Arrow);
+    }
+
+    void MainWindow::OnViewerWheel(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto const props = e.GetCurrentPoint(ViewerPanel()).Properties();
+        if (props.IsHorizontalMouseWheel() || !m_image) return;
+        auto const at = ViewerPoint(e);
+        WheelZoom(m_view, props.MouseWheelDelta() / double(WHEEL_DELTA), at.X, at.Y);
+        UpdateZoomUi();
+        UpdateViewerCursor(at);
+        RequestRender();
+        RequestPreview();
+        e.Handled(true);
+    }
+
+    // A wheel message posted to the window by a mouse utility (MainWindow.Input.cpp), at a point in the window's
+    // content: zooms if it is over the viewer.
+    bool MainWindow::ViewerWheelAt(Windows::Foundation::Point windowPoint, int delta)
+    {
+        if (!m_image) return false;
+        auto panel = ViewerPanel();
+        auto origin = panel.TransformToVisual(nullptr).TransformPoint({0, 0});
+        float const x = windowPoint.X - origin.X, y = windowPoint.Y - origin.Y;
+        if (x < 0 || y < 0 || x >= panel.ActualWidth() || y >= panel.ActualHeight()) return false;
+        WheelZoom(m_view, delta / double(WHEEL_DELTA), x * panel.CompositionScaleX(), y * panel.CompositionScaleY());
+        UpdateZoomUi();
+        RequestRender();
+        RequestPreview();
+        return true;
+    }
+
+    // Enter or Space toggles zoom, the arrow keys pan, plus and minus zoom by a wheel notch.
+    void MainWindow::OnViewerKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
+    {
+        if (!m_image) return;
+        double const cx = m_view.viewW / 2, cy = m_view.viewH / 2;
+        double const stepX = m_view.viewW / 10, stepY = m_view.viewH / 10;
+        switch (static_cast<int>(e.Key()))
+        {
+        case VK_RETURN:
+        case VK_SPACE: ToggleZoomAt(m_view, cx, cy); break;
+        case VK_LEFT: PanBy(m_view, stepX, 0); break;
+        case VK_RIGHT: PanBy(m_view, -stepX, 0); break;
+        case VK_UP: PanBy(m_view, 0, stepY); break;
+        case VK_DOWN: PanBy(m_view, 0, -stepY); break;
+        case VK_ADD:
+        case VK_OEM_PLUS: WheelZoom(m_view, 1, cx, cy); break;
+        case VK_SUBTRACT:
+        case VK_OEM_MINUS: WheelZoom(m_view, -1, cx, cy); break;
+        default: return;
+        }
+        UpdateZoomUi();
+        RequestRender();
+        RequestPreview();
+        e.Handled(true);
+    }
+}

@@ -1,0 +1,329 @@
+#include "Settings.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+namespace srup_app
+{
+    std::string ToUtf8(std::wstring_view w)
+    {
+        if (w.empty()) return {};
+        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+        std::string out(static_cast<size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+        return out;
+    }
+
+    std::wstring FromUtf8(std::string_view s)
+    {
+        if (s.empty()) return {};
+        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring out(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
+        return out;
+    }
+
+    double SnapToStep(double v, double lo, double hi, double step)
+    {
+        if (!std::isfinite(v)) v = lo;
+        v = std::clamp(v, lo, hi);
+        double k = std::round((v - lo) / step);
+        double r = lo + k * step;
+        // Keep two decimals exact in text form (0.05 steps).
+        r = std::round(r * 1000.0) / 1000.0;
+        return std::clamp(r, lo, hi);
+    }
+
+    void Settings::Normalize()
+    {
+        if (theme != Theme::System && theme != Theme::Dark && theme != Theme::Light) theme = Theme::System;
+        if (options.scale != 1 && options.scale != 2 && options.scale != 4) options.scale = 2;
+        options.creativity = std::clamp(options.creativity, 0, 8);
+        if (options.seed < -1) options.seed = -1;
+        options.fidelity = SnapToStep(options.fidelity, 0.0, 1.0, 0.05);
+        options.sharpen = SnapToStep(options.sharpen, 0.0, 2.0, 0.05);
+        if (static_cast<int>(options.sharpenMethod) < 0 || static_cast<int>(options.sharpenMethod) > 4)
+            options.sharpenMethod = SharpenMethod::Bilateral;
+        if (static_cast<int>(options.colorFix) < 0 || static_cast<int>(options.colorFix) > 2) options.colorFix = ColorFix::None;
+        auto& r = options.resize;
+        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 5) r.mode = ResizeMode::None;
+        if (static_cast<int>(r.fit) < 0 || static_cast<int>(r.fit) > 2) r.fit = FitMode::Proportional;
+        if (static_cast<int>(r.condition) < 0 || static_cast<int>(r.condition) > 2) r.condition = ResizeCondition::OnlyIfLarger;
+        r.width = std::clamp(r.width, 16, 65536);
+        r.height = std::clamp(r.height, 16, 65536);
+        filesInParallel = std::clamp(filesInParallel, 1, 8);
+        if (outputLocation != OutputLocation::BesideImage && outputLocation != OutputLocation::Folder)
+            outputLocation = OutputLocation::BesideImage;
+        // The suffix is a file name part: no path separators or characters Windows refuses.
+        std::wstring clean;
+        for (wchar_t c : suffix)
+            if (c >= 32 && wcschr(L"\\/:*?\"<>|", c) == nullptr) clean.push_back(c);
+        while (!clean.empty() && (clean.front() == L'_' || clean.front() == L' ')) clean.erase(clean.begin());
+        while (!clean.empty() && (clean.back() == L' ' || clean.back() == L'.')) clean.pop_back();
+        suffix = clean.empty() ? L"upscaled" : clean;
+        overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
+        tileCap = std::clamp(tileCap, 1, 256);
+        if (!std::isfinite(divider)) divider = 0.5;
+        divider = std::clamp(divider, 0.0, 1.0);
+        // The window clamps it again to its own limits (at least the default, at most 30 % of the window).
+        if (!std::isfinite(optionsPaneWidth) || optionsPaneWidth < 0.0) optionsPaneWidth = 0.0;
+        optionsPaneWidth = std::min(optionsPaneWidth, 4000.0);
+        for (auto it = secondsPerTile.begin(); it != secondsPerTile.end();)
+        {
+            if (!std::isfinite(it->second) || it->second <= 0.0 || it->second > 600.0) it = secondsPerTile.erase(it);
+            else ++it;
+        }
+    }
+
+    namespace
+    {
+        // Values are written as they are, so Windows paths read naturally in the file and can be edited by hand. No
+        // setting can hold a line break; one that somehow does is written as a space.
+        std::string OneLine(std::string_view s)
+        {
+            std::string o(s);
+            for (char& c : o)
+                if (c == '\n' || c == '\r') c = ' ';
+            return o;
+        }
+
+        std::string Num(double v)
+        {
+            char buf[64];
+            auto r = std::to_chars(buf, buf + sizeof(buf), v);
+            return std::string(buf, r.ptr);
+        }
+
+        bool ParseInt(std::string_view v, int64_t& out)
+        {
+            auto r = std::from_chars(v.data(), v.data() + v.size(), out);
+            return r.ec == std::errc() && r.ptr == v.data() + v.size();
+        }
+
+        bool ParseDouble(std::string_view v, double& out)
+        {
+            auto r = std::from_chars(v.data(), v.data() + v.size(), out);
+            return r.ec == std::errc() && r.ptr == v.data() + v.size();
+        }
+
+        std::string_view Trim(std::string_view s)
+        {
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+            return s;
+        }
+
+        const char* ThemeName(Theme t) { return t == Theme::Dark ? "dark" : t == Theme::Light ? "light" : "system"; }
+        const char* ColorFixName(ColorFix c) { return c == ColorFix::Wavelet ? "wavelet" : c == ColorFix::AdaIN ? "adain" : "none"; }
+        const char* SharpenName(SharpenMethod m)
+        {
+            switch (m)
+            {
+            case SharpenMethod::Unsharp: return "unsharp";
+            case SharpenMethod::Deconvolution: return "deconvolution";
+            case SharpenMethod::HighPass: return "highpass";
+            case SharpenMethod::Wavelet: return "wavelet";
+            default: return "bilateral";
+            }
+        }
+        const char* ResizeName(ResizeMode m)
+        {
+            switch (m)
+            {
+            case ResizeMode::Width: return "width";
+            case ResizeMode::Height: return "height";
+            case ResizeMode::WidthAndHeight: return "width_and_height";
+            case ResizeMode::LongestSide: return "longest_side";
+            case ResizeMode::ShortestSide: return "shortest_side";
+            default: return "none";
+            }
+        }
+        const char* FitName(FitMode f) { return f == FitMode::Stretch ? "stretch" : f == FitMode::Crop ? "crop" : "proportional"; }
+        const char* ConditionName(ResizeCondition c)
+        {
+            return c == ResizeCondition::Always ? "always" : c == ResizeCondition::OnlyIfSmaller ? "only_if_smaller" : "only_if_larger";
+        }
+
+        template <class E, size_t N>
+        bool ParseEnum(std::string_view v, E& out, const char* (&names)[N])
+        {
+            for (size_t i = 0; i < N; ++i)
+                if (v == names[i]) { out = static_cast<E>(i); return true; }
+            return false;
+        }
+
+        const char* kThemes[] = {"system", "dark", "light"};
+        const char* kColorFix[] = {"none", "wavelet", "adain"};
+        const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
+        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side"};
+        const char* kFit[] = {"proportional", "stretch", "crop"};
+        const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
+    }
+
+    std::string SerializeSettings(Settings const& s)
+    {
+        std::ostringstream o;
+        auto kv = [&](const char* k, std::string const& v) { o << k << " = " << OneLine(v) << "\n"; };
+        auto kw = [&](const char* k, std::wstring const& v) { kv(k, ToUtf8(v)); };
+        auto kb = [&](const char* k, bool v) { kv(k, v ? "true" : "false"); };
+        auto ki = [&](const char* k, int64_t v) { kv(k, std::to_string(v)); };
+        auto kd = [&](const char* k, double v) { kv(k, Num(v)); };
+
+        o << "; SR Upscale settings. Plain text, UTF-8, one \"key = value\" per line. Delete this file to reset.\n";
+        kv("theme", ThemeName(s.theme));
+        kw("model", s.model);
+        ki("scale", s.options.scale);
+        ki("creativity", s.options.creativity);
+        ki("seed", s.options.seed);
+        kd("fidelity", s.options.fidelity);
+        kd("sharpen", s.options.sharpen);
+        kv("sharpen_method", SharpenName(s.options.sharpenMethod));
+        kv("color_fix", ColorFixName(s.options.colorFix));
+        kv("resize_mode", ResizeName(s.options.resize.mode));
+        ki("resize_width", s.options.resize.width);
+        ki("resize_height", s.options.resize.height);
+        kv("resize_fit", FitName(s.options.resize.fit));
+        kv("resize_condition", ConditionName(s.options.resize.condition));
+        kb("resize_expanded", s.resizeExpanded);
+        ki("files_in_parallel", s.filesInParallel);
+        kb("save_automatically", s.saveAutomatically);
+        kw("models_folder", s.modelsFolder);
+        kw("vae_folder", s.vaeFolder);
+        kb("vae_folder_manual", s.vaeFolderManual);
+        kv("output_location", s.outputLocation == OutputLocation::Folder ? "folder" : "beside_image");
+        kw("suffix", s.suffix);
+        kw("output_folder", s.outputFolder);
+        kb("flash_attention", s.flashAttention);
+        kb("int8_attention", s.int8Attention);
+        kb("int8_fused", s.int8Fused);
+        kd("overlap", s.overlap);
+        ki("tile_cap", s.tileCap);
+        if (s.window.valid)
+        {
+            kv("window", std::to_string(s.window.x) + "," + std::to_string(s.window.y) + "," + std::to_string(s.window.width) +
+                             "," + std::to_string(s.window.height) + "," + (s.window.maximized ? "max" : "normal"));
+        }
+        kw("last_open_folder", s.lastOpenFolder);
+        kw("last_folder_folder", s.lastFolderFolder);
+        kw("last_save_folder", s.lastSaveFolder);
+        kd("divider", s.divider);
+        kd("options_pane_width", s.optionsPaneWidth);
+        for (auto const& [k, v] : s.secondsPerTile) kv("seconds_per_tile", ToUtf8(k) + "=" + Num(v));
+        return o.str();
+    }
+
+    Settings ParseSettings(std::string_view text)
+    {
+        Settings s;
+        if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
+            static_cast<unsigned char>(text[2]) == 0xBF)
+            text.remove_prefix(3);
+        while (!text.empty())
+        {
+            size_t nl = text.find('\n');
+            std::string_view line = text.substr(0, nl);
+            text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+            line = Trim(line);
+            if (line.empty() || line.front() == '#' || line.front() == ';' || line.front() == '[') continue; // INI comments and section lines
+            size_t eq = line.find('=');
+            if (eq == std::string_view::npos) continue;
+            std::string_view key = Trim(line.substr(0, eq));
+            std::string value = std::string(Trim(line.substr(eq + 1)));
+            std::string_view v = value;
+            int64_t i = 0;
+            double d = 0;
+            auto b = [&](bool& out) { if (v == "true") out = true; else if (v == "false") out = false; };
+
+            if (key == "theme") ParseEnum(v, s.theme, kThemes);
+            else if (key == "model") s.model = FromUtf8(v);
+            else if (key == "scale" && ParseInt(v, i)) s.options.scale = static_cast<int32_t>(i);
+            else if (key == "creativity" && ParseInt(v, i)) s.options.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
+            else if (key == "seed" && ParseInt(v, i)) s.options.seed = i;
+            else if (key == "fidelity" && ParseDouble(v, d)) s.options.fidelity = d;
+            else if (key == "sharpen" && ParseDouble(v, d)) s.options.sharpen = d;
+            else if (key == "sharpen_method") ParseEnum(v, s.options.sharpenMethod, kSharpen);
+            else if (key == "color_fix") ParseEnum(v, s.options.colorFix, kColorFix);
+            else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);
+            else if (key == "resize_width" && ParseInt(v, i)) s.options.resize.width = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
+            else if (key == "resize_height" && ParseInt(v, i)) s.options.resize.height = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
+            else if (key == "resize_fit") ParseEnum(v, s.options.resize.fit, kFit);
+            else if (key == "resize_condition") ParseEnum(v, s.options.resize.condition, kCondition);
+            else if (key == "resize_expanded") b(s.resizeExpanded);
+            else if (key == "files_in_parallel" && ParseInt(v, i)) s.filesInParallel = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 99));
+            else if (key == "save_automatically") b(s.saveAutomatically);
+            else if (key == "models_folder") s.modelsFolder = FromUtf8(v);
+            else if (key == "vae_folder") s.vaeFolder = FromUtf8(v);
+            else if (key == "vae_folder_manual") b(s.vaeFolderManual);
+            else if (key == "output_location") s.outputLocation = v == "folder" ? OutputLocation::Folder : OutputLocation::BesideImage;
+            else if (key == "suffix") s.suffix = FromUtf8(v);
+            else if (key == "output_folder") s.outputFolder = FromUtf8(v);
+            else if (key == "flash_attention") b(s.flashAttention);
+            else if (key == "int8_attention") b(s.int8Attention);
+            else if (key == "int8_fused") b(s.int8Fused);
+            else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
+            else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
+            else if (key == "window")
+            {
+                int64_t f[4];
+                std::string_view rest = v;
+                bool ok = true;
+                for (int k = 0; k < 4 && ok; ++k)
+                {
+                    size_t c = rest.find(',');
+                    ok = c != std::string_view::npos && ParseInt(rest.substr(0, c), f[k]);
+                    if (ok) rest = rest.substr(c + 1);
+                }
+                if (ok && f[2] > 0 && f[3] > 0 && f[2] < 100000 && f[3] < 100000 && std::abs(f[0]) < 100000 && std::abs(f[1]) < 100000)
+                {
+                    s.window = {true, static_cast<int32_t>(f[0]), static_cast<int32_t>(f[1]), static_cast<int32_t>(f[2]),
+                                static_cast<int32_t>(f[3]), rest == "max"};
+                }
+            }
+            else if (key == "last_open_folder") s.lastOpenFolder = FromUtf8(v);
+            else if (key == "last_folder_folder") s.lastFolderFolder = FromUtf8(v);
+            else if (key == "last_save_folder") s.lastSaveFolder = FromUtf8(v);
+            else if (key == "divider" && ParseDouble(v, d)) s.divider = d;
+            else if (key == "options_pane_width" && ParseDouble(v, d)) s.optionsPaneWidth = d;
+            else if (key == "seconds_per_tile")
+            {
+                size_t e = v.rfind('=');
+                if (e != std::string_view::npos && e > 0 && ParseDouble(v.substr(e + 1), d))
+                    s.secondsPerTile[FromUtf8(v.substr(0, e))] = d;
+            }
+        }
+        s.Normalize();
+        return s;
+    }
+
+    Settings LoadSettings(std::wstring const& path)
+    {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) { Settings s; s.Normalize(); return s; }
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        return ParseSettings(text);
+    }
+
+    bool SaveSettings(std::wstring const& path, Settings const& s)
+    {
+        std::string text = SerializeSettings(s);
+        std::wstring tmp = path + L".tmp";
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (!f) return false;
+            f.write(text.data(), static_cast<std::streamsize>(text.size()));
+            if (!f) return false;
+        }
+        if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
+        return true;
+    }
+}

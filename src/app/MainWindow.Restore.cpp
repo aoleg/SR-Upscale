@@ -1,0 +1,251 @@
+// A dropped or opened upscaled PNG (UI design 6.2): its record restores the settings, its original is looked for
+// beside it, and the message offers Undo and "Use as source".
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+
+namespace winrt::SRUpscale::implementation
+{
+    using namespace srup_app;
+
+    namespace
+    {
+        bool IsPngPath(std::wstring const& path)
+        {
+            size_t const dot = path.find_last_of(L'.');
+            return dot != std::wstring::npos && _wcsicmp(path.c_str() + dot, L".png") == 0;
+        }
+
+        std::wstring FileNameOnly(std::wstring const& path)
+        {
+            size_t const p = path.find_last_of(L"\\/");
+            return p == std::wstring::npos ? path : path.substr(p + 1);
+        }
+
+        // "BF16 (diffusion_pytorch_model.safetensors)" from the record's model section.
+        std::wstring RecordModelText(RecordSettings const& r)
+        {
+            std::wstring kind = r.modelPrecision == "bf16" ? L"BF16" : r.modelPrecision.rfind("int8", 0) == 0 ? L"INT8" : FromUtf8(r.modelPrecision);
+            if (r.modelGeneration == "A") kind += L" art0123";
+            if (r.modelName.empty()) return kind;
+            return kind.empty() ? FromUtf8(r.modelName) : kind + L" (" + FromUtf8(r.modelName) + L")";
+        }
+    }
+
+    // On a worker thread: the record of a single PNG, if it has one; the original looked for by name and hash.
+    DroppedResult ReadDroppedResult(std::wstring const& path)
+    {
+        DroppedResult d;
+        d.path = path;
+        EngineApi const& api = Ctx().engine;
+        if (!api.srup_png_read_record || !IsPngPath(path)) return d;
+        srup_record_state state = SRUP_RECORD_NONE;
+        srup_record* record = nullptr;
+        if (api.srup_png_read_record(path.c_str(), &state, &record) != SRUP_OK) return d;
+        d.state = state;
+        if (record)
+        {
+            if (state == SRUP_RECORD_VALID) d.parsed = ReadRecordSettings(api.srup_record_json(record), d.settings);
+            api.srup_record_destroy(record);
+        }
+        if (d.parsed) d.original = FindOriginal(path, d.settings.sourceName, d.settings.sourceSha256);
+        return d;
+    }
+
+    bool HasResultRecord(std::wstring const& path)
+    {
+        EngineApi const& api = Ctx().engine;
+        if (!api.srup_png_read_record || !IsPngPath(path)) return false;
+        srup_record_state state = SRUP_RECORD_NONE;
+        srup_record* record = nullptr;
+        if (api.srup_png_read_record(path.c_str(), &state, &record) != SRUP_OK) return false;
+        if (record) api.srup_record_destroy(record);
+        return state == SRUP_RECORD_VALID || state == SRUP_RECORD_NEWER; // a damaged record makes an ordinary image
+    }
+
+    void MainWindow::OnResultDropped(DroppedResult d)
+    {
+        // The row: the original with the dropped file as its saved result, or the result alone, shown as it is.
+        QueueItem item;
+        bool const withOriginal = !d.original.empty();
+        item.path = withOriginal ? d.original : d.path;
+        AddPlan plan;
+        plan.files.push_back(item);
+        bool const replacing = !m_running;
+        if (replacing)
+        {
+            StopPreview();
+            m_work.clear();
+            m_sizeById.clear();
+            m_current = 0;
+        }
+        auto added = m_queue.Add(std::move(plan), m_running);
+        if (added.empty())
+        {
+            // Already in the queue (during a run): show it.
+            for (auto const& q : m_queue.Items())
+                if (SamePath(q.path, item.path)) ShowItem(q.id);
+            return;
+        }
+        uint64_t const id = added.front();
+        QueueItem* row = m_queue.Find(id);
+        if (withOriginal)
+        {
+            row->state = ItemState::Saved;
+            row->outputPath = d.path;
+        }
+        else row->viewOnly = true;
+        m_dropped[id] = d;
+        RefreshQueueRows();
+        if (replacing || m_current == 0) ShowItem(id);
+        UpdateQueueSummary();
+
+        std::wstring const name = FileNameOnly(d.path);
+        if (d.state == SRUP_RECORD_NEWER || !d.parsed)
+        {
+            ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+            return;
+        }
+        if (m_running)
+        {
+            // Settings do not change under a running job: the message offers them for later.
+            ShowMessageActions(StrF(L"MsgResultDuringRun", {name}), InfoBarSeverity::Informational,
+                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+            return;
+        }
+        ApplyDroppedSettings(id);
+    }
+
+    void MainWindow::ApplyDroppedSettings(uint64_t id)
+    {
+        auto found = m_dropped.find(id);
+        if (found == m_dropped.end() || !found->second.parsed) return;
+        if (m_running)
+        {
+            ShowMessage(Str(L"MsgRestoreAfterRun"), InfoBarSeverity::Informational);
+            return;
+        }
+        DroppedResult const& d = found->second;
+        RecordSettings const& r = d.settings;
+        auto& s = Ctx().settings;
+
+        m_restoreUndo = {s.options, s.overlap, s.model, true};
+        int64_t const seed = s.options.seed;
+        s.options = r.options;
+        // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
+        if (!EngineStochastic()) s.options.seed = seed;
+        if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
+
+        // The model: the same file by fingerprint, else one of the same name and precision.
+        int32_t match = -1;
+        for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
+            if (!r.modelFingerprint.empty() && r.modelFingerprint == m_catalog.transformers[i].info.fingerprint) match = int32_t(i);
+        for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
+        {
+            auto const& m = m_catalog.transformers[i];
+            if (!r.modelName.empty() && _wcsicmp(FileNameOnly(m.path).c_str(), FromUtf8(r.modelName).c_str()) == 0 &&
+                (r.modelPrecision != "bf16") == (m.info.precision != SRUP_PRECISION_BF16))
+                match = int32_t(i);
+        }
+
+        LoadOptionsToUi();
+        std::wstring modelNote;
+        if (match >= 0 && match != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(match); // loads it (OnModelChanged)
+        else if (match < 0 && !r.modelName.empty())
+        {
+            ModelFile const* current = SelectedModel();
+            modelNote = std::wstring(StrF(L"MsgModelNotInstalled", {RecordModelText(r), current ? DescribeModel(current->info) : std::wstring(Str(L"ModelNone"))}));
+        }
+        CheckScaleForModel();
+        UpdateScaleButtons();
+
+        // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
+        std::wstring engineNote;
+        char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
+        bool const int8Model = r.modelPrecision.rfind("int8", 0) == 0;
+        if ((!r.engineAttention.empty() && r.engineAttention != attention) ||
+            (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
+            engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
+
+        // The dropped file is the result of these settings: the viewer shows it on the "after" side.
+        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved) item->resultKey = JobKey();
+        Ctx().Save();
+        UpdateViewerGeometry();
+        UpdateSizesText();
+        SyncAfter();
+        UpdateRunEstimate();
+
+        QueueItem const* item = m_queue.Find(id);
+        std::wstring const name = FileNameOnly(d.path);
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + modelNote + engineNote;
+        ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
+                           {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+    }
+
+    void MainWindow::UndoRestore()
+    {
+        if (!m_restoreUndo.valid || m_running) return;
+        auto& s = Ctx().settings;
+        s.options = m_restoreUndo.options;
+        s.overlap = m_restoreUndo.overlap;
+        std::wstring const model = m_restoreUndo.model;
+        m_restoreUndo.valid = false;
+        LoadOptionsToUi();
+        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
+            if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
+        CheckScaleForModel();
+        UpdateScaleButtons();
+        Ctx().Save();
+        UpdateViewerGeometry();
+        UpdateSizesText();
+        OnJobOptionsChanged();
+        MessageBar().IsOpen(false);
+    }
+
+    // The dropped result becomes an ordinary source picture, to be upscaled again on purpose.
+    void MainWindow::UseAsSource(uint64_t id)
+    {
+        auto found = m_dropped.find(id);
+        if (found == m_dropped.end()) return;
+        std::wstring const resultPath = found->second.path;
+        m_dropped.erase(found);
+        QueueItem* item = m_queue.Find(id);
+        if (!item || item->state == ItemState::Running || item->state == ItemState::Saving) return;
+        item->path = resultPath;
+        item->viewOnly = false;
+        item->state = ItemState::Waiting;
+        item->outputPath.clear();
+        item->resultKey.clear();
+        item->tileDone = item->tileCount = 0;
+        m_work.erase(id);
+        m_sizeById.erase(id);
+        if (id == m_previewItem) StopPreview();
+        MessageBar().IsOpen(false);
+        RefreshQueueRows();
+        ShowItem(id);
+        UpdateQueueSummary();
+        UpdateUpscaleUi();
+    }
+
+    void MainWindow::ShowMessageActions(hstring const& text, InfoBarSeverity severity, std::vector<std::pair<hstring, std::function<void()>>> actions)
+    {
+        ShowMessage(text, severity);
+        StackPanel panel;
+        panel.Orientation(Orientation::Horizontal);
+        panel.Spacing(8);
+        panel.Margin(ThicknessHelper::FromLengths(0, 0, 0, 8));
+        for (auto& [label, action] : actions)
+        {
+            Button b;
+            b.Content(box_value(label));
+            b.Click([action = std::move(action)](auto const&, auto const&) { action(); });
+            panel.Children().Append(b);
+        }
+        MessageBar().Content(panel);
+    }
+}

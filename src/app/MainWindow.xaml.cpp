@@ -1,0 +1,575 @@
+#include "pch.h"
+#include "MainWindow.xaml.h"
+#if __has_include("MainWindow.g.cpp")
+#include "MainWindow.g.cpp"
+#endif
+
+#include "AppContext.h"
+#include "ImageInfo.h"
+#include "SettingsDialog.xaml.h"
+
+#include <microsoft.ui.xaml.window.h>
+
+#include <filesystem>
+#include <limits>
+#include <random>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace srup_app;
+namespace fs = std::filesystem;
+
+namespace winrt::SRUpscale::implementation
+{
+    MainWindow::MainWindow()
+    {
+    }
+
+    void MainWindow::InitializeComponent()
+    {
+        MainWindowT::InitializeComponent();
+        SetupWindow();
+        LoadOptionsToUi();
+        ApplyTheme(Ctx().settings.theme);
+        RefreshModelList();
+        RestorePlacement();
+        StartEngine();
+    }
+
+    void MainWindow::SetupWindow()
+    {
+        Title(Str(L"AppTitle"));
+        auto native = this->try_as<::IWindowNative>();
+        if (native) native->get_WindowHandle(&m_hwnd);
+        Ctx().mainHwnd = m_hwnd;
+        SetWindowIcon();
+        SetTaskbarIdentity(true);
+        m_appWindow = AppWindow();
+        if (auto presenter = m_appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
+        {
+            // Effective pixels; the presenter scales them with the monitor's DPI.
+            presenter.PreferredMinimumWidth(900);
+            presenter.PreferredMinimumHeight(600);
+        }
+        m_closingToken = m_appWindow.Closing([this](auto const&, auto const&) {
+            RememberPlacement();
+            Ctx().Save();
+        });
+        EmptyHint().Text(Str(L"EmptyHintText"));
+        m_extensions = DecodableExtensions();
+        m_rows = single_threaded_observable_vector<IInspectable>();
+        QueueList().ItemsSource(m_rows);
+        RootGrid().Loaded([this](auto const&, auto const&) { InstallLegacyMouseHook(); });
+        RootGrid().AddHandler(UIElement::PointerWheelChangedEvent(),
+                              box_value(Input::PointerEventHandler([this](IInspectable const&, Input::PointerRoutedEventArgs const&) {
+                                  if (QueueMenu().IsOpen()) QueueMenu().Hide(); // a wheel turn closes the queue menu and scrolls
+                              })),
+                              true);
+        // Pointer input over the list goes through the menu's light-dismiss layer, so with the menu open a wheel turn
+        // scrolls the list and a click on a row selects it (both also close the menu).
+        QueueMenu().OverlayInputPassThroughElement(QueueList());
+        QueueMenu().Opened([this](auto const&, auto const&) { OnQueueMenuOpened(); });
+        QueueMenu().Closed([this](auto const&, auto const&) { OnQueueMenuClosed(); });
+        QueueList().AddHandler(UIElement::PointerMovedEvent(),
+                               box_value(Input::PointerEventHandler(this, &MainWindow::OnQueuePointerMoved)), true);
+        QueueList().AddHandler(UIElement::PointerReleasedEvent(),
+                               box_value(Input::PointerEventHandler(this, &MainWindow::OnQueuePointerReleased)), true);
+        QueueList().AddHandler(UIElement::ContextRequestedEvent(),
+                               box_value(Windows::Foundation::TypedEventHandler<UIElement, Input::ContextRequestedEventArgs>(
+                                   [this](UIElement const& s, Input::ContextRequestedEventArgs const& e) { OnQueueContextRequested(s, e); })),
+                               true);
+        SetupViewer();
+        ModelBanner().IsOpen(false);
+        MessageBar().IsOpen(false);
+        RunStatusText().Text(L"");
+        ViewerSizeText().Text(L"");
+
+        CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
+        SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox()})
+            box.NumberFormatter(MakeValueFormatter(2));
+
+        // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
+        // interface; without it the divider still works with the ordinary arrow.
+        if (auto prot = PaneSplitter().try_as<IUIElementProtected>())
+            prot.ProtectedCursor(Microsoft::UI::Input::InputSystemCursor::Create(Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+        // The Thumb marks pointer presses as handled, so the divider's own handlers listen for handled events too.
+        PaneSplitter().AddHandler(UIElement::PointerPressedEvent(),
+                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterPressed}), true);
+        PaneSplitter().AddHandler(UIElement::PointerMovedEvent(),
+                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterMoved}), true);
+        PaneSplitter().AddHandler(UIElement::PointerReleasedEvent(),
+                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterReleased}), true);
+        PaneSplitter().AddHandler(UIElement::PointerCaptureLostEvent(),
+                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterCaptureLost}), true);
+        OptionsPane().Loaded([weak = get_weak()](auto const&, auto const&) {
+            if (auto self = weak.get()) self->ComputePaneMinimum();
+        });
+    }
+
+    // ---- window placement --------------------------------------------------------------------------------------
+
+    void MainWindow::RestorePlacement()
+    {
+        auto const& w = Ctx().settings.window;
+        if (!m_hwnd) return;
+        if (w.valid)
+        {
+            // Only restore a rectangle that still overlaps a monitor (a monitor may have been removed).
+            RECT r{w.x, w.y, w.x + w.width, w.y + w.height};
+            if (MonitorFromRect(&r, MONITOR_DEFAULTTONULL) != nullptr)
+            {
+                WINDOWPLACEMENT wp{sizeof(wp)};
+                GetWindowPlacement(m_hwnd, &wp);
+                wp.rcNormalPosition = r;
+                wp.showCmd = w.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+                wp.flags = 0;
+                SetWindowPlacement(m_hwnd, &wp);
+                return;
+            }
+        }
+        // First start: 1280 x 820 effective pixels, centred on the primary monitor's work area.
+        UINT dpi = GetDpiForWindow(m_hwnd);
+        int32_t width = MulDiv(1280, static_cast<int>(dpi), 96), height = MulDiv(820, static_cast<int>(dpi), 96);
+        auto area = Microsoft::UI::Windowing::DisplayArea::Primary().WorkArea();
+        width = std::min(width, area.Width);
+        height = std::min(height, area.Height);
+        m_appWindow.MoveAndResize({area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height});
+    }
+
+    void MainWindow::RememberPlacement()
+    {
+        if (!m_hwnd) return;
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (!GetWindowPlacement(m_hwnd, &wp)) return;
+        auto& w = Ctx().settings.window;
+        w.valid = true;
+        w.x = wp.rcNormalPosition.left;
+        w.y = wp.rcNormalPosition.top;
+        w.width = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+        w.height = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+        w.maximized = wp.showCmd == SW_SHOWMAXIMIZED || IsZoomed(m_hwnd);
+    }
+
+    // ---- theme -------------------------------------------------------------------------------------------------
+
+    void MainWindow::ApplyTheme(Theme theme)
+    {
+        ElementTheme et = theme == Theme::Dark ? ElementTheme::Dark : theme == Theme::Light ? ElementTheme::Light : ElementTheme::Default;
+        RootGrid().RequestedTheme(et);
+        using Microsoft::UI::Windowing::TitleBarTheme;
+        m_appWindow.TitleBar().PreferredTheme(theme == Theme::Dark    ? TitleBarTheme::Dark
+                                              : theme == Theme::Light ? TitleBarTheme::Light
+                                                                      : TitleBarTheme::UseDefaultAppMode);
+        ThemeSystemButton().IsChecked(theme == Theme::System);
+        ThemeDarkButton().IsChecked(theme == Theme::Dark);
+        ThemeLightButton().IsChecked(theme == Theme::Light);
+    }
+
+    void MainWindow::OnThemeClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        auto tag = unbox_value<hstring>(sender.as<FrameworkElement>().Tag());
+        Theme t = tag == L"1" ? Theme::Dark : tag == L"2" ? Theme::Light : Theme::System;
+        Ctx().settings.theme = t;
+        ApplyTheme(t);
+        Ctx().Save();
+    }
+
+    // ---- options pane ------------------------------------------------------------------------------------------
+
+    void MainWindow::LoadOptionsToUi()
+    {
+        m_loading = true;
+        auto const& s = Ctx().settings;
+        auto const& o = s.options;
+        SeedBox().Value(static_cast<double>(o.seed));
+        SharpenMethodCombo().SelectedIndex(static_cast<int32_t>(o.sharpenMethod));
+        ColorFixCombo().SelectedIndex(static_cast<int32_t>(o.colorFix));
+        ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
+        ResizeWidthBox().Value(o.resize.width);
+        ResizeHeightBox().Value(o.resize.height);
+        ResizeFitCombo().SelectedIndex(static_cast<int32_t>(o.resize.fit));
+        ResizeConditionCombo().SelectedIndex(static_cast<int32_t>(o.resize.condition));
+        ResizeExpander().IsExpanded(s.resizeExpanded);
+        ParallelBox().Value(s.filesInParallel);
+        SaveAutoSwitch().IsOn(s.saveAutomatically);
+        m_loading = false;
+        UpdateScaleButtons();
+        SyncValueControls();
+        UpdateResizeUi();
+    }
+
+    // Puts the current option values into both the sliders and the value boxes beside them, without re-entering the handlers.
+    void MainWindow::SyncValueControls()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto const& o = Ctx().settings.options;
+        CreativitySlider().Value(o.creativity);
+        CreativityValueBox().Value(o.creativity);
+        FidelitySlider().Value(o.fidelity);
+        FidelityValueBox().Value(o.fidelity);
+        SharpenSlider().Value(o.sharpen);
+        SharpenValueBox().Value(o.sharpen);
+        m_loading = was;
+    }
+
+    void MainWindow::UpdateScaleButtons()
+    {
+        int32_t sc = Ctx().settings.options.scale;
+        Scale1Button().IsChecked(sc == 1);
+        Scale2Button().IsChecked(sc == 2);
+        Scale4Button().IsChecked(sc == 4);
+    }
+
+    void MainWindow::OnScaleClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        auto tag = unbox_value<hstring>(sender.as<FrameworkElement>().Tag());
+        Ctx().settings.options.scale = tag == L"1" ? 1 : tag == L"4" ? 4 : 2;
+        m_scaleNote.clear();
+        UpdateScaleButtons();
+        UpdateResizeUi();
+        UpdateModelStatus();
+        OnJobOptionsChanged();
+    }
+
+    void MainWindow::OnSliderChanged(IInspectable const& sender, Primitives::RangeBaseValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        auto& o = Ctx().settings.options;
+        auto slider = sender.as<Slider>();
+        double v = e.NewValue();
+        if (slider == CreativitySlider()) o.creativity = static_cast<int32_t>(std::lround(v));
+        else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
+        else if (slider == SharpenSlider()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        SyncValueControls();
+        if (slider == CreativitySlider()) OnJobOptionsChanged();
+        else OnPostOptionsChanged();
+    }
+
+    // A value typed into the box beside a slider. The box itself clamps to its range; the value is then snapped to the
+    // slider's step. Text that is not a number (or an empty box) puts the previous value back.
+    void MainWindow::OnValueBoxChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        auto& o = Ctx().settings.options;
+        double const v = e.NewValue();
+        if (std::isfinite(v))
+        {
+            if (box == CreativityValueBox()) o.creativity = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
+            else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
+            else if (box == SharpenValueBox()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        }
+        // Posted, so the box finishes its own update before it is given the corrected value.
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            if (auto self = weak.get()) self->SyncValueControls();
+        });
+        if (box == CreativityValueBox()) OnJobOptionsChanged();
+        else OnPostOptionsChanged();
+    }
+
+    // ---- divider between the options pane and the viewer ----------------------------------------------------------
+
+    // The narrowest pane at which every drop-down in it shows its longest entry in full: the pane's width minus the
+    // drop-down's width is the space around it, and the drop-down needs its longest text plus its own padding and arrow.
+    void MainWindow::ComputePaneMinimum()
+    {
+        double const pane = OptionsColumn().ActualWidth();
+        double need = 0.0;
+        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo()})
+        {
+            double const comboWidth = combo.ActualWidth();
+            if (comboWidth <= 0.0) continue;
+            double widest = 0.0;
+            for (auto const& item : combo.Items())
+            {
+                hstring text;
+                if (auto cbi = item.try_as<ComboBoxItem>()) text = unbox_value_or<hstring>(cbi.Content(), L"");
+                else text = unbox_value_or<hstring>(item, L"");
+                TextBlock probe;
+                probe.Text(text);
+                probe.FontFamily(combo.FontFamily());
+                probe.FontSize(combo.FontSize());
+                probe.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+                widest = std::max(widest, static_cast<double>(probe.DesiredSize().Width));
+            }
+            // ComboBox template: 12 left padding, a 38-wide arrow column, 1 border each side, plus 4 to spare.
+            double const comboNeed = widest + 12.0 + 38.0 + 2.0 + 4.0;
+            need = std::max(need, pane - comboWidth + comboNeed);
+        }
+        m_paneMin = std::max(300.0, std::ceil(need));
+        ApplyPaneWidth();
+    }
+
+    double MainWindow::PaneMaximum()
+    {
+        return std::max(m_paneMin, std::floor(0.30 * BodyGrid().ActualWidth()));
+    }
+
+    // Applies the remembered width (0 = the default, which is the minimum), held between the minimum and 30 % of the
+    // window. The remembered value itself is kept, so a window made larger again gets the wider pane back.
+    void MainWindow::ApplyPaneWidth()
+    {
+        if (m_paneMin <= 0.0) return;
+        double const requested = Ctx().settings.optionsPaneWidth;
+        double const w = requested <= 0.0 ? m_paneMin : std::clamp(requested, m_paneMin, PaneMaximum());
+        if (std::fabs(OptionsColumn().Width().Value - w) > 0.25) OptionsColumn().Width(GridLengthHelper::FromPixels(w));
+    }
+
+    void MainWindow::SetPaneWidth(double requested)
+    {
+        double const w = std::clamp(requested, m_paneMin, PaneMaximum());
+        Ctx().settings.optionsPaneWidth = w <= m_paneMin + 0.5 ? 0.0 : w;
+        ApplyPaneWidth();
+    }
+
+    void MainWindow::OnBodySizeChanged(IInspectable const&, SizeChangedEventArgs const&)
+    {
+        ApplyPaneWidth();
+    }
+
+    void MainWindow::OnSplitterPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        auto point = e.GetCurrentPoint(BodyGrid());
+        if (!point.Properties().IsLeftButtonPressed()) return;
+        PaneSplitter().CapturePointer(e.Pointer()); // the Thumb has normally captured it already
+        m_splitDragging = true;
+        m_splitStartX = point.Position().X;
+        m_splitStartWidth = OptionsColumn().ActualWidth();
+        SplitterLine().Width(3);
+        PaneSplitter().Focus(FocusState::Pointer);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSplitterMoved(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        if (!m_splitDragging) return;
+        double const x = e.GetCurrentPoint(BodyGrid()).Position().X;
+        SetPaneWidth(m_splitStartWidth + (x - m_splitStartX));
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSplitterReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        if (!m_splitDragging) return;
+        PaneSplitter().ReleasePointerCapture(e.Pointer());
+        m_splitDragging = false;
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSplitterCaptureLost(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    {
+        m_splitDragging = false;
+        SplitterLine().Width(1);
+    }
+
+    void MainWindow::OnSplitterEntered(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    {
+        SplitterLine().Width(3);
+    }
+
+    void MainWindow::OnSplitterExited(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    {
+        if (!m_splitDragging) SplitterLine().Width(1);
+    }
+
+    // Left and Right move the divider by 16 effective pixels, Home and End go to the narrowest and widest pane.
+    void MainWindow::OnSplitterKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
+    {
+        using Windows::System::VirtualKey;
+        double const w = OptionsColumn().ActualWidth();
+        switch (e.Key())
+        {
+        case VirtualKey::Left: SetPaneWidth(w - 16.0); break;
+        case VirtualKey::Right: SetPaneWidth(w + 16.0); break;
+        case VirtualKey::Home: SetPaneWidth(m_paneMin); break;
+        case VirtualKey::End: SetPaneWidth(PaneMaximum()); break;
+        default: return;
+        }
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSplitterDoubleTapped(IInspectable const&, Input::DoubleTappedRoutedEventArgs const& e)
+    {
+        SetPaneWidth(m_paneMin);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSeedChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(static_cast<double>(Ctx().settings.options.seed)); // an emptied box returns to the last value
+            return;
+        }
+        int64_t seed = static_cast<int64_t>(std::llround(v));
+        if (seed < -1) seed = -1;
+        Ctx().settings.options.seed = seed;
+        if (static_cast<double>(seed) != v) box.Value(static_cast<double>(seed));
+        OnJobOptionsChanged();
+    }
+
+    void MainWindow::OnDiceClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        static std::mt19937_64 rng{std::random_device{}()};
+        int64_t seed = static_cast<int64_t>(rng() % 4294967296ull);
+        Ctx().settings.options.seed = seed;
+        m_loading = true;
+        SeedBox().Value(static_cast<double>(seed));
+        m_loading = false;
+        OnJobOptionsChanged();
+    }
+
+    void MainWindow::OnComboChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto combo = sender.as<ComboBox>();
+        int32_t i = combo.SelectedIndex();
+        if (i < 0) return;
+        auto& o = Ctx().settings.options;
+        if (combo == SharpenMethodCombo()) o.sharpenMethod = static_cast<SharpenMethod>(i);
+        else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
+        else if (combo == ResizeModeCombo()) o.resize.mode = static_cast<ResizeMode>(i);
+        else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
+        else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
+        UpdateResizeUi();
+        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged();
+        else OnJobOptionsChanged();
+    }
+
+    void MainWindow::OnResizeNumberChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        auto& r = Ctx().settings.options.resize;
+        double v = e.NewValue();
+        int32_t& field = box == ResizeWidthBox() ? r.width : r.height;
+        if (!std::isfinite(v))
+        {
+            box.Value(field);
+            return;
+        }
+        field = std::clamp(static_cast<int32_t>(std::lround(v)), 16, 65536);
+        UpdateResizeUi();
+        OnJobOptionsChanged();
+    }
+
+    void MainWindow::UpdateResizeUi()
+    {
+        auto const& r = Ctx().settings.options.resize;
+        bool none = r.mode == ResizeMode::None;
+        bool side = r.mode == ResizeMode::LongestSide || r.mode == ResizeMode::ShortestSide;
+        // Fields that do not apply are hidden (UI design 3.3).
+        ResizeWidthBox().Visibility(r.mode == ResizeMode::Width || r.mode == ResizeMode::WidthAndHeight || side ? Visibility::Visible : Visibility::Collapsed);
+        ResizeWidthBox().Header(box_value(side ? Str(L"ResizeSideHeader") : Str(L"ResizeWidthHeader")));
+        ResizeHeightBox().Visibility(r.mode == ResizeMode::Height || r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
+        ResizeFitCombo().Visibility(r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
+        ResizeConditionCombo().Visibility(none ? Visibility::Collapsed : Visibility::Visible);
+
+        std::wstring state;
+        switch (r.mode)
+        {
+        case ResizeMode::None: state = Str(L"ResizeStateNone"); break;
+        case ResizeMode::Width: state = StrF(L"ResizeStateWidth", {std::to_wstring(r.width)}); break;
+        case ResizeMode::Height: state = StrF(L"ResizeStateHeight", {std::to_wstring(r.height)}); break;
+        case ResizeMode::WidthAndHeight: state = StrF(L"ResizeStateBoth", {std::to_wstring(r.width), std::to_wstring(r.height)}); break;
+        case ResizeMode::LongestSide: state = StrF(L"ResizeStateLongest", {std::to_wstring(r.width)}); break;
+        case ResizeMode::ShortestSide: state = StrF(L"ResizeStateShortest", {std::to_wstring(r.width)}); break;
+        }
+        ResizeStateText().Text(state);
+        UpdateSizesText();
+    }
+
+    void MainWindow::OnResizeExpanding(Expander const&, ExpanderExpandingEventArgs const&)
+    {
+        if (!m_loading) Ctx().settings.resizeExpanded = true;
+    }
+
+    void MainWindow::OnResizeCollapsed(Expander const&, ExpanderCollapsedEventArgs const&)
+    {
+        if (!m_loading) Ctx().settings.resizeExpanded = false;
+    }
+
+    void MainWindow::OnParallelChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(Ctx().settings.filesInParallel);
+            return;
+        }
+        Ctx().settings.filesInParallel = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 8);
+    }
+
+    void MainWindow::OnSaveAutoToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_loading) Ctx().settings.saveAutomatically = SaveAutoSwitch().IsOn();
+    }
+
+    // ---- settings dialog ---------------------------------------------------------------------------------------
+
+    Windows::Foundation::IAsyncAction MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_settingsOpen) co_return;
+        m_settingsOpen = true;
+        auto strong = get_strong();
+        hstring failure;
+        try
+        {
+            SRUpscale::SettingsDialog dialog;
+            get_self<implementation::SettingsDialog>(dialog)->SetHost(this);
+            dialog.XamlRoot(Content().XamlRoot());
+            dialog.RequestedTheme(RootGrid().RequestedTheme());
+            auto result = co_await dialog.ShowAsync();
+            OutputDebugStringW((L"SRUpscale: settings dialog closed, result " + std::to_wstring(static_cast<int>(result)) + L"\n").c_str());
+        }
+        catch (hresult_error const& e)
+        {
+            failure = e.message();
+        }
+        m_settingsOpen = false;
+        if (!failure.empty()) ShowMessage(failure, InfoBarSeverity::Error);
+        Ctx().Save();
+        RefreshModelList();
+        OnJobOptionsChanged(); // overlap and the engine choices make the tiles too
+    }
+
+    void MainWindow::OnAcceleratorOpen(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        e.Handled(true);
+        OnOpenClick(nullptr, nullptr);
+    }
+    void MainWindow::OnAcceleratorOpenFolder(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        e.Handled(true);
+        OnOpenFolderClick(nullptr, nullptr);
+    }
+    void MainWindow::OnAcceleratorSaveAs(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        e.Handled(true);
+        if (SaveAsButton().IsEnabled()) OnSaveAsClick(nullptr, nullptr);
+    }
+    void MainWindow::OnAcceleratorUpscale(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        e.Handled(true);
+        if (UpscaleButton().IsEnabled()) OnUpscaleClick(nullptr, nullptr);
+    }
+    // Ctrl+V pastes files into the queue, except in a text field, which pastes text as usual.
+    void MainWindow::OnAcceleratorPaste(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
+        e.Handled(true);
+        PasteFromClipboard();
+    }
+
+    void MainWindow::ShowMessage(hstring const& text, InfoBarSeverity severity)
+    {
+        MessageBar().Severity(severity);
+        MessageBar().Message(text);
+        MessageBar().Content(nullptr);
+        MessageBar().IsOpen(true);
+    }
+}

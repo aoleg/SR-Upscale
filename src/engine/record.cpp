@@ -1,0 +1,578 @@
+// C interface: the parameter record, the PNG writer that stores it, and the reader.
+#include <windows.h>
+#include <objidl.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "api_internal.h"
+#include "api_objects.h"
+#include "image_io.h"
+#include "record_json.h"
+
+using Microsoft::WRL::ComPtr;
+
+struct srup_record {
+    std::string json;
+    int major = 1, minor = 0;
+    std::string software;
+};
+
+namespace srup {
+
+namespace {
+
+constexpr const char* kRecordKeyword = "SR-Upscale-Record";
+constexpr const char* kRecordTitle = "SR Upscale parameters";
+constexpr const char* kSoftwareName = "SR Upscale";
+constexpr int kMajor = 1, kMinor = 0;
+constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
+
+uint32_t crc32(const uint8_t* p, size_t n, uint32_t c = 0) {
+    static const auto table = [] {
+        std::vector<uint32_t> t(256);
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; ++k) v = (v & 1) ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            t[i] = v;
+        }
+        return t;
+    }();
+    c = ~c;
+    for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return ~c;
+}
+
+void put_be32(std::vector<uint8_t>& v, uint32_t x) {
+    v.push_back(static_cast<uint8_t>(x >> 24));
+    v.push_back(static_cast<uint8_t>(x >> 16));
+    v.push_back(static_cast<uint8_t>(x >> 8));
+    v.push_back(static_cast<uint8_t>(x));
+}
+uint32_t be32(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+}
+
+void append_chunk(std::vector<uint8_t>& out, const char type[4], const std::string& data) {
+    put_be32(out, static_cast<uint32_t>(data.size()));
+    const size_t start = out.size();
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), data.begin(), data.end());
+    put_be32(out, crc32(out.data() + start, out.size() - start));
+}
+
+// iTXt: keyword, NUL, compression flag 0, method 0, empty language tag, NUL, empty translated keyword, NUL, text
+std::vector<uint8_t> record_chunks(const srup_record& r) {
+    std::vector<uint8_t> out;
+    std::string itxt = kRecordKeyword;
+    itxt += '\0';
+    itxt += '\0';
+    itxt += '\0';
+    itxt += '\0';
+    itxt += '\0';
+    itxt += r.json;
+    append_chunk(out, "iTXt", itxt);
+    if (!r.software.empty()) append_chunk(out, "tEXt", std::string("Software") + '\0' + r.software);
+    return out;
+}
+
+std::string file_name_only(const char* s) {
+    if (!s) return {};
+    std::string n = s;
+    const size_t k = n.find_last_of("/\\");
+    return k == std::string::npos ? n : n.substr(k + 1);
+}
+
+std::string num(double v) {
+    char buf[32];
+    auto r = std::to_chars(buf, buf + sizeof buf, v);
+    return std::string(buf, r.ptr);
+}
+std::string numf(float v) {
+    char buf[32];
+    auto r = std::to_chars(buf, buf + sizeof buf, v);  // shortest text that reads back as the same float
+    return std::string(buf, r.ptr);
+}
+std::string q(const std::string& s) { return rjson::quote(s); }
+
+const char* precision_name(int p) {
+    switch (p) {
+        case SRUP_PRECISION_BF16: return "bf16";
+        case SRUP_PRECISION_INT8_CONVROT: return "int8-convrot";
+    }
+    return "unknown";
+}
+const char* layout_name(int l) {
+    switch (l) {
+        case SRUP_VAE_DIFFUSERS: return "diffusers";
+        case SRUP_VAE_BFL: return "bfl";
+    }
+    return "unknown";
+}
+
+// Validates a parsed record; returns the state.
+srup_record_state check_record(const rjson::Value& v, int* major, int* minor, std::string* why) {
+    auto bad = [&](const char* w) {
+        *why = w;
+        return SRUP_RECORD_DAMAGED;
+    };
+    if (v.kind != rjson::Value::Object) return bad("not a JSON object");
+    const rjson::Value* rec = v.get("record");
+    const rjson::Value* ver = v.get("version");
+    if (!rec || rec->kind != rjson::Value::String || rec->str != kRecordTitle) return bad("\"record\" missing or wrong");
+    if (!ver || ver->kind != rjson::Value::String) return bad("\"version\" missing or not a string");
+    const std::string& vs = ver->str;
+    const size_t dot = vs.find('.');
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= vs.size() ||
+        vs.find_first_not_of("0123456789", 0) != dot || vs.find_first_not_of("0123456789", dot + 1) != std::string::npos ||
+        vs.size() > 12)
+        return bad("\"version\" is not major.minor");
+    *major = std::stoi(vs.substr(0, dot));
+    *minor = std::stoi(vs.substr(dot + 1));
+    if (*major > kMajor) return SRUP_RECORD_NEWER;
+    if (*major < 1) return bad("\"version\" major below 1");
+    const rjson::Value* sw = v.get("software");
+    const rjson::Value* swn = sw ? sw->get("name") : nullptr;
+    if (!swn || swn->kind != rjson::Value::String) return bad("\"software.name\" missing or not a string");
+    const rjson::Value* up = v.get("upscale");
+    const rjson::Value* sc = up ? up->get("scale") : nullptr;
+    if (!sc || sc->kind != rjson::Value::Number) return bad("\"upscale.scale\" missing or not a number");
+    const rjson::Value* out = v.get("output");
+    if (!out || out->kind != rjson::Value::Object) return bad("\"output\" missing or not an object");
+    for (const char* k : {"width", "height"}) {
+        const rjson::Value* d = out->get(k);
+        if (d && d->kind != rjson::Value::Number) return bad("\"output\" size is not a number");
+    }
+    return SRUP_RECORD_VALID;
+}
+
+// ---- PNG writing --------------------------------------------------------------------------------------------------
+
+// A write-only IStream over a file that inserts `insert` after the first 33 bytes (signature and IHDR): the encoder
+// sees a plain PNG stream, the file gets the record chunks directly after IHDR. Positions at or past 33 are shifted.
+class InsertingFileStream : public IStream {
+public:
+    InsertingFileStream(HANDLE h, std::vector<uint8_t> insert) : h_(h), ins_(std::move(insert)) {}
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IStream) || riid == __uuidof(ISequentialStream)) {
+            *ppv = static_cast<IStream*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG r = --refs_;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    // ISequentialStream
+    HRESULT STDMETHODCALLTYPE Read(void*, ULONG, ULONG*) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE Write(const void* pv, ULONG cb, ULONG* written) override {
+        const uint8_t* p = static_cast<const uint8_t*>(pv);
+        ULONG done = 0;
+        while (done < cb) {
+            ULONG n = cb - done;
+            if (pos_ < kHead) n = static_cast<ULONG>(std::min<uint64_t>(n, kHead - pos_));
+            if (!write_at(physical(pos_), p + done, n)) {
+                if (written) *written = done;
+                return STG_E_WRITEFAULT;
+            }
+            pos_ += n;
+            done += n;
+            if (pos_ == kHead && !inserted_) {
+                if (!write_at(kHead, ins_.data(), static_cast<ULONG>(ins_.size()))) return STG_E_WRITEFAULT;
+                inserted_ = true;
+            }
+            size_ = std::max(size_, pos_);
+        }
+        if (written) *written = done;
+        return S_OK;
+    }
+
+    // IStream
+    HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER move, DWORD origin, ULARGE_INTEGER* newpos) override {
+        int64_t base = 0;
+        if (origin == STREAM_SEEK_CUR) base = static_cast<int64_t>(pos_);
+        else if (origin == STREAM_SEEK_END) base = static_cast<int64_t>(size_);
+        else if (origin != STREAM_SEEK_SET) return STG_E_INVALIDFUNCTION;
+        const int64_t np = base + move.QuadPart;
+        if (np < 0) return STG_E_INVALIDFUNCTION;
+        pos_ = static_cast<uint64_t>(np);
+        if (newpos) newpos->QuadPart = pos_;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER sz) override {
+        size_ = sz.QuadPart;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Revert() override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Stat(STATSTG* st, DWORD) override {
+        if (!st) return STG_E_INVALIDPOINTER;
+        std::memset(st, 0, sizeof *st);
+        st->type = STGTY_STREAM;
+        st->cbSize.QuadPart = size_;
+        st->grfMode = STGM_WRITE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Clone(IStream**) override { return E_NOTIMPL; }
+
+    bool complete() const { return inserted_ || ins_.empty(); }
+    uint64_t physical_size() const { return size_ + (size_ >= kHead ? ins_.size() : 0); }
+
+private:
+    static constexpr uint64_t kHead = 33;  // PNG signature (8) + IHDR chunk (4 + 4 + 13 + 4)
+    uint64_t physical(uint64_t logical) const { return logical < kHead ? logical : logical + ins_.size(); }
+    bool write_at(uint64_t off, const uint8_t* p, ULONG n) {
+        if (n == 0) return true;
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(off);
+        ov.OffsetHigh = static_cast<DWORD>(off >> 32);
+        DWORD w = 0;
+        return WriteFile(h_, p, n, &w, &ov) && w == n;
+    }
+
+    std::atomic<ULONG> refs_{1};
+    HANDLE h_;
+    std::vector<uint8_t> ins_;
+    uint64_t pos_ = 0, size_ = 0;
+    bool inserted_ = false;
+};
+
+void hr_ok(HRESULT hr, const char* what) {
+    if (FAILED(hr)) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "PNG: %s (HRESULT 0x%08lX)", what, static_cast<unsigned long>(hr));
+        throw ApiError(hr == E_OUTOFMEMORY ? SRUP_E_HOST_OUT_OF_MEMORY : SRUP_E_IO, buf);
+    }
+}
+
+std::wstring temp_name_beside(const std::filesystem::path& target) {
+    std::random_device rd;
+    wchar_t buf[40];
+    std::swprintf(buf, 40, L".%08x%08x.srup-tmp", rd(), rd());
+    return target.wstring() + buf;
+}
+
+void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
+    const std::filesystem::path target(o.path);
+    const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
+    if (!overwrite && GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES)
+        throw ApiError(SRUP_E_EXISTS, utf8_from_wide(target.filename().wstring()) + " exists");
+    const std::wstring tmp = temp_name_beside(target);
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        throw ApiError(e == ERROR_PATH_NOT_FOUND ? SRUP_E_NOT_FOUND : SRUP_E_IO,
+                       "cannot create a file in the folder of " + utf8_from_wide(target.wstring()));
+    }
+    bool ok = false;
+    try {
+        WicScope com;
+        IWICImagingFactory* f = wic_factory();
+        // source metadata first, then the record and Software
+        std::vector<uint8_t> ins;
+        if (o.metadata_source) ins = metadata_chunks(o.metadata_source->meta, o.width, o.height);
+        if (rec) {
+            const std::vector<uint8_t> r = record_chunks(*rec);
+            ins.insert(ins.end(), r.begin(), r.end());
+        }
+        ComPtr<InsertingFileStream> stream;
+        stream.Attach(new InsertingFileStream(h, std::move(ins)));
+        ComPtr<IWICBitmapEncoder> enc;
+        hr_ok(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc), "encoder");
+        hr_ok(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache), "encoder init");
+        ComPtr<IWICBitmapFrameEncode> frame;
+        hr_ok(enc->CreateNewFrame(&frame, nullptr), "frame");
+        hr_ok(frame->Initialize(nullptr), "frame init");
+        hr_ok(frame->SetSize(static_cast<UINT>(o.width), static_cast<UINT>(o.height)), "frame size");
+        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        hr_ok(frame->SetPixelFormat(&fmt), "pixel format");
+        if (!IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR))
+            throw ApiError(SRUP_E_INTERNAL, "PNG encoder does not take 24-bit BGR");
+        // the whole image in one WritePixels call, as the CLI always did (the encoded bytes depend on it)
+        const size_t row = static_cast<size_t>(o.width) * 3;
+        std::vector<uint8_t> bgr(row * o.height);
+        const int src_px = o.format == SRUP_FORMAT_BGRA8 ? 4 : 3;
+        for (int y = 0; y < o.height; ++y) {
+            const uint8_t* s = static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride;
+            uint8_t* d = bgr.data() + row * y;
+            for (int x = 0; x < o.width; ++x) {
+                const uint8_t* px = s + static_cast<size_t>(x) * src_px;
+                if (src_px == 3) d[3 * x] = px[2], d[3 * x + 1] = px[1], d[3 * x + 2] = px[0];
+                else d[3 * x] = px[0], d[3 * x + 1] = px[1], d[3 * x + 2] = px[2];
+            }
+        }
+        if (bgr.size() > 0xffffffffu) throw ApiError(SRUP_E_INVALID_ARGUMENT, "image too large for one PNG write");
+        hr_ok(frame->WritePixels(static_cast<UINT>(o.height), static_cast<UINT>(row), static_cast<UINT>(bgr.size()),
+                                 bgr.data()),
+              "write pixels");
+        hr_ok(frame->Commit(), "frame commit");
+        hr_ok(enc->Commit(), "encoder commit");
+        if (!stream->complete()) throw ApiError(SRUP_E_INTERNAL, "PNG: no IHDR was written");
+        LARGE_INTEGER end;
+        end.QuadPart = static_cast<LONGLONG>(stream->physical_size());
+        if (!SetFilePointerEx(h, end, nullptr, FILE_BEGIN) || !SetEndOfFile(h) || !FlushFileBuffers(h))
+            throw ApiError(SRUP_E_IO, "cannot finish " + utf8_from_wide(tmp));
+        ok = true;
+    } catch (...) {
+        CloseHandle(h);
+        DeleteFileW(tmp.c_str());
+        throw;
+    }
+    CloseHandle(h);
+    (void)ok;
+    if (!MoveFileExW(tmp.c_str(), target.c_str(), (overwrite ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD e = GetLastError();
+        DeleteFileW(tmp.c_str());
+        if (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS)
+            throw ApiError(SRUP_E_EXISTS, utf8_from_wide(target.filename().wstring()) + " exists");
+        throw ApiError(SRUP_E_IO, "cannot rename the written file to " + utf8_from_wide(target.wstring()));
+    }
+}
+
+// ---- reading ------------------------------------------------------------------------------------------------------
+
+struct FileHandle {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    ~FileHandle() {
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    bool read(void* p, DWORD n) {
+        DWORD got = 0;
+        return ReadFile(h, p, n, &got, nullptr) && got == n;
+    }
+    bool skip(int64_t n) {
+        LARGE_INTEGER d;
+        d.QuadPart = n;
+        return SetFilePointerEx(h, d, nullptr, FILE_CURRENT) != 0;
+    }
+};
+
+}  // namespace
+
+}  // namespace srup
+
+using namespace srup;
+
+extern "C" {
+
+void srup_record_extra_init(srup_record_extra* x) {
+    if (!x) return;
+    std::memset(x, 0, sizeof *x);
+    x->size = sizeof *x;
+}
+
+srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, srup_record** out) {
+    return api_guard([&] {
+        if (!job || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "job or out is null");
+        *out = nullptr;
+        srup_record_extra d;
+        srup_record_extra_init(&d);
+        const srup_record_extra x = xin ? read_struct(xin, d) : d;
+        const Job& J = *job->job;
+        ModelBinding b;
+        {
+            std::lock_guard lk(J.binding_mutex);
+            b = J.binding;
+        }
+        if (!b.bound) throw ApiError(SRUP_E_TILES_MISSING, "the job has no computed tile, so no model to record");
+        if (x.options_json) {
+            rjson::Value v;
+            std::string why;
+            if (!rjson::parse(x.options_json, &v, &why)) throw ApiError(SRUP_E_RECORD, "options are not JSON: " + why);
+            if (v.kind != rjson::Value::Object) throw ApiError(SRUP_E_RECORD, "options are not a JSON object");
+        }
+        for (const char* s : {x.app_version, x.source_name, x.source_sha256})
+            if (s && !rjson::valid_utf8(s)) throw ApiError(SRUP_E_RECORD, "a text field is not UTF-8");
+        const Grid& g = J.grid();
+        const srup_job_settings& s = J.settings();
+        const std::string app = x.app_version && *x.app_version ? x.app_version : srup_engine_version();
+        const int sw = x.source_width > 0 ? x.source_width : g.W, sh = x.source_height > 0 ? x.source_height : g.H;
+        std::string j = "{\n";
+        j += "  \"record\": " + q(kRecordTitle) + ",\n";
+        j += "  \"version\": \"" + std::to_string(kMajor) + "." + std::to_string(kMinor) + "\",\n";
+        j += "  \"software\": {\"name\": " + q(kSoftwareName) + ", \"version\": " + q(app) +
+             ", \"engine\": " + q(srup_engine_version()) + "},\n";
+        j += "  \"source\": {";
+        const std::string sname = file_name_only(x.source_name);
+        if (!sname.empty()) j += "\"name\": " + q(sname) + ", ";
+        j += "\"width\": " + std::to_string(sw) + ", \"height\": " + std::to_string(sh);
+        if (x.source_sha256 && *x.source_sha256) j += ", \"sha256\": " + q(x.source_sha256);
+        j += "},\n";
+        j += "  \"input\": {\"width\": " + std::to_string(g.W) + ", \"height\": " + std::to_string(g.H) + "},\n";
+        j += "  \"output\": {\"width\": " + std::to_string(g.outW) + ", \"height\": " + std::to_string(g.outH) + "},\n";
+        j += "  \"upscale\": {\"scale\": " + std::to_string(s.scale);
+        if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity);
+        j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
+             ", \"overlap\": " + num(s.overlap) + "},\n";
+        j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
+             (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"precision\": \"" +
+             precision_name(b.transformer.precision) + "\", \"bytes\": " + std::to_string(b.transformer.file_bytes) +
+             ", \"fingerprint\": " + q(b.transformer.fingerprint) + "},\n";
+        j += "  \"vae\": {\"name\": " + q(b.vae_name) + ", \"kind\": \"vae\", \"layout\": \"" +
+             layout_name(b.vae.vae_layout) + "\", \"bytes\": " + std::to_string(b.vae.file_bytes) +
+             ", \"fingerprint\": " + q(b.vae.fingerprint) + "},\n";
+        j += "  \"engine\": {\"attention\": " + q(b.attention) + ", \"int8_path\": \"" +
+             (b.int8_path == 1 ? "fused" : b.int8_path == 2 ? "dequant" : "none") +
+             "\", \"exact_input\": " + (s.exact_input ? "true" : "false") + "}";
+        if (x.options_json) j += ",\n  \"options\": " + std::string(x.options_json);
+        j += "\n}\n";
+        auto r = std::make_unique<srup_record>();
+        r->json = std::move(j);
+        r->major = kMajor, r->minor = kMinor;
+        r->software = std::string(kSoftwareName) + " " + app;
+        *out = r.release();
+        return SRUP_OK;
+    });
+}
+
+const char* srup_record_json(const srup_record* r) { return r ? r->json.c_str() : ""; }
+int32_t srup_record_version_major(const srup_record* r) { return r ? r->major : 0; }
+int32_t srup_record_version_minor(const srup_record* r) { return r ? r->minor : 0; }
+const char* srup_record_software(const srup_record* r) { return r ? r->software.c_str() : ""; }
+void srup_record_destroy(srup_record* r) { delete r; }
+
+void srup_png_write_options_init(srup_png_write_options* o) {
+    if (!o) return;
+    std::memset(o, 0, sizeof *o);
+    o->size = sizeof *o;
+    o->format = SRUP_FORMAT_RGB8;
+}
+
+srup_status srup_png_write(const srup_png_write_options* oin) {
+    return api_guard([&] {
+        if (!size_ok(oin)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "options are null");
+        srup_png_write_options d;
+        srup_png_write_options_init(&d);
+        const srup_png_write_options o = read_struct(oin, d);
+        if (!o.path || !o.pixels || o.width < 1 || o.height < 1)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, pixels or size missing");
+        if (o.format != SRUP_FORMAT_RGB8 && o.format != SRUP_FORMAT_BGRA8)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "format must be RGB8 or BGRA8");
+        if (o.stride < static_cast<size_t>(o.width) * (o.format == SRUP_FORMAT_BGRA8 ? 4 : 3))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
+        write_png_file(o, o.record);
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out) {
+    return api_guard([&] {
+        if (!path || !state || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, state or out is null");
+        *state = SRUP_RECORD_NONE;
+        *out = nullptr;
+        FileHandle f;
+        f.h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                          OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (f.h == INVALID_HANDLE_VALUE) {
+            const DWORD e = GetLastError();
+            const bool nf = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+            throw ApiError(nf ? SRUP_E_NOT_FOUND : SRUP_E_IO, "cannot open " + utf8_from_wide(path));
+        }
+        static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        uint8_t head[8];
+        if (!f.read(head, 8) || std::memcmp(head, sig, 8) != 0)
+            throw ApiError(SRUP_E_UNSUPPORTED_FILE, utf8_from_wide(path) + " is not a PNG file");
+        std::string software, text;
+        bool found = false, damaged = false;
+        std::string why;
+        for (;;) {
+            uint8_t ch[8];
+            if (!f.read(ch, 8)) break;  // truncated file: whatever was found so far
+            const uint32_t len = be32(ch);
+            const std::string type(reinterpret_cast<char*>(ch + 4), 4);
+            if (type == "IDAT" || type == "IEND") break;
+            const bool want = (type == "iTXt" && !found) || (type == "tEXt" && software.empty());
+            if (!want || len > kMaxRecordBytes) {
+                if (want && type == "iTXt" && len > kMaxRecordBytes) {
+                    // could be ours; too large to be a record
+                }
+                if (!f.skip(static_cast<int64_t>(len) + 4)) break;
+                continue;
+            }
+            std::vector<uint8_t> data(len + 4);
+            if (!f.read(data.data(), len + 4)) {
+                if (type == "iTXt") damaged = true, why = "file ends inside a text chunk";
+                break;
+            }
+            uint32_t c = crc32(ch + 4, 4);
+            c = crc32(data.data(), len, c);
+            const bool crc_ok = c == be32(data.data() + len);
+            const std::string body(reinterpret_cast<char*>(data.data()), len);
+            const size_t nul = body.find('\0');
+            const std::string key = body.substr(0, nul);
+            if (type == "tEXt") {
+                if (key == "Software" && crc_ok && nul != std::string::npos) software = body.substr(nul + 1);
+                continue;
+            }
+            if (key != kRecordKeyword) continue;
+            found = true;
+            if (!crc_ok) {
+                damaged = true, why = "CRC mismatch";
+                continue;
+            }
+            // compression flag, method, language tag NUL, translated keyword NUL, text
+            size_t p = nul + 1;
+            if (p + 2 > body.size()) {
+                damaged = true, why = "iTXt header cut";
+                continue;
+            }
+            const uint8_t flag = static_cast<uint8_t>(body[p]);
+            p += 2;
+            const size_t lang_end = body.find('\0', p);
+            const size_t tk_end = lang_end == std::string::npos ? lang_end : body.find('\0', lang_end + 1);
+            if (tk_end == std::string::npos) {
+                damaged = true, why = "iTXt header cut";
+                continue;
+            }
+            if (flag != 0) {
+                damaged = true, why = "compressed text";
+                continue;
+            }
+            text = body.substr(tk_end + 1);
+        }
+        if (!found) return SRUP_OK;
+        int major = 0, minor = 0;
+        srup_record_state st = SRUP_RECORD_DAMAGED;
+        if (!damaged) {
+            rjson::Value v;
+            if (!rjson::parse(text, &v, &why)) why = "not JSON: " + why;
+            else st = check_record(v, &major, &minor, &why);
+        }
+        *state = st;
+        if (st == SRUP_RECORD_DAMAGED) {
+            api_set_message("damaged record: " + why);
+            return SRUP_OK;
+        }
+        auto r = std::make_unique<srup_record>();
+        r->json = std::move(text);
+        r->major = major, r->minor = minor;
+        r->software = std::move(software);
+        *out = r.release();
+        return SRUP_OK;
+    });
+}
+
+}  // extern "C"

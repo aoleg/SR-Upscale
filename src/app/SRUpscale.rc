@@ -1,0 +1,14 @@
+// Resources of the application: the icon and the version (both shared with the launcher) and the viewer's cursors
+// (drawn by a script; open hand, closed hand, magnifier).
+#include "CursorIds.h"
+#include "IconIds.h"
+
+#define SRUP_FILE_DESCRIPTION "SR Upscale"
+#define SRUP_ORIGINAL_FILENAME "SRUpscale.App.exe"
+#include "Version.rc2"
+
+IDI_SRUP_APP ICON "..\\..\\assets\\icons\\app.ico"
+
+IDC_SRUP_HAND_OPEN CURSOR "Assets\\hand-open.cur"
+IDC_SRUP_HAND_CLOSED CURSOR "Assets\\hand-closed.cur"
+IDC_SRUP_ZOOM_IN CURSOR "Assets\\zoom-in.cur"

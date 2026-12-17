@@ -1,0 +1,35 @@
+# The release archive: every file of the release folder except what is local to one machine (settings files,
+# logs, the models folder), under a top folder named like the archive.
+# Run by the package_release target: cmake -DSRC=<release folder> -DOUT_DIR=<folder> -DNAME=<name> -P package.cmake
+if(NOT IS_DIRECTORY "${SRC}")
+    message(FATAL_ERROR "release folder ${SRC} not found; build the release preset first")
+endif()
+file(GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${SRC}" "${SRC}/*")
+list(SORT files)
+set(stage "${OUT_DIR}/stage")
+file(REMOVE_RECURSE "${stage}")
+set(total 0)
+foreach(f IN LISTS files)
+    string(TOLOWER "${f}" lf)
+    if(lf MATCHES "^models/" OR lf MATCHES "\\.(ini|log|tmp)$" OR lf MATCHES "(^|/)thumbs\\.db$")
+        message(STATUS "left out: ${f}")
+        continue()
+    endif()
+    get_filename_component(dir "${f}" DIRECTORY)
+    file(COPY "${SRC}/${f}" DESTINATION "${stage}/${NAME}/${dir}")
+    file(SIZE "${SRC}/${f}" size)
+    math(EXPR total "${total} + ${size}")
+    message(STATUS "${size}  ${f}")
+endforeach()
+# An empty models folder, so that the application's default models folder exists in a fresh copy (its contents are
+# never packed).
+file(MAKE_DIRECTORY "${stage}/${NAME}/models")
+file(REMOVE "${OUT_DIR}/${NAME}.zip")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${OUT_DIR}/${NAME}.zip" --format=zip "${NAME}"
+                WORKING_DIRECTORY "${stage}" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "zip failed")
+endif()
+file(REMOVE_RECURSE "${stage}")
+file(SIZE "${OUT_DIR}/${NAME}.zip" zsize)
+message(STATUS "${total} bytes in the files; archive ${OUT_DIR}/${NAME}.zip, ${zsize} bytes")

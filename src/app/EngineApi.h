@@ -1,0 +1,108 @@
+// The engine's C functions (include/srup.h) as a table filled from srupengine.dll at run time.
+//
+// The application does not link the engine's import library: it loads srupengine.dll from its own folder when it
+// starts, so that a missing or unusable engine is something the window can explain rather than a failure to start,
+// and the API version is checked before any other call. Tests replace single entries (the GPU calls) with fakes.
+#pragma once
+
+#include <srup.h>
+
+#include <string>
+
+// Every engine function the application calls.
+#define SRUP_APP_FUNCTIONS(X)                                                                                          \
+    X(srup_api_version)                                                                                                \
+    X(srup_engine_version)                                                                                             \
+    X(srup_status_name)                                                                                                \
+    X(srup_last_error_message)                                                                                         \
+    X(srup_last_error_memory)                                                                                          \
+    X(srup_cancel_create)                                                                                              \
+    X(srup_cancel_request)                                                                                             \
+    X(srup_cancel_reset)                                                                                               \
+    X(srup_cancel_requested)                                                                                           \
+    X(srup_cancel_destroy)                                                                                             \
+    X(srup_file_info_init)                                                                                             \
+    X(srup_identify_file)                                                                                              \
+    X(srup_grid_compute)                                                                                               \
+    X(srup_grid_tile)                                                                                                  \
+    X(srup_grid_order_nearest)                                                                                         \
+    X(srup_estimate_memory)                                                                                            \
+    X(srup_device_count)                                                                                               \
+    X(srup_device_get_info)                                                                                            \
+    X(srup_image_load)                                                                                                 \
+    X(srup_image_from_pixels)                                                                                          \
+    X(srup_image_width)                                                                                                \
+    X(srup_image_height)                                                                                               \
+    X(srup_image_rgb8)                                                                                                 \
+    X(srup_image_sha256)                                                                                               \
+    X(srup_image_note_count)                                                                                           \
+    X(srup_image_note)                                                                                                 \
+    X(srup_image_destroy)                                                                                              \
+    X(srup_job_settings_init)                                                                                          \
+    X(srup_job_create)                                                                                                 \
+    X(srup_job_destroy)                                                                                                \
+    X(srup_job_get_grid)                                                                                               \
+    X(srup_job_get_settings)                                                                                           \
+    X(srup_job_tile_done)                                                                                              \
+    X(srup_job_tiles_done)                                                                                             \
+    X(srup_job_tile_pixels)                                                                                            \
+    X(srup_blend_options_init)                                                                                         \
+    X(srup_job_blend)                                                                                                  \
+    X(srup_engine_options_init)                                                                                        \
+    X(srup_engine_load)                                                                                                \
+    X(srup_engine_destroy)                                                                                             \
+    X(srup_device_release)                                                                                             \
+    X(srup_engine_trim)                                                                                                \
+    X(srup_engine_get_file_info)                                                                                       \
+    X(srup_engine_get_memory)                                                                                          \
+    X(srup_engine_reset_peak)                                                                                          \
+    X(srup_run_options_init)                                                                                           \
+    X(srup_engine_run)                                                                                                 \
+    X(srup_record_extra_init)                                                                                          \
+    X(srup_job_record)                                                                                                 \
+    X(srup_record_json)                                                                                                \
+    X(srup_record_version_major)                                                                                       \
+    X(srup_record_version_minor)                                                                                       \
+    X(srup_record_software)                                                                                            \
+    X(srup_record_destroy)                                                                                             \
+    X(srup_png_write_options_init)                                                                                     \
+    X(srup_png_write)                                                                                                  \
+    X(srup_png_read_record)
+
+namespace srup_app
+{
+    struct EngineApi
+    {
+#define SRUP_APP_DECLARE(name) decltype(&::name) name = nullptr;
+        SRUP_APP_FUNCTIONS(SRUP_APP_DECLARE)
+#undef SRUP_APP_DECLARE
+    };
+
+    enum class ApiLoad
+    {
+        Ok,
+        Missing,      // no srupengine.dll in the folder
+        Unusable,     // it does not load, or a function is missing; detail says which
+        WrongVersion, // another API version; detail gives it
+    };
+
+    // Loads srupengine.dll from `folder` (with a trailing backslash). The library stays loaded for the life of the
+    // process.
+    ApiLoad LoadEngineApi(std::wstring const& folder, EngineApi& api, std::wstring& detail);
+
+    // The outcome of an engine call as the application keeps it. Taken on the thread that made the call, because the
+    // engine's message and memory figures are per thread.
+    struct EngineError
+    {
+        srup_status status = SRUP_OK;
+        std::string message;      // UTF-8, from the engine; empty on success
+        uint64_t neededBytes = 0; // after SRUP_E_DEVICE_OUT_OF_MEMORY: "needs X MiB, Y MiB free"
+        uint64_t freeBytes = 0;
+        bool noModel = false;     // the request needed a loaded model and none was loaded (status SRUP_E_BUSY)
+
+        bool Ok() const { return status == SRUP_OK; }
+        bool Cancelled() const { return status == SRUP_CANCELLED; }
+    };
+
+    EngineError CaptureError(EngineApi const& api, srup_status status);
+}

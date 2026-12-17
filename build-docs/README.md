@@ -1,0 +1,62 @@
+# SR Upscale: building from source
+
+This is the build guide. The user README is [README.md](../README.md) at the top of the repository.
+
+A native Windows command-line image upscaler for NVIDIA GPUs. It runs the one-step super-resolution diffusion model Kandinsky ImageSR 2.0 (transformer plus the 16-channel Flux VAE) in C++ and CUDA, with no Python at run time. It upscales at x1, x2 and x4 (x2 and x4 for files that only support those), tiles large images with overlap and blending, and keeps the reference implementation's image handling: EXIF orientation, embedded colour profiles converted to sRGB, PNG output.
+
+## Requirements
+
+To run: Windows 10 or 11 (x64), an NVIDIA GeForce RTX 30-series GPU or newer (compute capability 8.6, 8.9 or 12.0) with a current driver. GPU memory, whatever the image size, with the CUDA context and a 256 MiB reserve included: about 6.1 GiB with an INT8 transformer file and 9.6 GiB with a BF16 one (or an INT8 file run with `--int8 dequant`). The finished tiles are kept in system memory, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
+
+To build: Visual Studio 2022 or newer, or its Build Tools, with the "Desktop development with C++" workload (it brings CMake and Ninja); the CUDA Toolkit 13; Git.
+
+## Build
+
+From a clone of this repository:
+
+```
+build.cmd
+```
+
+This fetches the pinned submodules if needed, configures with the `release` CMake preset (GPU architectures 8.6, 8.9 and 12.0), builds `srupscale-cli.exe` and `srupengine.dll`, and puts them with `LICENSE` and `THIRD_PARTY_NOTICES.md` into the `RELEASE` folder (the DLL into its `res` subfolder). That folder is the whole program: it runs from any location with only the NVIDIA driver installed, and nothing is read or written outside it unless a command names a path. `build.cmd package` does the same and then makes `build\release\package\SR-Upscale-<version>-win-x64.zip` from the folder, leaving out settings files, logs and a `models` subfolder. `build.cmd dev` builds for the installed GPU only, into `build\dev\bin`, which compiles faster.
+
+Release order with the desktop application: `build.cmd release` (the engine and the CLI), then `src\app\build-app.cmd`, then `build.cmd package`. The folder then holds `SRUpscale.exe` (a small launcher for the desktop application), `srupscale-cli.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses` (the Windows App SDK's licence and notices) and `res`, which holds the application itself (`SRUpscale.App.exe`), `srupengine.dll` and the Windows App SDK files. The application keeps its settings (`SRUpscale.ini`) and looks for a `models` folder at the top of the folder, beside the launcher, also when `res\SRUpscale.App.exe` is started directly. The package step copies `LICENSE` and `THIRD_PARTY_NOTICES.md` from the repository root into the folder again, so the root `THIRD_PARTY_NOTICES.md` is the one list of third-party components for everything in the archive.
+
+## Model files
+
+A transformer file and a VAE file, both safetensors:
+
+- Transformer: the official BF16 diffusers bundle (`transformer\diffusion_pytorch_model.safetensors`, with its `config.json` beside it), the official INT8 ConvRot file, or the single-file BF16 and INT8 ConvRot conversions; the file type, generation and supported scales are read from the file.
+- VAE: the Flux VAE as a diffusers file (`vae\diffusion_pytorch_model.safetensors`) or a BFL-layout `ae.safetensors`. A 4-channel VAE such as the SDXL VAE is refused with a message.
+
+`srupscale-cli info <file> [...]` prints what a model file is and whether it can be used; given a PNG written by srupscale-cli, it prints the parameters stored in it.
+
+## Usage
+
+```
+srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
+```
+
+- `--scale 1|2|4`: output scale.
+- `--creativity 0..8`: how much the model may invent (selects the diffusion time step); default 4.
+- `--overlap 0.25`: tile overlap as a fraction of the tile.
+- `--attention flash2|mea|int8`: attention kernel. `flash2` (default) is FlashAttention-2, as accurate as the reference's kernel and faster; `mea` is the memory-efficient kernel the reference itself uses; `int8` is an approximate INT8 attention (SageAttention), faster again, off unless chosen.
+- `--int8 fused|dequant`: for INT8 transformer files, run INT8 matrix multiplications with the weights kept in INT8 (`fused`, default: half the memory, faster) or expand the weights to BF16 at load (`dequant`).
+- `--exact-input`: feed the VAE encoder the exact pixel values instead of BF16-rounded ones (the reference rounds them). Closer to exact arithmetic, slightly different from the reference's output.
+
+- `--no-record`: write the PNG without the parameter record (see below).
+- `--metadata`: copy the source's metadata into the PNG: EXIF (with the orientation reset, since it is applied to the pixels, the pixel dimensions updated and the embedded thumbnail removed), XMP and text, from JPEG, PNG and WebP sources. Off by default. The colour profile is never copied; every output is tagged sRGB.
+
+Each output PNG carries a record of how it was made: an uncompressed `iTXt` chunk holding a JSON document (source file name and SHA-256, input and output size, scale, creativity, seed, overlap, the transformer and VAE files with a fingerprint of each, attention kernel and INT8 path) and a `Software` text chunk. The pixel data is the same with and without it. A plain file copy keeps the record; most programs drop it when they save the image again.
+
+When the GPU does not have enough free memory for the models or for a run (another program holds it, or the card is too small), srupscale-cli stops with a message giving the memory needed and free, instead of letting the driver move GPU memory into system RAM, which would make the run hundreds of times slower. Ctrl+C stops a run within a fraction of a second.
+
+Inputs are anything Windows Imaging Component reads (JPEG, PNG, TIFF, BMP, WebP and others with the codecs installed). Colour profiles are converted to sRGB as the reference does: RGB and gray profiles in the engine, CMYK profiles through the Windows colour system. When a profile cannot be applied, or a CMYK file is converted, a `note:` line on stderr says so.
+
+## Engine library
+
+`srupengine.dll` is the engine behind a plain C interface, declared in `include/srup.h`, for applications that drive the upscaler themselves: it identifies model files without loading them, estimates memory, loads and unloads the models with progress and cancellation, runs any subset of a job's tiles in any order (for example a preview around a point first) with a callback per finished tile, blends finished tiles into a partial or final image on the CPU, and reads and writes PNGs with the parameter record. Every call can be cancelled from another thread, and the calls that use Windows Imaging Component work from STA, MTA and non-COM threads alike. The header documents the threading rules, ownership and error codes; `srupscale-cli` uses the same engine, linked statically.
+
+## Licence
+
+MIT, see `LICENSE`. Third-party code and its licences are listed in `THIRD_PARTY_NOTICES.md`.

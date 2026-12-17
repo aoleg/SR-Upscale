@@ -1,0 +1,433 @@
+// The window's side of the engine: srupengine.dll loaded off the UI thread at startup, the Engine object that owns
+// every GPU call, the model list (UI design 7), the model loaded in the background, Eject (3.2), and what the window
+// says about all of it.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+#include "MemoryCheck.h"
+
+#include <filesystem>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    void MainWindow::StartEngine()
+    {
+        // The engine's callbacks would reach a window that is going away: stop it while XAML still exists. The
+        // destructor cancels what runs, unloads the model and waits (the engine's cancel latency, tens of ms).
+        Closed([this](auto const&, auto const&) {
+            m_closing = true;
+            SetTaskbarIdentity(false);
+            if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
+            m_composer.reset();
+            m_engine.reset();
+            m_downloader.reset(); // stops the transfer; its .part stays for the next start
+            m_modelsListener = nullptr;
+            RemovePastedFiles();
+        });
+
+        // Loading a 70 MB library takes a moment and touches the disk: not on the UI thread.
+        [](weak_ref<MainWindow> weak, std::wstring folder, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+            co_await resume_background();
+            auto api = std::make_shared<EngineApi>();
+            std::wstring detail;
+            ApiLoad const result = LoadEngineApi(folder, *api, detail);
+            dispatcher.TryEnqueue([weak, api, result, detail] {
+                if (auto self = weak.get()) self->OnEngineApiLoaded(api, result, detail);
+            });
+        }(get_weak(), Ctx().exeDir, DispatcherQueue());
+    }
+
+    void MainWindow::OnEngineApiLoaded(std::shared_ptr<EngineApi> api, ApiLoad result, std::wstring detail)
+    {
+        // Files from the command line open once the engine's record reader is there (or known to be missing), so that
+        // a single result restores its settings as when dropped.
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            if (auto self = weak.get()) self->OpenCommandLineFiles();
+        });
+        switch (result)
+        {
+        case ApiLoad::Ok:
+        {
+            Ctx().engine = *api;
+            auto dispatcher = DispatcherQueue();
+            m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
+            m_composer = std::make_unique<SerialWorker>();
+            OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());
+            RescanModels(true); // at startup the selected model loads in the background (UI design 3.2)
+            return;
+        }
+        case ApiLoad::Missing:
+            m_engineProblemTitle = Str(L"EngineMissingTitle");
+            m_engineProblem = Str(L"EngineMissingMessage");
+            break;
+        case ApiLoad::Unusable:
+            m_engineProblemTitle = Str(L"EngineUnusableTitle");
+            m_engineProblem = StrF(L"EngineUnusableMessage", {detail});
+            break;
+        case ApiLoad::WrongVersion:
+            m_engineProblemTitle = Str(L"EngineUnusableTitle");
+            m_engineProblem = StrF(L"EngineVersionMessage", {detail, std::to_wstring(SRUP_API_VERSION)});
+            break;
+        }
+        m_modelState = ModelState::NoEngine;
+        UpdateModelUi();
+    }
+
+    // ---- the model list ----------------------------------------------------------------------------------------
+
+    // After the Settings dialog, and at startup: the list again, then the selected model loaded unless ejected.
+    void MainWindow::RefreshModelList()
+    {
+        if (!m_engine)
+        {
+            UpdateModelUi();
+            return;
+        }
+        RescanModels(true);
+    }
+
+    // Identifies the files of the models folder off the UI thread (a few MiB read per new file).
+    // `quiet`: the list is looked at again (the drop-down opened, the Settings dialog asked) and the window does not
+    // say "looking for models" meanwhile.
+    void MainWindow::RescanModels(bool loadAfter, bool quiet)
+    {
+        if (!m_engine) return;
+        m_scanPending = true;
+        if (!quiet && m_modelState != ModelState::Loading && m_modelState != ModelState::Loaded && m_modelState != ModelState::Ejected)
+            m_modelState = ModelState::Scanning;
+        if (!quiet) UpdateModelUi();
+        auto const& s = Ctx().settings;
+        [](weak_ref<MainWindow> weak, std::shared_ptr<IdentifyCache> cache, std::wstring folder, std::wstring vaeFolder, bool manual, bool loadAfter,
+           Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+            co_await resume_background();
+            auto catalog = std::make_shared<ModelCatalog>(ScanModels(Ctx().engine, *cache, folder, vaeFolder, manual));
+            dispatcher.TryEnqueue([weak, catalog, loadAfter] {
+                if (auto self = weak.get()) self->OnModelsScanned(std::move(*catalog), loadAfter);
+            });
+        }(get_weak(), m_identify, Ctx().ModelsFolder(), Ctx().ResolvedPath(s.vaeFolder), s.vaeFolderManual, loadAfter, DispatcherQueue());
+    }
+
+    void MainWindow::OnModelsScanned(ModelCatalog catalog, bool loadAfter)
+    {
+        m_catalog = std::move(catalog);
+        auto& s = Ctx().settings;
+        if (!s.vaeFolderManual && !m_catalog.vaeFolder.empty() && s.vaeFolder != Ctx().StoredPath(m_catalog.vaeFolder))
+        {
+            s.vaeFolder = Ctx().StoredPath(m_catalog.vaeFolder); // settled: not searched again (UI design 7)
+            Ctx().Save();
+        }
+
+        m_scanPending = false;
+        RebuildModelCombo();
+        if (ModelFile const* m = SelectedModel()) s.model = m->path;
+
+        if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
+        CheckScaleForModel();
+        UpdateModelUi();
+        NotifyModelsListener(true); // the dialog shows the folders too, which the drop-down does not
+        if (loadAfter && !m_ejected) LoadSelectedModel();
+    }
+
+    ModelFile const* MainWindow::SelectedModel() const
+    {
+        int32_t const i = const_cast<MainWindow*>(this)->ModelCombo().SelectedIndex();
+        if (i < 0 || i >= static_cast<int32_t>(m_catalog.transformers.size())) return nullptr;
+        return &m_catalog.transformers[i];
+    }
+
+    void MainWindow::OnModelChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        int32_t const index = ModelCombo().SelectedIndex();
+        if (index >= static_cast<int32_t>(m_catalog.transformers.size()))
+        {
+            // A command (UI design 7): it never stays selected, and it runs only when chosen in the open list (a
+            // click or Enter), never when the arrow keys pass over it in the closed box.
+            auto item = ModelCombo().SelectedItem().try_as<ComboBoxItem>();
+            std::wstring const tag = item && item.Tag() ? std::wstring(unbox_value_or<hstring>(item.Tag(), L"")) : std::wstring();
+            bool const run = m_comboOpen;
+            DispatcherQueue().TryEnqueue([weak = get_weak(), tag, run] {
+                auto self = weak.get();
+                if (!self) return;
+                self->m_loading = true;
+                self->ModelCombo().SelectedIndex(self->m_comboIndex);
+                self->m_loading = false;
+                if (run) self->RunModelCommand(tag);
+            });
+            return;
+        }
+        m_comboIndex = index;
+        ModelFile const* m = SelectedModel();
+        if (!m) return;
+        Ctx().settings.model = m->path;
+        CheckScaleForModel();
+        // Switching is an unload and a load; the tiles of the old model are not used again (UI design 10.1).
+        if (!m_ejected) LoadSelectedModel();
+        SyncAfter();
+        UpdateRunEstimate();
+    }
+
+    // The scales a checkpoint supports: generation A files have no 1x. A saved choice the model lacks becomes 2x, and
+    // the status line says so (UI design 3.3).
+    void MainWindow::CheckScaleForModel()
+    {
+        ModelFile const* m = SelectedModel();
+        m_scaleNote.clear();
+        bool const x1 = !m || SupportsScale(m->info, 1), x2 = !m || SupportsScale(m->info, 2), x4 = !m || SupportsScale(m->info, 4);
+        Scale1Button().IsEnabled(x1);
+        Scale2Button().IsEnabled(x2);
+        Scale4Button().IsEnabled(x4);
+        auto& o = Ctx().settings.options;
+        if (m && !SupportsScale(m->info, o.scale))
+        {
+            m_scaleNote = StrF(L"ModelScaleFallback", {std::to_wstring(o.scale) + L"x"});
+            o.scale = 2;
+            UpdateScaleButtons();
+            UpdateResizeUi();
+        }
+    }
+
+    // ---- loading -----------------------------------------------------------------------------------------------
+
+    // Loads the selected model unless it is loaded or loading. `then` (if set) runs when the model is ready (true) or
+    // cannot be (false).
+    void MainWindow::LoadSelectedModel(std::function<void(bool)> then)
+    {
+        if (then)
+        {
+            auto previous = std::move(m_afterLoad);
+            m_afterLoad = [previous, then](bool ok) {
+                if (previous) previous(ok);
+                then(ok);
+            };
+        }
+        auto finish = [this](bool ok) {
+            if (auto fn = std::move(m_afterLoad)) fn(ok);
+        };
+        ModelFile const* m = SelectedModel();
+        if (!m_engine || !m || m_catalog.vae.path.empty())
+        {
+            UpdateModelUi();
+            finish(false);
+            return;
+        }
+        std::wstring const vae = m_catalog.vae.path;
+        bool const fused = Ctx().settings.int8Fused;
+        if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused)
+        {
+            finish(true);
+            return;
+        }
+        if (m_modelState == ModelState::Loading && SamePath(m_loadingModel, m->path) && SamePath(m_loadingVae, vae) && m_loadingFused == fused)
+            return; // `then` waits
+
+        if (m_modelState == ModelState::Loading) m_engine->Cancel(m_loadRequest);
+        m_ejected = false;
+        EjectButton().IsChecked(false);
+        m_modelState = ModelState::Loading;
+        m_loadProgress = 0;
+        m_loadingModel = m->path;
+        m_loadingVae = vae;
+        m_loadingFused = fused;
+        m_loadedModel.clear();
+        m_loadedVae.clear();
+        m_modelProblem.clear();
+        UpdateModelUi();
+
+        Engine::LoadOptions options;
+        options.transformer = m->path;
+        options.vae = vae;
+        options.int8 = Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        auto request = std::make_shared<uint64_t>(0);
+        std::wstring const model = m->path;
+        bool const bf16 = m->info.precision == SRUP_PRECISION_BF16;
+        Engine::LoadCallbacks callbacks;
+        callbacks.progress = [this, request](double p) {
+            if (*request != m_loadRequest) return;
+            m_loadProgress = p;
+            UpdateModelStatus();
+        };
+        callbacks.done = [this, request, model, vae, bf16](EngineError const& e) { OnModelLoaded(*request, e, model, vae, bf16); };
+        *request = m_engine->Load(std::move(options), std::move(callbacks));
+        m_loadRequest = *request;
+    }
+
+    void MainWindow::OnModelLoaded(uint64_t request, EngineError const& e, std::wstring const& model, std::wstring const& vae, bool bf16)
+    {
+        if (request != m_loadRequest || m_closing) return; // replaced by a later load
+        bool ok = false;
+        if (e.Ok())
+        {
+            m_modelState = ModelState::Loaded;
+            m_loadedModel = model;
+            m_loadedVae = vae;
+            m_loadedFused = m_loadingFused;
+            m_modelVram = 0;
+            ok = true;
+            RefreshModelMemory();
+        }
+        else if (e.Cancelled())
+        {
+            m_modelState = m_ejected ? ModelState::Ejected : ModelState::NotLoaded;
+        }
+        else
+        {
+            m_modelState = ModelState::Failed;
+            if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
+            {
+                m_modelProblem = Str(L"ModelProblemMemory");
+                ShowMessage(StrF(L"MsgModelNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes), bf16 ? Str(L"MsgTryInt8") : hstring()}),
+                            InfoBarSeverity::Error);
+            }
+            else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
+            {
+                // The system's memory, not the card's: the engine refuses before CUDA is called (engine API 8f0d083).
+                m_modelProblem = Str(L"ModelProblemHostMemory");
+                ShowMessage(Str(L"MsgHostMemory"), InfoBarSeverity::Error);
+            }
+            else
+            {
+                m_modelProblem = to_hstring(e.message);
+                ShowMessage(StrF(L"MsgModelLoadFailed", {std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
+            }
+        }
+        UpdateModelUi();
+        if (auto fn = std::move(m_afterLoad)) fn(ok);
+        if (ok) OnModelReady();
+    }
+
+    // The model's share of the graphics card's memory, for the status line.
+    void MainWindow::RefreshModelMemory()
+    {
+        if (!m_engine) return;
+        m_engine->QueryMemory([weak = get_weak()](srup_engine_memory const& m, EngineError const& e) {
+            auto self = weak.get();
+            if (!self || !e.Ok() || self->m_modelState != ModelState::Loaded) return;
+            self->m_modelVram = m.weights + m.scratch;
+            self->UpdateModelStatus();
+        });
+    }
+
+    // Eject (UI design 3.2) is a toggle: pressed, the model and the CUDA context are freed and preview tiles pause;
+    // pressed again (or Upscale), the model loads. Disabled during a run.
+    void MainWindow::OnEjectClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        bool const eject = EjectButton().IsChecked().GetBoolean();
+        if (!m_engine)
+        {
+            EjectButton().IsChecked(false);
+            return;
+        }
+        if (eject)
+        {
+            m_ejected = true;
+            m_afterLoad = nullptr;
+            StopPreview();
+            m_modelState = ModelState::Ejecting;
+            m_loadedModel.clear();
+            m_loadedVae.clear();
+            UpdateModelUi();
+            m_engine->Eject([weak = get_weak()] {
+                auto self = weak.get();
+                if (!self || !self->m_ejected) return;
+                self->m_modelState = ModelState::Ejected;
+                self->UpdateModelUi();
+            });
+        }
+        else
+        {
+            m_ejected = false;
+            LoadSelectedModel();
+        }
+    }
+
+    // ---- what the window says ----------------------------------------------------------------------------------
+
+    void MainWindow::UpdateModelUi()
+    {
+        bool const engine = m_engineProblem.empty();
+        // The banner: one problem that stops everything, with the way out.
+        hstring title, message;
+        auto severity = InfoBarSeverity::Informational;
+        if (!engine)
+        {
+            title = m_engineProblemTitle;
+            message = m_engineProblem;
+            severity = InfoBarSeverity::Error;
+        }
+        bool noModel = false, folderMissing = false;
+        if (engine && m_modelState != ModelState::Scanning && m_engine)
+        {
+            if (m_catalog.folderMissing)
+            {
+                title = Str(L"FolderMissingTitle");
+                message = StrF(L"FolderMissingMessage", {m_catalog.modelsFolder});
+                severity = InfoBarSeverity::Warning;
+                folderMissing = true;
+            }
+            else if (m_catalog.transformers.empty())
+            {
+                // First run (UI design 7): the banner's buttons are the drop-down's commands.
+                title = Str(L"NoModelTitle");
+                message = Str(L"NoModelMessage");
+                noModel = true;
+            }
+        }
+        ModelBanner().IsOpen(!title.empty());
+        if (!title.empty())
+        {
+            ModelBanner().Title(title);
+            ModelBanner().Message(message);
+            ModelBanner().Severity(severity);
+        }
+        UpdateBannerActions(noModel, folderMissing);
+        EjectButton().IsEnabled(engine && !m_running);
+        EjectButton().IsChecked(m_ejected);
+        UpdateModelStatus();
+        UpdateUpscaleUi();
+    }
+
+    void MainWindow::UpdateModelStatus()
+    {
+        hstring text;
+        switch (m_modelState)
+        {
+        case ModelState::NoEngine: text = Str(L"ModelStatusNoEngine"); break;
+        case ModelState::Scanning: text = Str(L"ModelStatusScanning"); break;
+        case ModelState::Loading: text = StrF(L"ModelStatusLoading", {std::to_wstring(std::lround(m_loadProgress * 100))}); break;
+        case ModelState::Loaded:
+            text = m_modelVram ? StrF(L"ModelStatusLoaded", {FormatBytes(m_modelVram)}) : Str(L"ModelStatusLoadedPlain");
+            break;
+        case ModelState::Ejecting: text = Str(L"ModelStatusEjecting"); break;
+        case ModelState::Ejected: text = Str(L"ModelStatusEjected"); break;
+        case ModelState::Failed: text = StrF(L"ModelStatusFailed", {m_modelProblem}); break;
+        case ModelState::NotLoaded:
+        default:
+            if (m_catalog.folderMissing) text = StrF(L"ModelStatusFolderMissing", {m_catalog.modelsFolder});
+            else if (m_catalog.transformers.empty()) text = Str(L"ModelStatusNone");
+            else if (m_catalog.vae.path.empty()) text = Str(L"ModelStatusNoVae");
+            else text = Str(L"ModelStatusNotLoaded");
+            break;
+        }
+        if (!m_scaleNote.empty()) text = text + L" " + m_scaleNote;
+        UpdateDownloadUi();
+        // Before a load: the checkpoint's estimate against the card's free memory (advisory, UI design 9).
+        if ((m_modelState == ModelState::NotLoaded || m_modelState == ModelState::Ejected) && m_engine && !m_catalog.vae.path.empty())
+            if (ModelFile const* m = SelectedModel())
+            {
+                srup_memory_estimate estimate;
+                uint64_t const free = FreeDeviceMemory(Ctx().engine, 0);
+                if (free && EstimateMemory(Ctx().engine, m->info, m_catalog.vae.info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
+                                           JobAttention(), nullptr, estimate) &&
+                    estimate.device_total > free)
+                    text = text + L" " + StrF(L"ModelMemoryWarning", {FormatBytes(estimate.device_total), FormatBytes(free)});
+            }
+        ModelStatusText().Text(text);
+    }
+}

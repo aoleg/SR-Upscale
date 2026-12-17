@@ -1,0 +1,112 @@
+set(SRUP_CUDA_FLAGS
+    --expt-relaxed-constexpr
+    --expt-extended-lambda
+    -U__CUDA_NO_HALF_OPERATORS__
+    -U__CUDA_NO_HALF_CONVERSIONS__
+    -U__CUDA_NO_BFLOAT16_OPERATORS__
+    -U__CUDA_NO_BFLOAT16_CONVERSIONS__
+    -U__CUDA_NO_BFLOAT162_OPERATORS__
+    -U__CUDA_NO_BFLOAT162_CONVERSIONS__
+    -Xcompiler=/Zc:preprocessor
+    -Xcompiler=/utf-8
+    --diag-suppress=177,186,550
+)
+
+add_library(srup_engine STATIC
+    common.cpp
+    json.cpp
+    safetensors.cpp
+    model_info.cpp
+    device.cpp
+    conv2d.cu
+    kernels.cu
+    vae.cpp
+    dit.cpp
+    dit_kernels.cu
+    image_io.cpp
+    upscaler.cpp
+    upscale_kernels.cu
+    w8a8.cpp
+    linear_backend.cpp
+    int8_attention.cpp
+    hash.cpp
+    tiling.cpp
+    api_memory.cpp
+    api_query.cpp
+    api_engine.cpp
+    job.cpp
+    metadata.cpp
+    record.cpp
+    record_json.cpp
+)
+
+if(SRUP_FLASH_ATTENTION)
+    # FlashAttention-2 forward, built from the pinned flash-attention sources with comfy-kitchen's
+    # small ATen shims (flash_compat) so that no PyTorch headers are needed.
+    add_library(srup_flash2 OBJECT vendor/flash2_fwd_hdim128_bf16.cu)
+    target_include_directories(srup_flash2 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SRUP_THIRD_PARTY}/flash-attention/csrc/flash_attn/src
+        ${SRUP_THIRD_PARTY}/comfy-kitchen/comfy_kitchen/backends/cuda/flash_compat
+        ${CUTLASS_DIR}/include)
+    target_compile_options(srup_flash2 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} --use_fast_math -O3>)
+    target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_flash2>)
+    target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_FLASH2=1)
+endif()
+
+if(SRUP_INT8)
+    # INT8 ConvRot linears: comfy-kitchen's activation quantizer and CUTLASS INT8 GEMM, compiled unchanged from
+    # the pinned submodule with the compiler flags of comfy-kitchen's own build (fast math), so that the
+    # kernels compute what the reference's wheel computes. The fast TMA quantizer (COMFY_HAVE_CONVROT_BF16) is
+    # left out, as in the reference's wheel.
+    set(CK_CUDA ${SRUP_THIRD_PARTY}/comfy-kitchen/comfy_kitchen/backends/cuda)
+    # INT8 attention (--attention int8): comfy-kitchen's SageAttention quantizers and kernel launcher
+    add_library(srup_ck_int8 OBJECT ${CK_CUDA}/ops/int8_linear.cu ${CK_CUDA}/ops/cutlass_gemm_int8.cu
+        ${CK_CUDA}/sage_attention/quant_qk_int8.cu ${CK_CUDA}/sage_attention/quant_v_int8.cu
+        ${CK_CUDA}/sage_attention/sage_attn_launcher.cu)
+    target_include_directories(srup_ck_int8 PRIVATE ${CK_CUDA} ${CK_CUDA}/sage_attention ${CUTLASS_DIR}/include
+        ${CUTLASS_DIR}/tools/util/include)
+    target_compile_definitions(srup_ck_int8 PRIVATE COMFY_HAVE_CUTLASS)
+    set(CK_NVCC_FLAGS
+        -U__CUDA_NO_HALF_OPERATORS__ -U__CUDA_NO_HALF_CONVERSIONS__
+        -U__CUDA_NO_BFLOAT16_OPERATORS__ -U__CUDA_NO_BFLOAT16_CONVERSIONS__
+        -U__CUDA_NO_BFLOAT162_OPERATORS__ -U__CUDA_NO_BFLOAT162_CONVERSIONS__
+        --expt-relaxed-constexpr --expt-extended-lambda --use_fast_math
+        -Xcompiler=/Zc:preprocessor --diag-suppress=177 -O3)
+    target_compile_options(srup_ck_int8 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
+    target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_ck_int8>)
+    target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_INT8=1)
+endif()
+
+# Every matrix multiply on CUTLASS (gemm.cu: the general GEMM and the transformer's per-tile linears), its own object
+# so that it compiles in parallel with the engine's other CUDA files
+add_library(srup_gemm OBJECT gemm.cu)
+target_include_directories(srup_gemm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CUTLASS_DIR}/include)
+target_compile_options(srup_gemm PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} -O3>)
+target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_gemm>)
+
+# Memory-efficient attention (the kernel behind PyTorch's SDPA "efficient" backend), compiled from CUTLASS
+# example 41 in the pinned submodule; its own include directory keeps the example's header names apart.
+add_library(srup_mea OBJECT mea_attention.cu)
+target_include_directories(srup_mea PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CUTLASS_DIR}/examples/41_fused_multi_head_attention
+    ${CUTLASS_DIR}/include)
+target_compile_options(srup_mea PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} -O3>)
+target_compile_definitions(srup_mea PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_mea>)
+
+target_include_directories(srup_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include)
+target_include_directories(srup_engine PRIVATE ${CUTLASS_DIR}/include ${CUTLASS_DIR}/tools/util/include)
+target_link_libraries(srup_engine PUBLIC CUDA::cudart_static windowscodecs ole32 mscms bcrypt)
+target_compile_definitions(srup_engine PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SRUP_STATIC)
+# Test-only switches (the environment variable SRUP_TEST_NO_MEMORY_CHECK): on in the dev preset, never in a release.
+option(SRUP_TEST_SWITCHES "Compile the test-only environment switches into the engine" OFF)
+if(SRUP_TEST_SWITCHES)
+    set_source_files_properties(device.cpp PROPERTIES COMPILE_DEFINITIONS SRUP_TEST_SWITCHES=1)
+endif()
+target_compile_definitions(srup_engine PRIVATE SRUP_VERSION_STRING="${PROJECT_VERSION}")
+target_compile_options(srup_engine PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/W4 /utf-8 /permissive- /Zc:__cplusplus>
+    $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} -O3>)
+set_target_properties(srup_engine PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)

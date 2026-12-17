@@ -1,0 +1,177 @@
+// Copy and paste of pictures (UI design 9): Ctrl+C puts the shown result on the clipboard as a picture, Ctrl+V adds
+// a pasted picture (not a file) as a new queue item. Files copied in Explorer are pasted like a drop (MainWindow.Queue.cpp).
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+
+#include <winrt/Windows.Graphics.Imaging.h>
+#include <winrt/Windows.Storage.Streams.h>
+
+#include <filesystem>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace Windows::ApplicationModel::DataTransfer;
+using namespace Windows::Graphics::Imaging;
+using namespace Windows::Storage;
+using namespace Windows::Storage::Streams;
+
+namespace winrt::SRUpscale::implementation
+{
+    using namespace srup_app;
+
+    namespace
+    {
+        // Puts a PNG stream on the clipboard as a picture, under both the standard bitmap format and "PNG" (which
+        // browsers and office programs prefer), and keeps it there after the application closes.
+        void PutPicture(IRandomAccessStream const& png, StorageFile const& file)
+        {
+            DataPackage package;
+            package.RequestedOperation(DataPackageOperation::Copy);
+            auto reference = file ? RandomAccessStreamReference::CreateFromFile(file) : RandomAccessStreamReference::CreateFromStream(png);
+            package.SetBitmap(reference);
+            package.SetData(L"PNG", winrt::box_value(reference));
+            if (file) package.SetStorageItems({file});
+            Clipboard::SetContent(package);
+            Clipboard::Flush();
+        }
+    }
+
+    void MainWindow::OnAcceleratorCopy(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        // Text being edited keeps its own Ctrl+C.
+        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
+        e.Handled(true);
+        CopyResult();
+    }
+
+    fire_and_forget MainWindow::CopyResult()
+    {
+        QueueItem const* item = m_queue.Find(m_current);
+        if (!item) co_return;
+        auto weak = get_weak();
+
+        // The result as composed now, with the current operations (what the viewer shows).
+        if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey() && CanSaveCurrent())
+        {
+            auto job = it->second.job;
+            PostOptions post = PostOptionsFrom(Ctx().settings.options);
+            RunStatusText().Text(Str(L"CopyStatus"));
+            auto dispatcher = DispatcherQueue();
+            co_await resume_background();
+            if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+            std::vector<uint8_t> rgb;
+            EngineError const error = ComposeResult(*job, post, rgb);
+            InMemoryRandomAccessStream stream;
+            if (error.Ok())
+            {
+                uint32_t const w = uint32_t(job->Grid().output_width), h = uint32_t(job->Grid().output_height);
+                std::vector<uint8_t> bgra(size_t(w) * h * 4);
+                for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+                {
+                    bgra[i * 4 + 0] = rgb[i * 3 + 2];
+                    bgra[i * 4 + 1] = rgb[i * 3 + 1];
+                    bgra[i * 4 + 2] = rgb[i * 3 + 0];
+                    bgra[i * 4 + 3] = 255;
+                }
+                rgb = {};
+                auto encoder = co_await BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId(), stream);
+                encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96, 96, bgra);
+                co_await encoder.FlushAsync();
+                stream.Seek(0);
+            }
+            dispatcher.TryEnqueue([weak, error, stream] {
+                auto self = weak.get();
+                if (!self) return;
+                self->UpdateRunEstimate();
+                if (!error.Ok())
+                {
+                    self->ShowMessage(StrF(L"MsgCopyFailed", {FromUtf8(error.message)}), InfoBarSeverity::Error);
+                    return;
+                }
+                PutPicture(stream, nullptr);
+                self->ShowMessage(Str(L"MsgCopied"), InfoBarSeverity::Success);
+            });
+            co_return;
+        }
+
+        // A saved result that matches the settings, or a dropped result shown on its own: the file itself.
+        std::wstring path;
+        if (item->viewOnly) path = item->path;
+        else if (item->state == ItemState::Saved && item->resultKey == JobKey()) path = item->outputPath;
+        if (path.empty())
+        {
+            ShowMessage(Str(L"MsgNothingToCopy"), InfoBarSeverity::Informational);
+            co_return;
+        }
+        try
+        {
+            StorageFile file = co_await StorageFile::GetFileFromPathAsync(path);
+            auto self = weak.get();
+            if (!self) co_return;
+            PutPicture(nullptr, file);
+            self->ShowMessage(Str(L"MsgCopied"), InfoBarSeverity::Success);
+        }
+        catch (hresult_error const& ex)
+        {
+            if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgCopyFailed", {ex.message()}), InfoBarSeverity::Error);
+        }
+    }
+
+    // A picture on the clipboard (a screenshot, a copied image) becomes a PNG in this session's temporary folder and
+    // is queued like a file; its result is not saved automatically, so Save as decides where it goes.
+    fire_and_forget MainWindow::PastePicture(DataPackageView content)
+    {
+        auto weak = get_weak();
+        uint32_t const number = ++m_pasteCounter;
+        std::wstring const folder = PasteFolder();
+        std::wstring const name = std::wstring(StrF(L"PastedName", {std::to_wstring(number)})) + L".png";
+        try
+        {
+            auto reference = co_await content.GetBitmapAsync();
+            auto input = co_await reference.OpenReadAsync();
+            auto decoder = co_await BitmapDecoder::CreateAsync(input);
+            uint32_t const w = decoder.OrientedPixelWidth(), h = decoder.OrientedPixelHeight();
+            // Alpha is ignored: many programs put 32-bit pictures with zero alpha on the clipboard.
+            auto data = co_await decoder.GetPixelDataAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, BitmapTransform(),
+                                                           ExifOrientationMode::RespectExifOrientation, ColorManagementMode::ColorManageToSRgb);
+            com_array<uint8_t> pixels = data.DetachPixelData();
+            for (uint32_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            StorageFolder target = co_await StorageFolder::GetFolderFromPathAsync(folder);
+            StorageFile file = co_await target.CreateFileAsync(name, CreationCollisionOption::ReplaceExisting);
+            {
+                auto output = co_await file.OpenAsync(FileAccessMode::ReadWrite);
+                auto encoder = co_await BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId(), output);
+                encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96, 96, pixels);
+                co_await encoder.FlushAsync();
+            }
+            auto self = weak.get();
+            if (!self) co_return;
+            self->m_pastedPaths.insert(file.Path().c_str());
+            self->AddPaths({std::wstring(file.Path())});
+        }
+        catch (hresult_error const& ex)
+        {
+            if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgPasteFailed", {ex.message()}), InfoBarSeverity::Error);
+        }
+    }
+
+    std::wstring MainWindow::PasteFolder() const
+    {
+        wchar_t temp[MAX_PATH + 1];
+        DWORD const n = GetTempPathW(MAX_PATH + 1, temp);
+        std::wstring folder = n ? std::wstring(temp, n) : std::wstring();
+        return folder + L"SR Upscale\\pasted-" + std::to_wstring(GetCurrentProcessId());
+    }
+
+    void MainWindow::RemovePastedFiles()
+    {
+        if (m_pasteCounter == 0) return;
+        std::error_code ec;
+        std::filesystem::remove_all(PasteFolder(), ec);
+    }
+}

@@ -1,0 +1,417 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="SRUpscale.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SRUpscale">
+
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnAcceleratorOpen" />
+            <KeyboardAccelerator Key="O" Modifiers="Control,Shift" Invoked="OnAcceleratorOpenFolder" />
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnAcceleratorSaveAs" />
+            <KeyboardAccelerator Key="Enter" Modifiers="Control" Invoked="OnAcceleratorUpscale" />
+            <KeyboardAccelerator Key="Escape" Invoked="OnAcceleratorCancel" />
+            <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnAcceleratorPaste" />
+            <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnAcceleratorCopy" />
+        </Grid.KeyboardAccelerators>
+
+        <!-- Command row -->
+        <Grid Grid.Row="0" Padding="8,6,8,6" ColumnSpacing="4"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button x:Name="OpenButton" x:Uid="OpenButton" Click="OnOpenClick" AccessKey="O">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8E5;" FontSize="16" />
+                        <TextBlock x:Uid="OpenButtonText" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="OpenFolderButton" x:Uid="OpenFolderButton" Click="OnOpenFolderClick" AccessKey="F">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE838;" FontSize="16" />
+                        <TextBlock x:Uid="OpenFolderButtonText" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="SaveAsButton" x:Uid="SaveAsButton" Click="OnSaveAsClick" AccessKey="S" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE792;" FontSize="16" />
+                        <TextBlock x:Uid="SaveAsButtonText" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                <ToggleButton x:Name="EjectButton" x:Uid="EjectButton" Click="OnEjectClick" AccessKey="J" Width="40" Height="32" Padding="0">
+                    <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Data="M8,1.5 L14.5,9.5 L1.5,9.5 Z M1.5,11.5 L14.5,11.5 L14.5,14 L1.5,14 Z" />
+                </ToggleButton>
+                <Border Width="1" Margin="6,4,6,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <StackPanel x:Name="ThemeSwitch" x:Uid="ThemeSwitch" Orientation="Horizontal" Spacing="0">
+                    <ToggleButton x:Name="ThemeSystemButton" x:Uid="ThemeSystemButton" Click="OnThemeClick" Tag="0" Width="40" Height="32" Padding="0"
+                                  CornerRadius="4,0,0,4">
+                        <TextBlock Text="A" FontWeight="SemiBold" FontSize="15" HorizontalAlignment="Center" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="ThemeDarkButton" x:Uid="ThemeDarkButton" Click="OnThemeClick" Tag="1" Width="40" Height="32" Padding="0"
+                                  CornerRadius="0">
+                        <FontIcon Glyph="&#xE708;" FontSize="16" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="ThemeLightButton" x:Uid="ThemeLightButton" Click="OnThemeClick" Tag="2" Width="40" Height="32" Padding="0"
+                                  CornerRadius="0,4,4,0">
+                        <FontIcon Glyph="&#xE706;" FontSize="16" />
+                    </ToggleButton>
+                </StackPanel>
+                <Border Width="1" Margin="6,4,6,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Button x:Name="SettingsButton" x:Uid="SettingsButton" Click="OnSettingsClick" AccessKey="T" Width="40" Height="32" Padding="0">
+                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <Grid x:Name="BodyGrid" Grid.Row="1" SizeChanged="OnBodySizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="OptionsColumn" Width="330" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Options pane -->
+            <Grid x:Name="OptionsPane" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ScrollViewer x:Name="OptionsScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                              TabNavigation="Local">
+                    <StackPanel Padding="16,12,16,12" Spacing="6">
+                        <TextBlock x:Uid="ModelHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ComboBox x:Name="ModelCombo" x:Uid="ModelCombo" HorizontalAlignment="Stretch" SelectionChanged="OnModelChanged"
+                                  DropDownOpened="OnModelDropDownOpened" DropDownClosed="OnModelDropDownClosed" />
+                        <TextBlock x:Name="ModelStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <!-- No VAE found: its two ways out (UI design 7) -->
+                        <StackPanel x:Name="VaeActions" Visibility="Collapsed" />
+                        <!-- Downloads under way, paused or stopped: one line each with its progress -->
+                        <StackPanel x:Name="DownloadPanel" Spacing="6" Visibility="Collapsed" />
+
+                        <TextBlock x:Uid="UpscaleHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,10,0,0" />
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="ScaleLabel" VerticalAlignment="Center" />
+                            <StackPanel x:Name="ScaleSwitch" Grid.Column="1" Orientation="Horizontal">
+                                <ToggleButton x:Name="Scale1Button" x:Uid="Scale1Button" Content="1x" Tag="1" Click="OnScaleClick" MinWidth="56" CornerRadius="4,0,0,4" />
+                                <ToggleButton x:Name="Scale2Button" x:Uid="Scale2Button" Content="2x" Tag="2" Click="OnScaleClick" MinWidth="56" CornerRadius="0" />
+                                <ToggleButton x:Name="Scale4Button" x:Uid="Scale4Button" Content="4x" Tag="4" Click="OnScaleClick" MinWidth="56" CornerRadius="0,4,4,0" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="64" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="CreativityLabel" VerticalAlignment="Center" />
+                            <Slider x:Name="CreativitySlider" x:Uid="CreativitySlider" Grid.Column="1" Minimum="0" Maximum="8" StepFrequency="1"
+                                    SmallChange="1" LargeChange="1" TickFrequency="1" TickPlacement="Outside" SnapsTo="StepValues"
+                                    ValueChanged="OnSliderChanged" />
+                            <NumberBox x:Name="CreativityValueBox" x:Uid="CreativityValueBox" Grid.Column="2" Minimum="0" Maximum="8" SmallChange="1" LargeChange="1"
+                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                       ValueChanged="OnValueBoxChanged" />
+                        </Grid>
+
+                        <Grid x:Name="SeedRow" ColumnSpacing="8" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="SeedLabel" VerticalAlignment="Center" />
+                            <NumberBox x:Name="SeedBox" x:Uid="SeedBox" Grid.Column="1" Minimum="-1" Maximum="9007199254740991" SmallChange="1"
+                                       SpinButtonPlacementMode="Hidden" ValueChanged="OnSeedChanged" />
+                            <Button x:Name="DiceButton" x:Uid="DiceButton" Grid.Column="2" Click="OnDiceClick" Width="36" Height="32" Padding="0">
+                                <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Data="F1 M3,1 L13,1 C14.1,1 15,1.9 15,3 L15,13 C15,14.1 14.1,15 13,15 L3,15 C1.9,15 1,14.1 1,13 L1,3 C1,1.9 1.9,1 3,1 Z M3,2.5 C2.7,2.5 2.5,2.7 2.5,3 L2.5,13 C2.5,13.3 2.7,13.5 3,13.5 L13,13.5 C13.3,13.5 13.5,13.3 13.5,13 L13.5,3 C13.5,2.7 13.3,2.5 13,2.5 Z M5,3.8 A1.2,1.2 0 1 1 4.99,3.8 Z M11,3.8 A1.2,1.2 0 1 1 10.99,3.8 Z M8,6.8 A1.2,1.2 0 1 1 7.99,6.8 Z M5,9.8 A1.2,1.2 0 1 1 4.99,9.8 Z M11,9.8 A1.2,1.2 0 1 1 10.99,9.8 Z" />
+                            </Button>
+                        </Grid>
+                        <TextBlock x:Name="SeedUsedText" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,0,0,0" />
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="64" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="FidelityLabel" VerticalAlignment="Center" />
+                            <Slider x:Name="FidelitySlider" x:Uid="FidelitySlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                            <NumberBox x:Name="FidelityValueBox" x:Uid="FidelityValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                       ValueChanged="OnValueBoxChanged" />
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="64" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="SharpenLabel" VerticalAlignment="Center" />
+                            <Slider x:Name="SharpenSlider" x:Uid="SharpenSlider" Grid.Column="1" Minimum="0" Maximum="2" StepFrequency="0.05"
+                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                            <NumberBox x:Name="SharpenValueBox" x:Uid="SharpenValueBox" Grid.Column="2" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.05"
+                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                       ValueChanged="OnValueBoxChanged" />
+                        </Grid>
+                        <!-- Open item (UI design 3.3): the method drop-down sits directly under the Sharpen slider, the owner's lean. -->
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="SharpenMethodLabel" VerticalAlignment="Center" />
+                            <ComboBox x:Name="SharpenMethodCombo" x:Uid="SharpenMethodCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="OnComboChanged">
+                                <ComboBoxItem x:Uid="SharpenBilateral" />
+                                <ComboBoxItem x:Uid="SharpenUnsharp" />
+                                <ComboBoxItem x:Uid="SharpenDeconvolution" />
+                                <ComboBoxItem x:Uid="SharpenHighPass" />
+                                <ComboBoxItem x:Uid="SharpenWavelet" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="ColorFixLabel" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ColorFixCombo" x:Uid="ColorFixCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="OnComboChanged">
+                                <ComboBoxItem x:Uid="ColorFixNone" />
+                                <ComboBoxItem x:Uid="ColorFixWavelet" />
+                                <ComboBoxItem x:Uid="ColorFixAdaIN" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Expander x:Name="ResizeExpander" x:Uid="ResizeExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  Margin="0,6,0,0" Expanding="OnResizeExpanding" Collapsed="OnResizeCollapsed">
+                            <Expander.Header>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ResizeHeader" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ResizeStateText" Grid.Column="1" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Expander.Header>
+                            <StackPanel Spacing="8">
+                                <ComboBox x:Name="ResizeModeCombo" x:Uid="ResizeModeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                    <ComboBoxItem x:Uid="ResizeNone" />
+                                    <ComboBoxItem x:Uid="ResizeWidth" />
+                                    <ComboBoxItem x:Uid="ResizeHeight" />
+                                    <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
+                                    <ComboBoxItem x:Uid="ResizeLongestSide" />
+                                    <ComboBoxItem x:Uid="ResizeShortestSide" />
+                                </ComboBox>
+                                <NumberBox x:Name="ResizeWidthBox" x:Uid="ResizeWidthBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
+                                           SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
+                                <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
+                                           SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
+                                <ComboBox x:Name="ResizeFitCombo" x:Uid="ResizeFitCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                    <ComboBoxItem x:Uid="FitProportional" />
+                                    <ComboBoxItem x:Uid="FitStretch" />
+                                    <ComboBoxItem x:Uid="FitCrop" />
+                                </ComboBox>
+                                <ComboBox x:Name="ResizeConditionCombo" x:Uid="ResizeConditionCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                    <ComboBoxItem x:Uid="ConditionAlways" />
+                                    <ComboBoxItem x:Uid="ConditionOnlyIfLarger" />
+                                    <ComboBoxItem x:Uid="ConditionOnlyIfSmaller" />
+                                </ComboBox>
+                                <TextBlock x:Name="ResizeResultText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Grid ColumnSpacing="8" Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="FilesInParallelLabel" VerticalAlignment="Center" />
+                            <NumberBox x:Name="ParallelBox" x:Uid="ParallelBox" Grid.Column="1" Minimum="1" Maximum="8" SmallChange="1" Width="110"
+                                       SpinButtonPlacementMode="Inline" ValueChanged="OnParallelChanged" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="SaveAutomaticallyLabel" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="SaveAutoSwitch" x:Uid="SaveAutoSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSaveAutoToggled" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="1" Padding="16,8,16,12" Spacing="6"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                            Height="36" Click="OnUpscaleClick" AccessKey="U">
+                        <TextBlock x:Name="UpscaleButtonText" x:Uid="UpscaleButtonText" />
+                    </Button>
+                    <ProgressBar x:Name="RunProgress" x:Uid="RunProgress" Minimum="0" Maximum="1" Value="0" />
+                    <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Divider between the options pane and the viewer: drag it, or focus it and use the arrow keys.
+                 Its width is remembered; it ranges from the width that fits the pane's contents to 30 % of the window. -->
+            <Grid Grid.Column="1" Width="6">
+                <Rectangle x:Name="SplitterLine" Width="1" HorizontalAlignment="Left" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <!-- A Thumb, so screen readers see the divider by name; the pointer handlers are attached in code (handled events too). -->
+                <Thumb x:Name="PaneSplitter" x:Uid="PaneSplitter" IsTabStop="True" UseSystemFocusVisuals="True"
+                       PointerEntered="OnSplitterEntered" PointerExited="OnSplitterExited"
+                       KeyDown="OnSplitterKeyDown" DoubleTapped="OnSplitterDoubleTapped">
+                    <Thumb.Template>
+                        <ControlTemplate TargetType="Thumb">
+                            <Grid Background="Transparent" />
+                        </ControlTemplate>
+                    </Thumb.Template>
+                </Thumb>
+            </Grid>
+
+            <!-- Viewer, messages and queue -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel x:Name="MessageArea" Grid.Row="0" Spacing="4" Padding="8,8,8,0">
+                    <InfoBar x:Name="ModelBanner" x:Uid="ModelBanner" IsClosable="False" Severity="Informational" />
+                    <InfoBar x:Name="MessageBar" IsClosable="True" />
+                </StackPanel>
+
+                <Grid x:Name="ViewerHost" Grid.Row="1" Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+                    <Grid.Resources>
+                        <!-- The before | after divider (Divider.cpp): only the line and the grip take input. -->
+                        <ControlTemplate x:Key="DividerTemplate" TargetType="Control">
+                            <Canvas>
+                                <Grid x:Name="Strip" Width="12" Background="Transparent">
+                                    <Rectangle Width="4" HorizontalAlignment="Center" Fill="#59000000" />
+                                    <Rectangle Width="2" HorizontalAlignment="Center" Fill="White" />
+                                </Grid>
+                                <Grid x:Name="Grip" Width="32" Height="32">
+                                    <Ellipse x:Name="FocusRing" Margin="-4" Stroke="{ThemeResource FocusStrokeColorOuterBrush}" StrokeThickness="2"
+                                             Opacity="0" />
+                                    <Ellipse Fill="White" Stroke="#59000000" StrokeThickness="1" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE76B;" FontSize="10" Foreground="Black" />
+                                        <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="Black" />
+                                    </StackPanel>
+                                </Grid>
+                            </Canvas>
+                        </ControlTemplate>
+                    </Grid.Resources>
+                    <SwapChainPanel x:Name="ViewerPanel" x:Uid="ViewerPanel" IsTabStop="True" UseSystemFocusVisuals="True" />
+                    <Border x:Name="BeforeLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,2,8,3" CornerRadius="4"
+                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" IsHitTestVisible="False" Visibility="Collapsed">
+                        <TextBlock x:Uid="BeforeLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Border>
+                    <Border x:Name="AfterLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,2,8,3" CornerRadius="4"
+                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" IsHitTestVisible="False" Visibility="Collapsed">
+                        <TextBlock x:Uid="AfterLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                    </Border>
+                    <TextBlock x:Name="EmptyHint" x:Uid="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                               TextAlignment="Center" MaxWidth="360" Style="{StaticResource BodyTextBlockStyle}" IsHitTestVisible="False"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="ViewerMessage" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                               TextAlignment="Center" MaxWidth="360" Style="{StaticResource BodyTextBlockStyle}" IsHitTestVisible="False"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                    <Grid x:Name="ViewerBottomBar" VerticalAlignment="Bottom" Padding="10,6,10,6" ColumnSpacing="8"
+                          Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ViewerSizeText" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <TextBlock x:Name="ZoomText" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <ToggleButton x:Name="FitButton" x:Uid="FitButton" Click="OnZoomModeClick" Tag="fit" MinWidth="52" Height="28" Padding="8,0"
+                                          CornerRadius="4,0,0,4" />
+                            <ToggleButton x:Name="ActualButton" x:Uid="ActualButton" Click="OnZoomModeClick" Tag="100" MinWidth="52" Height="28" Padding="8,0"
+                                          CornerRadius="0,4,4,0" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+
+                <Grid x:Name="QueuePanel" Grid.Row="2" Visibility="Collapsed" MaxHeight="220"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Padding="12,6,12,6" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="QueueSummaryText" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <HyperlinkButton x:Name="IncludeSkippedButton" x:Uid="IncludeSkippedButton" Grid.Column="1" Visibility="Collapsed"
+                                         Click="OnIncludeSkippedClick" />
+                    </Grid>
+                    <ListView x:Name="QueueList" x:Uid="QueueList" Grid.Row="1" SelectionMode="Single" SelectionChanged="OnQueueSelectionChanged"
+                              KeyDown="OnQueueKeyDown">
+                        <ListView.Resources>
+                            <MenuFlyout x:Key="QueueRowMenu" Opening="OnQueueMenuOpening">
+                                <MenuFlyoutItem x:Uid="QueueShowInFolderItem" Click="OnQueueShowInFolderClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueRemoveItem" Click="OnQueueRemoveClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
+                                    <MenuFlyoutItem.KeyboardAccelerators>
+                                        <KeyboardAccelerator Key="Delete" IsEnabled="False" />
+                                    </MenuFlyoutItem.KeyboardAccelerators>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueClearItem" Click="OnQueueClearClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </ListView.Resources>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:QueueRow">
+                                <Grid ColumnSpacing="12" Padding="0,4,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                                        <Run Text="{x:Bind Name}" /><Run Text="   " /><Run Text="{x:Bind Folder}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

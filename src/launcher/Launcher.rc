@@ -1,0 +1,9 @@
+// Resources of the launcher: the icon and the version, shared with the application.
+#include "../app/IconIds.h"
+#define SRUP_FILE_DESCRIPTION "SR Upscale"
+#define SRUP_ORIGINAL_FILENAME "SRUpscale.exe"
+#include "../app/Version.rc2"
+
+IDI_SRUP_APP ICON "..\\..\\assets\\icons\\app.ico"
+
+1 RT_MANIFEST "Launcher.manifest"

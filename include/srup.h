@@ -1,0 +1,420 @@
+/* srup.h - SR Upscale engine, C interface (API version 1).
+
+   Conventions: every function returns srup_status unless it is a plain getter; nothing throws. Paths are UTF-16
+   (wchar_t), every other string is UTF-8. Structs passed in or out start with `uint32_t size` (sizeof the struct;
+   fill it with the matching _init function). Objects are opaque handles created and destroyed by the engine.
+
+   Threading (the full contract is in the engine's API description):
+   - Long operations are synchronous; call them from worker threads. Callbacks run on the calling thread.
+   - One call at a time per engine and per job run; a call on a busy object returns SRUP_E_BUSY at once. The
+     exception is srup_engine_destroy (Eject), which cancels the engine's running call and waits for it.
+   - srup_cancel_request may be called from any thread at any time.
+   - Image, PNG, record and query functions are thread-safe, need no engine, and work on STA, MTA and
+     COM-less threads without changing the caller's COM apartment. */
+#ifndef SRUP_H
+#define SRUP_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(SRUP_STATIC)
+#define SRUP_API
+#elif defined(SRUP_BUILDING_DLL)
+#define SRUP_API __declspec(dllexport)
+#else
+#define SRUP_API __declspec(dllimport)
+#endif
+
+#define SRUP_API_VERSION 1
+
+/* ---- status ---------------------------------------------------------------------------------------------------- */
+
+typedef enum srup_status {
+    SRUP_OK = 0,
+    SRUP_CANCELLED = 1,
+    SRUP_E_INVALID_ARGUMENT = 2,
+    SRUP_E_BUSY = 3,
+    SRUP_E_NOT_FOUND = 4,
+    SRUP_E_IO = 5,
+    SRUP_E_EXISTS = 6,
+    SRUP_E_UNSUPPORTED_FILE = 7,
+    SRUP_E_UNSUPPORTED_SETTING = 8,
+    SRUP_E_MISMATCH = 9,
+    SRUP_E_TILES_MISSING = 10,
+    SRUP_E_IMAGE_DECODE = 11,
+    SRUP_E_NO_DEVICE = 12,
+    SRUP_E_DEVICE_UNSUPPORTED = 13,
+    SRUP_E_DEVICE_OUT_OF_MEMORY = 14,
+    SRUP_E_HOST_OUT_OF_MEMORY = 15,
+    SRUP_E_DEVICE_LOST = 16,
+    SRUP_E_RECORD = 17,
+    SRUP_E_INTERNAL = 99
+} srup_status;
+
+SRUP_API uint32_t srup_api_version(void);             /* SRUP_API_VERSION of the library */
+SRUP_API const char* srup_engine_version(void);       /* "0.1.0"; static */
+SRUP_API const char* srup_status_name(srup_status s); /* "SRUP_E_BUSY"; static */
+/* Message of the last failed call on this thread (UTF-8); valid until this thread's next call into the engine. */
+SRUP_API const char* srup_last_error_message(void);
+/* After SRUP_E_DEVICE_OUT_OF_MEMORY on this thread, for "needs X MiB, Y MiB free": needed = the dedicated VRAM the
+   call required free, that is what it still had to allocate plus the 256 MiB reserve described at
+   srup_estimate_memory; free = what it measured, below needed (the free figure; with its test memory written, what
+   was available once Windows had lowered the budget; when the test memory could not be allocated in full, what
+   could, in pieces of 256 MiB). Both 0 after any other result. Either pointer may be NULL. */
+SRUP_API void srup_last_error_memory(uint64_t* needed_bytes, uint64_t* free_bytes);
+
+/* ---- common types ---------------------------------------------------------------------------------------------- */
+
+typedef struct srup_rect {
+    int32_t x, y, width, height;
+} srup_rect;
+
+typedef enum srup_attention {
+    SRUP_ATTENTION_DEFAULT = 0, /* flash2 when built, else mea */
+    SRUP_ATTENTION_FLASH2 = 1,
+    SRUP_ATTENTION_MEA = 2,  /* the reference's kernel */
+    SRUP_ATTENTION_INT8 = 3, /* SageAttention, approximate */
+    SRUP_ATTENTION_NAIVE = 4 /* test baseline */
+} srup_attention;
+
+typedef enum srup_int8_path {
+    SRUP_INT8_DEFAULT = 0, /* fused */
+    SRUP_INT8_FUSED = 1,   /* W8A8, INT8 weights resident */
+    SRUP_INT8_DEQUANT = 2  /* dequantized to BF16 at load */
+} srup_int8_path;
+
+typedef enum srup_pixel_format {
+    SRUP_FORMAT_RGB8 = 1,   /* 3 bytes per pixel; v -> uint8(min(max(v * 255, 0), 255)), truncating like the reference */
+    SRUP_FORMAT_BGRA8 = 2,  /* 4 bytes per pixel, same conversion, alpha 255 */
+    SRUP_FORMAT_RGB_F32 = 3 /* 12 bytes per pixel, float32 in [0, 1] */
+} srup_pixel_format;
+
+/* ---- cancellation ---------------------------------------------------------------------------------------------- */
+
+typedef struct srup_cancel srup_cancel;
+SRUP_API srup_status srup_cancel_create(srup_cancel** out);
+SRUP_API void srup_cancel_request(srup_cancel* c); /* any thread, any time */
+SRUP_API void srup_cancel_reset(srup_cancel* c);   /* only while no call uses it */
+SRUP_API int32_t srup_cancel_requested(const srup_cancel* c);
+SRUP_API void srup_cancel_destroy(srup_cancel* c);
+
+/* ---- queries without GPU or weights ---------------------------------------------------------------------------- */
+
+typedef enum srup_file_kind { SRUP_FILE_UNKNOWN = 0, SRUP_FILE_TRANSFORMER = 1, SRUP_FILE_VAE = 2 } srup_file_kind;
+typedef enum srup_generation {
+    SRUP_GEN_NONE = 0,
+    SRUP_GEN_A = 1, /* art0123 repack */
+    SRUP_GEN_B = 2  /* official */
+} srup_generation;
+typedef enum srup_precision { SRUP_PRECISION_BF16 = 0, SRUP_PRECISION_INT8_CONVROT = 1 } srup_precision;
+typedef enum srup_vae_layout { SRUP_VAE_NONE = 0, SRUP_VAE_BFL = 1, SRUP_VAE_DIFFUSERS = 2 } srup_vae_layout;
+
+#define SRUP_SCALE_X1 0x1u
+#define SRUP_SCALE_X2 0x2u
+#define SRUP_SCALE_X4 0x4u
+
+typedef struct srup_file_info {
+    uint32_t size;
+    srup_file_kind kind;
+    srup_generation generation; /* transformers */
+    srup_precision precision;   /* transformers */
+    srup_vae_layout vae_layout; /* VAEs */
+    uint32_t scales;            /* SRUP_SCALE_* bits; transformers */
+    uint64_t file_bytes;
+    uint64_t device_bytes;         /* weights as held on the GPU (INT8 files: fused path) */
+    uint64_t device_bytes_dequant; /* INT8 files: weights with SRUP_INT8_DEQUANT; otherwise equal to device_bytes */
+    char fingerprint[72];          /* "sha256:" + 64 hex digits of size, header and three 1 MiB data samples */
+    char reason[256];              /* UTF-8: why the file is unknown or unusable */
+} srup_file_info;
+SRUP_API void srup_file_info_init(srup_file_info* info);
+/* Reads the safetensors header and about 3 MiB of data; loads no weights. SRUP_OK also for an unrecognised file
+   (kind SRUP_FILE_UNKNOWN, reason filled); errors only when the file cannot be read. */
+SRUP_API srup_status srup_identify_file(const wchar_t* path, srup_file_info* out);
+
+typedef struct srup_grid {
+    uint32_t size;
+    int32_t width, height;               /* input size (after any pre-resize) */
+    int32_t scale;                       /* 1, 2 or 4 */
+    double overlap;                      /* [0, 1) */
+    int32_t tile;                        /* output tile edge, 1024 */
+    int32_t input_tile;                  /* tile / scale */
+    int32_t stride;                      /* input pixels between tile origins */
+    int32_t padded_width, padded_height; /* input after replicate padding to at least one tile */
+    int32_t output_width, output_height; /* width * scale, height * scale: the result */
+    int32_t rows, cols, tile_count;      /* tile index = row * cols + col */
+} srup_grid;
+
+#define SRUP_BORDER_TOP 0x1u
+#define SRUP_BORDER_BOTTOM 0x2u
+#define SRUP_BORDER_LEFT 0x4u
+#define SRUP_BORDER_RIGHT 0x8u
+
+typedef struct srup_tile_info {
+    uint32_t size;
+    int32_t index, row, col;
+    srup_rect input;   /* crop of the padded input (input_tile square) */
+    srup_rect output;  /* the tile in output pixels (tile square; may reach into the padding) */
+    srup_rect visible; /* output clipped to the result */
+    uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the window is flat */
+    uint64_t seed;     /* derived from the job seed and (row, col); reserved for per-tile noise */
+} srup_tile_info;
+
+SRUP_API srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out);
+SRUP_API srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out);
+/* All tile indices (count must be tile_count), nearest first to the output pixel (x, y): distance to the centre of
+   the tile's visible rectangle, ties by index. */
+SRUP_API srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, int32_t y, int32_t* indices,
+                                             int32_t count);
+
+typedef struct srup_memory_estimate {
+    uint32_t size;
+    uint64_t device_weights; /* transformer + VAE as held on the GPU */
+    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces */
+    uint64_t device_runtime; /* CUDA context and kernels (measured constant, approximate) */
+    uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
+    uint64_t host_job; /* the job's input copy and full tile cache for this grid (0 without a grid) */
+} srup_memory_estimate;
+/* Device and host memory a configuration needs. The engine never lets the driver place its memory in system RAM
+   (Windows' "sysmem fallback", hundreds of times slower): srup_engine_load, and srup_engine_run when the scratch
+   arena is not held, first check that what they still have to allocate fits in the GPU's free dedicated memory
+   with a margin of 256 MiB to spare (the free figure moves by up to about 150 MiB under memory pressure; the
+   estimates are within +10 MiB), allocating and writing that much in pieces of 256 MiB so that Windows settles the
+   process's budget (memory committed but not yet used, by this or other programs, is not in the free figure; a piece
+   that goes over the budget stops the test; a cancel is seen between pieces), and return
+   SRUP_E_DEVICE_OUT_OF_MEMORY otherwise
+   (srup_last_error_memory gives the figures). Measured on one card: 0.02-0.12 s with the CUDA context already
+   created, about 0.5 s for the first load of a process (creating the context); the bound is 1 s. With the system's
+   memory commit nearly used up (under 1 GiB left), load and run return SRUP_E_HOST_OUT_OF_MEMORY before calling
+   CUDA, whose library can fail badly in that state.
+   Each engine allocation during a load or run is checked again, so memory another program took in between is
+   also refused. Not covered: another program taking memory during a run, after which the driver may move the
+   engine's memory out.
+   Comparing this estimate with the free VRAM before a load is advisory only: Windows lowers a process's budget as
+   its usage approaches it (by about 1.1 GB on one 32 GB card), so the free figure at rest promises more than a load
+   can get, and memory other programs hold can also be given back. Only srup_engine_load and srup_engine_run decide;
+   an application must not block a load on this comparison. */
+SRUP_API srup_status srup_estimate_memory(const srup_file_info* transformer, const srup_file_info* vae,
+                                          srup_int8_path int8, srup_attention attention,
+                                          const srup_grid* grid /* may be NULL */, srup_memory_estimate* out);
+
+typedef struct srup_device_info {
+    uint32_t size;
+    int32_t index;
+    char name[256];
+    int32_t cc_major, cc_minor;
+    uint64_t total_bytes;
+    uint8_t luid[8];   /* adapter LUID, to match a DXGI adapter */
+    int32_t supported; /* compute capability 8.6 or newer */
+} srup_device_info;
+/* Device queries create no CUDA context. */
+SRUP_API srup_status srup_device_count(int32_t* count);
+SRUP_API srup_status srup_device_get_info(int32_t index, srup_device_info* out);
+
+/* ---- images ---------------------------------------------------------------------------------------------------- */
+
+typedef struct srup_image srup_image;
+/* WIC decode with EXIF orientation applied and ICC profiles converted to sRGB; the SHA-256 of the file's bytes is
+   taken from the bytes read. */
+SRUP_API srup_status srup_image_load(const wchar_t* path, srup_image** out);
+/* Copies 8-bit pixels (SRUP_FORMAT_RGB8 or SRUP_FORMAT_BGRA8, alpha ignored), taken as sRGB. No hash. */
+SRUP_API srup_status srup_image_from_pixels(int32_t width, int32_t height, srup_pixel_format format,
+                                            const void* pixels, size_t stride, srup_image** out);
+SRUP_API int32_t srup_image_width(const srup_image* img);
+SRUP_API int32_t srup_image_height(const srup_image* img);
+SRUP_API const uint8_t* srup_image_rgb8(const srup_image* img); /* interleaved RGB, stride 3 * width */
+SRUP_API const char* srup_image_sha256(const srup_image* img);  /* 64 hex digits, or "" */
+SRUP_API int32_t srup_image_note_count(const srup_image* img);  /* colour notes (profile not applied, ...) */
+SRUP_API const char* srup_image_note(const srup_image* img, int32_t i);
+SRUP_API void srup_image_destroy(srup_image* img);
+
+/* ---- jobs (host memory only) ----------------------------------------------------------------------------------- */
+
+typedef struct srup_job_settings {
+    uint32_t size;
+    int32_t scale;            /* 1, 2 or 4; default 2 */
+    int32_t creativity;       /* 0..8, the reference's presets; default 4 */
+    float timestep;           /* > 0: explicit timestep (must be baked in the file; test aid); default 0 */
+    double overlap;           /* [0, 1); default 0.25 */
+    srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
+    int32_t exact_input;      /* "exact input" encoder; default 0 */
+    int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
+} srup_job_settings;
+SRUP_API void srup_job_settings_init(srup_job_settings* s);
+
+typedef struct srup_job srup_job;
+/* Copies the image (planar float32, padded). The grid follows from the image size, scale and overlap. */
+SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_settings* settings, srup_job** out);
+SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
+SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
+SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);
+SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
+SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
+/* One computed tile's pixels: the full tile square (tile x tile), row 0 = tile top. SRUP_E_TILES_MISSING if the
+   tile is not computed. Any thread, also inside the tile callback. */
+SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
+                                          void* pixels, size_t stride);
+
+typedef enum srup_blend_mode {
+    SRUP_BLEND_FINAL = 0,  /* every covering tile must be present (else SRUP_E_TILES_MISSING); equals the full run */
+    SRUP_BLEND_PARTIAL = 1 /* tiles present only, normalised by their weights */
+} srup_blend_mode;
+typedef enum srup_layer {
+    SRUP_LAYER_MODEL = 0,  /* the upscaled tiles */
+    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity) */
+} srup_layer;
+
+typedef struct srup_blend_options {
+    uint32_t size;
+    srup_rect region; /* output pixels; width or height 0 = the whole result */
+    srup_blend_mode mode;
+    srup_layer layer;
+    srup_pixel_format format;
+    void* pixels; /* destination for the region, row 0 = region top */
+    size_t stride;
+    uint8_t* coverage; /* optional: 1 where a pixel was written, 0 where no present tile covers it */
+    size_t coverage_stride;
+} srup_blend_options;
+SRUP_API void srup_blend_options_init(srup_blend_options* o);
+/* Adds the covering tiles of each pixel in row-major grid order, whatever order they were computed in. Partial
+   mode: where the present tiles' weights sum to zero (a tile's first row or column next to a missing neighbour),
+   the first present covering tile's own value is written; pixels covered by no present tile are left untouched
+   (coverage 0). Where all covering tiles are present the result equals SRUP_BLEND_FINAL. */
+SRUP_API srup_status srup_job_blend(const srup_job* job, const srup_blend_options* o, srup_cancel* cancel);
+
+/* ---- engine (GPU) ---------------------------------------------------------------------------------------------- */
+
+typedef struct srup_engine srup_engine;
+typedef void (*srup_progress_fn)(void* user, double fraction); /* 0..1, on the loading thread */
+
+typedef struct srup_engine_options {
+    uint32_t size;
+    const wchar_t* transformer_path;
+    const wchar_t* vae_path;
+    int32_t device;      /* CUDA device index; default 0 */
+    srup_int8_path int8; /* INT8 files only */
+    srup_progress_fn progress;
+    void* progress_user;
+} srup_engine_options;
+SRUP_API void srup_engine_options_init(srup_engine_options* o);
+/* Synchronous: call from a worker thread. SRUP_CANCELLED or an error leaves nothing allocated. SRUP_E_BUSY if an
+   engine exists already in this process. SRUP_E_DEVICE_OUT_OF_MEMORY (within 1 s, see srup_estimate_memory;
+   figures from srup_last_error_memory) when the weights would not fit in dedicated VRAM; this call, not a comparison of
+   srup_estimate_memory with the free figure beforehand, is what decides (see srup_estimate_memory). */
+SRUP_API srup_status srup_engine_load(const srup_engine_options* o, srup_cancel* cancel, srup_engine** out);
+/* Eject: frees all device memory of the engine. Callable from any thread at any time, also while srup_engine_run
+   runs on another thread: that run is cancelled at its next cancellation point (it returns SRUP_CANCELLED, its job
+   keeps the finished tiles), destroy waits until it has returned, then frees everything. The application must not
+   start another call on the engine once it has called destroy. SRUP_E_BUSY only from inside the engine's own call
+   (a run callback). To stop a load in progress, cancel the load's token: it returns SRUP_CANCELLED with nothing
+   loaded. */
+SRUP_API srup_status srup_engine_destroy(srup_engine* e);
+/* Resets the device: removes the process's CUDA context on it (any other CUDA user in the process loses its
+   allocations; Direct3D is not affected). SRUP_E_BUSY while an engine exists. */
+SRUP_API srup_status srup_device_release(int32_t device);
+/* Frees the scratch arena and per-tile buffers (the next run allocates them again). */
+SRUP_API srup_status srup_engine_trim(srup_engine* e);
+SRUP_API srup_status srup_engine_get_file_info(const srup_engine* e, srup_file_info* transformer,
+                                               srup_file_info* vae);
+
+typedef struct srup_engine_memory {
+    uint32_t size;
+    uint64_t weights, scratch, held; /* engine allocations now */
+    uint64_t peak;                   /* engine allocations, peak since load or the last reset */
+    uint64_t device_free, device_total;
+} srup_engine_memory;
+SRUP_API srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out);
+SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
+
+typedef struct srup_tile_result {
+    uint32_t size;
+    int32_t index, row, col;
+    srup_rect visible; /* output pixels the tile contributes to */
+    double bicubic_ms, encode_ms, predict_ms, decode_ms;
+} srup_tile_result;
+/* After a tile is stored in the job; on the running thread; the GPU waits until it returns. Pixels:
+   srup_job_tile_pixels or srup_job_blend, both allowed here. */
+typedef void (*srup_tile_fn)(void* user, srup_job* job, const srup_tile_result* tile);
+/* Pull order: asked before each tile, on the running thread; returns the next tile index, or -1 to stop (the run
+   then returns SRUP_OK). An index the job already has is skipped and the callback asked again. */
+typedef int32_t (*srup_next_tile_fn)(void* user, srup_job* job);
+
+typedef struct srup_run_options {
+    uint32_t size;
+    const int32_t* tiles; /* order of computation; NULL = all tiles in grid order (ignored with next_tile) */
+    int32_t tile_count;
+    srup_next_tile_fn next_tile; /* optional; when set, it decides the order instead of the list */
+    srup_tile_fn on_tile;
+    void* user; /* passed to next_tile and on_tile */
+} srup_run_options;
+SRUP_API void srup_run_options_init(srup_run_options* o);
+/* Computes the listed (or pulled) tiles that the job does not have yet, in that order, and stores each in the job.
+   Returns SRUP_OK when all listed tiles are present (or next_tile returned -1), SRUP_CANCELLED (finished tiles
+   kept, the tile in progress discarded), or an error (finished tiles kept). Binds the job to this engine's model
+   on its first tile. */
+SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);
+
+/* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
+
+typedef struct srup_record srup_record;
+typedef enum srup_record_state {
+    SRUP_RECORD_NONE = 0,
+    SRUP_RECORD_VALID = 1,
+    SRUP_RECORD_DAMAGED = 2,
+    SRUP_RECORD_NEWER = 3 /* newer major version: show, do not apply */
+} srup_record_state;
+
+typedef struct srup_record_extra {
+    uint32_t size;
+    const char* app_version;             /* UTF-8 */
+    const char* source_name;             /* file name; any folder part is removed */
+    const char* source_sha256;           /* from srup_image_sha256 of the original file, or NULL */
+    int32_t source_width, source_height; /* before pre-resize; 0 = the job's input size */
+    const char* options_json;            /* the application's options, a JSON object, stored as given; or NULL */
+} srup_record_extra;
+SRUP_API void srup_record_extra_init(srup_record_extra* x);
+/* Builds the record of a job that has run (it needs the bound model). */
+SRUP_API srup_status srup_job_record(const srup_job* job, const srup_record_extra* x, srup_record** out);
+SRUP_API const char* srup_record_json(const srup_record* r); /* the whole document, UTF-8 */
+SRUP_API int32_t srup_record_version_major(const srup_record* r);
+SRUP_API int32_t srup_record_version_minor(const srup_record* r);
+SRUP_API const char* srup_record_software(const srup_record* r); /* the PNG's "Software" text, or "" */
+SRUP_API void srup_record_destroy(srup_record* r);
+
+#define SRUP_WRITE_OVERWRITE 0x1u
+
+typedef struct srup_png_write_options {
+    uint32_t size;
+    const wchar_t* path;
+    int32_t width, height;
+    srup_pixel_format format; /* RGB8 or BGRA8 (alpha dropped) */
+    const void* pixels;
+    size_t stride;
+    const srup_record* record; /* may be NULL: no record and no "Software" chunk */
+    uint32_t flags;            /* SRUP_WRITE_* */
+    /* Copy this source's metadata; NULL = none. From JPEG, PNG and WebP files read by srup_image_load (other
+       formats and srup_image_from_pixels images have none): the EXIF block as an eXIf chunk, with the orientation
+       set to 1 (it is applied to the pixels), the pixel dimensions set to the result's and the embedded thumbnail
+       removed; the XMP packet as an iTXt chunk, with the same changes; a PNG's text chunks as they are (except
+       "Software", the record and ImageMagick's "Raw profile type" copies); a JPEG comment as a "Comment" text.
+       Not copied: the colour profile (the pixels are sRGB). */
+    const srup_image* metadata_source;
+} srup_png_write_options;
+SRUP_API void srup_png_write_options_init(srup_png_write_options* o);
+/* 8-bit RGB PNG, tagged sRGB (Windows' PNG encoder writes sRGB and gAMA chunks in every file); the copied
+   metadata, then the record and "Software", go before the first IDAT. Written to a temporary file in the same
+   folder and renamed. */
+SRUP_API srup_status srup_png_write(const srup_png_write_options* o);
+/* Reads chunk headers up to the first IDAT; pixels are not decoded. *out is NULL unless the state is VALID or
+   NEWER. A damaged record is SRUP_OK with state DAMAGED. */
+SRUP_API srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SRUP_H */

@@ -1,0 +1,32 @@
+// Version resource shared by the application and its launcher. The including .rc defines SRUP_FILE_DESCRIPTION and
+// SRUP_ORIGINAL_FILENAME first.
+#include <winver.h>
+#include "Version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION SRUP_VERSION_MAJOR, SRUP_VERSION_MINOR, SRUP_VERSION_PATCH, 0
+PRODUCTVERSION SRUP_VERSION_MAJOR, SRUP_VERSION_MINOR, SRUP_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", SRUP_FILE_DESCRIPTION
+            VALUE "FileVersion", SRUP_VERSION_STRING
+            VALUE "InternalName", SRUP_ORIGINAL_FILENAME
+            VALUE "LegalCopyright", "Copyright (c) 2026 Oleg Afonin. MIT License."
+            VALUE "OriginalFilename", SRUP_ORIGINAL_FILENAME
+            VALUE "ProductName", "SR Upscale"
+            VALUE "ProductVersion", SRUP_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

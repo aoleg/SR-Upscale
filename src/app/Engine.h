@@ -1,0 +1,179 @@
+// All use of the engine's GPU calls, and the engine objects the application keeps (engine API sections 2 and 3).
+//
+// One Engine owns the loaded model. Its GPU calls (load, run, trim, unload) go one at a time to its own worker thread,
+// as the engine requires; the UI thread asks for them and is never blocked. Everything the engine reports - load
+// progress, each finished tile, the end of a call, the model's state - reaches the application through the post
+// function given at construction, which in the window runs it on the UI thread. Cancel and Eject come from the UI
+// thread and take effect within the engine's cancel latency (tens of milliseconds); nothing waits for them.
+//
+// Plain C++ apart from the Windows headers, so that a console test can drive it with fake GPU calls.
+#pragma once
+
+#include "EngineApi.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace srup_app
+{
+    // A decoded source image (srup_image_load or srup_image_from_pixels); immutable, usable from any thread.
+    using EngineImage = std::shared_ptr<srup_image const>;
+    EngineImage LoadEngineImage(EngineApi const& api, std::wstring const& path, EngineError& error);
+    EngineImage EngineImageFromPixels(EngineApi const& api, int32_t width, int32_t height, srup_pixel_format format,
+                                      void const* pixels, size_t stride, EngineError& error);
+
+    // One image with one set of pixel-affecting settings and its tile cache (engine API section 2). Lives in host
+    // memory only, so it outlasts an Eject. Blending and tile reads work from any thread, also during a run.
+    class EngineJob
+    {
+    public:
+        static std::shared_ptr<EngineJob> Create(EngineApi const& api, EngineImage image, srup_job_settings const& settings,
+                                                 EngineError& error);
+        ~EngineJob();
+        EngineJob(EngineJob const&) = delete;
+        EngineJob& operator=(EngineJob const&) = delete;
+
+        srup_job* Get() const { return m_job; }
+        EngineApi const& Api() const { return m_api; }
+        srup_grid const& Grid() const { return m_grid; }
+        EngineImage const& Image() const { return m_image; }
+        bool TileDone(int32_t index) const;
+        int32_t TilesDone() const;
+        EngineError Blend(srup_blend_options const& options, srup_cancel* cancel = nullptr) const;
+
+    private:
+        EngineJob(EngineApi const& api) : m_api(api) {}
+        EngineApi const& m_api;
+        EngineImage m_image; // the job copied it; kept for the PNG's metadata and the record's hash
+        srup_job* m_job = nullptr;
+        srup_grid m_grid{};
+    };
+
+    // The order of a preview run, changed while the run takes tiles from it (UI design 6.2: the engine asks for the
+    // next tile before each tile, so the work follows the viewport without a cancel).
+    class TileOrder
+    {
+    public:
+        // UI thread: replaces the remaining order. Returns false when no run is taking tiles from it any more (the run
+        // ended, or has not started): start a run with it then.
+        bool Set(std::vector<int32_t> indices);
+        // Engine thread: the next tile, or -1, which ends the run and closes the order.
+        int32_t Next();
+        void Open();  // a run starts using it
+        void Close(); // the run returned
+
+    private:
+        std::mutex m_mutex;
+        std::deque<int32_t> m_indices;
+        bool m_open = false;
+    };
+
+    class Engine
+    {
+    public:
+        // Runs a function on the application's UI thread (in the window: DispatcherQueue::TryEnqueue).
+        using Post = std::function<void(std::function<void()>)>;
+
+        enum class State
+        {
+            Empty,   // no model on the GPU
+            Loading,
+            Ready,
+            Running,
+        };
+
+        Engine(EngineApi const& api, Post post);
+        // Cancels the running call and anything queued, waits for the engine thread (the engine's cancel latency),
+        // unloads the model. No callback runs after the destructor has started.
+        ~Engine();
+        Engine(Engine const&) = delete;
+        Engine& operator=(Engine const&) = delete;
+
+        EngineApi const& Api() const { return m_api; }
+        State CurrentState() const { return m_uiState; } // as last reported on the UI thread
+        std::function<void(State)> StateChanged;         // UI thread; set before the first request
+
+        struct LoadOptions
+        {
+            std::wstring transformer, vae;
+            int32_t device = 0;
+            srup_int8_path int8 = SRUP_INT8_DEFAULT;
+        };
+        struct LoadCallbacks
+        {
+            std::function<void(double)> progress;           // 0..1, at most every 1 %
+            std::function<void(EngineError const&)> done;   // SRUP_OK, SRUP_CANCELLED (Eject) or an error
+        };
+        // Loads a model, replacing the loaded one. Returns the request's id (for Cancel).
+        uint64_t Load(LoadOptions options, LoadCallbacks callbacks);
+
+        struct RunRequest
+        {
+            std::shared_ptr<EngineJob> job;
+            std::vector<int32_t> tiles;       // in this order; empty with no order: all tiles in grid order
+            std::shared_ptr<TileOrder> order; // set: the run takes its tiles from it instead
+        };
+        struct RunCallbacks
+        {
+            std::function<void(srup_tile_result const&)> tile; // each tile stored in the job
+            std::function<void(EngineError const&)> done;      // noModel when no model was loaded
+        };
+        // Queues a run of the job on the loaded model. Returns the request's id.
+        uint64_t Run(RunRequest request, RunCallbacks callbacks);
+
+        // Cancels one load or run (queued or running). Unknown or finished ids are ignored.
+        void Cancel(uint64_t id);
+        // Cancels every load and run, queued or running.
+        void CancelAll();
+        // Eject (UI design 3.2): cancels everything queued or running, then frees the model's GPU memory and the
+        // CUDA context. Jobs keep their tiles. `done` runs when the memory is free.
+        void Eject(std::function<void()> done = {});
+        // Frees the scratch memory kept between runs (the next run allocates it again).
+        void Trim();
+        // The model's memory now, after the calls queued before it.
+        void QueryMemory(std::function<void(srup_engine_memory const&, EngineError const&)> done);
+
+    private:
+        enum class Kind { Load, Run };
+        uint64_t Register(Kind kind, srup_cancel*& token, EngineError& error);
+        void Unregister(uint64_t id);
+        void Enqueue(std::function<void()> task);
+        void WorkerMain();
+        void PostToUi(std::function<void()> fn);
+        void ReportState(State state);   // engine thread
+        void UnloadOnWorker(bool release); // engine thread
+        static EngineError NoModel();
+
+        EngineApi const& m_api;
+        Post m_post;
+        std::shared_ptr<bool> m_alive; // read and cleared on the UI thread only
+
+        std::mutex m_mutex; // guards the queue and the tokens
+        std::condition_variable m_wake;
+        std::deque<std::function<void()>> m_tasks;
+        bool m_stop = false;
+        struct Token
+        {
+            Kind kind;
+            srup_cancel* cancel;
+        };
+        std::map<uint64_t, Token> m_tokens;
+        uint64_t m_nextId = 0;
+
+        // Engine thread only.
+        srup_engine* m_engine = nullptr;
+        int32_t m_device = 0;
+        bool m_deviceUsed = false; // a load ran on m_device since the last release
+
+        State m_uiState = State::Empty;
+        std::thread m_worker; // last: started when everything above exists
+    };
+}

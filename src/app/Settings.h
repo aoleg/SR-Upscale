@@ -1,0 +1,104 @@
+// Application settings: every option of the main window and the Settings dialog, plus remembered state.
+// Stored as SRUpscale.ini beside the executable: UTF-8 "key = value" lines (UI design, section 2), so the folder stays portable.
+// Plain C++ with no WinRT dependency, so it can be tested on its own.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace srup_app
+{
+    enum class Theme { System = 0, Dark = 1, Light = 2 };
+    enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
+    enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
+    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5 };
+    enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
+    enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
+    enum class OutputLocation { BesideImage = 0, Folder = 1 };
+
+    struct WindowPlacement
+    {
+        bool valid = false;
+        int32_t x = 0, y = 0, width = 0, height = 0; // physical pixels, outer window rectangle
+        bool maximized = false;
+    };
+
+    // The pre-resize settings (AGSoft's set, UI design section 3.3).
+    struct ResizeSettings
+    {
+        ResizeMode mode = ResizeMode::None;
+        int32_t width = 1024;
+        int32_t height = 1024;
+        FitMode fit = FitMode::Proportional;
+        ResizeCondition condition = ResizeCondition::OnlyIfLarger;
+    };
+
+    // Options that change pixels and travel in the parameter record (with the engine choices).
+    struct UpscaleOptions
+    {
+        int32_t scale = 2;       // 1, 2 or 4
+        int32_t creativity = 4;  // 0..8
+        int64_t seed = 42;       // -1 = new random seed per upscale
+        double fidelity = 0.0;   // 0..1, step 0.05
+        double sharpen = 0.20;   // 0..2, step 0.05
+        SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
+        ColorFix colorFix = ColorFix::None;
+        ResizeSettings resize;
+    };
+
+    struct Settings
+    {
+        // Main window
+        Theme theme = Theme::System;
+        std::wstring model; // the selected checkpoint's full path
+        UpscaleOptions options;
+        int32_t filesInParallel = 2; // 1..8
+        bool saveAutomatically = true;
+        bool resizeExpanded = false;
+
+        // Settings dialog: models
+        std::wstring modelsFolder;              // empty = "models" beside the executable; relative = inside the application's folder
+        std::wstring vaeFolder;                 // where the VAE was found or chosen; empty = not settled yet (searched)
+        bool vaeFolderManual = false;           // chosen by hand: never searched again
+
+        // Settings dialog: output
+        OutputLocation outputLocation = OutputLocation::BesideImage;
+        std::wstring suffix = L"upscaled";
+        std::wstring outputFolder;
+
+        // Settings dialog: engine (owner's defaults, UI design section 8)
+        bool flashAttention = true; // off = the reference kernel
+        bool int8Attention = false;
+        bool int8Fused = true;      // off = dequantized at load (INT8 files only)
+        double overlap = 0.25;      // 0.05..0.75, step 0.05
+        int32_t tileCap = 16;       // on-demand preview tiles under the viewport, at most
+
+        // Remembered state
+        WindowPlacement window;
+        std::wstring lastOpenFolder;
+        std::wstring lastFolderFolder;
+        std::wstring lastSaveFolder;
+        double divider = 0.5; // before | after divider, fraction of the viewer width
+        double optionsPaneWidth = 0.0; // width of the options pane in effective pixels; 0 = the default (fits its contents)
+        std::map<std::wstring, double> secondsPerTile; // key: model fingerprint + "|x" + scale
+
+        // Clamps every value into its documented range; called after loading.
+        void Normalize();
+    };
+
+    // Serialisation. Unknown keys and malformed lines are ignored; missing keys keep their defaults.
+    std::string SerializeSettings(Settings const& s);
+    Settings ParseSettings(std::string_view text);
+
+    // File access. Load returns defaults if the file does not exist or cannot be read. Save writes a temporary file
+    // in the same folder and renames it over the old one; returns false on failure.
+    Settings LoadSettings(std::wstring const& path);
+    bool SaveSettings(std::wstring const& path, Settings const& s);
+
+    // Small helpers shared with the rest of the application.
+    std::string ToUtf8(std::wstring_view w);
+    std::wstring FromUtf8(std::string_view s);
+    double SnapToStep(double v, double lo, double hi, double step);
+}

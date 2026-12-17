@@ -1,0 +1,1200 @@
+// Upscaling (UI design 3.4, 5.3 and 6): the job of each file, Upscale and Cancel with progress and time left, the
+// tiles under the viewport computed on demand, the viewer's "after" side composed as tiles finish, and the result
+// written as a PNG with its parameter record.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+#include "ImageInfo.h"
+#include "MemoryCheck.h"
+
+#include "Pickers.h"
+
+#include <shlobj.h>
+
+#include <charconv>
+#include <filesystem>
+#include <random>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    namespace
+    {
+        std::wstring FileNameOf(std::wstring const& path)
+        {
+            size_t slash = path.find_last_of(L"\\/");
+            return slash == std::wstring::npos ? path : path.substr(slash + 1);
+        }
+
+        std::string Number(double v)
+        {
+            char buf[32];
+            auto r = std::to_chars(buf, buf + sizeof(buf), v);
+            return std::string(buf, r.ptr);
+        }
+
+        char const* SharpenKey(SharpenMethod m)
+        {
+            switch (m)
+            {
+            case SharpenMethod::Unsharp: return "unsharp_mask";
+            case SharpenMethod::Deconvolution: return "deconvolution";
+            case SharpenMethod::HighPass: return "high_pass";
+            case SharpenMethod::Wavelet: return "wavelet";
+            default: return "bilateral";
+            }
+        }
+
+        char const* ResizeKey(ResizeMode m)
+        {
+            switch (m)
+            {
+            case ResizeMode::Width: return "width";
+            case ResizeMode::Height: return "height";
+            case ResizeMode::WidthAndHeight: return "width_and_height";
+            case ResizeMode::LongestSide: return "longest_side";
+            case ResizeMode::ShortestSide: return "shortest_side";
+            default: return "none";
+            }
+        }
+
+        // The application's options in the record (engine API section 5: its own JSON object, stored as given).
+        std::string OptionsJson(UpscaleOptions const& o, PixelSize input)
+        {
+            std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
+                            Number(o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
+                            (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"resize\": {\"mode\": \"" +
+                            ResizeKey(o.resize.mode) + "\"";
+            if (o.resize.mode != ResizeMode::None)
+            {
+                auto const& r = o.resize;
+                j += ", \"width\": " + std::to_string(r.width) + ", \"height\": " + std::to_string(r.height) + ", \"fit\": \"" +
+                     (r.fit == FitMode::Stretch ? "stretch" : r.fit == FitMode::Crop ? "crop" : "proportional") + "\", \"condition\": \"" +
+                     (r.condition == ResizeCondition::Always ? "always" : r.condition == ResizeCondition::OnlyIfSmaller ? "only_if_smaller" : "only_if_larger") +
+                     "\", \"result_width\": " + std::to_string(input.w) + ", \"result_height\": " + std::to_string(input.h);
+            }
+            return j + "}}";
+        }
+
+        bool FileExists(std::wstring const& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+        std::wstring Duration(double seconds)
+        {
+            long const s = std::max(1L, std::lround(seconds));
+            if (s < 60) return std::to_wstring(s) + L" s";
+            if (s < 3600) return std::to_wstring(s / 60) + L" min " + std::to_wstring(s % 60) + L" s";
+            return std::to_wstring(s / 3600) + L" h " + std::to_wstring((s % 3600) / 60) + L" min";
+        }
+
+        int32_t TileCountFor(PixelSize input, int32_t scale, double overlap)
+        {
+            srup_grid g{};
+            g.size = sizeof(g);
+            if (!Ctx().engine.srup_grid_compute || input.w == 0) return 0;
+            if (Ctx().engine.srup_grid_compute(int32_t(input.w), int32_t(input.h), scale, overlap, &g) != SRUP_OK) return 0;
+            return g.tile_count;
+        }
+    }
+
+    // ---- jobs --------------------------------------------------------------------------------------------------
+
+    // Everything that makes the tiles: a change means a new job (UI design 5.3; engine API section 2).
+    std::wstring MainWindow::JobKey() const
+    {
+        auto const& s = Ctx().settings;
+        auto const& o = s.options;
+        auto const& r = o.resize;
+        std::wstring k = s.model + L"|" + std::to_wstring(o.scale) + L"|" + std::to_wstring(o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
+                         std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
+                         std::to_wstring(int(r.mode));
+        if (r.mode != ResizeMode::None)
+            k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
+                 std::to_wstring(int(r.condition));
+        return k;
+    }
+
+    srup_attention MainWindow::JobAttention() const
+    {
+        auto const& s = Ctx().settings;
+        return s.int8Attention ? SRUP_ATTENTION_INT8 : s.flashAttention ? SRUP_ATTENTION_FLASH2 : SRUP_ATTENTION_MEA;
+    }
+
+    // Makes the job of a file for the current settings, off the UI thread: the image read by the engine (orientation,
+    // sRGB, the file's hash), the pre-resize, the job. `then` runs on the UI thread with true when the job is there.
+    void MainWindow::PrepareJob(uint64_t id, std::function<void(bool)> then)
+    {
+        QueueItem* item = m_queue.Find(id);
+        if (!item || !m_engine)
+        {
+            if (then) then(false);
+            return;
+        }
+        std::wstring const key = JobKey();
+        ItemWork& w = m_work[id];
+        if (w.job && w.key == key)
+        {
+            if (then) then(true);
+            return;
+        }
+        if (then) w.waiters.push_back(std::move(then));
+        if (w.preparing && w.preparingKey == key) return;
+        w.preparing = true;
+        w.preparingKey = key;
+        w.error.clear();
+
+        auto const& s = Ctx().settings;
+        srup_job_settings js{};
+        Ctx().engine.srup_job_settings_init(&js);
+        js.scale = s.options.scale;
+        js.creativity = s.options.creativity;
+        js.overlap = s.overlap;
+        js.attention = JobAttention();
+        int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
+        if (seed < 0)
+        {
+            // -1: a new seed for each upscale of a file, drawn once for all its tiles and recorded (UI design 3.3).
+            static std::mt19937_64 rng{std::random_device{}()};
+            seed = static_cast<int64_t>(rng() % 4294967296ull);
+        }
+        js.seed = seed;
+        EngineImage source = w.source;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
+           EngineImage source, srup_job_settings js, ResizeSettings resize) -> fire_and_forget {
+            co_await resume_background();
+            EngineApi const& api = Ctx().engine;
+            EngineError error;
+            if (!source) source = LoadEngineImage(api, path, error);
+            EngineImage input;
+            std::shared_ptr<EngineJob> job;
+            if (source)
+            {
+                PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
+                PixelSize const in = PreResize(size, resize);
+                SourceRect const region = SourceRegion(size, resize);
+                if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
+                else
+                {
+                    auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
+                    input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
+                }
+                if (input) job = EngineJob::Create(api, input, js, error);
+            }
+            dispatcher.TryEnqueue([=] {
+                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error);
+            });
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options.resize);
+    }
+
+    void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
+                                   int64_t seed, EngineError const& error)
+    {
+        if (m_closing) return;
+        auto it = m_work.find(id);
+        QueueItem* item = m_queue.Find(id);
+        if (it == m_work.end() || !item) return; // removed meanwhile
+        ItemWork& w = it->second;
+        if (source) w.source = source;
+        if (!w.preparing || w.preparingKey != key) return; // settings changed meanwhile: another preparation runs
+        w.preparing = false;
+        auto waiters = std::move(w.waiters);
+        w.waiters.clear();
+        bool const ok = job != nullptr;
+        if (ok)
+        {
+            w.input = input;
+            w.job = job;
+            w.key = key;
+            w.seed = seed;
+            item->tileCount = job->Grid().tile_count;
+            item->tileDone = job->TilesDone();
+        }
+        else
+        {
+            w.error = error.message.empty() ? std::wstring(Str(L"ErrorUnreadable")) : std::wstring(to_hstring(error.message));
+        }
+        for (auto& fn : waiters)
+            if (fn) fn(ok);
+        if (ok && id == m_current)
+        {
+            SyncAfter();
+            UpdateSeedUsed();
+        }
+    }
+
+    // With a seed of -1 the seed drawn for the shown file is given under the box, so that a result can be repeated
+    // (UI design 3.3). It belongs to the file's tiles: gone with them.
+    void MainWindow::UpdateSeedUsed()
+    {
+        auto it = m_work.find(m_current);
+        bool const show = EngineStochastic() && Ctx().settings.options.seed < 0 && it != m_work.end() && it->second.job;
+        if (show) SeedUsedText().Text(StrF(L"SeedUsed", {std::to_wstring(it->second.seed)}));
+        SeedUsedText().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    // Drops the jobs that no longer match the settings, except a file in progress: their tiles cannot be used again.
+    void MainWindow::DropStaleJobs()
+    {
+        std::wstring const key = JobKey();
+        for (auto& [id, w] : m_work)
+        {
+            if (id == m_runItem && m_running) continue;
+            if (w.job && w.key != key)
+            {
+                w.job.reset();
+                w.input.reset();
+            }
+        }
+    }
+
+    // ---- Upscale and Cancel ------------------------------------------------------------------------------------
+
+    void MainWindow::OnUpscaleClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_running) CancelRun();
+        else StartRun();
+    }
+
+    void MainWindow::OnAcceleratorCancel(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (!m_running) return;
+        e.Handled(true);
+        CancelRun();
+    }
+
+    // Every waiting file (UI design 3.4); with none waiting, the file shown again (a new, numbered result).
+    void MainWindow::StartRun()
+    {
+        if (!m_engine)
+        {
+            ShowMessage(m_engineProblem.empty() ? Str(L"MsgNoEngineYet") : m_engineProblem, InfoBarSeverity::Error);
+            return;
+        }
+        if (!SelectedModel() || m_catalog.vae.path.empty())
+        {
+            ShowMessage(Str(SelectedModel() ? L"NoVaeMessage" : L"MsgNoModelToRun"), InfoBarSeverity::Warning);
+            return;
+        }
+        std::vector<uint64_t> ids;
+        for (auto const& item : m_queue.Items())
+            if (!item.viewOnly &&
+                (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded))
+                ids.push_back(item.id);
+        if (ids.empty() && m_queue.Find(m_current) && !CurrentViewOnly()) ids.push_back(m_current);
+        if (ids.empty()) return;
+
+        StopPreview();
+        DropStaleJobs();
+        MessageBar().IsOpen(false);
+        m_running = true;
+        ++m_runGeneration;
+        m_runIds = std::move(ids);
+        m_pipeline.Start(m_runIds);
+        m_runWrites.clear();
+        m_runItem = 0;
+        m_runSaved = 0;
+        m_runFailed = 0;
+        m_reserved.clear();
+        m_runStart = std::chrono::steady_clock::now();
+        for (uint64_t id : m_runIds)
+            if (QueueItem* item = m_queue.Find(id))
+            {
+                item->state = ItemState::Waiting;
+                item->error.clear();
+                if (item->tileCount == 0 || !m_work.count(id) || !m_work[id].job)
+                {
+                    auto known = m_sizeById.find(id);
+                    item->tileCount = known == m_sizeById.end()
+                                          ? 0
+                                          : TileCountFor(PreResize(known->second, Ctx().settings.options.resize), Ctx().settings.options.scale, Ctx().settings.overlap);
+                    item->tileDone = 0;
+                }
+            }
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the PC stays awake during a run (UI design 9)
+        ReadRunSizes();
+        RefreshQueueRows();
+        UpdateQueueSummary();
+        UpdateModelUi();
+        UpdateRunProgress();
+
+        uint64_t const generation = m_runGeneration;
+        if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, Ctx().settings.model))
+        {
+            PumpRun();
+            return;
+        }
+        // Ejected or not loaded yet: Upscale loads the model first (UI design 3.2).
+        RunStatusText().Text(Str(L"RunStatusLoading"));
+        LoadSelectedModel([this, generation](bool ok) {
+            if (!m_running || generation != m_runGeneration) return;
+            if (ok) PumpRun();
+            else FinishRun(false);
+        });
+    }
+
+    // Moves the run on (RunPipeline decides the order): decodes ahead while there is room, starts the next file when
+    // the GPU is free, ends the run when every file is upscaled and written. Called whenever one of those changes.
+    void MainWindow::PumpRun()
+    {
+        if (!m_running || m_closing) return;
+        for (auto const& step : m_pipeline.Pump(size_t(std::max(1, Ctx().settings.filesInParallel))))
+        {
+            if (!m_running) return;
+            switch (step.action)
+            {
+            case RunPipeline::Action::Prepare: PrepareAhead(step.id); break;
+            case RunPipeline::Action::Run:
+            {
+                auto it = m_work.find(step.id);
+                if (!m_queue.Find(step.id) || it == m_work.end() || !it->second.job || it->second.key != JobKey())
+                {
+                    // The settings changed since it was decoded: its job again, from the kept image.
+                    m_pipeline.Reprepare(step.id);
+                    PrepareAhead(step.id);
+                }
+                else RunItem(step.id);
+                break;
+            }
+            case RunPipeline::Action::Finish: FinishRun(false); return;
+            }
+        }
+        UpdateRunProgress();
+    }
+
+    bool MainWindow::InFlight(uint64_t id) const { return m_running && m_pipeline.InFlight(id); }
+
+    // Host memory (UI design 10): a saved file that is neither shown nor in flight gives back its tiles and its
+    // decoded image; it is shown from its PNG.
+    void MainWindow::ReleaseWork(uint64_t id)
+    {
+        if (id == 0 || id == m_current || id == m_previewItem || InFlight(id)) return;
+        QueueItem const* item = m_queue.Find(id);
+        if (item && item->state == ItemState::Saved) m_work.erase(id);
+    }
+
+    void MainWindow::PrepareAhead(uint64_t id)
+    {
+        QueueItem* item = m_queue.Find(id);
+        if (!item)
+        {
+            m_pipeline.Prepared(id, false);
+            return;
+        }
+        item->state = ItemState::Decoding;
+        RefreshRow(id);
+        uint64_t const generation = m_runGeneration;
+        PrepareJob(id, [this, id, generation](bool ok) {
+            // Posted: PrepareJob answers at once when the job is there already, and the pump must not be re-entered.
+            DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation, ok] {
+                auto self = weak.get();
+                if (!self || !self->m_running || generation != self->m_runGeneration) return;
+                self->m_pipeline.Prepared(id, ok);
+                QueueItem* item = self->m_queue.Find(id);
+                if (item && item->state == ItemState::Decoding)
+                {
+                    if (ok) item->state = ItemState::Decoded;
+                    else
+                    {
+                        item->state = ItemState::Failed;
+                        item->error = self->m_work[id].error;
+                        ++self->m_runFailed;
+                    }
+                    self->RefreshRow(id);
+                }
+                self->PumpRun();
+            });
+        });
+    }
+
+    // The sizes of the files of a run that were never shown, read from their headers on a worker thread, so that the
+    // progress bar counts the tiles of the whole queue from the start.
+    void MainWindow::ReadRunSizes()
+    {
+        std::vector<std::pair<uint64_t, std::wstring>> unknown;
+        for (uint64_t id : m_runIds)
+            if (!m_sizeById.count(id))
+                if (QueueItem const* item = m_queue.Find(id)) unknown.emplace_back(id, item->path);
+        if (unknown.empty()) return;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::vector<std::pair<uint64_t, std::wstring>> files,
+           uint64_t generation) -> fire_and_forget {
+            co_await resume_background();
+            std::vector<std::pair<uint64_t, PixelSize>> sizes;
+            for (auto const& [id, path] : files) sizes.emplace_back(id, ReadImageSize(path));
+            dispatcher.TryEnqueue([weak, sizes = std::move(sizes), generation] {
+                auto self = weak.get();
+                if (!self) return;
+                auto const& s = Ctx().settings;
+                for (auto const& [id, size] : sizes)
+                {
+                    self->m_sizeById.try_emplace(id, size);
+                    QueueItem* item = self->m_queue.Find(id);
+                    if (item && item->tileCount == 0 && size.w) item->tileCount = TileCountFor(PreResize(size, s.options.resize), s.options.scale, s.overlap);
+                }
+                if (self->m_running && generation == self->m_runGeneration) self->UpdateRunProgress();
+            });
+        }(get_weak(), DispatcherQueue(), std::move(unknown), m_runGeneration);
+    }
+
+    void MainWindow::RunItem(uint64_t id)
+    {
+        m_runItem = id;
+        QueueItem* item = m_queue.Find(id);
+        ItemWork& w = m_work[id];
+        item->state = ItemState::Running;
+        item->tileCount = w.job->Grid().tile_count;
+        item->tileDone = w.job->TilesDone();
+        RefreshRow(id);
+        UpdateRunProgress();
+        if (item->tileDone == item->tileCount)
+        {
+            // Every tile is there already (a preview covered the image): done, posted so the pump is not re-entered.
+            DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation = m_runGeneration] {
+                if (auto self = weak.get()) self->OnRunDone(id, generation, {});
+            });
+            return;
+        }
+        // All tiles, nearest the middle of the view first when the file is shown (UI design 5.3).
+        srup_grid const& g = w.job->Grid();
+        std::vector<int32_t> order(size_t(g.tile_count));
+        int32_t fx = g.output_width / 2, fy = g.output_height / 2;
+        if (id == m_current && HasImage(m_view) && m_shownReduction > 0)
+        {
+            fx = int32_t(((m_view.viewW / 2 - m_view.ox) / m_view.zoom) / m_shownReduction);
+            fy = int32_t(((m_view.viewH / 2 - m_view.oy) / m_view.zoom) / m_shownReduction);
+        }
+        Ctx().engine.srup_grid_order_nearest(&g, std::clamp(fx, 0, g.output_width - 1), std::clamp(fy, 0, g.output_height - 1), order.data(), g.tile_count);
+        m_lastTileAt = {};
+        uint64_t const generation = m_runGeneration;
+        Engine::RunCallbacks callbacks;
+        callbacks.tile = [this, id](srup_tile_result const& t) { OnRunTile(id, t, true); };
+        callbacks.done = [this, id, generation](EngineError const& e) { OnRunDone(id, generation, e); };
+        m_runRequest = m_engine->Run({w.job, std::move(order), nullptr}, std::move(callbacks));
+    }
+
+    // A tile stored in the job, from a run or a preview: progress, the measured time per tile, the viewer.
+    void MainWindow::OnRunTile(uint64_t id, srup_tile_result const& t, bool fullRun)
+    {
+        if (m_closing) return;
+        auto const now = std::chrono::steady_clock::now();
+        if (m_lastTileAt != std::chrono::steady_clock::time_point{})
+        {
+            // The first tile of each run also allocates the engine's scratch memory: only later tiles are measured.
+            double const s = std::chrono::duration<double>(now - m_lastTileAt).count();
+            auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
+            spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
+        }
+        m_lastTileAt = now;
+        QueueItem* item = m_queue.Find(id);
+        auto it = m_work.find(id);
+        if (item && it != m_work.end() && it->second.job)
+        {
+            item->tileDone = it->second.job->TilesDone();
+            if (fullRun) RefreshRow(id);
+        }
+        if (fullRun) UpdateRunProgress();
+        if (id == m_current) ComposeAfter(id, t.visible);
+    }
+
+    void MainWindow::OnRunDone(uint64_t id, uint64_t generation, EngineError const& e)
+    {
+        if (m_closing) return;
+        if (generation != m_runGeneration || !m_running) return; // cancelled: the window has moved on already
+        m_runRequest = 0;
+        if (m_runItem == id) m_runItem = 0;
+        QueueItem* item = m_queue.Find(id);
+        if (!item)
+        {
+            m_pipeline.RunEnded(id, false, false);
+            return PumpRun();
+        }
+        if (e.Ok())
+        {
+            RefreshModelMemory();
+            if (id == m_current && Ctx().settings.options.colorFix == ColorFix::AdaIN) ResyncAfter(); // exact statistics now
+            m_pipeline.RunEnded(id, true, SaveResult(id));
+            return PumpRun(); // the PNG is written behind while the next file runs
+        }
+        m_pipeline.RunEnded(id, false, false);
+        item->state = ItemState::Failed;
+        ++m_runFailed;
+        if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
+        {
+            item->error = Str(L"ErrorNoGraphicsMemory");
+            ShowMessage(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}), InfoBarSeverity::Error);
+        }
+        else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
+        {
+            item->error = Str(L"ErrorNoHostMemory");
+            ShowMessage(Str(L"MsgHostMemory"), InfoBarSeverity::Error);
+        }
+        else item->error = e.noModel ? std::wstring(Str(L"ErrorNoModel")) : std::wstring(to_hstring(e.message));
+        RefreshRow(id);
+        if (e.noModel || e.status == SRUP_E_DEVICE_LOST || e.status == SRUP_E_DEVICE_OUT_OF_MEMORY || e.status == SRUP_E_HOST_OUT_OF_MEMORY)
+        {
+            if (e.status == SRUP_E_DEVICE_LOST)
+            {
+                m_modelState = ModelState::NotLoaded;
+                m_loadedModel.clear();
+                ShowMessage(Str(L"MsgDeviceLost"), InfoBarSeverity::Error);
+            }
+            FinishRun(false);
+            return;
+        }
+        PumpRun();
+    }
+
+    // Cancel stops at once (UI design 3.4): the window is free immediately, the file in progress keeps its tiles, a
+    // PNG being written finishes in the background.
+    void MainWindow::CancelRun()
+    {
+        if (!m_running) return;
+        if (m_runRequest) m_engine->Cancel(m_runRequest);
+        m_runRequest = 0;
+        m_afterLoad = nullptr; // a load started by Upscale goes on: the model is wanted anyway
+        if (QueueItem* item = m_queue.Find(m_runItem))
+            if (item->state == ItemState::Running || item->state == ItemState::Decoding)
+            {
+                item->state = item->state == ItemState::Running ? ItemState::Cancelled : ItemState::Waiting;
+                RefreshRow(item->id);
+            }
+        // Files decoded ahead or not started go back to waiting (their decoded jobs stay for the next run); results
+        // being written finish in the background.
+        for (uint64_t runId : m_runIds)
+            if (QueueItem* item = m_queue.Find(runId); item && item->id != m_runItem &&
+                                                               (item->state == ItemState::Decoding || item->state == ItemState::Decoded || item->state == ItemState::Waiting))
+                item->state = ItemState::Waiting;
+        FinishRun(true);
+    }
+
+    void MainWindow::FinishRun(bool cancelled)
+    {
+        if (!m_running) return;
+        m_running = false;
+        ++m_runGeneration;
+        m_runItem = 0;
+        m_runWrites.clear();
+        m_pipeline.Clear();
+        SetThreadExecutionState(ES_CONTINUOUS);
+        Ctx().Save(); // the measured seconds per tile
+        RefreshQueueRows();
+        UpdateQueueSummary();
+        UpdateModelUi();
+        RunProgress().Value(0);
+        if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
+        if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
+        else
+        {
+            size_t const total = m_runIds.size();
+            RunStatusText().Text(m_runFailed ? StrF(L"RunStatusDoneFailed", {std::to_wstring(total - m_runFailed), std::to_wstring(total)})
+                                             : StrF(L"RunStatusDone", {std::to_wstring(total)}));
+            // The taskbar button flashes when a run ends while the window is in the background (UI design 9).
+            if (GetForegroundWindow() != m_hwnd)
+            {
+                FLASHWINFO fi{sizeof(fi), m_hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0};
+                FlashWindowEx(&fi);
+            }
+        }
+        m_runIds.clear();
+        RequestPreview();
+    }
+
+    // ---- progress ----------------------------------------------------------------------------------------------
+
+    std::wstring MainWindow::SecondsPerTileKey() const
+    {
+        ModelFile const* m = SelectedModel();
+        std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
+        return fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
+    }
+
+    double MainWindow::SecondsPerTile() const
+    {
+        auto const& map = Ctx().settings.secondsPerTile;
+        auto it = map.find(SecondsPerTileKey());
+        return it == map.end() ? 0.0 : it->second;
+    }
+
+    // One bar for the whole queue, counted in tiles, with the time left from the measured seconds per tile; the same
+    // on the taskbar button (UI design 3.4).
+    void MainWindow::UpdateRunProgress()
+    {
+        if (!m_running) return;
+        int64_t total = 0, done = 0;
+        for (uint64_t id : m_runIds)
+        {
+            QueueItem const* item = m_queue.Find(id);
+            if (!item) continue;
+            total += item->tileCount;
+            bool const finished = item->state == ItemState::Saved || item->state == ItemState::Saving || item->state == ItemState::Finished;
+            done += finished ? item->tileCount : item->tileDone;
+        }
+        double const fraction = total > 0 ? double(done) / double(total) : 0.0;
+        RunProgress().Value(fraction);
+        if (auto tb = Taskbar())
+        {
+            tb->SetProgressState(m_hwnd, TBPF_NORMAL);
+            tb->SetProgressValue(m_hwnd, ULONGLONG(done), ULONGLONG(std::max<int64_t>(1, total)));
+        }
+        QueueItem const* running = m_queue.Find(m_runItem);
+        if (!running || running->state != ItemState::Running)
+        {
+            if (!m_runWrites.empty())
+                if (QueueItem const* saving = m_queue.Find(*m_runWrites.begin()))
+                    RunStatusText().Text(StrF(L"RunStatusSaving", {FileNameOf(saving->path)}));
+            return;
+        }
+        double const spt = SecondsPerTile();
+        std::wstring const name = FileNameOf(running->path), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
+        if (spt > 0 && total > done)
+            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * double(total - done))}));
+        else
+            RunStatusText().Text(StrF(L"RunStatusTile", {name, n, m}));
+    }
+
+    // Before a run, what it will cost for the file shown: "16 tiles, about 6 s" (UI design 3.4).
+    void MainWindow::UpdateRunEstimate()
+    {
+        if (m_running) return;
+        if (CurrentViewOnly())
+        {
+            RunStatusText().Text(L""); // a result shown on its own is not upscaled
+            return;
+        }
+        auto known = m_sizeById.find(m_current);
+        if (known == m_sizeById.end() || known->second.w == 0)
+        {
+            RunStatusText().Text(L"");
+            return;
+        }
+        auto const& s = Ctx().settings;
+        int32_t const tiles = TileCountFor(PreResize(known->second, s.options.resize), s.options.scale, s.overlap);
+        if (tiles <= 0)
+        {
+            RunStatusText().Text(L"");
+            return;
+        }
+        int32_t left = tiles;
+        if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
+            left = tiles - it->second.job->TilesDone();
+        double const spt = SecondsPerTile();
+        std::wstring const count = tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
+        std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
+                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left)}))
+                                      : count;
+        // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
+        srup_grid grid{};
+        grid.size = sizeof(grid);
+        PixelSize const input = PreResize(known->second, s.options.resize);
+        srup_memory_estimate estimate;
+        if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
+            Ctx().engine.srup_grid_compute(int32_t(input.w), int32_t(input.h), s.options.scale, s.overlap, &grid) == SRUP_OK &&
+            EstimateMemory(Ctx().engine, SelectedModel()->info, m_catalog.vae.info, s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT, JobAttention(), &grid,
+                           estimate))
+        {
+            uint64_t const available = AvailableHostMemory();
+            if (available && estimate.host_job > available) text += L" " + std::wstring(StrF(L"HostMemoryWarning", {FormatBytes(estimate.host_job), FormatBytes(available)}));
+        }
+        RunStatusText().Text(text);
+    }
+
+    void MainWindow::UpdateUpscaleUi()
+    {
+        UpscaleButtonText().Text(m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
+        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButton/AutomationProperties/Name"));
+        bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly; });
+        UpscaleButton().IsEnabled(m_running || (m_engine && anyToRun));
+        SaveAsButton().IsEnabled(CanSaveCurrent());
+    }
+
+    void MainWindow::RefreshRow(uint64_t id)
+    {
+        QueueItem* item = m_queue.Find(id);
+        if (!item) return;
+        if (auto row = m_rowById.find(id); row != m_rowById.end()) row->second.StateText(StateText(*item));
+        UpdateQueueSummary();
+    }
+
+    ITaskbarList3* MainWindow::Taskbar()
+    {
+        if (!m_taskbar)
+        {
+            if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(m_taskbar.put())))) return nullptr;
+            if (FAILED(m_taskbar->HrInit())) m_taskbar = nullptr;
+        }
+        return m_taskbar.get();
+    }
+
+    // ---- the result --------------------------------------------------------------------------------------------
+
+    // The result, composed with the operations, written as a PNG with its record and the source's metadata on a
+    // worker thread (UI design 6). With saving automatically off the file waits for Save as.
+    bool MainWindow::SaveResult(uint64_t id)
+    {
+        QueueItem* item = m_queue.Find(id);
+        if (!item) return false;
+        ItemWork& w = m_work[id];
+        if (!Ctx().settings.saveAutomatically || item->pasted)
+        {
+            item->state = ItemState::Finished;
+            item->resultKey = w.key;
+            RefreshRow(id);
+            UpdateRunProgress();
+            UpdateUpscaleUi();
+            return false;
+        }
+        std::wstring const path = OutputPathFor(*item, Ctx().settings, FileExists, m_reserved);
+        item->state = ItemState::Saving;
+        if (m_running) m_runWrites.insert(id);
+        RefreshRow(id);
+        UpdateRunProgress();
+        WriteResult(id, path, false);
+        return true;
+    }
+
+    void MainWindow::WriteResult(uint64_t id, std::wstring const& path, bool saveAs)
+    {
+        QueueItem* item = m_queue.Find(id);
+        ItemWork& w = m_work[id];
+        if (!item || !w.job) return;
+        // The folder of a mirrored subfolder may not exist yet.
+        if (size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos) SHCreateDirectoryExW(nullptr, path.substr(0, slash).c_str(), nullptr);
+        auto const& o = Ctx().settings.options;
+        PostOptions post = PostOptionsFrom(o);
+        EngineApi const& api = Ctx().engine;
+        PixelSize const sourceSize{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
+        PixelSize const inputSize{uint32_t(w.job->Grid().width), uint32_t(w.job->Grid().height)};
+        std::string const options = OptionsJson(o, inputSize);
+        std::string const name = ToUtf8(FileNameOf(item->path));
+        uint64_t const pendingId = ++m_writeCounter;
+        m_writesPending.insert(pendingId);
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
+           std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
+           std::wstring key, bool saveAs) -> fire_and_forget {
+            co_await resume_background();
+            EngineApi const& api = Ctx().engine;
+            std::vector<uint8_t> rgb;
+            if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+            EngineError e = ComposeResult(*job, post, rgb);
+            srup_record* record = nullptr;
+            if (e.Ok())
+            {
+                srup_record_extra x{};
+                api.srup_record_extra_init(&x);
+                x.app_version = kAppVersion;
+                x.source_name = name.c_str();
+                char const* sha = api.srup_image_sha256(source.get());
+                x.source_sha256 = sha && *sha ? sha : nullptr;
+                x.source_width = int32_t(sourceSize.w);
+                x.source_height = int32_t(sourceSize.h);
+                x.options_json = options.c_str();
+                e = CaptureError(api, api.srup_job_record(job->Get(), &x, &record));
+            }
+            if (e.Ok())
+            {
+                srup_png_write_options pw{};
+                api.srup_png_write_options_init(&pw);
+                pw.path = path.c_str();
+                pw.width = job->Grid().output_width;
+                pw.height = job->Grid().output_height;
+                pw.format = SRUP_FORMAT_RGB8;
+                pw.pixels = rgb.data();
+                pw.stride = size_t(pw.width) * 3;
+                pw.record = record;
+                pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
+                pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
+                e = CaptureError(api, api.srup_png_write(&pw));
+            }
+            if (record) api.srup_record_destroy(record);
+            rgb.clear();
+            rgb.shrink_to_fit();
+            dispatcher.TryEnqueue([=] {
+                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs);
+            });
+        }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, saveAs);
+    }
+
+    void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs)
+    {
+        m_writesPending.erase(pendingId);
+        if (m_closing) return;
+        QueueItem* item = m_queue.Find(id);
+        if (saveAs)
+        {
+            if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
+            else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
+            if (item && e.Ok() && item->state == ItemState::Finished)
+            {
+                item->state = ItemState::Saved;
+                item->outputPath = path;
+                RefreshRow(id);
+            }
+            return;
+        }
+        bool const ofRun = m_runWrites.erase(id) > 0;
+        if (ofRun) m_pipeline.Written(id);
+        if (!item)
+        {
+            if (ofRun) PumpRun();
+            return;
+        }
+        if (e.Ok())
+        {
+            item->state = ItemState::Saved;
+            item->outputPath = path;
+            item->resultKey = key;
+        }
+        else
+        {
+            item->state = ItemState::Failed;
+            item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
+            ++m_runFailed;
+        }
+        RefreshRow(id);
+        UpdateRunProgress();
+        // A file that is not shown gives back the memory of its tiles; it is shown from its saved PNG later.
+        if (e.Ok() && id != m_current && !(m_running && id == m_runItem)) m_work.erase(id);
+        if (id == m_current) SyncAfter();
+        UpdateUpscaleUi();
+        if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
+    }
+
+    bool MainWindow::CurrentViewOnly() const
+    {
+        QueueItem const* item = const_cast<Queue&>(m_queue).Find(m_current);
+        return item && item->viewOnly;
+    }
+
+    bool MainWindow::CanSaveCurrent() const
+    {
+        auto it = m_work.find(m_current);
+        if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return false;
+        return it->second.job->TilesDone() == it->second.job->Grid().tile_count;
+    }
+
+    // Save as (UI design 6): the result shown, with the current operations, wherever the user chooses.
+    void MainWindow::OnSaveAsClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!CanSaveCurrent()) return;
+        QueueItem* item = m_queue.Find(m_current);
+        if (!item) return;
+        std::set<std::wstring> none;
+        std::wstring const automatic = OutputPathFor(*item, Ctx().settings, FileExists, none);
+        std::wstring suggested = FileNameOf(automatic);
+        auto& s = Ctx().settings;
+        // The last folder chosen; before that, where the result would be saved automatically. A pasted picture has
+        // only a temporary folder of its own, so it starts in Pictures unless an output folder is set.
+        std::wstring folder = s.lastSaveFolder;
+        if (folder.empty() && (!item->pasted || s.outputLocation == OutputLocation::Folder)) folder = std::filesystem::path(automatic).parent_path().wstring();
+        if (folder.empty())
+        {
+            PWSTR pictures = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures))) folder = pictures;
+            CoTaskMemFree(pictures);
+        }
+        std::wstring path = PickSaveFile(m_hwnd, std::wstring(Str(L"SaveAsTitle")), {{std::wstring(Str(L"FilterPng")), L"*.png"}}, folder, suggested, L"png");
+        if (path.empty()) return;
+        s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
+        WriteResult(m_current, path, true);
+    }
+
+    // ---- the viewer's "after" side -----------------------------------------------------------------------------
+
+    // Rebuilds the "after" side when what it shows has changed: another file, another job, other operations.
+    void MainWindow::SyncAfter()
+    {
+        if (!m_renderer || m_closing) return;
+        auto const& o = Ctx().settings.options;
+        std::wstring signature;
+        ItemWork const* work = nullptr;
+        QueueItem const* item = m_queue.Find(m_current);
+        if (m_image && item && HasImage(m_view))
+        {
+            if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey()) work = &it->second;
+            signature = std::to_wstring(m_current) + L"|" + std::to_wstring(int64_t(m_view.imageW)) + L"x" + std::to_wstring(int64_t(m_view.imageH)) + L"|";
+            if (work) signature += work->key + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(work->job.get()));
+            else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
+            signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(o.sharpen) + L"," +
+                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix));
+        }
+        if (signature == m_afterSignature) return;
+        m_afterSignature = signature;
+        ResyncAfter();
+    }
+
+    void MainWindow::ResyncAfter()
+    {
+        ++*m_afterGeneration;
+        if (m_composer) m_composer->Clear();
+        m_after = nullptr;
+        m_afterStats = std::make_shared<ColorStats>();
+        if (m_renderer) m_renderer->SetAfter(nullptr);
+        RequestRender();
+        if (!m_image || !HasImage(m_view)) return;
+        QueueItem const* item = m_queue.Find(m_current);
+        if (!item) return;
+        auto it = m_work.find(m_current);
+        if (it != m_work.end() && it->second.job && it->second.key == JobKey())
+        {
+            // Every tile present, nearest the middle of the view first.
+            auto const& job = it->second.job;
+            srup_grid const& g = job->Grid();
+            std::vector<int32_t> order(size_t(g.tile_count));
+            Ctx().engine.srup_grid_order_nearest(&g, g.output_width / 2, g.output_height / 2, order.data(), g.tile_count);
+            for (int32_t index : order)
+            {
+                if (!job->TileDone(index)) continue;
+                srup_tile_info info{};
+                info.size = sizeof(info);
+                Ctx().engine.srup_grid_tile(&g, index, 0, &info);
+                ComposeAfter(m_current, info.visible);
+            }
+            return;
+        }
+        if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
+    }
+
+    // A finished file whose tiles were given back is shown from its saved PNG.
+    void MainWindow::ShowSavedResult(uint64_t id, std::wstring const& path)
+    {
+        uint64_t const generation = m_afterGeneration->load();
+        uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::wstring path, uint64_t id, uint64_t generation,
+           std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h) -> fire_and_forget {
+            co_await resume_background();
+            auto cancelled = [current, generation] { return current->load() != generation; };
+            auto pyramid = std::make_shared<ImagePyramid>();
+            pyramid->levels.emplace_back();
+            if (DecodeImage(path, cancelled, pyramid->levels[0]) != DecodeResult::Ok) co_return;
+            // Shown reduced: the level that matches the displayed size; otherwise it must be the displayed size.
+            if (!BuildPyramid(*pyramid, 512, cancelled)) co_return;
+            while (!pyramid->levels.empty() && pyramid->levels[0].w > w + 1) pyramid->levels.erase(pyramid->levels.begin());
+            if (pyramid->levels.empty()) co_return;
+            dispatcher.TryEnqueue([=] {
+                auto self = weak.get();
+                if (!self || self->m_afterGeneration->load() != generation || self->m_current != id || !self->m_renderer) return;
+                self->m_after = pyramid;
+                self->m_renderer->SetAfter(pyramid);
+                self->RequestRender();
+            });
+        }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h);
+    }
+
+    // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.
+    void MainWindow::ComposeAfter(uint64_t id, srup_rect changed)
+    {
+        if (!m_composer || id != m_current) return;
+        auto it = m_work.find(id);
+        if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+        SyncAfter(); // a job that has just been made, or a preview's first tile
+        PostOptions post = PostOptionsFrom(Ctx().settings.options);
+        uint64_t const generation = m_afterGeneration->load();
+        double const reduction = m_shownReduction;
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed, post, reduction, generation,
+                          current = m_afterGeneration, stats = m_afterStats]() mutable {
+            if (current->load() != generation) return;
+            if (post.colorFix == ColorFix::AdaIN)
+            {
+                if (!stats->valid) *stats = MeasureColorStats(*job); // the tiles present so far: approximate until complete
+                post.stats = *stats;
+            }
+            auto patch = std::make_shared<AfterPatch>();
+            if (!ComposePatch(*job, changed, post, reduction, *patch).Ok() || current->load() != generation) return;
+            dispatcher.TryEnqueue([weak, patch, generation] {
+                if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
+            });
+        });
+    }
+
+    void MainWindow::OnAfterPatch(uint64_t generation, AfterPatch const& patch)
+    {
+        if (generation != m_afterGeneration->load() || !m_renderer || patch.w == 0) return;
+        uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        if (!m_after)
+        {
+            auto pyramid = std::make_shared<ImagePyramid>();
+            if (!AllocatePyramid(*pyramid, w, h, 512)) return;
+            m_after = pyramid;
+            m_renderer->SetAfter(m_after);
+        }
+        HostImage& level = m_after->levels[0];
+        if (patch.x + patch.w > level.w || patch.y + patch.h > level.h) return;
+        for (uint32_t y = 0; y < patch.h; ++y)
+            std::memcpy(level.Row(patch.y + y) + size_t(patch.x) * 4, patch.bgra.data() + size_t(y) * patch.w * 4, size_t(patch.w) * 4);
+        UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
+        m_renderer->InvalidateAfter(patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
+        RequestRender();
+    }
+
+    // Operations changed (Fidelity, Color fix, Sharpen): reapplied at once to the tiles held, with no GPU
+    // pass, a moment after the last change so that a slider being dragged does not restart the work each step.
+    void MainWindow::OnPostOptionsChanged()
+    {
+        if (!m_afterTimer)
+        {
+            m_afterTimer = DispatcherQueue().CreateTimer();
+            m_afterTimer.Interval(std::chrono::milliseconds(250));
+            m_afterTimer.IsRepeating(false);
+            m_afterTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                if (auto self = weak.get()) self->SyncAfter();
+            });
+        }
+        m_afterTimer.Stop();
+        m_afterTimer.Start();
+    }
+
+    // Scale, Creativity, Seed, pre-resize, the model or an engine choice changed: the tiles no longer apply.
+    void MainWindow::OnJobOptionsChanged()
+    {
+        DropStaleJobs();
+        SyncAfter();
+        UpdateSeedUsed();
+        UpdateRunEstimate();
+        UpdateUpscaleUi();
+        RequestPreview();
+    }
+
+    // ---- tiles on demand (UI design 5.3) -----------------------------------------------------------------------
+
+    // The tiles under the viewport are computed when there are no more than the cap of them, nearest the click
+    // first. Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
+    void MainWindow::RequestPreview()
+    {
+        if (m_closing) return;
+        if (!m_previewTimer)
+        {
+            m_previewTimer = DispatcherQueue().CreateTimer();
+            m_previewTimer.Interval(std::chrono::milliseconds(300));
+            m_previewTimer.IsRepeating(false);
+            m_previewTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                if (auto self = weak.get()) self->UpdatePreview();
+            });
+        }
+        m_previewTimer.Stop();
+        m_previewTimer.Start();
+    }
+
+    void MainWindow::StopPreview()
+    {
+        if (m_previewTimer) m_previewTimer.Stop();
+        if (m_previewRequest && m_engine) m_engine->Cancel(m_previewRequest);
+        m_previewRequest = 0;
+        if (m_previewOrder) m_previewOrder->Set({});
+        m_previewOrder = nullptr;
+        m_previewItem = 0;
+    }
+
+    void MainWindow::UpdatePreview()
+    {
+        // No preview during a run (UI design 4), after an Eject (3.2), or without a decoded file.
+        if (m_running || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
+        {
+            if (!m_running) StopPreview();
+            return;
+        }
+        if (m_modelState != ModelState::Loaded)
+        {
+            if (m_modelState == ModelState::Loading) LoadSelectedModel([this](bool ok) { if (ok) RequestPreview(); });
+            return;
+        }
+        uint64_t const id = m_current;
+        auto it = m_work.find(id);
+        bool const haveJob = it != m_work.end() && it->second.job && it->second.key == JobKey();
+        // Nothing to preview for a result shown on its own, or one whose saved file matches the settings.
+        if (QueueItem const* item = m_queue.Find(id); !item || item->viewOnly || (!haveJob && item->state == ItemState::Saved && item->resultKey == JobKey()))
+        {
+            StopPreview();
+            return;
+        }
+        if (!haveJob)
+        {
+            if (m_previewItem && m_previewItem != id) StopPreview();
+            // The job first; preparing takes the decode and the pre-resize, off the UI thread.
+            auto known = m_sizeById.find(id);
+            if (known == m_sizeById.end() || known->second.w == 0) return;
+            if (TilesUnderView(nullptr) > Ctx().settings.tileCap) return; // nothing will be computed: no need for a job yet
+            PrepareJob(id, [this, id](bool ok) {
+                if (ok && id == m_current) UpdatePreview();
+            });
+            return;
+        }
+        std::vector<int32_t> wanted;
+        if (TilesUnderView(&wanted) > Ctx().settings.tileCap) wanted.clear();
+        auto const& job = it->second.job;
+        if (wanted.empty())
+        {
+            StopPreview();
+            return;
+        }
+        if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return; // the running preview follows the view
+        StopPreview();
+        m_previewItem = id;
+        m_previewOrder = std::make_shared<TileOrder>();
+        m_previewOrder->Set(wanted);
+        m_lastTileAt = {};
+        auto order = m_previewOrder;
+        Engine::RunCallbacks callbacks;
+        callbacks.tile = [this, id](srup_tile_result const& t) {
+            OnRunTile(id, t, false);
+            if (id == m_current) UpdateRunEstimate();
+        };
+        callbacks.done = [this, order](EngineError const& e) {
+            if (order != m_previewOrder) return; // replaced or stopped
+            m_previewRequest = 0;
+            m_previewOrder = nullptr;
+            m_previewItem = 0;
+            if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
+                ShowMessage(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}), InfoBarSeverity::Error);
+            else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
+                ShowMessage(Str(L"MsgHostMemory"), InfoBarSeverity::Error);
+            else if (!e.Ok() && !e.Cancelled() && !e.noModel)
+                ShowMessage(StrF(L"MsgPreviewFailed", {std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
+            else if (e.Ok())
+                RefreshModelMemory();
+        };
+        m_previewRequest = m_engine->Run({job, {}, order}, std::move(callbacks));
+    }
+
+    // The tiles of the current job that the viewport shows and that are not computed yet, nearest the focus point
+    // first; returns how many tiles the viewport shows in all (computed or not).
+    int32_t MainWindow::TilesUnderView(std::vector<int32_t>* wanted)
+    {
+        auto known = m_sizeById.find(m_current);
+        if (known == m_sizeById.end() || known->second.w == 0 || !HasImage(m_view) || m_shownReduction <= 0) return 0;
+        auto const& s = Ctx().settings;
+        PixelSize const in = PreResize(known->second, s.options.resize);
+        srup_grid g{};
+        g.size = sizeof(g);
+        if (Ctx().engine.srup_grid_compute(int32_t(in.w), int32_t(in.h), s.options.scale, s.overlap, &g) != SRUP_OK) return 0;
+        // The visible part of the displayed image, in output pixels.
+        double const z = m_view.zoom * m_shownReduction;
+        double const x0 = std::max(0.0, -m_view.ox / z), y0 = std::max(0.0, -m_view.oy / z);
+        double const x1 = std::min(double(g.output_width), (m_view.viewW - m_view.ox) / z), y1 = std::min(double(g.output_height), (m_view.viewH - m_view.oy) / z);
+        if (x1 <= x0 || y1 <= y0) return 0;
+        double fx = (x0 + x1) / 2, fy = (y0 + y1) / 2;
+        if (m_previewFocusSet)
+        {
+            fx = std::clamp(m_previewFocusX, x0, x1);
+            fy = std::clamp(m_previewFocusY, y0, y1);
+        }
+        std::vector<int32_t> order(size_t(g.tile_count));
+        Ctx().engine.srup_grid_order_nearest(&g, int32_t(fx), int32_t(fy), order.data(), g.tile_count);
+        auto it = m_work.find(m_current);
+        EngineJob const* job = it != m_work.end() && it->second.job && it->second.key == JobKey() ? it->second.job.get() : nullptr;
+        int32_t shown = 0;
+        for (int32_t index : order)
+        {
+            srup_tile_info info{};
+            info.size = sizeof(info);
+            Ctx().engine.srup_grid_tile(&g, index, 0, &info);
+            srup_rect const& v = info.visible;
+            if (v.x >= x1 || v.x + v.width <= x0 || v.y >= y1 || v.y + v.height <= y0) continue;
+            ++shown;
+            if (wanted && !(job && job->TileDone(index))) wanted->push_back(index);
+        }
+        return shown;
+    }
+}

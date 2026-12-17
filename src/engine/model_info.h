@@ -1,0 +1,55 @@
+// Identification of transformer and VAE checkpoints by tensor names and shapes.
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "safetensors.h"
+
+namespace srup {
+
+enum class FileKind { Transformer, Vae, Unknown };
+enum class Precision { BF16, Int8ConvRot };
+enum class VaeLayout { BFL, Diffusers };
+
+struct TransformerInfo {
+    char generation = '?';  // 'A' = art0123 repack (modulation linears), 'B' = official (modulation tables)
+    Precision precision = Precision::BF16;
+    int blocks = 0;
+    int model_dim = 0;
+    int ff_dim = 0;
+    int time_dim = 0;
+    int heads = 0;
+    int head_dim = 0;
+    int in_channels = 0;  // latent channels
+    int convrot_group = 0;
+    std::vector<float> timesteps;
+    std::string timestep_source;
+    std::vector<int> scales;  // upscale factors whose nine creativity timesteps are all present
+};
+
+struct VaeInfo {
+    VaeLayout layout = VaeLayout::Diffusers;
+    DType dtype = DType::Unknown;
+    int latent_channels = 0;
+};
+
+struct ModelInfo {
+    FileKind kind = FileKind::Unknown;
+    TransformerInfo transformer;
+    VaeInfo vae;
+    std::string reason;  // why a file was not recognised
+};
+
+// Creativity presets (0..8) per upscale factor, as in the reference pipeline.
+const std::vector<float>& creativity_timesteps(int scale);
+
+ModelInfo identify(const SafeTensors& st);
+// Throws with a readable message unless the file is a usable transformer / VAE.
+TransformerInfo require_transformer(const SafeTensors& st);
+VaeInfo require_vae(const SafeTensors& st);
+
+std::string describe(const ModelInfo& info);
+
+}  // namespace srup
