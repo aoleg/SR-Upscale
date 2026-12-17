@@ -95,8 +95,10 @@ jobs:
       # - SignPath Foundation (free for open-source projects; needs this public repository and a build on GitHub-hosted
       #   runners): upload RELEASE as an artifact, then signpath/github-action-submit-signing-request with the
       #   SIGNPATH_API_TOKEN secret, and download the signed files back into RELEASE.
-      # - A Certum open-source certificate lives in Certum's SimplySign cloud and is unlocked with a one-time code, which
-      #   does not suit an unattended job; with it, signing is more practical by hand on the downloaded artifact.
+      # - A Certum open-source certificate's key is on a smart card or in Certum's SimplySign cloud, unlocked by a person
+      #   (PIN or one-time code), which does not suit an unattended job on a hosted runner. With it, this step
+      #   stays off and signing is done by hand (unpack the archive, sign the four files, pack it again), or on a
+      #   self-hosted runner with the card attached.
       - name: Sign the programs (disabled)
         if: ${{ false }}
         shell: pwsh
@@ -136,6 +138,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           NAME: ${{ steps.version.outputs.name }}
           SHA256: ${{ steps.package.outputs.sha256 }}
