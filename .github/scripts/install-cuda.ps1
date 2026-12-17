@@ -1,7 +1,8 @@
 # Installs the parts of the CUDA Toolkit that the engine build needs (nvcc, its front end and NVVM back end, the
-# CUDA runtime and the CCCL headers) from NVIDIA's redistributable archives, into one folder laid out like a
-# toolkit installation. No installer, no administrator rights and no Visual Studio integration: CMake with the Ninja
-# generator needs only nvcc and the headers and libraries beside it.
+# CUDA runtime, the CCCL headers and cuRAND, whose curand_kernel.h CUTLASS's memory-efficient attention example
+# includes) from NVIDIA's redistributable archives, into one folder laid out like a toolkit installation. No installer,
+# no administrator rights and no Visual Studio integration: CMake with the Ninja generator needs only nvcc and the
+# headers and libraries beside it. Only headers and static libraries are used; no CUDA DLL goes into the release.
 #
 # The archive list (redistrib_<version>.json) is checked against a pinned SHA-256, and every archive against the
 # SHA-256 that the list gives for it, so the toolkit is exactly the pinned release.
@@ -12,7 +13,7 @@ param(
     [Parameter(Mandatory)] [string] $Version,
     [Parameter(Mandatory)] [string] $ManifestSha256,
     [Parameter(Mandatory)] [string] $Destination,
-    [string[]] $Components = @('cuda_nvcc', 'cuda_crt', 'libnvvm', 'cuda_cudart', 'cccl')
+    [string[]] $Components = @('cuda_nvcc', 'cuda_crt', 'libnvvm', 'cuda_cudart', 'cccl', 'libcurand')
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is many times slower with the progress bar
