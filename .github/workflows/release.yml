@@ -1,0 +1,152 @@
+# Release build: the same archive as the manual release (build.cmd release, src\app\build-app.cmd, build.cmd package),
+# from a clean checkout on a GitHub-hosted Windows runner.
+#
+# - A pushed tag v<version> builds SR-Upscale-<version>-win-x64.zip and attaches it, with a .sha256 file, to a DRAFT
+#   release for that tag. The draft is published by hand.
+# - Run workflow (workflow_dispatch) builds the same files from any branch and keeps them as a workflow artifact only;
+#   no release is made.
+#
+# The tag must agree with both version sources: SRUP_VERSION_STRING in src/app/Version.h and project(... VERSION ...)
+# in the root CMakeLists.txt.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # CUDA Toolkit, from NVIDIA's redistributable archives. The SHA-256 is that of redistrib_<version>.json, which in turn
+  # gives the SHA-256 of every archive (.github/scripts/install-cuda.ps1).
+  CUDA_VERSION: 13.5.1
+  CUDA_MANIFEST_SHA256: 81f1329f2a63653bbc90ca8c4bdbb818490faa2f44073e48085fb72fe8bff443
+
+jobs:
+  build:
+    # windows-2025 has Visual Studio 2026 Enterprise (platform toolset v145, which the .vcxproj files ask for) and the
+    # Windows SDK 10.0.26100. Not windows-latest, so that an image change is a decision made here.
+    runs-on: windows-2025
+    timeout-minutes: 240
+    permissions:
+      contents: write   # the draft release; nothing else is written
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The three submodules the build reads (cutlass, flash-attention, comfy-kitchen) at their pinned commits.
+          # Not recursive: flash-attention's own submodules (a second CUTLASS, composable_kernel) are never read.
+          submodules: true
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check the version
+        id: version
+        shell: pwsh
+        run: |
+          $h = Get-Content -Raw src/app/Version.h
+          if ($h -notmatch '#define SRUP_VERSION_STRING "([^"]+)"') { throw 'SRUP_VERSION_STRING not found in src/app/Version.h' }
+          $app = $Matches[1]
+          $parts = foreach ($n in 'MAJOR', 'MINOR', 'PATCH') {
+            if ($h -notmatch "#define SRUP_VERSION_$n (\d+)") { throw "SRUP_VERSION_$n not found in src/app/Version.h" }
+            $Matches[1]
+          }
+          if (($parts -join '.') -ne $app) { throw "src/app/Version.h: SRUP_VERSION_STRING $app disagrees with MAJOR.MINOR.PATCH $($parts -join '.')" }
+          $c = Get-Content -Raw CMakeLists.txt
+          if ($c -notmatch 'project\(\s*SRUpscale\s+VERSION\s+([0-9][0-9.]*)') { throw 'project(SRUpscale VERSION ...) not found in CMakeLists.txt' }
+          $cmake = $Matches[1]
+          if ($app -ne $cmake) { throw "src/app/Version.h says $app, CMakeLists.txt says $cmake" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$app") {
+            throw "tag $env:GITHUB_REF_NAME does not match version $app (expected v$app)"
+          }
+          Write-Host "Version $app"
+          "version=$app" >> $env:GITHUB_OUTPUT
+          "name=SR-Upscale-$app-win-x64" >> $env:GITHUB_OUTPUT
+
+      - name: Install the CUDA Toolkit
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "cuda-$env:CUDA_VERSION"
+          ./.github/scripts/install-cuda.ps1 -Version $env:CUDA_VERSION -ManifestSha256 $env:CUDA_MANIFEST_SHA256 -Destination $dest
+          # CMake takes nvcc from CUDACXX, and FindCUDAToolkit the toolkit beside it.
+          "CUDA_PATH=$dest" >> $env:GITHUB_ENV
+          "CUDACXX=$dest\bin\nvcc.exe" >> $env:GITHUB_ENV
+          "$dest\bin" >> $env:GITHUB_PATH
+
+      - name: Build the engine and the command-line program
+        shell: cmd
+        run: build.cmd release
+
+      - name: Build the desktop application and its launcher
+        shell: cmd
+        run: src\app\build-app.cmd Release
+
+      # Code signing goes here: after the programs are built and laid out in RELEASE\, before the archive is made.
+      # It is off until a certificate exists. Files to sign: SRUpscale.exe, srupscale-cli.exe, res\SRUpscale.App.exe
+      # and res\srupengine.dll (the Windows App SDK files are already signed by Microsoft).
+      # - SignPath Foundation (free for open-source projects; needs this public repository and a build on GitHub-hosted
+      #   runners): upload RELEASE as an artifact, then signpath/github-action-submit-signing-request with the
+      #   SIGNPATH_API_TOKEN secret, and download the signed files back into RELEASE.
+      # - A Certum open-source certificate lives in Certum's SimplySign cloud and is unlocked with a one-time code, which
+      #   does not suit an unattended job; with it, signing is more practical by hand on the downloaded artifact.
+      - name: Sign the programs (disabled)
+        if: ${{ false }}
+        shell: pwsh
+        run: |
+          throw 'Code signing is not set up yet.'
+
+      - name: Make the archive
+        shell: cmd
+        run: build.cmd package
+
+      - name: Write the SHA-256 file
+        id: package
+        shell: pwsh
+        run: |
+          $name = '${{ steps.version.outputs.name }}'
+          $zip = "build/release/package/$name.zip"
+          if (-not (Test-Path $zip)) { throw "$zip was not made" }
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          # sha256sum format, so that "sha256sum -c" checks it
+          [IO.File]::WriteAllText("$zip.sha256", "$hash *$name.zip`n")
+          Write-Host "$name.zip $((Get-Item $zip).Length) bytes, SHA-256 $hash"
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Keep the archive as a workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.version.outputs.name }}
+          path: |
+            build/release/package/${{ steps.version.outputs.name }}.zip
+            build/release/package/${{ steps.version.outputs.name }}.zip.sha256
+          if-no-files-found: error
+          compression-level: 0   # the zip is compressed already
+          retention-days: 30
+
+      - name: Attach the archive to a draft release
+        if: ${{ github.ref_type == 'tag' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ steps.version.outputs.name }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          $files = "build/release/package/$env:NAME.zip", "build/release/package/$env:NAME.zip.sha256"
+          $existing = gh release view $env:TAG --json isDraft 2>$null | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            # A release for this tag already exists: replace the files of a draft, never touch a published release.
+            if (-not $existing.isDraft) { throw "release $env:TAG is already published; its files are left alone" }
+            gh release upload $env:TAG @files --clobber
+          } else {
+            $notes = "Built by GitHub Actions ($env:RUN_URL) from commit $env:GITHUB_SHA.`n`nSHA-256 of $env:NAME.zip: ``$env:SHA256``"
+            gh release create $env:TAG @files --draft --verify-tag --title "SR Upscale $($env:TAG.TrimStart('v'))" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release failed' }
