@@ -61,7 +61,8 @@ namespace srup_app
         {
             int key = 0;             // the caller's name for the download; one entry per key
             std::wstring url;        // http:// or https://
-            std::wstring folder;     // created if missing
+            std::wstring folder;
+            bool createFolder = false; // made if missing (the application's own models folder only); else the download fails
             std::wstring fileName;
             uint64_t bytes = 0;      // expected size
             std::string sha256;      // expected hash, lower-case hex

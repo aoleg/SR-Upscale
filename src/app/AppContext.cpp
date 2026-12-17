@@ -53,6 +53,35 @@ namespace srup_app
         return DefaultModelsFolder();
     }
 
+    bool AppContext::IsDefaultModelsFolder(std::wstring const& folder) const
+    {
+        auto trimmed = [](std::wstring s) {
+            while (!s.empty() && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+            return s;
+        };
+        return _wcsicmp(trimmed(folder).c_str(), trimmed(DefaultModelsFolder()).c_str()) == 0;
+    }
+
+    std::wstring AppContext::EnsureDefaultModelsFolder() const
+    {
+        std::wstring const folder = DefaultModelsFolder();
+        DWORD const attributes = GetFileAttributesW(folder.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
+        if (CreateDirectoryW(folder.c_str(), nullptr)) return {}; // one level: homeDir itself always exists
+        return SystemErrorText(GetLastError());
+    }
+
+    std::wstring SystemErrorText(DWORD error)
+    {
+        wchar_t* text = nullptr;
+        DWORD const n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                       nullptr, error, 0, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+        std::wstring s = n ? std::wstring(text, n) : L"error " + std::to_wstring(error);
+        if (text) LocalFree(text);
+        while (!s.empty() && (s.back() == L'\n' || s.back() == L'\r' || s.back() == L' ' || s.back() == L'.')) s.pop_back();
+        return s;
+    }
+
     std::wstring AppContext::StoredPath(std::wstring const& path) const
     {
         if (path.size() > homeDir.size() && _wcsnicmp(path.c_str(), homeDir.c_str(), homeDir.size()) == 0) return path.substr(homeDir.size());

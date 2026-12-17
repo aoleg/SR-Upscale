@@ -36,6 +36,8 @@
   <data name="ConditionOnlyIfLarger.Content" xml:space="preserve"><value>Only if larger</value></data>
   <data name="ConditionOnlyIfSmaller.Content" xml:space="preserve"><value>Only if smaller</value></data>
   <data name="CopyStatus" xml:space="preserve"><value>Copying the result…</value></data>
+  <data name="CreateFolderFailedMessage" xml:space="preserve"><value>The program's models folder {0} does not exist and cannot be created: {1}. Choose a folder for the models elsewhere, or move SR Upscale to a folder you can write to.</value></data>
+  <data name="CreateFolderFailedTitle" xml:space="preserve"><value>Models folder cannot be created</value></data>
   <data name="CreativityLabel.Text" xml:space="preserve"><value>Creativity</value></data>
   <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much new fine detail the upscaler draws. Lower keeps the original look; higher adds pores, hair and texture, and also sharpens noise already in the picture.</value></data>
   <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Creativity</value></data>
@@ -114,6 +116,7 @@
   <data name="ModelProblemHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ModelProblemMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
   <data name="ModelScaleFallback" xml:space="preserve"><value>{0} is not available with this model; using 2x.</value></data>
+  <data name="ModelStatusCannotCreate" xml:space="preserve"><value>Cannot create the folder {0}</value></data>
   <data name="ModelStatusEjected" xml:space="preserve"><value>Ejected. Press Eject again or Upscale to load it.</value></data>
   <data name="ModelStatusEjecting" xml:space="preserve"><value>Ejecting…</value></data>
   <data name="ModelStatusFailed" xml:space="preserve"><value>Not loaded: {0}</value></data>

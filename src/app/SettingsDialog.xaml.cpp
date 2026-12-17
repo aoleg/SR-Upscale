@@ -148,7 +148,7 @@ namespace winrt::SRUpscale::implementation
         if (c.folderMissing)
         {
             TextBlock t;
-            t.Text(StrF(L"ModelComboFolderMissing", {c.modelsFolder}));
+            t.Text(StrF(c.createError.empty() ? L"ModelComboFolderMissing" : L"ModelStatusCannotCreate", {c.modelsFolder}));
             t.Margin({12, 8, 12, 8});
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);

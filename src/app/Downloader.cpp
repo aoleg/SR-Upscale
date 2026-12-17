@@ -314,7 +314,7 @@ namespace srup_app
         Report(e, true);
 
         std::error_code ec;
-        fs::create_directories(r.folder, ec);
+        if (r.createFolder) fs::create_directories(r.folder, ec);
         if (!fs::is_directory(r.folder))
             return fail(Failure::CannotWrite, ec ? SystemText(DWORD(ec.value())) : SystemText(ERROR_PATH_NOT_FOUND));
         std::wstring const part = (fs::path(r.folder) / PartName(r.fileName)).wstring();

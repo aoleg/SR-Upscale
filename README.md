@@ -146,7 +146,8 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 - **"The system is out of memory" or "This picture may not fit in memory":** finished tiles are kept in system RAM. Close memory-hungry programs, or shrink the source with Resize before.
 - **The model list is empty although the files are there:** only files the engine recognises are listed, up to four folder levels deep. Check a file with `srupscale-cli info <file>`, then Scan again in Settings > Models.
 - **"No VAE found":** use Choose VAE folder... or Download VAE... under the model box.
-- **"Models folder not found":** the folder is gone or on a drive that is not connected. Choose another folder, or use the program's own `models` folder; if that one does not exist, create `models` next to `SRUpscale.exe`.
+- **"Models folder not found":** the folder you chose is gone or on a drive that is not connected. Connect the drive, choose another folder, or use the program's own `models` folder, which SR Upscale creates next to `SRUpscale.exe` when it is missing.
+- **"Models folder cannot be created":** the program's own `models` folder is missing and SR Upscale cannot write to its own folder, for example under Program Files. Move the SR Upscale folder to a place you can write to, or choose a models folder elsewhere.
 - **A download stopped or failed:** Resume continues from where it stopped. A file that fails its SHA-256 check is deleted; download it again. Downloads use the Windows proxy settings.
 - **No preview:** the view holds more than 16 tiles. Zoom in, or raise Preview tiles at most in Settings > Engine.
 - **1x is missing:** the art0123 checkpoints have no 1x; use an official one.

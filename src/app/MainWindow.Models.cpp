@@ -145,7 +145,8 @@ namespace winrt::SRUpscale::implementation
         for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
             if (!Installed(id)) downloads.push_back(id);
 
-        hstring placeholder = m_catalog.folderMissing ? StrF(L"ModelComboFolderMissing", {m_catalog.modelsFolder})
+        hstring placeholder = m_catalog.folderMissing ? StrF(m_catalog.createError.empty() ? L"ModelComboFolderMissing" : L"ModelStatusCannotCreate",
+                                                             {m_catalog.modelsFolder})
                               : m_catalog.transformers.empty() ? Str(L"ModelComboEmpty")
                                                                : Str(L"ModelComboPlaceholder");
         std::vector<std::wstring> signature;
@@ -317,6 +318,7 @@ namespace winrt::SRUpscale::implementation
             r.fileName = o.fileName;
             r.bytes = o.bytes;
             r.sha256 = o.sha256;
+            r.createFolder = Ctx().IsDefaultModelsFolder(folder); // the same rule as the scan (RescanModels)
             return r;
         };
         if (id != OfficialId::Vae && !Installed(OfficialId::Vae))
@@ -487,7 +489,9 @@ namespace winrt::SRUpscale::implementation
     {
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         if (noModel || folderMissing) actions = ModelActions(true, noModel);
-        if (folderMissing) actions.push_back({Str(L"UseAppModelsFolder"), [this] { ChangeModelsFolder(L""); }});
+        // Not when it is the application's own folder that cannot be made: only another folder helps then.
+        if (folderMissing && m_catalog.createError.empty())
+            actions.push_back({Str(L"UseAppModelsFolder"), [this] { ChangeModelsFolder(L""); }});
         std::wstring signature;
         for (auto const& a : actions) signature += std::wstring(a.first) + L"\n";
         if (signature == m_bannerActions) return;

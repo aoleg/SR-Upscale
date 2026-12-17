@@ -30,6 +30,11 @@ namespace srup_app
         bool Save();
         std::wstring ModelsFolder() const; // settings.modelsFolder, or homeDir + "models"
         std::wstring DefaultModelsFolder() const { return homeDir + L"models"; }
+        bool IsDefaultModelsFolder(std::wstring const& folder) const; // case and trailing slashes aside
+        // Creates the application's own models folder when it is missing. Only that one: a folder chosen elsewhere may
+        // be on a drive that is not connected or removed on purpose, and is never created. Returns empty when the
+        // folder is there; otherwise why it could not be made.
+        std::wstring EnsureDefaultModelsFolder() const;
         // A folder as stored: relative when it lies inside the application's folder, so a copied folder keeps working
         // (UI design 7); and back.
         std::wstring StoredPath(std::wstring const& path) const;
@@ -37,6 +42,9 @@ namespace srup_app
     };
 
     AppContext& Ctx();
+
+    // The system's text for a Win32 error code, without the closing period.
+    std::wstring SystemErrorText(DWORD error);
 
     // A string from Strings\en-US\Resources.resw. Keys with a dot are written with '/' (MRT convention).
     winrt::hstring Str(std::wstring_view key);

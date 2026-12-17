@@ -39,6 +39,7 @@ namespace srup_app
     {
         std::wstring modelsFolder;
         bool folderMissing = false;          // the models folder does not exist (an unplugged drive, a typo)
+        std::wstring createError;            // the application's own models folder is missing and could not be made: why
         std::vector<ModelFile> transformers; // in folder order
         ModelFile vae;                       // path empty: no VAE found
         std::wstring vaeFolder;              // the folder it was found in (to be remembered)

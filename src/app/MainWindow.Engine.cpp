@@ -103,14 +103,20 @@ namespace winrt::SRUpscale::implementation
             m_modelState = ModelState::Scanning;
         if (!quiet) UpdateModelUi();
         auto const& s = Ctx().settings;
-        [](weak_ref<MainWindow> weak, std::shared_ptr<IdentifyCache> cache, std::wstring folder, std::wstring vaeFolder, bool manual, bool loadAfter,
-           Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+        // The application's own models folder is made when it is missing (at startup, Default, "Use the program's models
+        // folder", Scan again); a folder chosen elsewhere never is (AppContext::EnsureDefaultModelsFolder).
+        std::wstring const folder = Ctx().ModelsFolder();
+        std::wstring createError = Ctx().IsDefaultModelsFolder(folder) ? Ctx().EnsureDefaultModelsFolder() : std::wstring();
+        [](weak_ref<MainWindow> weak, std::shared_ptr<IdentifyCache> cache, std::wstring folder, std::wstring vaeFolder, bool manual,
+           std::wstring createError, bool loadAfter, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
             co_await resume_background();
             auto catalog = std::make_shared<ModelCatalog>(ScanModels(Ctx().engine, *cache, folder, vaeFolder, manual));
+            if (catalog->folderMissing) catalog->createError = std::move(createError);
             dispatcher.TryEnqueue([weak, catalog, loadAfter] {
                 if (auto self = weak.get()) self->OnModelsScanned(std::move(*catalog), loadAfter);
             });
-        }(get_weak(), m_identify, Ctx().ModelsFolder(), Ctx().ResolvedPath(s.vaeFolder), s.vaeFolderManual, loadAfter, DispatcherQueue());
+        }(get_weak(), m_identify, folder, Ctx().ResolvedPath(s.vaeFolder), s.vaeFolderManual, std::move(createError), loadAfter,
+          DispatcherQueue());
     }
 
     void MainWindow::OnModelsScanned(ModelCatalog catalog, bool loadAfter)
@@ -364,7 +370,14 @@ namespace winrt::SRUpscale::implementation
         bool noModel = false, folderMissing = false;
         if (engine && m_modelState != ModelState::Scanning && m_engine)
         {
-            if (m_catalog.folderMissing)
+            if (m_catalog.folderMissing && !m_catalog.createError.empty())
+            {
+                title = Str(L"CreateFolderFailedTitle");
+                message = StrF(L"CreateFolderFailedMessage", {m_catalog.modelsFolder, m_catalog.createError});
+                severity = InfoBarSeverity::Warning;
+                folderMissing = true;
+            }
+            else if (m_catalog.folderMissing)
             {
                 title = Str(L"FolderMissingTitle");
                 message = StrF(L"FolderMissingMessage", {m_catalog.modelsFolder});
@@ -409,7 +422,8 @@ namespace winrt::SRUpscale::implementation
         case ModelState::Failed: text = StrF(L"ModelStatusFailed", {m_modelProblem}); break;
         case ModelState::NotLoaded:
         default:
-            if (m_catalog.folderMissing) text = StrF(L"ModelStatusFolderMissing", {m_catalog.modelsFolder});
+            if (m_catalog.folderMissing)
+                text = StrF(m_catalog.createError.empty() ? L"ModelStatusFolderMissing" : L"ModelStatusCannotCreate", {m_catalog.modelsFolder});
             else if (m_catalog.transformers.empty()) text = Str(L"ModelStatusNone");
             else if (m_catalog.vae.path.empty()) text = Str(L"ModelStatusNoVae");
             else text = Str(L"ModelStatusNotLoaded");
