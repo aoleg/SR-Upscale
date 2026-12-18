@@ -45,7 +45,7 @@ After that, just open a single image or a folder, or drop an image or a folder o
 
 ![SR Upscale in the light theme: a ×4 upscale, before and after](img/light.jpg)
 
-Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too, in any of the three output formats) or by that record. JPEG and WebP results carry no record, so for them only the suffix counts. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
+Tip: upscaled pictures embed the upscaling parameters, in all three output formats. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too, in any of the three output formats) or by that record (which also catches a result that was renamed). The queue says how many were skipped and offers to include them. If you drop a single upscaled picture into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
 
 ## The knobs and buttons
 
@@ -104,11 +104,11 @@ Where results go: beside the image, in one folder, or in a copy of the folder tr
 
 The file format: PNG (the default), JPEG or WebP (lossless).
 
-- **PNG** is lossless and stores the settings the result was made with, so opening it again restores them.
+- **PNG** is lossless.
 - **JPEG** makes much smaller files. JPEG quality (1 to 100, default 95) appears when JPEG is chosen. Colour is kept at full resolution (4:4:4, no chroma subsampling).
 - **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 25 to 32 % on upscaled photographs), and saves quickly (about 0.2 s for 4 megapixels, writing included), but is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
 
-JPEG and WebP results do not store the settings, so opening one again does not restore them. Save as offers all three types, whatever is set here.
+Every result stores the settings it was made with, whatever the format, so opening it again restores them: a PNG in a text chunk of its own, a JPEG or WebP in its XMP metadata, beside the source's own (other programs show and decode the file as usual). Save as offers all three types, whatever is set here.
 
 ## Batch mode
 
@@ -124,7 +124,7 @@ Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GI
 srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
 ```
 
-The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:4) or `.webp` (lossless WebP, at most 16383 pixels on a side). Any other extension is refused. Only PNG carries the parameter record.
+The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:4) or `.webp` (lossless WebP, at most 16383 pixels on a side). Any other extension is refused. All three carry the parameter record (see `info`).
 
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
@@ -133,7 +133,7 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
 - `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
-- `--no-record`: write the PNG without the parameter record.
+- `--no-record`: write the result without the parameter record.
 
 An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
@@ -141,7 +141,7 @@ An existing output file is overwritten, but never the input picture: an output p
 srupscale-cli info <file.safetensors | result.png> [...]
 ```
 
-Tells you what a model file is and whether it can be used. Given a PNG written by SR Upscale, it prints the stored record; JPEG and WebP results have none. The exit code is 1 when a file is not usable.
+Tells you what a model file is and whether it can be used. Given a PNG, JPEG or WebP written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
 
 ```
 srupscale-cli gpu
@@ -179,7 +179,7 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 
 ## What it writes and sends
 
-- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Only PNG results carry it: the app always writes it into a PNG; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
+- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
 - **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
 - **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.

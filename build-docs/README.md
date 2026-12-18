@@ -60,7 +60,7 @@ A transformer file and a VAE file, both safetensors:
 srupscale-cli upscale <input image> <output.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
 ```
 
-The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded. Only PNG carries the parameter record.
+The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded. All three carry the parameter record.
 
 - `--scale 1|2|4`: output scale.
 - `--creativity 0..8`: how much the model may invent (selects the diffusion time step); default 4.
@@ -70,10 +70,10 @@ The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Ima
 - `--exact-input`: feed the VAE encoder the exact pixel values instead of BF16-rounded ones (the reference rounds them). Closer to exact arithmetic, slightly different from the reference's output.
 
 - `--quality 1..100`: JPEG quality, default 95 (the IJG quality scale). Refused for PNG and WebP output.
-- `--no-record`: write the PNG without the parameter record (see below).
+- `--no-record`: write the result without the parameter record (see below).
 - `--metadata`: copy the source's metadata into the result: EXIF (with the orientation reset, since it is applied to the pixels, the pixel dimensions updated and the embedded thumbnail removed), XMP and text (a JPEG or WebP result gets the EXIF and XMP: APP1 segments or EXIF and XMP chunks), from JPEG, PNG and WebP sources. Off by default. The colour profile is never copied; every output is tagged sRGB.
 
-Each output PNG carries a record of how it was made: an uncompressed `iTXt` chunk holding a JSON document (source file name and SHA-256, input and output size, scale, creativity, seed, overlap, the transformer and VAE files with a fingerprint of each, attention kernel and INT8 path) and a `Software` text chunk. The pixel data is the same with and without it. A plain file copy keeps the record; most programs drop it when they save the image again.
+Each output PNG carries a record of how it was made: an uncompressed `iTXt` chunk holding a JSON document (source file name and SHA-256, input and output size, scale, creativity, seed, overlap, the transformer and VAE files with a fingerprint of each, attention kernel and INT8 path) and a `Software` text chunk. A JPEG or WebP output carries the same JSON in its XMP packet: an `rdf:Description` of its own holding `srup:Record` (the JSON) and `srup:Software`, in the namespace `http://ns.sr-upscale.invalid/record/1.0/` (a reserved domain, so it can belong to no one), added to the source's XMP when `--metadata` copies one, otherwise in a packet of its own. A JPEG keeps XMP in one segment of at most 64 KB; when the source's XMP and the record do not fit together, the record is kept and the source's XMP left out. `srupscale-cli info` reads the record from any of the three types. The pixel data is the same with and without it. A plain file copy keeps the record; most programs drop it when they save the image again.
 
 When the GPU does not have enough free memory for the models or for a run (another program holds it, or the card is too small), srupscale-cli stops with a message giving the memory needed and free, instead of letting the driver move GPU memory into system RAM, which would make the run hundreds of times slower. Ctrl+C stops a run within a fraction of a second.
 
