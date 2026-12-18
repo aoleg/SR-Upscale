@@ -71,7 +71,7 @@ namespace srup_app
         OutputFormat outputFormat = OutputFormat::Png;
         int32_t jpegQuality = 95;               // 1..100, JPEG only
         std::wstring treeCopyFolder;            // where a copy of a folder tree goes; empty = beside the source folder
-        bool saveGreyAsGreyscale = false;       // a grey source gives a one-channel result (Grey.h)
+        bool saveGreyAsGreyscale = false;       // a black-and-white source gives a one-channel result (Grey.h)
 
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel

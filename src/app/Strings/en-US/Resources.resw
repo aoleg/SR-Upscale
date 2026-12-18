@@ -108,9 +108,9 @@
   <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The settings are not stored in the file, and opening it again does not restore them.</value></data>
   <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
   <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
-  <data name="GreyNote.Text" xml:space="preserve"><value>When the source picture is grey (black and white), the result is saved with one channel. The model adds a slight tint to grey pictures; this removes it, and the files are smaller.</value></data>
-  <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save grey pictures as greyscale</value></data>
-  <data name="GreySwitch.Header" xml:space="preserve"><value>Save grey pictures as greyscale</value></data>
+  <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
+  <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
+  <data name="GreySwitch.Header" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
   <data name="IncludeSkippedButton.Content" xml:space="preserve"><value>Include them</value></data>
   <data name="Int8AttentionSwitch.Header" xml:space="preserve"><value>INT8 attention (approximate, faster)</value></data>

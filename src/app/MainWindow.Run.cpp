@@ -1,7 +1,8 @@
 // Upscaling (UI design 3.4, 5.3 and 6): the job of each file, Upscale and Cancel with progress and time left, the
 // tiles under the viewport computed on demand, the viewer's "after" side composed as tiles finish, and the result
 // written as a PNG with its parameter record, or as a JPEG or lossless WebP (without one); beside the image, in one
-// folder, or in a copy of the folder tree with the sidecar files (TreeCopy.h); grey pictures as greyscale (Grey.h).
+// folder, or in a copy of the folder tree with the sidecar files (TreeCopy.h); black-and-white sources as greyscale
+// (Grey.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -941,14 +942,14 @@ namespace winrt::SRUpscale::implementation
             std::vector<uint8_t> rgb;
             if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
             EngineError e = ComposeResult(*job, post, rgb);
-            // A grey source gives a one-channel result (Rec. 601 luma of the composed RGB): the model's output on a grey
-            // picture is not exactly neutral.
+            // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
+            // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
             std::vector<uint8_t> grey;
             if (e.Ok() && greyAsGrey)
             {
                 srup_image const* const src = source.get();
                 int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
-                if (MeasureGrey(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3).grey)
+                if (IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
                 {
                     LumaFromRgb(rgb.data(), job->Grid().output_width, job->Grid().output_height, size_t(job->Grid().output_width) * 3, grey);
                     rgb.clear();

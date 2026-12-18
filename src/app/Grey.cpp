@@ -1,45 +1,79 @@
 #include "Grey.h"
 
+#include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 namespace srup_app
 {
-    GreyMeasure MeasureGrey(uint8_t const* rgb, int32_t width, int32_t height, size_t stride)
+    namespace
     {
-        GreyMeasure m;
+        // Calls f(Y, Cb, Cr) for each block of the reduced picture, row by row.
+        template <class F>
+        void ForEachBlock(uint8_t const* rgb, int32_t width, int32_t height, size_t stride, F&& f)
+        {
+            int32_t const k = std::max<int32_t>(1, std::min(width, height) / kBwReduceTo);
+            int32_t const ow = width / k, oh = height / k; // whole blocks only
+            std::vector<uint32_t> sums(static_cast<size_t>(ow) * 3);
+            double const inv = 1.0 / (double(k) * double(k));
+            for (int32_t oy = 0; oy < oh; ++oy)
+            {
+                std::fill(sums.begin(), sums.end(), 0u);
+                for (int32_t dy = 0; dy < k; ++dy)
+                {
+                    uint8_t const* p = rgb + static_cast<size_t>(oy * k + dy) * stride;
+                    for (int32_t ox = 0; ox < ow; ++ox)
+                    {
+                        uint32_t* s = &sums[static_cast<size_t>(ox) * 3];
+                        for (int32_t dx = 0; dx < k; ++dx, p += 3)
+                        {
+                            s[0] += p[0];
+                            s[1] += p[1];
+                            s[2] += p[2];
+                        }
+                    }
+                }
+                for (int32_t ox = 0; ox < ow; ++ox)
+                {
+                    uint32_t const* s = &sums[static_cast<size_t>(ox) * 3];
+                    double const r = s[0] * inv, g = s[1] * inv, b = s[2] * inv;
+                    double const y = 0.299 * r + 0.587 * g + 0.114 * b;
+                    f(y, 0.564 * (b - y), 0.713 * (r - y));
+                }
+            }
+        }
+
+        int BandOf(double y) { return std::clamp(static_cast<int>(std::floor(y / 8.0)), 0, 31); }
+    }
+
+    BwMeasure MeasureBlackAndWhite(uint8_t const* rgb, int32_t width, int32_t height, size_t stride)
+    {
+        BwMeasure m;
         if (!rgb || width < 1 || height < 1) return m;
-        uint64_t hist[256] = {};
-        uint64_t sum = 0;
-        for (int32_t y = 0; y < height; ++y)
-        {
-            uint8_t const* p = rgb + static_cast<size_t>(y) * stride;
-            uint64_t rowSum = 0;
-            for (int32_t x = 0; x < width; ++x, p += 3)
+        // Two passes over the reduced picture (it is cheap to reduce twice; nothing per pixel is kept): the tint of
+        // each brightness band, then the mean length of what is left.
+        double bandCb[32] = {}, bandCr[32] = {};
+        uint64_t bandCount[32] = {};
+        ForEachBlock(rgb, width, height, stride, [&](double y, double cb, double cr) {
+            int const band = BandOf(y);
+            bandCb[band] += cb;
+            bandCr[band] += cr;
+            ++bandCount[band];
+        });
+        uint64_t n = 0;
+        for (int i = 0; i < 32; ++i)
+            if (bandCount[i])
             {
-                int const rg = std::abs(int(p[0]) - int(p[1]));
-                int const gb = std::abs(int(p[1]) - int(p[2]));
-                int const d = rg > gb ? rg : gb;
-                ++hist[d];
-                rowSum += static_cast<uint64_t>(d);
+                bandCb[i] /= double(bandCount[i]);
+                bandCr[i] /= double(bandCount[i]);
+                n += bandCount[i];
             }
-            sum += rowSum;
-        }
-        uint64_t const n = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-        m.meanD = static_cast<double>(sum) / static_cast<double>(n);
-        // The smallest d with at least 99.9 % of the pixels at or below it.
-        uint64_t const need = static_cast<uint64_t>(std::ceil(kGreyPercentile * static_cast<double>(n)));
-        uint64_t seen = 0;
-        for (int d = 0; d < 256; ++d)
-        {
-            seen += hist[d];
-            if (seen >= need)
-            {
-                m.percentileD = d;
-                break;
-            }
-        }
-        m.grey = m.meanD <= kGreyMeanMax && m.percentileD <= kGreyPercentileMax;
+        double sum = 0.0;
+        ForEachBlock(rgb, width, height, stride, [&](double y, double cb, double cr) {
+            int const band = BandOf(y);
+            sum += std::hypot(cb - bandCb[band], cr - bandCr[band]);
+        });
+        m.residue = sum / double(n);
+        m.blackAndWhite = m.residue <= kBwResidueMax;
         return m;
     }
 
