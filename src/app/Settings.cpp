@@ -29,6 +29,11 @@ namespace srup_app
         return out;
     }
 
+    wchar_t const* OutputExtension(OutputFormat f)
+    {
+        return f == OutputFormat::Jpeg ? L".jpg" : f == OutputFormat::Webp ? L".webp" : L".png";
+    }
+
     double SnapToStep(double v, double lo, double hi, double step)
     {
         if (!std::isfinite(v)) v = lo;
@@ -60,6 +65,8 @@ namespace srup_app
         filesInParallel = std::clamp(filesInParallel, 1, 8);
         if (outputLocation != OutputLocation::BesideImage && outputLocation != OutputLocation::Folder)
             outputLocation = OutputLocation::BesideImage;
+        if (static_cast<int>(outputFormat) < 0 || static_cast<int>(outputFormat) > 2) outputFormat = OutputFormat::Png;
+        jpegQuality = std::clamp(jpegQuality, 1, 100);
         // The suffix is a file name part: no path separators or characters Windows refuses.
         std::wstring clean;
         for (wchar_t c : suffix)
@@ -164,6 +171,7 @@ namespace srup_app
         const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side"};
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
+        const char* kOutputFormat[] = {"png", "jpeg", "webp"};
     }
 
     std::string SerializeSettings(Settings const& s)
@@ -199,6 +207,8 @@ namespace srup_app
         kv("output_location", s.outputLocation == OutputLocation::Folder ? "folder" : "beside_image");
         kw("suffix", s.suffix);
         kw("output_folder", s.outputFolder);
+        kv("output_format", kOutputFormat[std::clamp(static_cast<int>(s.outputFormat), 0, 2)]);
+        ki("jpeg_quality", s.jpegQuality);
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
@@ -263,6 +273,8 @@ namespace srup_app
             else if (key == "output_location") s.outputLocation = v == "folder" ? OutputLocation::Folder : OutputLocation::BesideImage;
             else if (key == "suffix") s.suffix = FromUtf8(v);
             else if (key == "output_folder") s.outputFolder = FromUtf8(v);
+            else if (key == "output_format") ParseEnum(v, s.outputFormat, kOutputFormat);
+            else if (key == "jpeg_quality" && ParseInt(v, i)) s.jpegQuality = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 1000));
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);

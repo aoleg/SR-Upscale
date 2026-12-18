@@ -1,6 +1,6 @@
 // Upscaling (UI design 3.4, 5.3 and 6): the job of each file, Upscale and Cancel with progress and time left, the
 // tiles under the viewport computed on demand, the viewer's "after" side composed as tiles finish, and the result
-// written as a PNG with its parameter record.
+// written as a PNG with its parameter record, or as a JPEG or lossless WebP (without one).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -730,8 +730,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the result --------------------------------------------------------------------------------------------
 
-    // The result, composed with the operations, written as a PNG with its record and the source's metadata on a
-    // worker thread (UI design 6). With saving automatically off the file waits for Save as.
+    // The result, composed with the operations, written in the format set in Settings (a PNG with its record) with the
+    // source's metadata on a worker thread (UI design 6). With saving automatically off the file waits for Save as.
     bool MainWindow::SaveResult(uint64_t id)
     {
         QueueItem* item = m_queue.Find(id);
@@ -751,11 +751,11 @@ namespace winrt::SRUpscale::implementation
         if (m_running) m_runWrites.insert(id);
         RefreshRow(id);
         UpdateRunProgress();
-        WriteResult(id, path, false);
+        WriteResult(id, path, Ctx().settings.outputFormat, false);
         return true;
     }
 
-    void MainWindow::WriteResult(uint64_t id, std::wstring const& path, bool saveAs)
+    void MainWindow::WriteResult(uint64_t id, std::wstring const& path, OutputFormat format, bool saveAs)
     {
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
@@ -769,18 +769,19 @@ namespace winrt::SRUpscale::implementation
         PixelSize const inputSize{uint32_t(w.job->Grid().width), uint32_t(w.job->Grid().height)};
         std::string const options = OptionsJson(o, inputSize);
         std::string const name = ToUtf8(FileNameOf(item->path));
+        int32_t const jpegQuality = Ctx().settings.jpegQuality;
         uint64_t const pendingId = ++m_writeCounter;
         m_writesPending.insert(pendingId);
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
-           std::wstring key, bool saveAs) -> fire_and_forget {
+           std::wstring key, OutputFormat format, int32_t jpegQuality, bool saveAs) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             std::vector<uint8_t> rgb;
             if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
             EngineError e = ComposeResult(*job, post, rgb);
             srup_record* record = nullptr;
-            if (e.Ok())
+            if (e.Ok() && format == OutputFormat::Png) // only a PNG carries the record
             {
                 srup_record_extra x{};
                 api.srup_record_extra_init(&x);
@@ -795,9 +796,13 @@ namespace winrt::SRUpscale::implementation
             }
             if (e.Ok())
             {
-                srup_png_write_options pw{};
-                api.srup_png_write_options_init(&pw);
+                srup_image_write_options pw{};
+                api.srup_image_write_options_init(&pw);
                 pw.path = path.c_str();
+                pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
+                               : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
+                                                              : SRUP_FILE_TYPE_PNG;
+                pw.jpeg_quality = jpegQuality;
                 pw.width = job->Grid().output_width;
                 pw.height = job->Grid().output_height;
                 pw.format = SRUP_FORMAT_RGB8;
@@ -806,7 +811,7 @@ namespace winrt::SRUpscale::implementation
                 pw.record = record;
                 pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
                 pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
-                e = CaptureError(api, api.srup_png_write(&pw));
+                e = CaptureError(api, api.srup_image_write(&pw));
             }
             if (record) api.srup_record_destroy(record);
             rgb.clear();
@@ -814,7 +819,8 @@ namespace winrt::SRUpscale::implementation
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs);
             });
-        }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, saveAs);
+        }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
+          saveAs);
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs)
@@ -895,10 +901,18 @@ namespace winrt::SRUpscale::implementation
             if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures))) folder = pictures;
             CoTaskMemFree(pictures);
         }
-        std::wstring path = PickSaveFile(m_hwnd, std::wstring(Str(L"SaveAsTitle")), {{std::wstring(Str(L"FilterPng")), L"*.png"}}, folder, suggested, L"png");
+        // The three types (in the order of OutputFormat), the one set in Settings selected; the extension of the chosen
+        // name decides what is written.
+        std::vector<FileFilter> const filters = {{std::wstring(Str(L"FilterPng")), L"*.png"},
+                                                 {std::wstring(Str(L"FilterJpeg")), L"*.jpg;*.jpeg"},
+                                                 {std::wstring(Str(L"FilterWebp")), L"*.webp"}};
+        std::wstring path = PickSaveFile(m_hwnd, std::wstring(Str(L"SaveAsTitle")), filters, folder, suggested,
+                                         std::wstring(OutputExtension(s.outputFormat) + 1), unsigned(s.outputFormat) + 1);
         if (path.empty()) return;
+        OutputFormat format = s.outputFormat;
+        if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
-        WriteResult(m_current, path, true);
+        WriteResult(m_current, path, format, true);
     }
 
     // ---- the viewer's "after" side -----------------------------------------------------------------------------

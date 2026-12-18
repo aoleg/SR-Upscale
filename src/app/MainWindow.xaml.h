@@ -226,7 +226,8 @@ namespace winrt::SRUpscale::implementation
         void RefreshRow(uint64_t id);
         ITaskbarList3* Taskbar();
         bool SaveResult(uint64_t id); // true when its PNG is being written
-        void WriteResult(uint64_t id, std::wstring const& path, bool saveAs);
+        // format: the file type to write (automatic saves: the one set in Settings; Save as: the one chosen).
+        void WriteResult(uint64_t id, std::wstring const& path, srup_app::OutputFormat format, bool saveAs);
         void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs);
         bool CanSaveCurrent() const;
         void SyncAfter();

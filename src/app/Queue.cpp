@@ -129,6 +129,19 @@ namespace srup_app
         return head.size() > tail.size() && head.compare(head.size() - tail.size(), tail.size(), tail) == 0;
     }
 
+    bool OutputFormatOfPath(std::wstring_view path, OutputFormat& format)
+    {
+        std::wstring_view name = FileNameOf(path);
+        size_t dot = name.find_last_of(L'.');
+        if (dot == std::wstring_view::npos || dot == 0) return false;
+        std::wstring const ext = Lower(name.substr(dot));
+        if (ext == L".png") format = OutputFormat::Png;
+        else if (ext == L".jpg" || ext == L".jpeg") format = OutputFormat::Jpeg;
+        else if (ext == L".webp") format = OutputFormat::Webp;
+        else return false;
+        return true;
+    }
+
     bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions)
     {
         std::wstring_view name = FileNameOf(path);
@@ -182,7 +195,7 @@ namespace srup_app
         std::wstring const base = std::wstring(StemOf(FileNameOf(item.path))) + L"_" + settings.suffix;
         for (int n = 1;; ++n)
         {
-            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) + L".png";
+            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) + OutputExtension(settings.outputFormat);
             std::wstring full = Join(dir, name);
             std::wstring key = Lower(full);
             if (reserved.count(key) == 0 && !(exists && exists(full)))

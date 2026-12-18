@@ -82,14 +82,17 @@ namespace srup_app
     }
 
     std::wstring PickSaveFile(HWND owner, std::wstring const& title, std::vector<FileFilter> const& filters,
-                              std::wstring const& startFolder, std::wstring const& fileName, std::wstring const& defaultExt)
+                              std::wstring const& startFolder, std::wstring const& fileName, std::wstring const& defaultExt,
+                              unsigned filterIndex)
     {
         auto dlg = winrt::create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
         FILEOPENDIALOGOPTIONS opts{};
         dlg->GetOptions(&opts);
-        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
+        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST |
+                        (filters.size() > 1 ? FOS_STRICTFILETYPES : 0));
         dlg->SetTitle(title.c_str());
         SetFilters(dlg.get(), filters);
+        if (filterIndex > 0 && filterIndex <= filters.size()) dlg->SetFileTypeIndex(filterIndex);
         SetStartFolder(dlg.get(), startFolder);
         if (!fileName.empty()) dlg->SetFileName(fileName.c_str());
         if (!defaultExt.empty()) dlg->SetDefaultExtension(defaultExt.c_str());

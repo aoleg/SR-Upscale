@@ -87,7 +87,9 @@
   <data name="FilesInParallelLabel.Text" xml:space="preserve"><value>Files in parallel</value></data>
   <data name="FilterAllFiles" xml:space="preserve"><value>All files</value></data>
   <data name="FilterImages" xml:space="preserve"><value>Images</value></data>
+  <data name="FilterJpeg" xml:space="preserve"><value>JPEG image</value></data>
   <data name="FilterPng" xml:space="preserve"><value>PNG image</value></data>
+  <data name="FilterWebp" xml:space="preserve"><value>WebP image (lossless)</value></data>
   <data name="FitButton.Content" xml:space="preserve"><value>Fit</value></data>
   <data name="FitButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to fit</value></data>
   <data name="FitCrop.Content" xml:space="preserve"><value>Crop</value></data>
@@ -97,12 +99,22 @@
   <data name="FlashAttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>FlashAttention-2</value></data>
   <data name="FolderMissingMessage" xml:space="preserve"><value>The models folder {0} does not exist. If it is on a drive that is not connected, connect it; otherwise choose another folder.</value></data>
   <data name="FolderMissingTitle" xml:space="preserve"><value>Models folder not found</value></data>
+  <data name="FormatCombo.Header" xml:space="preserve"><value>File format</value></data>
+  <data name="FormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File format</value></data>
+  <data name="FormatJpeg.Content" xml:space="preserve"><value>JPEG</value></data>
+  <data name="FormatNoteJpeg" xml:space="preserve"><value>Smaller files, with full colour resolution (no chroma subsampling). The settings are not stored in the file, and opening it again does not restore them.</value></data>
+  <data name="FormatNotePng" xml:space="preserve"><value>Lossless. The file stores the settings it was made with: opening it again restores them.</value></data>
+  <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The settings are not stored in the file, and opening it again does not restore them.</value></data>
+  <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
+  <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
   <data name="IncludeSkippedButton.Content" xml:space="preserve"><value>Include them</value></data>
   <data name="Int8AttentionSwitch.Header" xml:space="preserve"><value>INT8 attention (approximate, faster)</value></data>
   <data name="Int8AttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>INT8 attention</value></data>
   <data name="Int8FusedSwitch.Header" xml:space="preserve"><value>Fused INT8 kernels (INT8 checkpoints)</value></data>
   <data name="Int8FusedSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fused INT8 kernels</value></data>
+  <data name="JpegQualityBox.Header" xml:space="preserve"><value>JPEG quality</value></data>
+  <data name="JpegQualityBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="ModelCombo.PlaceholderText" xml:space="preserve"><value>No model</value></data>
   <data name="ModelCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model checkpoint</value></data>
   <data name="ModelComboEmpty" xml:space="preserve"><value>No model: choose a folder or download</value></data>
@@ -303,7 +315,7 @@
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
-  <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}.png, then photo_{0}_2.png. Files ending in _{0} are skipped in folders.</value></data>
+  <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Light theme</value></data>

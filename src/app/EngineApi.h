@@ -65,8 +65,8 @@
     X(srup_record_version_minor)                                                                                       \
     X(srup_record_software)                                                                                            \
     X(srup_record_destroy)                                                                                             \
-    X(srup_png_write_options_init)                                                                                     \
-    X(srup_png_write)                                                                                                  \
+    X(srup_image_write_options_init)                                                                                   \
+    X(srup_image_write)                                                                                                \
     X(srup_png_read_record)
 
 namespace srup_app

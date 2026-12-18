@@ -75,6 +75,16 @@
                     <TextBox x:Name="OutputFolderBox" x:Uid="OutputFolderBox" IsReadOnly="True" />
                     <Button x:Name="OutputFolderBrowse" x:Uid="OutputFolderBrowse" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseOutputFolder" />
                 </Grid>
+                <ComboBox x:Name="FormatCombo" x:Uid="FormatCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnFormatChanged">
+                    <ComboBoxItem x:Uid="FormatPng" />
+                    <ComboBoxItem x:Uid="FormatJpeg" />
+                    <ComboBoxItem x:Uid="FormatWebp" />
+                </ComboBox>
+                <NumberBox x:Name="JpegQualityBox" x:Uid="JpegQualityBox" Minimum="1" Maximum="100" SmallChange="1" LargeChange="5" Width="220"
+                           HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValidationMode="InvalidInputOverwritten"
+                           ValueChanged="OnJpegQualityChanged" />
+                <TextBlock x:Name="FormatNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 

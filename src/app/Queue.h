@@ -70,7 +70,7 @@ namespace srup_app
                     RecordProbe const& hasRecord, std::function<bool()> const& cancelled = {});
 
     // Where the result of `item` goes: beside the source, or in the output folder with the scanned subfolders mirrored.
-    // "<stem>_<suffix>.png", then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
+    // "<stem>_<suffix><ext>" (".png", ".jpg" or ".webp", from the output format), then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
     // file of this run (`reserved`, which receives the returned path).
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
@@ -98,6 +98,9 @@ namespace srup_app
         std::vector<QueueItem> m_skipped;
         uint64_t m_nextId = 1;
     };
+
+    // The result format a file name asks for by its extension (.png; .jpg or .jpeg; .webp, any case); false for others.
+    bool OutputFormatOfPath(std::wstring_view path, OutputFormat& format);
 
     // Case-insensitive comparison of two paths in the file system's sense.
     bool SamePath(std::wstring const& a, std::wstring const& b);

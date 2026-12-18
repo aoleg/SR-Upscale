@@ -17,6 +17,7 @@ namespace srup_app
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
     enum class OutputLocation { BesideImage = 0, Folder = 1 };
+    enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
 
     struct WindowPlacement
     {
@@ -67,6 +68,8 @@ namespace srup_app
         OutputLocation outputLocation = OutputLocation::BesideImage;
         std::wstring suffix = L"upscaled";
         std::wstring outputFolder;
+        OutputFormat outputFormat = OutputFormat::Png;
+        int32_t jpegQuality = 95;               // 1..100, JPEG only
 
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel
@@ -96,6 +99,9 @@ namespace srup_app
     // in the same folder and renames it over the old one; returns false on failure.
     Settings LoadSettings(std::wstring const& path);
     bool SaveSettings(std::wstring const& path, Settings const& s);
+
+    // The extension a result of this format gets: ".png", ".jpg" or ".webp".
+    wchar_t const* OutputExtension(OutputFormat f);
 
     // Small helpers shared with the rest of the application.
     std::string ToUtf8(std::wstring_view w);

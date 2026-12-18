@@ -50,6 +50,9 @@ namespace winrt::SRUpscale::implementation
         OutputLocationRadios().SelectedIndex(s.outputLocation == OutputLocation::Folder ? 1 : 0);
         SuffixBox().Text(s.suffix);
         OutputFolderBox().Text(s.outputFolder);
+        FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
+        JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
+        JpegQualityBox().Value(s.jpegQuality);
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
@@ -283,7 +286,12 @@ namespace winrt::SRUpscale::implementation
         bool folder = s.outputLocation == OutputLocation::Folder;
         OutputFolderBox().IsEnabled(folder);
         OutputFolderBrowse().IsEnabled(folder);
-        SuffixExample().Text(StrF(L"SuffixExample", {s.suffix}));
+        SuffixExample().Text(StrF(L"SuffixExample", {s.suffix, OutputExtension(s.outputFormat)}));
+        // The quality box only for JPEG; a note on what each format keeps.
+        JpegQualityBox().Visibility(s.outputFormat == OutputFormat::Jpeg ? Visibility::Visible : Visibility::Collapsed);
+        FormatNote().Text(Str(s.outputFormat == OutputFormat::Jpeg   ? L"FormatNoteJpeg"
+                              : s.outputFormat == OutputFormat::Webp ? L"FormatNoteWebp"
+                                                                     : L"FormatNotePng"));
     }
 
     void SettingsDialog::OnOutputLocationChanged(IInspectable const&, SelectionChangedEventArgs const&)
@@ -301,6 +309,28 @@ namespace winrt::SRUpscale::implementation
         tmp.Normalize(); // the same cleaning as on load: no separators, no leading underscore
         Ctx().settings.suffix = tmp.suffix;
         UpdateOutputUi();
+    }
+
+    void SettingsDialog::OnFormatChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        int32_t const i = FormatCombo().SelectedIndex();
+        if (i < 0 || i > 2) return;
+        Ctx().settings.outputFormat = static_cast<OutputFormat>(i);
+        UpdateOutputUi();
+    }
+
+    // Typed quality: clamped to 1..100 by the box; text that is not a number puts the value back.
+    void SettingsDialog::OnJpegQualityChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double const v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(Ctx().settings.jpegQuality);
+            return;
+        }
+        Ctx().settings.jpegQuality = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 100);
     }
 
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseOutputFolder(IInspectable const&, RoutedEventArgs const&)
