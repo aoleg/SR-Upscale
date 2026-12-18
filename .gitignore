@@ -1,6 +1,7 @@
 # Local only: plans, notes, tests and their reference data
 docs/
-tests/
+tests/*
+!tests/unit/
 work/
 
 # Build output

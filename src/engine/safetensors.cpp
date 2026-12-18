@@ -1,6 +1,8 @@
 #include "safetensors.h"
 
 
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -126,7 +128,26 @@ void SafeTensors::open(const std::filesystem::path& path) {
         TensorInfo t;
         t.name = key;
         t.dtype = dtype_from_name(value["dtype"].str());
-        for (const auto& d : value["shape"].array()) t.shape.push_back(static_cast<int64_t>(d.number()));
+        // A dimension must be a whole number from 0 up, and the element count must not overflow: a wrapped product
+        // could otherwise pass the size check below with a shape that does not fit the data.
+        uint64_t numel = 1;
+        bool shape_ok = true;
+        for (const auto& d : value["shape"].array()) {
+            const double v = d.number();
+            if (!(v >= 0.0 && v <= 9.0e15 && v == std::floor(v))) {
+                shape_ok = false;
+                break;
+            }
+            const uint64_t dim = static_cast<uint64_t>(v);
+            if (dim != 0 && numel > static_cast<uint64_t>(INT64_MAX) / dim) shape_ok = false;
+            if (!shape_ok) break;
+            numel *= dim;
+            t.shape.push_back(static_cast<int64_t>(dim));
+        }
+        if (!shape_ok) {
+            close();
+            throw std::runtime_error("tensor " + key + " has an invalid shape");
+        }
         const auto& off = value["data_offsets"].array();
         if (off.size() != 2) {
             close();
@@ -134,8 +155,9 @@ void SafeTensors::open(const std::filesystem::path& path) {
         }
         t.begin = static_cast<uint64_t>(off[0].number());
         t.end = static_cast<uint64_t>(off[1].number());
+        const uint64_t esize = dtype_size(t.dtype);
         if (t.end < t.begin || t.end > data_size ||
-            (t.dtype != DType::Unknown && t.bytes() != static_cast<uint64_t>(t.numel()) * dtype_size(t.dtype))) {
+            (t.dtype != DType::Unknown && (numel > UINT64_MAX / esize || t.bytes() != numel * esize))) {
             close();
             throw std::runtime_error("tensor " + key + " has inconsistent offsets");
         }

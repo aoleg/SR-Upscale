@@ -1,0 +1,53 @@
+# Unit tests that need no GPU.
+#
+# srup_unit_cpu: the plain C++ logic of the app and the engine (test_cpu_*.cpp), compiled from their sources without
+# the CUDA compiler, so that it builds on its own on any Windows machine with Visual Studio:
+#   tests\unit\run.cmd        (finds Visual Studio, then configures, builds and runs it in build\unit)
+# The pull-request workflow (.github/workflows/tests.yml) runs exactly that.
+#
+# srup_unit_api: the engine's C API on the CPU (test_api_*.cpp: image loading, tile grids, model file checks), linked
+# with the engine library. Built only inside the main build with SRUP_TESTS=ON (on in the dev preset), which needs the
+# CUDA toolkit to compile the engine; it runs on any machine, a GPU is not used.
+cmake_minimum_required(VERSION 3.26)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(srup_unit LANGUAGES CXX)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    enable_testing()
+endif()
+
+set(SRUP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+
+file(GLOB SRUP_CPU_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_cpu_*.cpp)
+add_executable(srup_unit_cpu
+    main.cpp
+    ${SRUP_CPU_TESTS}
+    # engine sources that need no CUDA
+    ${SRUP_ROOT}/src/engine/json.cpp
+    ${SRUP_ROOT}/src/engine/record_json.cpp
+    ${SRUP_ROOT}/src/engine/metadata.cpp
+    # app sources that need no WinRT (compiled the way SRUpscale.vcxproj compiles them)
+    ${SRUP_ROOT}/src/app/Settings.cpp
+    ${SRUP_ROOT}/src/app/Restore.cpp
+    ${SRUP_ROOT}/src/app/Queue.cpp)
+target_include_directories(srup_unit_cpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRUP_ROOT}/include ${SRUP_ROOT}/src/engine
+                                                 ${SRUP_ROOT}/src/app)
+target_compile_definitions(srup_unit_cpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_compile_options(srup_unit_cpu PRIVATE /utf-8 /permissive- /W3)
+target_link_libraries(srup_unit_cpu PRIVATE bcrypt shlwapi)
+add_test(NAME srup_unit_cpu COMMAND srup_unit_cpu)
+
+if(TARGET srup_engine)
+    file(GLOB SRUP_API_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_api_*.cpp)
+    if(SRUP_API_TESTS)
+        add_executable(srup_unit_api main.cpp ${SRUP_API_TESTS})
+        target_include_directories(srup_unit_api PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRUP_ROOT}/include ${SRUP_ROOT}/src/engine)
+        target_compile_options(srup_unit_api PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+        file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/data" SRUP_TEST_DATA_DIR)
+        target_compile_definitions(srup_unit_api PRIVATE SRUP_TEST_DATA="${SRUP_TEST_DATA_DIR}")
+        target_link_libraries(srup_unit_api PRIVATE srup_engine)
+        add_test(NAME srup_unit_api COMMAND srup_unit_api)
+    endif()
+endif()

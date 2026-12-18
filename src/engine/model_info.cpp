@@ -1,6 +1,7 @@
 #include "model_info.h"
 
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -62,13 +63,38 @@ bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string
         why = "transformer block indices are not contiguous";
         return false;
     }
-    t.model_dim = static_cast<int>(q->shape.at(0));
-    t.time_dim = static_cast<int>(tet->shape.at(1));
-    const int num_t = static_cast<int>(tet->shape.at(0));
-    t.head_dim = static_cast<int>(st.info("visual_transformer_blocks.0.self_attention.query_norm.weight").shape.at(0));
+    // The sizes come from the file's tensor shapes: a shape with too few dimensions, a size of zero or one that does
+    // not fit an int is a file that is not usable (and the head count below is a division by head_dim).
+    const auto* qn = st.find("visual_transformer_blocks.0.self_attention.query_norm.weight");
+    const auto* ff = st.find("visual_transformer_blocks.0.feed_forward.in_layer.weight");
+    if (!qn || !ff) {
+        why = "not an ImageSR transformer (missing query norm or feed-forward tensor)";
+        return false;
+    }
+    bool shapes_ok = true;
+    auto dim = [&](const TensorInfo* x, size_t axis) {
+        if (axis >= x->shape.size() || x->shape[axis] <= 0 || x->shape[axis] > INT32_MAX) {
+            shapes_ok = false;
+            return 1;
+        }
+        return static_cast<int>(x->shape[axis]);
+    };
+    t.model_dim = dim(q, 0);
+    t.time_dim = dim(tet, 1);
+    const int num_t = dim(tet, 0);
+    t.head_dim = dim(qn, 0);
+    t.ff_dim = dim(ff, 0);
+    t.in_channels = dim(emb, 1) / 4;
+    if (!shapes_ok) {
+        why = "a tensor shape is missing a dimension or has a size of zero";
+        return false;
+    }
+    if (t.model_dim % t.head_dim != 0) {
+        why = "model width " + std::to_string(t.model_dim) + " is not a multiple of the head size " +
+              std::to_string(t.head_dim);
+        return false;
+    }
     t.heads = t.model_dim / t.head_dim;
-    t.ff_dim = static_cast<int>(st.info("visual_transformer_blocks.0.feed_forward.in_layer.weight").shape.at(0));
-    t.in_channels = static_cast<int>(emb->shape.at(1)) / 4;
 
     const auto* table = st.find("visual_transformer_blocks.0.visual_modulation_table");
     const auto* lin = st.find("visual_transformer_blocks.0.visual_modulation.out_layer.weight");

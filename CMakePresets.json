@@ -22,7 +22,8 @@
       "cacheVariables": {
         "CMAKE_CUDA_ARCHITECTURES": "native",
         "SRUP_RELEASE_DIR": "",
-        "SRUP_TEST_SWITCHES": "ON"
+        "SRUP_TEST_SWITCHES": "ON",
+        "SRUP_TESTS": "ON"
       }
     }
   ],

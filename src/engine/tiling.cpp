@@ -8,9 +8,14 @@
 
 namespace srup {
 
+namespace {
+constexpr int64_t kMaxTiles = 1000000;  // far more than any image needs (20000 x 20000 pixels at x4 and overlap 0.25 is about 11000)
+}
+
 Grid make_grid(int W, int H, int scale, double overlap) {
     if (scale != 1 && scale != 2 && scale != 4) throw std::invalid_argument("scale must be 1, 2 or 4");
-    if (!(overlap >= 0.0 && overlap < 1.0)) throw std::invalid_argument("overlap must lie in [0, 1)");
+    // Not 0: tiles that only touch leave a seam, because the blend weight of a tile's first row and column is 0.
+    if (!(overlap > 0.0 && overlap < 1.0)) throw std::invalid_argument("overlap must lie in (0, 1)");
     if (W < 1 || H < 1) throw std::invalid_argument("image size must be at least 1 x 1");
     // pixel coordinates are 32-bit
     if (static_cast<int64_t>(std::max(W, kTileOut)) * scale > (int64_t(1) << 30) ||
@@ -25,6 +30,15 @@ Grid make_grid(int W, int H, int scale, double overlap) {
     g.Hp = std::max(H, g.lq);
     g.outW = W * scale, g.outH = H * scale;
     g.padW = g.Wp * scale, g.padH = g.Hp * scale;
+    // Count the tiles (as tile_positions does) before building the positions: an overlap near 1 gives a stride of
+    // 1 input pixel, which on a large image is billions of tiles.
+    auto per_side = [&](int length) -> int64_t {
+        if (length <= g.lq) return 1;
+        const int64_t span = length - g.lq;
+        const int64_t n = (span + g.stride - 1) / g.stride;  // origins 0, stride, ... below span
+        return n + ((n - 1) * g.stride + g.lq < length ? 1 : 0);
+    };
+    if (per_side(g.Hp) * per_side(g.Wp) > kMaxTiles) throw std::invalid_argument("too many tiles; lower the overlap");
     g.tops = tile_positions(g.Hp, g.lq, g.stride);
     g.lefts = tile_positions(g.Wp, g.lq, g.stride);
     return g;

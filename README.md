@@ -44,7 +44,7 @@ After that, just open a single image or a folder, or drop an image or a folder o
 
 ![SR Upscale in the light theme: a ×4 upscale, before and after](img/light.jpg)
 
-Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the `_upscaled` suffix (numbered ones too) or by that record. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
+Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too) or by that record. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
 
 ## The knobs and buttons
 
@@ -92,7 +92,7 @@ Where results go: beside the image, or in one folder. In one folder, the subfold
 
 ## Batch mode
 
-It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
+It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
 Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is always an 8-bit sRGB PNG, without transparency.
 
@@ -106,13 +106,13 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
-- `--overlap 0.25`: tile overlap, as a fraction of the tile.
+- `--overlap 0.25`: tile overlap, as a fraction of the tile: above 0 and below 1.
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--metadata`: copy the source's EXIF, XMP and text into the PNG. Off by default, unlike the app.
 - `--no-record`: write the PNG without the parameter record.
 
-An existing output file is overwritten. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
+An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
 ```
 srupscale-cli info <file.safetensors | result.png> [...]

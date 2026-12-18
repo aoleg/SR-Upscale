@@ -114,7 +114,8 @@ namespace winrt::SRUpscale::implementation
         Media::CompositionTarget::Rendering(m_renderingToken);
         m_renderPending = false;
         if (!m_renderer) return;
-        m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, m_holdBefore);
+        // A lost graphics device is recreated by the next frame, so one is asked for (the renderer reports a loss once).
+        if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, m_holdBefore)) RequestRender();
     }
 
     void MainWindow::OnViewerSizeChanged()

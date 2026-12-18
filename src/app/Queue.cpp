@@ -195,18 +195,28 @@ namespace srup_app
 
     QueueItem* Queue::Find(uint64_t id)
     {
-        for (auto& it : m_items)
-            if (it.id == id) return &it;
-        return nullptr;
+        // Ids are handed out in increasing order and items only leave the vector (Remove, Clear), so it stays sorted by id.
+        auto it = std::lower_bound(m_items.begin(), m_items.end(), id, [](QueueItem const& q, uint64_t v) { return q.id < v; });
+        return it != m_items.end() && it->id == id ? &*it : nullptr;
     }
 
     std::vector<uint64_t> Queue::Append(std::vector<QueueItem>&& files)
     {
+        // The paths already queued, ordered the way SamePath compares them, so each new path is looked up instead of
+        // compared with every item.
+        struct PathLess
+        {
+            bool operator()(std::wstring const& a, std::wstring const& b) const
+            {
+                return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
+            }
+        };
+        std::set<std::wstring, PathLess> known;
+        for (auto const& q : m_items) known.insert(q.path);
         std::vector<uint64_t> added;
         for (auto& f : files)
         {
-            bool dup = std::any_of(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return SamePath(q.path, f.path); });
-            if (dup) continue;
+            if (!known.insert(f.path).second) continue;
             f.id = m_nextId++;
             f.state = ItemState::Waiting;
             f.tileDone = f.tileCount = 0;

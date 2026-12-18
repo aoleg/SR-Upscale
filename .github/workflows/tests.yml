@@ -1,0 +1,35 @@
+# Unit tests that need no GPU and no CUDA Toolkit (tests/unit, target srup_unit_cpu), on every pull request and every
+# push to main. tests\unit\run.cmd finds Visual Studio, configures with CMake and Ninja into build\unit, builds and runs
+# the tests; the same command runs them locally.
+#
+# The engine tests that link the CUDA engine (srup_unit_api) are not built here: they need the CUDA Toolkit and a long
+# CUTLASS build. They build with the dev preset (SRUP_TESTS=ON) and run with ctest in build\dev.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build and run the unit tests
+        shell: cmd
+        run: tests\unit\run.cmd
