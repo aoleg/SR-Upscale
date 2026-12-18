@@ -21,8 +21,10 @@ namespace srup {
 
 namespace {
 
-// libwebp's lossless preset (0 fastest .. 9 smallest). 6 is libwebp's own default, what `cwebp -lossless` uses.
-constexpr int kWebpLosslessLevel = 6;
+// libwebp's lossless preset (0 fastest .. 9 smallest). Level 0 (method 0, quality 0): on upscaled photographs about
+// 30 ms per megapixel against about 300 ms at level 6 (libwebp's default, what `cwebp -lossless` uses), for files
+// about 5 to 7 % larger; the pixels are the same at every level.
+constexpr int kWebpLosslessLevel = 0;
 
 void hr_ok(HRESULT hr, const char* what) {
     if (FAILED(hr)) {
