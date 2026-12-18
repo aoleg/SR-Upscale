@@ -65,6 +65,7 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 - `--overlap 0.25`: tile overlap as a fraction of the tile, above 0 and below 1 (at 0 the tiles would only touch and leave a seam).
 - `--attention flash2|mea|int8`: attention kernel. `flash2` (default) is FlashAttention-2, as accurate as the reference's kernel and faster; `mea` is the memory-efficient kernel the reference itself uses; `int8` is an approximate INT8 attention (SageAttention), faster again, off unless chosen.
 - `--int8 fused|dequant`: for INT8 transformer files, run INT8 matrix multiplications with the weights kept in INT8 (`fused`, default: half the memory, faster) or expand the weights to BF16 at load (`dequant`).
+- `--gpu 0|1|0,1|all`: the CUDA device or devices to use, numbered as `srupscale-cli gpu` lists them (CUDA's numbering, which can differ from nvidia-smi's); default 0; `all` is every supported device. With several, each device loads its own copy of both models and they share the tiles of the picture, each taking the next tile when it finishes one; the run ends with each device's tile count and time per tile. Devices of different models compute slightly different pixels, so a result made on several devices is not bit-for-bit the same as one made on a single device.
 - `--exact-input`: feed the VAE encoder the exact pixel values instead of BF16-rounded ones (the reference rounds them). Closer to exact arithmetic, slightly different from the reference's output.
 
 - `--no-record`: write the PNG without the parameter record (see below).
