@@ -141,6 +141,7 @@
     <ClInclude Include="Compose.h" />
     <ClInclude Include="Restore.h" />
     <ClInclude Include="MemoryCheck.h" />
+    <ClInclude Include="Gpus.h" />
     <ClInclude Include="RunPipeline.h" />
     <ClInclude Include="Downloader.h" />
     <ClInclude Include="ModelsHost.h" />
@@ -174,6 +175,7 @@
     <ClCompile Include="Compose.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Restore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="MemoryCheck.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Gpus.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="RunPipeline.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Downloader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SettingsDialog.xaml.cpp"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClCompile>

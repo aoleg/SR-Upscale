@@ -292,13 +292,14 @@ void Transformer::attention(const bf16* qkv, bf16* out, cudaStream_t stream) {
     }
 #ifdef SRUP_HAVE_FLASH2
     if (attention_ == AttentionKind::Flash2) {
-        static const Flash2Variant variant = [] {
+        if (flash2_variant_ < 0) {  // the device this transformer runs on (its weights live there)
             int dev = 0, major = 0, minor = 0;
             SRUP_CUDA(cudaGetDevice(&dev));
             SRUP_CUDA(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev));
             SRUP_CUDA(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev));
-            return flash2_default_variant(major, minor);
-        }();
+            flash2_variant_ = static_cast<int>(flash2_default_variant(major, minor));
+        }
+        const Flash2Variant variant = static_cast<Flash2Variant>(flash2_variant_);
         Flash2Args a{};
         a.q = qkv, a.k = qkv + D, a.v = qkv + 2 * D, a.o = out;
         a.lse = lse_;
