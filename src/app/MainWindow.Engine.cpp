@@ -137,6 +137,9 @@ namespace winrt::SRUpscale::implementation
         CheckScaleForModel();
         UpdateModelUi();
         NotifyModelsListener(true); // the dialog shows the folders too, which the drop-down does not
+        // A dropped result that came in during the scan: its settings, and the model it names, now (before loading,
+        // so that a different recorded model is not loaded first and then replaced).
+        if (uint64_t const id = std::exchange(m_restoreAfterScan, 0); id != 0) ApplyDroppedSettings(id);
         if (loadAfter && !m_ejected) LoadSelectedModel();
     }
 

@@ -134,6 +134,14 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(Str(L"MsgRestoreAfterRun"), InfoBarSeverity::Informational);
             return;
         }
+        if (m_scanPending)
+        {
+            // The model list is not in yet (a result opened at start-up): the recorded model could not be matched, so
+            // the restore waits for OnModelsScanned instead of reporting the model as not installed.
+            m_restoreAfterScan = id;
+            return;
+        }
+        m_restoreAfterScan = 0;
         DroppedResult const& d = found->second;
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;

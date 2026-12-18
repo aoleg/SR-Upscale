@@ -345,6 +345,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_writeCounter = 0;
         winrt::com_ptr<ITaskbarList3> m_taskbar;
         std::unordered_map<uint64_t, DroppedResult> m_dropped; // rows made from a dropped result, with its record
+        uint64_t m_restoreAfterScan = 0; // a dropped result whose settings wait for the model list (0 = none)
         struct RestoreUndo
         {
             srup_app::UpscaleOptions options;
