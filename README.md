@@ -100,13 +100,13 @@ Where results go: beside the image, in one folder, or in a copy of the folder tr
 - **Two pictures, one result name:** `photo.jpg` and `photo.png` in one folder would both become `photo.png`. The first in the queue is upscaled; the other is marked *not upscaled* with the first one's name. Results are never numbered in this mode.
 - **Nothing is written in the folder being upscaled:** a run whose copy would land inside a dropped folder, be that folder, or contain it (for example a copy folder chosen inside the set) does not start, and the message says why.
 
-**Save grey pictures as greyscale** (off by default): when the source picture is grey, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to grey pictures; this takes it out, and the files are smaller. A picture counts as grey when its pixels hardly differ between R, G and B: a toned print (sepia, cyanotype) is colour. It applies to every place results go and to Save as.
+**Save black-and-white sources as greyscale** (off by default): when the source is black and white, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to such pictures; this takes it out, and the files are smaller. Toned prints (sepia, cyanotype) count as black and white, and their tone is dropped on purpose: what decides is whether colours differ at the same brightness, which a single overall tint does not do. It applies to every place results go and to Save as.
 
 The file format: PNG (the default), JPEG or WebP (lossless).
 
 - **PNG** is lossless and stores the settings the result was made with, so opening it again restores them.
 - **JPEG** makes much smaller files. JPEG quality (1 to 100, default 95) appears when JPEG is chosen. Colour is kept at full resolution (4:4:4, no chroma subsampling).
-- **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 40 to 47 % on photographs), but takes longer to save (a few seconds for a 4K picture) and is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
+- **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 25 to 32 % on upscaled photographs), and saves quickly (about 0.2 s for 4 megapixels, writing included), but is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
 
 JPEG and WebP results do not store the settings, so opening one again does not restore them. Save as offers all three types, whatever is set here.
 
