@@ -6,6 +6,8 @@
 #include <thread>
 
 #include "dit_kernels.h"
+#include "parallel.h"
+#include "tiling.h"
 #include "upscale_kernels.h"
 
 // The bicubic weights and sums must round exactly like PyTorch's CPU kernel: no fused multiply-add.
@@ -50,12 +52,7 @@ std::vector<CubicTaps> cubic_taps(int in, int out) {
 template <typename F>
 void parallel_rows(int rows, F&& fn) {
     const int nt = std::max(1, std::min<int>(static_cast<int>(std::thread::hardware_concurrency()), 16));
-    std::vector<std::thread> th;
-    for (int k = 0; k < nt; ++k)
-        th.emplace_back([&, k] {
-            for (int r = k; r < rows; r += nt) fn(r);
-        });
-    for (auto& t : th) t.join();
+    parallel_strided(rows, nt, fn);  // rows k, k + nt, ...; an exception in a worker is rethrown here
 }
 
 }  // namespace
@@ -79,6 +76,13 @@ std::vector<float> pad_to_min_tile(const std::vector<float>& img, int H, int W, 
                 out[(static_cast<size_t>(c) * Hp + y) * Wp + x] =
                     img[(static_cast<size_t>(c) * H + std::min(y, H - 1)) * W + std::min(x, W - 1)];
     return out;
+}
+
+std::vector<float> pad_to_min_tile(std::vector<float>&& img, int H, int W, int tile, int& Hp, int& Wp) {
+    Hp = std::max(H, tile);
+    Wp = std::max(W, tile);
+    if (Hp == H && Wp == W) return std::move(img);  // nothing to pad: no second copy of the picture
+    return pad_to_min_tile(static_cast<const std::vector<float>&>(img), H, W, tile, Hp, Wp);
 }
 
 void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst) {
@@ -147,7 +151,7 @@ float Upscaler::resolve_timestep(const UpscaleOptions& o) const {
 std::vector<float> Upscaler::run(const std::vector<float>& img, int H, int W, const UpscaleOptions& o,
                                  StageTimes* times) {
     SRUP_REQUIRE(o.scale == 1 || o.scale == 2 || o.scale == 4, "scale must be 1, 2 or 4");
-    SRUP_REQUIRE(o.overlap >= 0.0 && o.overlap < 1.0, "overlap must lie in [0, 1)");
+    SRUP_REQUIRE(o.overlap > 0.0 && o.overlap < 1.0, "overlap must lie in (0, 1)");
     StageTimes st;
     Stopwatch total;
     st.mem_resident = mem_stats().current;
@@ -162,7 +166,9 @@ std::vector<float> Upscaler::run(const std::vector<float>& img, int H, int W, co
         tr_->timestep_index(t);  // throws if not baked
     }
     const int lq = kTile / o.scale;
-    const int stride = std::max(1, static_cast<int>(lq * (1.0 - o.overlap)));
+    // the same checks as the grid of a job (tile count, a stride that leaves the tiles overlapping); throws
+    // std::invalid_argument
+    const int stride = make_grid(W, H, o.scale, o.overlap).stride;
     int Hp = 0, Wp = 0;
     const std::vector<float> padded = pad_to_min_tile(img, H, W, lq, Hp, Wp);
     const std::vector<int> tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);

@@ -136,8 +136,12 @@ srup_record_state check_record(const rjson::Value& v, int* major, int* minor, st
         vs.find_first_not_of("0123456789", 0) != dot || vs.find_first_not_of("0123456789", dot + 1) != std::string::npos ||
         vs.size() > 12)
         return bad("\"version\" is not major.minor");
-    *major = std::stoi(vs.substr(0, dot));
-    *minor = std::stoi(vs.substr(dot + 1));
+    // up to ten digits can exceed an int: such a version is a damaged record, not an error of ours
+    const char* const vb = vs.data();
+    const auto rmaj = std::from_chars(vb, vb + dot, *major);
+    const auto rmin = std::from_chars(vb + dot + 1, vb + vs.size(), *minor);
+    if (rmaj.ec != std::errc() || rmaj.ptr != vb + dot || rmin.ec != std::errc() || rmin.ptr != vb + vs.size())
+        return bad("\"version\" number is too large");
     if (*major > kMajor) return SRUP_RECORD_NEWER;
     if (*major < 1) return bad("\"version\" major below 1");
     const rjson::Value* sw = v.get("software");
