@@ -150,10 +150,21 @@ namespace srup_app
 
     // ---- filters -------------------------------------------------------------------------------------------------
 
-    // Resamples `box` of an 8-bit image (1 to 4 channels, interleaved, `stride` bytes a row) to dw x dh. Per axis: a
-    // reduction is the exact pixel-area average (each output pixel the mean of the source area it covers, partial
-    // pixels weighted by the covered fraction), an enlargement Mitchell-Netravali (B = C = 1/3), the same size a copy.
-    // In the stored 8-bit values, rounded to nearest once at the end.
+    // Pillow's resize (Resample.c) of an 8-bit image (1 to 4 channels, interleaved, `stride` bytes a row): two passes,
+    // horizontal first, 8 bits between them, 22-bit fixed-point weights; the box is in source pixels (left, top,
+    // right, bottom). Its BOX filter gives equal weight to each source pixel whose centre falls in the output pixel's
+    // window: not an area average (at ratios near 1 it mostly takes single pixels, so grain survives).
+    enum class PillowFilter { Box, Bicubic };
+    struct SourceBox
+    {
+        double left, top, right, bottom;
+    };
+    std::vector<uint8_t> PillowResize(uint8_t const* src, int32_t width, int32_t height, size_t stride, int32_t channels, SourceBox box,
+                                      int32_t outWidth, int32_t outHeight, PillowFilter filter);
+
+    // The mode's filter: resamples `box` of an 8-bit image to dw x dh in one step. Per axis: a reduction is Pillow's
+    // BOX (as the recipes were tested with), the same size a copy, an enlargement (at most 3 % in this mode)
+    // Mitchell-Netravali (B = C = 1/3); the passes as PillowResize.
     std::vector<uint8_t> ResampleBox8(uint8_t const* src, int32_t sw, int32_t sh, size_t stride, int32_t channels, CropBox box, int32_t dw,
                                       int32_t dh);
 

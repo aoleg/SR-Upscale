@@ -69,16 +69,7 @@ namespace srup_app
     // the source with Pillow's BOX filter, not H as 2 x 2 means of R.
     DetailResult MeasureDetail(uint8_t const* r, uint8_t const* half, int32_t width, int32_t height);
 
-    // The pieces of 5.2, for the tests. Pillow's resize (Resample.c): two passes, horizontal first, 8-bit between
-    // them, 22-bit fixed-point weights; the box is in source pixels (left, top, right, bottom). Its BOX filter gives
-    // equal weight to each pixel whose centre falls in the output pixel's window: not an area average.
-    enum class PillowFilter { Box, Bicubic };
-    struct SourceBox
-    {
-        double left, top, right, bottom;
-    };
-    std::vector<uint8_t> PillowResize(uint8_t const* src, int32_t width, int32_t height, size_t stride, int32_t channels, SourceBox box,
-                                      int32_t outWidth, int32_t outHeight, PillowFilter filter);
+    // The pieces of 5.2, for the tests (the resize is PillowResize in Buckets.h).
     std::vector<uint8_t> PillowGaussianBlur(uint8_t const* luma, int32_t width, int32_t height, float radius, int32_t passes);
     // numpy's percentile with linear interpolation (the values are sorted in place).
     double PercentileLinear(std::vector<double>& values, double percent);

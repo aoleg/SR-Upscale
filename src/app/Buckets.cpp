@@ -333,42 +333,59 @@ namespace srup_app
 
     namespace
     {
-        // The source pixels (relative to the start of the box side) and weights of each output pixel along one axis.
-        struct Taps
+        // As Pillow's Resample.c: 22-bit fixed-point weights, 8 bits between the passes.
+        constexpr int32_t kPrecisionBits = 32 - 8 - 2;
+
+        // One output pixel along one axis: its first source pixel (in the whole source) and its weights.
+        struct FixedTaps
         {
-            std::vector<int32_t> first, count;
-            std::vector<double> weight; // count[i] weights from offset[i]
-            std::vector<size_t> offset;
+            int32_t first = 0;
+            std::vector<int32_t> k;
         };
 
-        // Exact area average: output pixel i covers [i * s, (i + 1) * s) of the source, s = n / d (> 1).
-        Taps AreaTaps(int32_t n, int32_t d)
+        int32_t Fixed(double w)
         {
-            Taps t;
-            t.first.resize(size_t(d));
-            t.count.resize(size_t(d));
-            t.offset.resize(size_t(d));
-            double const s = double(n) / double(d);
-            for (int32_t i = 0; i < d; ++i)
+            double const v = w * double(1 << kPrecisionBits);
+            return int32_t(v < 0 ? std::trunc(v - 0.5) : std::trunc(v + 0.5));
+        }
+
+        double BoxFilter(double x) { return x > -0.5 && x <= 0.5 ? 1.0 : 0.0; }
+
+        double BicubicFilter(double x)
+        {
+            constexpr double a = -0.5;
+            if (x < 0) x = -x;
+            if (x < 1) return ((a + 2) * x - (a + 3)) * x * x + 1;
+            if (x < 2) return (((x - 5) * x + 8) * x - 4) * a;
+            return 0;
+        }
+
+        // Pillow's precompute_coeffs: source coordinates in0..in1 of a side of inSize pixels to outSize pixels.
+        std::vector<FixedTaps> PillowTaps(int32_t inSize, double in0, double in1, int32_t outSize, PillowFilter filter)
+        {
+            double const baseSupport = filter == PillowFilter::Box ? 0.5 : 2.0;
+            auto const f = filter == PillowFilter::Box ? BoxFilter : BicubicFilter;
+            double const scale = (in1 - in0) / outSize;
+            double const filterscale = std::max(scale, 1.0);
+            double const support = baseSupport * filterscale;
+            double const ss = 1.0 / filterscale;
+            std::vector<FixedTaps> out(outSize);
+            std::vector<double> w;
+            for (int32_t xx = 0; xx < outSize; ++xx)
             {
-                // In units of 1/d source pixels, the edges are exact integers: i * n and (i + 1) * n.
-                int64_t const a = int64_t(i) * n, b = int64_t(i + 1) * n;
-                int32_t const x0 = int32_t(a / d), x1 = int32_t(std::min<int64_t>((b + d - 1) / d, n));
-                t.first[size_t(i)] = x0;
-                t.count[size_t(i)] = x1 - x0;
-                t.offset[size_t(i)] = t.weight.size();
+                double const center = in0 + (xx + 0.5) * scale;
+                int32_t xmin = int32_t(center - support + 0.5);
+                if (xmin < 0) xmin = 0;
+                int32_t xmax = int32_t(center + support + 0.5);
+                if (xmax > inSize) xmax = inSize;
+                xmax -= xmin;
+                w.assign(size_t(std::max(xmax, 0)), 0.0);
                 double sum = 0;
-                for (int32_t x = x0; x < x1; ++x)
-                {
-                    int64_t const lo = std::max<int64_t>(a, int64_t(x) * d), hi = std::min<int64_t>(b, int64_t(x + 1) * d);
-                    double const w = double(hi - lo) / double(d) / s;
-                    t.weight.push_back(w);
-                    sum += w;
-                }
-                // The weights are exact fractions summing to 1; scaled so that rounding in them cannot move a constant.
-                for (size_t k = t.offset[size_t(i)]; k < t.weight.size(); ++k) t.weight[k] /= sum;
+                for (int32_t x = 0; x < xmax; ++x) sum += w[x] = f((x + xmin - center + 0.5) * ss);
+                out[xx].first = xmin;
+                for (int32_t x = 0; x < xmax; ++x) out[xx].k.push_back(Fixed(sum != 0 ? w[x] / sum : w[x]));
             }
-            return t;
+            return out;
         }
 
         double Mitchell(double x)
@@ -380,52 +397,79 @@ namespace srup_app
             return 0;
         }
 
-        // Mitchell-Netravali enlargement (d > n), centres aligned, edges repeated.
-        Taps MitchellTaps(int32_t n, int32_t d)
+        // Mitchell-Netravali enlargement of the n source pixels from `start` to d > n, centres aligned, edges repeated.
+        std::vector<FixedTaps> MitchellTaps(int32_t start, int32_t n, int32_t d)
         {
-            Taps t;
-            t.first.resize(size_t(d));
-            t.count.resize(size_t(d));
-            t.offset.resize(size_t(d));
+            std::vector<FixedTaps> out(static_cast<size_t>(d));
             double const s = double(n) / double(d);
             for (int32_t i = 0; i < d; ++i)
             {
                 double const c = (i + 0.5) * s - 0.5;
                 int32_t const x0 = int32_t(std::floor(c)) - 1;
-                t.offset[size_t(i)] = t.weight.size();
-                double sum = 0;
-                // Taps clamped to the edges are folded into the edge pixel, so first/count stay a plain run.
+                // Taps clamped to the edges are folded into the edge pixel, so the taps stay a plain run.
                 int32_t const lo = std::clamp(x0, 0, n - 1), hi = std::clamp(x0 + 3, 0, n - 1);
-                t.first[size_t(i)] = lo;
-                t.count[size_t(i)] = hi - lo + 1;
                 std::vector<double> w(size_t(hi - lo + 1), 0.0);
+                double sum = 0;
                 for (int32_t x = x0; x <= x0 + 3; ++x)
                 {
                     double const k = Mitchell(double(x) - c);
                     w[size_t(std::clamp(x, 0, n - 1) - lo)] += k;
                     sum += k;
                 }
-                for (double v : w) t.weight.push_back(v / sum);
+                out[size_t(i)].first = start + lo;
+                for (double v : w) out[size_t(i)].k.push_back(Fixed(v / sum));
             }
-            return t;
+            return out;
         }
 
-        Taps CopyTaps(int32_t n)
+        uint8_t Clip8(int64_t ss)
         {
-            Taps t;
-            t.first.resize(size_t(n));
-            t.count.assign(size_t(n), 1);
-            t.offset.resize(size_t(n));
-            for (int32_t i = 0; i < n; ++i)
-            {
-                t.first[size_t(i)] = i;
-                t.offset[size_t(i)] = size_t(i);
-                t.weight.push_back(1.0);
-            }
-            return t;
+            int64_t const v = ss >> kPrecisionBits;
+            return uint8_t(v < 0 ? 0 : v > 255 ? 255 : v);
         }
 
-        Taps TapsFor(int32_t n, int32_t d) { return d < n ? AreaTaps(n, d) : d > n ? MitchellTaps(n, d) : CopyTaps(n); }
+        std::vector<uint8_t> TwoPasses(uint8_t const* src, int32_t height, size_t stride, int32_t channels, std::vector<FixedTaps> const& hx,
+                                       std::vector<FixedTaps> const& vy)
+        {
+            // Horizontal first, over the rows the vertical pass reads, to 8 bits; then vertical (as Pillow does).
+            int32_t const outWidth = int32_t(hx.size()), outHeight = int32_t(vy.size());
+            int32_t first = height, last = 0;
+            for (auto const& t : vy)
+            {
+                first = std::min(first, t.first);
+                last = std::max(last, t.first + int32_t(t.k.size()));
+            }
+            size_t const rowBytes = size_t(outWidth) * size_t(channels);
+            std::vector<uint8_t> mid(size_t(std::max(last - first, 0)) * rowBytes);
+            for (int32_t y = first; y < last; ++y)
+            {
+                uint8_t const* row = src + size_t(y) * stride;
+                uint8_t* d = mid.data() + size_t(y - first) * rowBytes;
+                for (int32_t x = 0; x < outWidth; ++x)
+                    for (int32_t c = 0; c < channels; ++c)
+                    {
+                        int64_t ss = int64_t(1) << (kPrecisionBits - 1);
+                        for (size_t i = 0; i < hx[x].k.size(); ++i) ss += int64_t(row[size_t(hx[x].first + int32_t(i)) * channels + c]) * hx[x].k[i];
+                        d[size_t(x) * channels + c] = Clip8(ss);
+                    }
+            }
+            std::vector<uint8_t> out(size_t(outHeight) * rowBytes);
+            for (int32_t y = 0; y < outHeight; ++y)
+                for (size_t x = 0; x < rowBytes; ++x)
+                {
+                    int64_t ss = int64_t(1) << (kPrecisionBits - 1);
+                    for (size_t i = 0; i < vy[y].k.size(); ++i) ss += int64_t(mid[size_t(vy[y].first - first + int32_t(i)) * rowBytes + x]) * vy[y].k[i];
+                    out[size_t(y) * rowBytes + x] = Clip8(ss);
+                }
+            return out;
+        }
+    }
+
+    std::vector<uint8_t> PillowResize(uint8_t const* src, int32_t width, int32_t height, size_t stride, int32_t channels, SourceBox box,
+                                      int32_t outWidth, int32_t outHeight, PillowFilter filter)
+    {
+        return TwoPasses(src, height, stride, channels, PillowTaps(width, box.left, box.right, outWidth, filter),
+                         PillowTaps(height, box.top, box.bottom, outHeight, filter));
     }
 
     std::vector<uint8_t> ResampleBox8(uint8_t const* src, int32_t sw, int32_t sh, size_t stride, int32_t channels, CropBox box, int32_t dw,
@@ -435,44 +479,12 @@ namespace srup_app
         box.top = std::clamp(box.top, 0, std::max(0, sh - 1));
         box.width = std::clamp(box.width, 1, sw - box.left);
         box.height = std::clamp(box.height, 1, sh - box.top);
-        int32_t const nc = channels;
-        std::vector<uint8_t> out(size_t(dw) * dh * nc);
-        if (dw <= 0 || dh <= 0) return out;
-        Taps const tx = TapsFor(box.width, dw), ty = TapsFor(box.height, dh);
-        // Row by row: the source rows an output row covers combined down (doubles, no rounding between the passes),
-        // then across. Memory: one row of the box.
-        std::vector<double> col(size_t(box.width) * nc);
-        for (int32_t y = 0; y < dh; ++y)
-        {
-            std::fill(col.begin(), col.end(), 0.0);
-            size_t const oy = ty.offset[size_t(y)];
-            int32_t const fy = ty.first[size_t(y)];
-            for (int32_t k = 0; k < ty.count[size_t(y)]; ++k)
-            {
-                double const w = ty.weight[oy + size_t(k)];
-                uint8_t const* row = src + size_t(box.top + fy + k) * stride + size_t(box.left) * nc;
-                for (size_t i = 0; i < col.size(); ++i) col[i] += w * row[i];
-            }
-            uint8_t* dst = out.data() + size_t(y) * dw * nc;
-            for (int32_t x = 0; x < dw; ++x)
-            {
-                double acc[4] = {0, 0, 0, 0};
-                size_t const o = tx.offset[size_t(x)];
-                int32_t const f = tx.first[size_t(x)];
-                for (int32_t k = 0; k < tx.count[size_t(x)]; ++k)
-                {
-                    double const w = tx.weight[o + size_t(k)];
-                    double const* p = col.data() + size_t(f + k) * nc;
-                    for (int32_t c = 0; c < nc; ++c) acc[c] += w * p[c];
-                }
-                for (int32_t c = 0; c < nc; ++c)
-                {
-                    double const v = std::floor(acc[c] + 0.5);
-                    dst[size_t(x) * nc + c] = uint8_t(v <= 0 ? 0 : v >= 255 ? 255 : v);
-                }
-            }
-        }
-        return out;
+        if (dw <= 0 || dh <= 0) return {};
+        // A reduction or the same size: Pillow's BOX (at the same size each output pixel takes its one source pixel).
+        auto axis = [](int32_t size, int32_t start, int32_t n, int32_t d) {
+            return d <= n ? PillowTaps(size, double(start), double(start + n), d, PillowFilter::Box) : MitchellTaps(start, n, d);
+        };
+        return TwoPasses(src, sh, stride, channels, axis(sw, box.left, box.width, dw), axis(sh, box.top, box.height, dh));
     }
 
     void OverWhite(uint8_t* rgb, uint8_t const* alpha, size_t pixels)
