@@ -88,8 +88,10 @@ namespace srup_app
         auto dlg = winrt::create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
         FILEOPENDIALOGOPTIONS opts{};
         dlg->GetOptions(&opts);
-        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST |
-                        (filters.size() > 1 ? FOS_STRICTFILETYPES : 0));
+        // Not FOS_STRICTFILETYPES: a typed name whose extension names another of the types ("x.webp" while JPEG is
+        // selected) keeps it, instead of getting the selected type's extension added ("x.webp.jpg"). A name typed
+        // without an extension still gets the selected type's.
+        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
         dlg->SetTitle(title.c_str());
         SetFilters(dlg.get(), filters);
         if (filterIndex > 0 && filterIndex <= filters.size()) dlg->SetFileTypeIndex(filterIndex);

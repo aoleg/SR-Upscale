@@ -18,8 +18,8 @@ namespace srup_app
     std::vector<std::wstring> PickOpenFiles(HWND owner, std::wstring const& title, std::vector<FileFilter> const& filters,
                                             std::wstring const& startFolder, bool multiple);
     std::wstring PickFolder(HWND owner, std::wstring const& title, std::wstring const& startFolder);
-    // filterIndex: the type shown first (1-based, 0 = the first); with several filters the name must end in one of
-    // their extensions (the dialog adds the selected type's when it has none).
+    // filterIndex: the type shown first (1-based, 0 = the first). A name typed without an extension gets the selected
+    // type's; one typed with an extension keeps it (the caller decides what to do with an extension it does not know).
     std::wstring PickSaveFile(HWND owner, std::wstring const& title, std::vector<FileFilter> const& filters,
                               std::wstring const& startFolder, std::wstring const& fileName, std::wstring const& defaultExt,
                               unsigned filterIndex = 0);
