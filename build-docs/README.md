@@ -2,7 +2,7 @@
 
 This is the build guide. The user README is [README.md](../README.md) at the top of the repository.
 
-A native Windows command-line image upscaler for NVIDIA GPUs. It runs the one-step super-resolution diffusion model Kandinsky ImageSR 2.0 (transformer plus the 16-channel Flux VAE) in C++ and CUDA, with no Python at run time. It upscales at x1, x2 and x4 (x2 and x4 for files that only support those), tiles large images with overlap and blending, and keeps the reference implementation's image handling: EXIF orientation, embedded colour profiles converted to sRGB, PNG output.
+A native Windows command-line image upscaler for NVIDIA GPUs. It runs the one-step super-resolution diffusion model Kandinsky ImageSR 2.0 (transformer plus the 16-channel Flux VAE) in C++ and CUDA, with no Python at run time. It upscales at x1, x2 and x4 (x2 and x4 for files that only support those), tiles large images with overlap and blending, and keeps the reference implementation's image handling: EXIF orientation, embedded colour profiles converted to sRGB, PNG output (or JPEG and lossless WebP).
 
 ## Requirements
 
@@ -57,8 +57,10 @@ A transformer file and a VAE file, both safetensors:
 ## Usage
 
 ```
-srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
+srupscale-cli upscale <input image> <output.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
 ```
+
+The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded. Only PNG carries the parameter record.
 
 - `--scale 1|2|4`: output scale.
 - `--creativity 0..8`: how much the model may invent (selects the diffusion time step); default 4.
@@ -67,8 +69,9 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 - `--int8 fused|dequant`: for INT8 transformer files, run INT8 matrix multiplications with the weights kept in INT8 (`fused`, default: half the memory, faster) or expand the weights to BF16 at load (`dequant`).
 - `--exact-input`: feed the VAE encoder the exact pixel values instead of BF16-rounded ones (the reference rounds them). Closer to exact arithmetic, slightly different from the reference's output.
 
+- `--quality 1..100`: JPEG quality, default 95 (the IJG quality scale). Refused for PNG and WebP output.
 - `--no-record`: write the PNG without the parameter record (see below).
-- `--metadata`: copy the source's metadata into the PNG: EXIF (with the orientation reset, since it is applied to the pixels, the pixel dimensions updated and the embedded thumbnail removed), XMP and text, from JPEG, PNG and WebP sources. Off by default. The colour profile is never copied; every output is tagged sRGB.
+- `--metadata`: copy the source's metadata into the result: EXIF (with the orientation reset, since it is applied to the pixels, the pixel dimensions updated and the embedded thumbnail removed), XMP and text (a JPEG or WebP result gets the EXIF and XMP: APP1 segments or EXIF and XMP chunks), from JPEG, PNG and WebP sources. Off by default. The colour profile is never copied; every output is tagged sRGB.
 
 Each output PNG carries a record of how it was made: an uncompressed `iTXt` chunk holding a JSON document (source file name and SHA-256, input and output size, scale, creativity, seed, overlap, the transformer and VAE files with a fingerprint of each, attention kernel and INT8 path) and a `Software` text chunk. The pixel data is the same with and without it. A plain file copy keeps the record; most programs drop it when they save the image again.
 
@@ -78,7 +81,7 @@ Inputs are anything Windows Imaging Component reads (JPEG, PNG, TIFF, BMP, WebP 
 
 ## Engine library
 
-`srupengine.dll` is the engine behind a plain C interface, declared in `include/srup.h`, for applications that drive the upscaler themselves: it identifies model files without loading them, estimates memory, loads and unloads the models with progress and cancellation, runs any subset of a job's tiles in any order (for example a preview around a point first) with a callback per finished tile, blends finished tiles into a partial or final image on the CPU, and reads and writes PNGs with the parameter record. Every call can be cancelled from another thread, and the calls that use Windows Imaging Component work from STA, MTA and non-COM threads alike. The header documents the threading rules, ownership and error codes; `srupscale-cli` uses the same engine, linked statically.
+`srupengine.dll` is the engine behind a plain C interface, declared in `include/srup.h`, for applications that drive the upscaler themselves: it identifies model files without loading them, estimates memory, loads and unloads the models with progress and cancellation, runs any subset of a job's tiles in any order (for example a preview around a point first) with a callback per finished tile, blends finished tiles into a partial or final image on the CPU, reads and writes PNGs with the parameter record, and writes JPEG and lossless WebP results (`srup_image_write`). Every call can be cancelled from another thread, and the calls that use Windows Imaging Component work from STA, MTA and non-COM threads alike. The header documents the threading rules, ownership and error codes; `srupscale-cli` uses the same engine, linked statically.
 
 ## Licence
 

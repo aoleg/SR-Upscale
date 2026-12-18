@@ -30,6 +30,7 @@ The idea came from [AGSoft Kandinsky Image SR Upscale](https://github.com/Art-xm
 - **[CUTLASS](https://github.com/NVIDIA/cutlass)** (NVIDIA, BSD-3-Clause): every matrix multiply, in the transformer and in the VAE, and the VAE's convolutions. Also the memory-efficient attention kernel, used when FlashAttention-2 is switched off.
 - **[FlashAttention](https://github.com/Dao-AILab/flash-attention)** 2.7.4 (BSD-3-Clause): the default attention kernel.
 - **[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen)** 0.2.44 (Comfy-Org, Apache-2.0): the INT8 path. Its kernels quantize the activations and run the INT8 matrix multiplies of the INT8 model, and its SageAttention kernels do the optional INT8 attention.
+- **[libwebp](https://chromium.googlesource.com/webm/libwebp)** 1.6.0 (Google, BSD-3-Clause): the lossless WebP encoder, linked in statically.
 - **Windows App SDK (WinUI 3)** (Microsoft): the desktop app. Chosen for native DPI scaling and a native dark theme, with nothing foreign-looking like Qt. It ships self-contained in `res\`, so nothing gets installed.
 
 Licences and notices for all of these are in `THIRD_PARTY_NOTICES.md` and the `licenses` folder.
@@ -40,11 +41,11 @@ Get the zip from [Releases](https://github.com/aoleg/SR-Upscale/releases), unzip
 
 Choose where the weights go. If you already have the weights downloaded somewhere, like your ComfyUI `diffusion_models` folder, point SR Upscale to that folder (Choose folder... in the model list); it looks through its subfolders too. It tries to find the VAE automatically: in the models folder itself, then in a `vae` folder up to three levels above it, which is where ComfyUI and SwarmUI keep it. Or just click to download the weights into the tool's own `models` folder; a model download fetches the VAE too if there is none. Downloads can be paused and resumed, and each file is checked against its SHA-256 when it is done.
 
-After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real, as long as there are no more than 16 of them (Settings > Engine). A big picture at Fit has more than that, so click into it to zoom in and preview that part. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten.
+After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real, as long as there are no more than 16 of them (Settings > Engine). A big picture at Fit has more than that, so click into it to zoom in and preview that part. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten. PNG is the default; Settings > Output switches to JPEG or lossless WebP.
 
 ![SR Upscale in the light theme: a ×4 upscale, before and after](img/light.jpg)
 
-Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too) or by that record. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
+Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too, in any of the three output formats) or by that record. JPEG and WebP results carry no record, so for them only the suffix counts. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
 
 ## The knobs and buttons
 
@@ -90,26 +91,37 @@ The models folder (Default puts it back to `models` beside the program) and the 
 
 Where results go: beside the image, or in one folder. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
 
+The file format: PNG (the default), JPEG or WebP (lossless).
+
+- **PNG** is lossless and stores the settings the result was made with, so opening it again restores them.
+- **JPEG** makes much smaller files. JPEG quality (1 to 100, default 95) appears when JPEG is chosen. Colour is kept at full resolution (4:4:4, no chroma subsampling).
+- **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 40 to 47 % on photographs), but takes longer to save (a few seconds for a 4K picture) and is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
+
+JPEG and WebP results do not store the settings, so opening one again does not restore them. Save as offers all three types, whatever is set here.
+
 ## Batch mode
 
 It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
-Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is always an 8-bit sRGB PNG, without transparency.
+Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is an 8-bit sRGB image without transparency: PNG by default, or JPEG or lossless WebP (Settings > Output).
 
 ## The command-line tool
 
 `srupscale-cli.exe` sits next to the app and runs the same engine. It does one file per call, with no queue and no model search: you give it both model files.
 
 ```
-srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <file> [options]
+srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
 ```
+
+The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:4) or `.webp` (lossless WebP, at most 16383 pixels on a side). Any other extension is refused. Only PNG carries the parameter record.
 
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
 - `--overlap 0.25`: tile overlap, as a fraction of the tile: above 0 and below 1.
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
-- `--metadata`: copy the source's EXIF, XMP and text into the PNG. Off by default, unlike the app.
+- `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
+- `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
 - `--no-record`: write the PNG without the parameter record.
 
 An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
@@ -118,7 +130,7 @@ An existing output file is overwritten, but never the input picture: an output p
 srupscale-cli info <file.safetensors | result.png> [...]
 ```
 
-Tells you what a model file is and whether it can be used. Given a PNG written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
+Tells you what a model file is and whether it can be used. Given a PNG written by SR Upscale, it prints the stored record; JPEG and WebP results have none. The exit code is 1 when a file is not usable.
 
 ```
 srupscale-cli gpu
@@ -156,8 +168,8 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 
 ## What it writes and sends
 
-- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. The app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
-- **The source's metadata is copied** into the result: EXIF, XMP and text, which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
+- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Only PNG results carry it: the app always writes it into a PNG; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
+- **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
 - **Disk:** results go beside the images or into the output folder you set; models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
 - **Removing it:** delete the folder.
