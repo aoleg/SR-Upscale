@@ -1,5 +1,7 @@
 #include "metadata.h"
 
+#include "record_xmp.h"
+
 #include <algorithm>
 #include <cstring>
 #include <string_view>
@@ -354,7 +356,9 @@ ResultMetadata result_metadata(const SourceMetadata& src, int width, int height)
         if (!Exif(r.exif).clean(width, height)) r.exif.clear();
     }
     if (!src.xmp.empty()) {
-        r.xmp = src.xmp;
+        r.xmp = xmp_without_record(src.xmp);  // a record from an earlier upscale does not describe this result
+    }
+    if (!r.xmp.empty()) {
         xmp_set(r.xmp, "tiff:Orientation", "1");
         xmp_set(r.xmp, "exif:PixelXDimension", std::to_string(width));
         xmp_set(r.xmp, "exif:PixelYDimension", std::to_string(height));
@@ -368,7 +372,7 @@ std::vector<uint8_t> metadata_chunks(const SourceMetadata& src, int width, int h
     std::vector<uint8_t> out;
     const ResultMetadata r = result_metadata(src, width, height);
     if (!r.exif.empty()) append_png_chunk(out, "eXIf", r.exif.data(), r.exif.size());
-    if (!src.xmp.empty()) {
+    if (!r.xmp.empty()) {
         std::string itxt("XML:com.adobe.xmp");
         itxt.append(4, '\0');  // keyword NUL, uncompressed, method 0, empty language NUL
         itxt += '\0';          // empty translated keyword NUL

@@ -383,7 +383,8 @@ SRUP_API srup_status srup_job_record(const srup_job* job, const srup_record_extr
 SRUP_API const char* srup_record_json(const srup_record* r); /* the whole document, UTF-8 */
 SRUP_API int32_t srup_record_version_major(const srup_record* r);
 SRUP_API int32_t srup_record_version_minor(const srup_record* r);
-SRUP_API const char* srup_record_software(const srup_record* r); /* the PNG's "Software" text, or "" */
+/* the file's "Software" text (a PNG's tEXt chunk, srup:Software in a JPEG's or WebP's XMP), or "" */
+SRUP_API const char* srup_record_software(const srup_record* r);
 SRUP_API void srup_record_destroy(srup_record* r);
 
 #define SRUP_WRITE_OVERWRITE 0x1u
@@ -413,6 +414,14 @@ SRUP_API srup_status srup_png_write(const srup_png_write_options* o);
 /* Reads chunk headers up to the first IDAT; pixels are not decoded. *out is NULL unless the state is VALID or
    NEWER. A damaged record is SRUP_OK with state DAMAGED. */
 SRUP_API srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
+/* The record of a PNG, JPEG or WebP result, told apart by the file's first bytes (not its extension); any other
+   file is SRUP_E_UNSUPPORTED_FILE. Pixels are not decoded: a PNG is read as srup_png_read_record reads it; a JPEG's
+   segment headers are read up to the first SOS and a WebP's chunk headers, and the record is taken from the XMP
+   packet (the first APP1 XMP segment; the first "XMP " chunk, at most 16 MiB). There it is the element
+   srup:Record in the namespace "http://ns.sr-upscale.invalid/record/1.0/", holding the same JSON as a PNG's
+   record, with srup:Software beside it. States and ownership as srup_png_read_record; a file without the
+   namespace has state NONE. */
+SRUP_API srup_status srup_image_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
 
 /* ---- writing a result as PNG, JPEG or WebP ---------------------------------------------------------------------- */
 
@@ -436,10 +445,15 @@ typedef struct srup_image_write_options {
     const void* pixels;
     size_t stride;
     uint32_t flags; /* SRUP_WRITE_* */
-    /* PNG: as srup_png_write. JPEG and WebP carry no record: ignored. */
+    /* May be NULL: no record. PNG: as srup_png_write. JPEG and WebP: in the XMP packet (see srup_image_read_record),
+       merged into the source's packet as an rdf:Description of its own, or in a packet of its own when there is no
+       metadata source or it has no XMP; with no metadata source the file still carries the record. A JPEG holds
+       its packet in one APP1 segment: when the merged packet does not fit, the source's packet padding is dropped,
+       and if it still does not fit, the source's XMP is left out and the record kept (EXIF is unaffected). */
     const srup_record* record;
     /* Copy this source's metadata; NULL = none. PNG: as srup_png_write. JPEG and WebP: the EXIF block and the XMP
-       packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail), as an
+       packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail; a record
+       of an earlier upscale in the source's XMP is removed, in all three types), as an
        APP1 segment each (an EXIF block over 65527 bytes or an XMP packet over 65504 bytes, which one segment cannot
        hold, is left out) or as the EXIF and XMP chunks of an extended WebP file; text chunks and JPEG comments are
        not copied. */

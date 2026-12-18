@@ -27,7 +27,7 @@ SourceMetadata extract_metadata(const uint8_t* data, size_t size);
 int exif_block_orientation(const std::vector<uint8_t>& exif);
 
 // The source's EXIF block and XMP packet as they go into the result (width x height): orientation 1, the result's
-// pixel dimensions, the EXIF thumbnail removed. Either is empty when the source has none or its EXIF cannot be read.
+// pixel dimensions, the EXIF thumbnail removed, the XMP without a parameter record of an earlier upscale. Either is empty when the source has none or its EXIF cannot be read.
 struct ResultMetadata {
     std::vector<uint8_t> exif;  // TIFF layout
     std::string xmp;            // UTF-8

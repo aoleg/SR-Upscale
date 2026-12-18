@@ -23,6 +23,8 @@ struct EncodePixels {
 
 constexpr int kWebpMaxDimension = 16383;  // the format's limit (14-bit sizes)
 constexpr int kJpegMaxDimension = 65535;  // 16-bit sizes in the frame header
+// The largest XMP packet one APP1 segment holds: 65535 less the length field (2) and the namespace with its NUL (29).
+constexpr size_t kJpegMaxXmpBytes = 0xFFFF - 2 - 29;
 
 // A unique name beside `target` (same folder), for writing before the rename.
 std::wstring temp_name_beside(const std::filesystem::path& target);

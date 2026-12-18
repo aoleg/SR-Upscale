@@ -38,6 +38,7 @@ add_library(srup_engine STATIC
     job.cpp
     metadata.cpp
     record.cpp
+    record_xmp.cpp
     record_json.cpp
 )
 
