@@ -304,15 +304,20 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
         hr_ok(enc->CreateNewFrame(&frame, nullptr), "frame");
         hr_ok(frame->Initialize(nullptr), "frame init");
         hr_ok(frame->SetSize(static_cast<UINT>(o.width), static_cast<UINT>(o.height)), "frame size");
-        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        // GRAY8 (srup_image_write only) is written as PNG colour type 0, 8 bits
+        const bool grey = o.format == SRUP_FORMAT_GRAY8;
+        const WICPixelFormatGUID want = grey ? GUID_WICPixelFormat8bppGray : GUID_WICPixelFormat24bppBGR;
+        WICPixelFormatGUID fmt = want;
         hr_ok(frame->SetPixelFormat(&fmt), "pixel format");
-        if (!IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR))
-            throw ApiError(SRUP_E_INTERNAL, "PNG encoder does not take 24-bit BGR");
+        if (!IsEqualGUID(fmt, want))
+            throw ApiError(SRUP_E_INTERNAL, grey ? "PNG encoder does not take 8-bit grey" : "PNG encoder does not take 24-bit BGR");
         // the whole image in one WritePixels call, as the CLI always did (the encoded bytes depend on it)
-        const size_t row = static_cast<size_t>(o.width) * 3;
+        const size_t row = static_cast<size_t>(o.width) * (grey ? 1 : 3);
         std::vector<uint8_t> bgr(row * o.height);
         const int src_px = o.format == SRUP_FORMAT_BGRA8 ? 4 : 3;
-        for (int y = 0; y < o.height; ++y) {
+        for (int y = 0; grey && y < o.height; ++y)
+            std::memcpy(bgr.data() + row * y, static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride, row);
+        for (int y = 0; !grey && y < o.height; ++y) {
             const uint8_t* s = static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride;
             uint8_t* d = bgr.data() + row * y;
             for (int x = 0; x < o.width; ++x) {
@@ -492,9 +497,10 @@ srup_status srup_image_write(const srup_image_write_options* oin) {
         const srup_image_write_options o = read_struct(oin, d);
         if (!o.path || !o.pixels || o.width < 1 || o.height < 1)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, pixels or size missing");
-        if (o.format != SRUP_FORMAT_RGB8 && o.format != SRUP_FORMAT_BGRA8)
-            throw ApiError(SRUP_E_INVALID_ARGUMENT, "format must be RGB8 or BGRA8");
-        if (o.stride < static_cast<size_t>(o.width) * (o.format == SRUP_FORMAT_BGRA8 ? 4 : 3))
+        if (o.format != SRUP_FORMAT_RGB8 && o.format != SRUP_FORMAT_BGRA8 && o.format != SRUP_FORMAT_GRAY8)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "format must be RGB8, BGRA8 or GRAY8");
+        const int bytes_per_pixel = o.format == SRUP_FORMAT_BGRA8 ? 4 : o.format == SRUP_FORMAT_GRAY8 ? 1 : 3;
+        if (o.stride < static_cast<size_t>(o.width) * bytes_per_pixel)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
         const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
         switch (o.file_type) {

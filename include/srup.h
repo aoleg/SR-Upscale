@@ -91,7 +91,8 @@ typedef enum srup_int8_path {
 typedef enum srup_pixel_format {
     SRUP_FORMAT_RGB8 = 1,   /* 3 bytes per pixel; v -> uint8(min(max(v * 255, 0), 255)), truncating like the reference */
     SRUP_FORMAT_BGRA8 = 2,  /* 4 bytes per pixel, same conversion, alpha 255 */
-    SRUP_FORMAT_RGB_F32 = 3 /* 12 bytes per pixel, float32 in [0, 1] */
+    SRUP_FORMAT_RGB_F32 = 3, /* 12 bytes per pixel, float32 in [0, 1] */
+    SRUP_FORMAT_GRAY8 = 4    /* 1 byte per pixel, grey (sRGB tone curve); srup_image_write only */
 } srup_pixel_format;
 
 /* ---- cancellation ---------------------------------------------------------------------------------------------- */
@@ -428,7 +429,10 @@ typedef struct srup_image_write_options {
     const wchar_t* path;      /* written as given; the extension is not checked against file_type */
     srup_file_type file_type; /* default SRUP_FILE_TYPE_PNG */
     int32_t width, height;    /* WebP: at most 16383 x 16383; JPEG: at most 65535 x 65535 */
-    srup_pixel_format format; /* RGB8 or BGRA8 (alpha dropped) */
+    /* RGB8, BGRA8 (alpha dropped) or GRAY8. GRAY8 makes a greyscale file: PNG colour type 0 at 8 bits, a JPEG
+       with one component; WebP has no grey mode, so it stores R = G = B (decoding gives the grey value in all
+       three). */
+    srup_pixel_format format;
     const void* pixels;
     size_t stride;
     uint32_t flags; /* SRUP_WRITE_* */

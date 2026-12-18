@@ -43,10 +43,12 @@ void put_le24(std::vector<uint8_t>& v, size_t x) {
     for (int k = 0; k < 3; ++k) v.push_back(static_cast<uint8_t>(x >> (8 * k)));
 }
 
-// One row of the caller's pixels as B, G, R (WIC's 24-bit BGR).
+// One row of the caller's pixels as B, G, R (WIC's 24-bit BGR), or as they are for GRAY8 (WIC's 8-bit grey).
 void row_to_bgr(const EncodePixels& px, int y, uint8_t* d) {
     const uint8_t* s = px.data + static_cast<size_t>(y) * px.stride;
-    if (px.format == SRUP_FORMAT_BGRA8) {
+    if (px.format == SRUP_FORMAT_GRAY8) {
+        std::memcpy(d, s, static_cast<size_t>(px.width));
+    } else if (px.format == SRUP_FORMAT_BGRA8) {
         for (int x = 0; x < px.width; ++x) d[3 * x] = s[4 * x], d[3 * x + 1] = s[4 * x + 1], d[3 * x + 2] = s[4 * x + 2];
     } else {
         for (int x = 0; x < px.width; ++x) d[3 * x] = s[3 * x + 2], d[3 * x + 1] = s[3 * x + 1], d[3 * x + 2] = s[3 * x];
@@ -135,7 +137,8 @@ void write_file_via_temp(const std::filesystem::path& target, bool overwrite, co
 }
 
 // Windows' JPEG encoder: 24-bit BGR in, baseline Huffman, the quality as its ImageQuality option (quality / 100) and
-// no chroma subsampling. Its file starts with SOI and a JFIF APP0; the metadata segments go right after the APP0.
+// no chroma subsampling; 8-bit grey in for GRAY8, which gives a one-component file (the subsampling option does not
+// apply to it). Its file starts with SOI and a JFIF APP0; the metadata segments go right after the APP0.
 std::vector<uint8_t> encode_jpeg(const EncodePixels& px, int quality, const ResultMetadata* meta) {
     if (px.width > kJpegMaxDimension || px.height > kJpegMaxDimension)
         throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "JPEG holds at most 65535 x 65535 pixels");
@@ -149,6 +152,7 @@ std::vector<uint8_t> encode_jpeg(const EncodePixels& px, int quality, const Resu
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
     hr_ok(enc->CreateNewFrame(&frame, &props), "frame");
+    const bool grey = px.format == SRUP_FORMAT_GRAY8;
     PROPBAG2 opt[2] = {};
     VARIANT val[2];
     opt[0].pstrName = const_cast<LPOLESTR>(L"ImageQuality");
@@ -159,15 +163,16 @@ std::vector<uint8_t> encode_jpeg(const EncodePixels& px, int quality, const Resu
     VariantInit(&val[1]);
     val[1].vt = VT_UI1;
     val[1].bVal = static_cast<BYTE>(WICJpegYCrCbSubsampling444);
-    hr_ok(props->Write(2, opt, val), "encoder options");
+    hr_ok(props->Write(grey ? 1 : 2, opt, val), "encoder options");
     hr_ok(frame->Initialize(props.Get()), "frame init");
     hr_ok(frame->SetSize(static_cast<UINT>(px.width), static_cast<UINT>(px.height)), "frame size");
-    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+    const WICPixelFormatGUID want = grey ? GUID_WICPixelFormat8bppGray : GUID_WICPixelFormat24bppBGR;
+    WICPixelFormatGUID fmt = want;
     hr_ok(frame->SetPixelFormat(&fmt), "pixel format");
-    if (!IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR))
-        throw ApiError(SRUP_E_INTERNAL, "JPEG encoder does not take 24-bit BGR");
+    if (!IsEqualGUID(fmt, want))
+        throw ApiError(SRUP_E_INTERNAL, grey ? "JPEG encoder does not take 8-bit grey" : "JPEG encoder does not take 24-bit BGR");
     // in bands of rows, so that no second copy of a large image is made
-    const size_t row = static_cast<size_t>(px.width) * 3;
+    const size_t row = static_cast<size_t>(px.width) * (grey ? 1 : 3);
     const int band = static_cast<int>(std::max<size_t>(1, std::min<size_t>(256, (16u << 20) / row)));
     std::vector<uint8_t> bgr(row * static_cast<size_t>(std::min(band, px.height)));
     for (int y0 = 0; y0 < px.height; y0 += band) {
@@ -231,8 +236,19 @@ std::vector<uint8_t> encode_webp_lossless(const EncodePixels& px, const ResultMe
         }
     } cleanup{&pic, &writer};
     const int stride = static_cast<int>(px.stride);
-    const int imported = px.format == SRUP_FORMAT_BGRA8 ? WebPPictureImportBGRX(&pic, px.data, stride)
-                                                        : WebPPictureImportRGB(&pic, px.data, stride);
+    int imported = 0;
+    if (px.format == SRUP_FORMAT_GRAY8) {
+        // WebP has no grey mode: R = G = B, written straight into the encoder's ARGB picture
+        imported = WebPPictureAlloc(&pic);
+        for (int y = 0; imported && y < px.height; ++y) {
+            const uint8_t* s = px.data + static_cast<size_t>(y) * px.stride;
+            uint32_t* d = pic.argb + static_cast<size_t>(y) * pic.argb_stride;
+            for (int x = 0; x < px.width; ++x) d[x] = 0xFF000000u | (uint32_t(s[x]) * 0x010101u);
+        }
+    } else {
+        imported = px.format == SRUP_FORMAT_BGRA8 ? WebPPictureImportBGRX(&pic, px.data, stride)
+                                                  : WebPPictureImportRGB(&pic, px.data, stride);
+    }
     if (!imported) throw ApiError(SRUP_E_HOST_OUT_OF_MEMORY, "WebP: out of memory for the picture");
     pic.writer = WebPMemoryWrite;
     pic.custom_ptr = &writer;
