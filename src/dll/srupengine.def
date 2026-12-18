@@ -57,3 +57,5 @@ EXPORTS
     srup_png_write_options_init
     srup_png_write
     srup_png_read_record
+    srup_image_write_options_init
+    srup_image_write

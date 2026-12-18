@@ -10,13 +10,13 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
-#include <random>
 #include <string>
 #include <vector>
 
 #include "api_internal.h"
 #include "api_objects.h"
 #include "image_io.h"
+#include "image_write.h"
 #include "record_json.h"
 
 using Microsoft::WRL::ComPtr;
@@ -272,13 +272,6 @@ void hr_ok(HRESULT hr, const char* what) {
     }
 }
 
-std::wstring temp_name_beside(const std::filesystem::path& target) {
-    std::random_device rd;
-    wchar_t buf[40];
-    std::swprintf(buf, 40, L".%08x%08x.srup-tmp", rd(), rd());
-    return target.wstring() + buf;
-}
-
 void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
     const std::filesystem::path target(o.path);
     const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
@@ -479,6 +472,69 @@ srup_status srup_png_write(const srup_png_write_options* oin) {
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
         write_png_file(o, o.record);
         return SRUP_OK;
+    });
+}
+
+void srup_image_write_options_init(srup_image_write_options* o) {
+    if (!o) return;
+    std::memset(o, 0, sizeof *o);
+    o->size = sizeof *o;
+    o->file_type = SRUP_FILE_TYPE_PNG;
+    o->format = SRUP_FORMAT_RGB8;
+    o->jpeg_quality = SRUP_JPEG_QUALITY_DEFAULT;
+}
+
+srup_status srup_image_write(const srup_image_write_options* oin) {
+    return api_guard([&] {
+        if (!size_ok(oin)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "options are null");
+        srup_image_write_options d;
+        srup_image_write_options_init(&d);
+        const srup_image_write_options o = read_struct(oin, d);
+        if (!o.path || !o.pixels || o.width < 1 || o.height < 1)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, pixels or size missing");
+        if (o.format != SRUP_FORMAT_RGB8 && o.format != SRUP_FORMAT_BGRA8)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "format must be RGB8 or BGRA8");
+        if (o.stride < static_cast<size_t>(o.width) * (o.format == SRUP_FORMAT_BGRA8 ? 4 : 3))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
+        const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
+        switch (o.file_type) {
+            case SRUP_FILE_TYPE_PNG: {
+                // the same writer as srup_png_write, byte for byte
+                srup_png_write_options p;
+                srup_png_write_options_init(&p);
+                p.path = o.path;
+                p.width = o.width;
+                p.height = o.height;
+                p.format = o.format;
+                p.pixels = o.pixels;
+                p.stride = o.stride;
+                p.record = o.record;
+                p.flags = o.flags;
+                p.metadata_source = o.metadata_source;
+                write_png_file(p, p.record);
+                return SRUP_OK;
+            }
+            case SRUP_FILE_TYPE_JPEG:
+            case SRUP_FILE_TYPE_WEBP: {
+                const int quality = o.jpeg_quality == 0 ? SRUP_JPEG_QUALITY_DEFAULT : o.jpeg_quality;
+                if (o.file_type == SRUP_FILE_TYPE_JPEG && (quality < 1 || quality > 100))
+                    throw ApiError(SRUP_E_INVALID_ARGUMENT, "JPEG quality must be 1..100");
+                const std::filesystem::path target(o.path);
+                check_target_free(target, overwrite);  // before encoding, which can take seconds
+                EncodePixels px;
+                px.width = o.width, px.height = o.height, px.format = o.format;
+                px.data = static_cast<const uint8_t*>(o.pixels);
+                px.stride = o.stride;
+                ResultMetadata meta;
+                if (o.metadata_source) meta = result_metadata(o.metadata_source->meta, o.width, o.height);
+                const ResultMetadata* m = o.metadata_source ? &meta : nullptr;
+                const std::vector<uint8_t> bytes = o.file_type == SRUP_FILE_TYPE_JPEG ? encode_jpeg(px, quality, m)
+                                                                                      : encode_webp_lossless(px, m);
+                write_file_via_temp(target, overwrite, bytes);
+                return SRUP_OK;
+            }
+        }
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "file type must be PNG, JPEG or WebP");
     });
 }
 

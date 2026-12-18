@@ -347,23 +347,32 @@ SourceMetadata extract_metadata(const uint8_t* d, size_t n) {
     return m;
 }
 
-std::vector<uint8_t> metadata_chunks(const SourceMetadata& src, int width, int height) {
-    std::vector<uint8_t> out;
+ResultMetadata result_metadata(const SourceMetadata& src, int width, int height) {
+    ResultMetadata r;
     if (!src.exif.empty()) {
-        std::vector<uint8_t> exif = src.exif;
-        if (Exif(exif).clean(width, height)) append_png_chunk(out, "eXIf", exif.data(), exif.size());
+        r.exif = src.exif;
+        if (!Exif(r.exif).clean(width, height)) r.exif.clear();
     }
     if (!src.xmp.empty()) {
-        std::string x = src.xmp;
-        xmp_set(x, "tiff:Orientation", "1");
-        xmp_set(x, "exif:PixelXDimension", std::to_string(width));
-        xmp_set(x, "exif:PixelYDimension", std::to_string(height));
-        xmp_set(x, "tiff:ImageWidth", std::to_string(width));
-        xmp_set(x, "tiff:ImageLength", std::to_string(height));
+        r.xmp = src.xmp;
+        xmp_set(r.xmp, "tiff:Orientation", "1");
+        xmp_set(r.xmp, "exif:PixelXDimension", std::to_string(width));
+        xmp_set(r.xmp, "exif:PixelYDimension", std::to_string(height));
+        xmp_set(r.xmp, "tiff:ImageWidth", std::to_string(width));
+        xmp_set(r.xmp, "tiff:ImageLength", std::to_string(height));
+    }
+    return r;
+}
+
+std::vector<uint8_t> metadata_chunks(const SourceMetadata& src, int width, int height) {
+    std::vector<uint8_t> out;
+    const ResultMetadata r = result_metadata(src, width, height);
+    if (!r.exif.empty()) append_png_chunk(out, "eXIf", r.exif.data(), r.exif.size());
+    if (!src.xmp.empty()) {
         std::string itxt("XML:com.adobe.xmp");
         itxt.append(4, '\0');  // keyword NUL, uncompressed, method 0, empty language NUL
         itxt += '\0';          // empty translated keyword NUL
-        itxt += x;
+        itxt += r.xmp;
         append_png_chunk(out, "iTXt", reinterpret_cast<const uint8_t*>(itxt.data()), itxt.size());
     }
     for (const auto& c : src.text) append_png_chunk(out, c.type, c.data.data(), c.data.size());

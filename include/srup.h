@@ -413,6 +413,43 @@ SRUP_API srup_status srup_png_write(const srup_png_write_options* o);
    NEWER. A damaged record is SRUP_OK with state DAMAGED. */
 SRUP_API srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
 
+/* ---- writing a result as PNG, JPEG or WebP ---------------------------------------------------------------------- */
+
+typedef enum srup_file_type {
+    SRUP_FILE_TYPE_PNG = 0,  /* exactly what srup_png_write writes */
+    SRUP_FILE_TYPE_JPEG = 1, /* baseline JPEG, Y'CbCr 4:4:4 (no chroma subsampling), JFIF */
+    SRUP_FILE_TYPE_WEBP = 2  /* lossless WebP: decoding gives back the same RGB bytes */
+} srup_file_type;
+
+#define SRUP_JPEG_QUALITY_DEFAULT 95
+
+typedef struct srup_image_write_options {
+    uint32_t size;
+    const wchar_t* path;      /* written as given; the extension is not checked against file_type */
+    srup_file_type file_type; /* default SRUP_FILE_TYPE_PNG */
+    int32_t width, height;    /* WebP: at most 16383 x 16383; JPEG: at most 65535 x 65535 */
+    srup_pixel_format format; /* RGB8 or BGRA8 (alpha dropped) */
+    const void* pixels;
+    size_t stride;
+    uint32_t flags; /* SRUP_WRITE_* */
+    /* PNG: as srup_png_write. JPEG and WebP carry no record: ignored. */
+    const srup_record* record;
+    /* Copy this source's metadata; NULL = none. PNG: as srup_png_write. JPEG and WebP: the EXIF block and the XMP
+       packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail), as an
+       APP1 segment each (an EXIF block over 65527 bytes or an XMP packet over 65504 bytes, which one segment cannot
+       hold, is left out) or as the EXIF and XMP chunks of an extended WebP file; text chunks and JPEG comments are
+       not copied. */
+    const srup_image* metadata_source;
+    int32_t jpeg_quality; /* JPEG only: 1..100, Windows' encoder quality; 0 = SRUP_JPEG_QUALITY_DEFAULT */
+} srup_image_write_options;
+SRUP_API void srup_image_write_options_init(srup_image_write_options* o);
+/* 8-bit sRGB pixels in the chosen file type. No colour profile is written: PNG is tagged sRGB as srup_png_write
+   does, JPEG and WebP without a profile are read as sRGB. Written to a temporary file in the same folder and
+   renamed; an existing file is SRUP_E_EXISTS unless SRUP_WRITE_OVERWRITE is set. SRUP_E_UNSUPPORTED_SETTING for a
+   size the file type cannot hold, SRUP_E_NOT_FOUND when the folder does not exist, SRUP_E_IO when it cannot be
+   written. */
+SRUP_API srup_status srup_image_write(const srup_image_write_options* o);
+
 #ifdef __cplusplus
 }
 #endif
