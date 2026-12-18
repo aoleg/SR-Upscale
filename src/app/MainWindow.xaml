@@ -115,6 +115,8 @@
                                 <ToggleButton x:Name="Scale4Button" x:Uid="Scale4Button" Content="4x" Tag="4" Click="OnScaleClick" MinWidth="56" CornerRadius="0,4,4,0" />
                             </StackPanel>
                         </Grid>
+                        <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -191,6 +193,8 @@
                                 <ComboBoxItem x:Uid="SharpenWavelet" />
                             </ComboBox>
                         </Grid>
+                        <TextBlock x:Name="SharpenAutoNote" x:Uid="SharpenAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -227,7 +231,10 @@
                                     <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
                                     <ComboBoxItem x:Uid="ResizeLongestSide" />
                                     <ComboBoxItem x:Uid="ResizeShortestSide" />
+                                    <ComboBoxItem x:Uid="ResizeAuto" />
                                 </ComboBox>
+                                <TextBlock x:Name="ResizeAutoSummary" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <NumberBox x:Name="ResizeWidthBox" x:Uid="ResizeWidthBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
                                            SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
                                 <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"

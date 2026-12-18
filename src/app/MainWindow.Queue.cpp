@@ -217,12 +217,14 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
-            hstring const state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            if (!item.detail.empty()) state = StrF(L"QueueStateWithNote", {std::wstring(state), item.detail}); // Auto: "1152 x 768, faithful"
             return item.error.empty() ? state : StrF(L"QueueStateWithNote", {std::wstring(state), item.error}); // a sidecar not copied
         }
         case ItemState::Finished: return Str(L"QueueStateFinished");
         case ItemState::Failed: return StrF(L"QueueStateFailed", {item.error});
         case ItemState::Cancelled: return Str(L"QueueStateCancelled");
+        case ItemState::Skipped: return hstring(item.error); // "Skipped: too small for 512"
         }
         return {};
     }
@@ -259,6 +261,7 @@ namespace winrt::SRUpscale::implementation
         size_t const skipped = m_queue.Skipped().size();
         std::wstring text = n == 1 ? std::wstring(Str(L"QueueFilesOne")) : std::wstring(StrF(L"QueueFilesMany", {std::to_wstring(n)}));
         if (done > 0) text += StrF(L"QueueDone", {std::to_wstring(done)});
+        if (size_t const tooSmall = m_queue.CountIn(ItemState::Skipped); tooSmall > 0) text += StrF(L"QueueTooSmall", {std::to_wstring(tooSmall)});
         if (skipped == 1) text += Str(L"QueueSkippedOne");
         else if (skipped > 1) text += StrF(L"QueueSkippedMany", {std::to_wstring(skipped)});
         QueueSummaryText().Text(text);
@@ -567,13 +570,23 @@ namespace winrt::SRUpscale::implementation
             UpdateRunEstimate();
             return;
         }
-        PixelSize const in = PreResize(src, o.resize);
-        PixelSize const out = Upscaled(in, o.scale);
+        InputPlan const plan = PlanInput(src, o);
+        PixelSize const in = plan.input;
+        PixelSize const out = plan.result;
         auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
-        hstring sizes = StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
+        // Auto: a picture too small for the minimum tier has no result size.
+        hstring sizes = plan.skipped ? StrF(L"ViewerSizeSkipped", {name, std::to_wstring(src.w), std::to_wstring(src.h)})
+                                     : StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
         if (m_shownReduction < 1) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
         ViewerSizeText().Text(sizes);
         if (o.resize.mode == ResizeMode::None) ResizeResultText().Text(L"");
+        else if (plan.automatic)
+        {
+            // "Crop 1650 x 1100, into the model 896 x 597, result 1152 x 768" (or why it is skipped).
+            CropBox const& c = plan.placement.crop;
+            ResizeResultText().Text(plan.skipped ? StrF(L"SkippedTooSmall", {std::to_wstring(plan.placement.tier)})
+                                                 : StrF(L"ResizeResultAuto", {std::to_wstring(c.width) + L" x " + std::to_wstring(c.height), dim(in), dim(out)}));
+        }
         else if (in == src) ResizeResultText().Text(StrF(L"ResizeResultUnchanged", {dim(src), dim(out)}));
         else ResizeResultText().Text(StrF(L"ResizeResult", {dim(src), dim(in), dim(out)}));
         UpdateRunEstimate();

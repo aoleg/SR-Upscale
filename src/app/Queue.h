@@ -24,6 +24,7 @@ namespace srup_app
         Finished,  // upscaled, not saved (saving automatically is off): Save as writes it
         Failed,    // error holds the reason; the queue goes on
         Cancelled, // stopped by Cancel; finished tiles are kept for the next run
+        Skipped,   // Auto (training buckets): too small for the minimum tier; error holds the reason
     };
 
     struct QueueItem
@@ -40,6 +41,7 @@ namespace srup_app
         std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)
         bool viewOnly = false;
         bool doneEarlier = false; // copy of the folder tree: its result was already there at the start of the run (TreeCopy.h)
+        std::wstring detail;     // Auto (training buckets): the bucket and the recipe of the saved result
         bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
     };
 

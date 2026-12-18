@@ -5,6 +5,7 @@
 #endif
 
 #include "AppContext.h"
+#include "Buckets.h"
 #include "Pickers.h"
 
 #include <filesystem>
@@ -40,6 +41,7 @@ namespace winrt::SRUpscale::implementation
         ModelsPanel().Visibility(tag == L"models" ? Visibility::Visible : Visibility::Collapsed);
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
+        AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
     }
 
@@ -62,8 +64,15 @@ namespace winrt::SRUpscale::implementation
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
+        auto const& b = s.options.buckets;
+        TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
+        for (int32_t tier : kTiers) ResolutionCombo().Items().Append(box_value(StrF(L"TierItem", {std::to_wstring(tier)})));
+        ResolutionCombo().SelectedIndex(int32_t(std::find(std::begin(kTiers), std::end(kTiers), b.resolution) - std::begin(kTiers)));
+        TooSmallCombo().SelectedIndex(static_cast<int32_t>(b.tooSmall));
+        FaithfulCombo().SelectedIndex(static_cast<int32_t>(b.faithful));
         m_loading = false;
         UpdateOutputUi();
+        UpdateMinimumTiers();
     }
 
     // ---- models ------------------------------------------------------------------------------------------------
@@ -380,6 +389,59 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
+    }
+
+    // ---- advanced: training buckets ------------------------------------------------------------------------------
+
+    // The minimum tier: the ladder from the resolution down, the stored value kept when it is on it, else the lowest.
+    void SettingsDialog::UpdateMinimumTiers()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto& b = Ctx().settings.options.buckets;
+        MinimumTierCombo().Items().Clear();
+        int32_t selected = -1, count = 0;
+        for (int32_t tier : kTiers)
+        {
+            if (tier > b.resolution) continue;
+            if (tier == b.minimumTier) selected = count;
+            MinimumTierCombo().Items().Append(box_value(StrF(L"TierItem", {std::to_wstring(tier)})));
+            ++count;
+        }
+        if (selected < 0)
+        {
+            selected = count - 1;
+            b.minimumTier = kTiers[kTierCount - 1];
+        }
+        MinimumTierCombo().SelectedIndex(selected);
+        m_loading = was;
+    }
+
+    void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& b = Ctx().settings.options.buckets;
+        auto combo = sender.as<ComboBox>();
+        int32_t const i = combo.SelectedIndex();
+        if (i < 0) return;
+        if (combo == TrainerCombo()) b.trainer = i == 1 ? Trainer::Musubi : Trainer::AiToolkit;
+        else if (combo == TooSmallCombo()) b.tooSmall = i == 1 ? TooSmall::X4ThenLowerTier : TooSmall::LowerTier;
+        else if (combo == FaithfulCombo()) b.faithful = i == 1 ? FaithfulSize::Full : FaithfulSize::Reduced;
+        else if (combo == ResolutionCombo() && i < kTierCount)
+        {
+            b.resolution = kTiers[i];
+            UpdateMinimumTiers();
+        }
+        else if (combo == MinimumTierCombo())
+        {
+            // The list starts at the resolution.
+            int32_t n = 0;
+            for (int32_t tier : kTiers)
+            {
+                if (tier > b.resolution) continue;
+                if (n++ == i) b.minimumTier = tier;
+            }
+        }
     }
 
     // ---- engine ------------------------------------------------------------------------------------------------

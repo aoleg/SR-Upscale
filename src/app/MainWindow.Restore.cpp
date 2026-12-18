@@ -148,7 +148,17 @@ namespace winrt::SRUpscale::implementation
 
         m_restoreUndo = {s.options, s.overlap, s.model, true};
         int64_t const seed = s.options.seed;
+        UpscaleOptions const before = s.options;
         s.options = r.options;
+        // A result of Auto (training buckets): the mode and its settings; the ordinary Scale, Creativity and Sharpen
+        // (not used in the mode) stay as they were, for when the mode is left.
+        if (r.automatic)
+        {
+            s.options.scale = before.scale;
+            s.options.creativity = before.creativity;
+            s.options.sharpen = before.sharpen;
+            s.options.sharpenMethod = before.sharpenMethod;
+        }
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);

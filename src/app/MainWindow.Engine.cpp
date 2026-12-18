@@ -188,10 +188,7 @@ namespace winrt::SRUpscale::implementation
     {
         ModelFile const* m = SelectedModel();
         m_scaleNote.clear();
-        bool const x1 = !m || SupportsScale(m->info, 1), x2 = !m || SupportsScale(m->info, 2), x4 = !m || SupportsScale(m->info, 4);
-        Scale1Button().IsEnabled(x1);
-        Scale2Button().IsEnabled(x2);
-        Scale4Button().IsEnabled(x4);
+        UpdateScaleButtons(); // enabled as the model allows (and not at all in Auto)
         auto& o = Ctx().settings.options;
         if (m && !SupportsScale(m->info, o.scale))
         {

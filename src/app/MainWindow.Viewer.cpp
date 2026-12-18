@@ -207,11 +207,28 @@ namespace winrt::SRUpscale::implementation
             auto const& o = Ctx().settings.options;
             PixelSize const src{m_image->Width(), m_image->Height()};
             // A result shown on its own is not upscaled again: it is displayed at its own size (UI design 6.2).
-            ResizeSettings const resize = viewOnly ? ResizeSettings{} : o.resize;
-            PixelSize const out = viewOnly ? src : Upscaled(PreResize(src, resize), o.scale);
-            m_shownReduction = std::min(1.0, kMaxShown / std::max(out.w, out.h));
+            SourceRect region{0, 0, double(src.w), double(src.h)};
+            PixelSize out = src;
+            double limit = 1.0;
+            if (!viewOnly)
+            {
+                InputPlan const plan = PlanInput(src, o);
+                region = plan.region;
+                out = plan.modelOutput;
+                if (plan.automatic)
+                {
+                    // Auto (training buckets): "before" is the crop; "after" is shown at the bucket's size, the size of
+                    // the result, whatever the model's own output (the job's, once there is one).
+                    auto it = m_work.find(m_current);
+                    if (it != m_work.end() && it->second.job && it->second.key == JobKey())
+                        out = {uint32_t(it->second.job->Grid().output_width), uint32_t(it->second.job->Grid().output_height)};
+                    if (out.w == 0) out = plan.result; // skipped: nothing to show on the "after" side
+                    limit = double(std::max(plan.result.w, plan.result.h)) / std::max(out.w, out.h);
+                }
+            }
+            m_shownReduction = std::min({1.0, kMaxShown / std::max(out.w, out.h), limit});
             double const dw = std::max(1.0, std::round(out.w * m_shownReduction)), dh = std::max(1.0, std::round(out.h * m_shownReduction));
-            m_renderer->SetGeometry(SourceRegion(src, resize), dw, dh);
+            m_renderer->SetGeometry(region, dw, dh);
             if (dw != m_view.imageW || dh != m_view.imageH) SetImage(m_view, dw, dh);
         }
         else

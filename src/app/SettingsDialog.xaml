@@ -20,6 +20,7 @@
             <SelectorBarItem x:Name="ModelsSectionItem" x:Uid="ModelsSection" Tag="models" IsSelected="True" />
             <SelectorBarItem x:Name="OutputSectionItem" x:Uid="OutputSection" Tag="output" />
             <SelectorBarItem x:Name="EngineSectionItem" x:Uid="EngineSection" Tag="engine" />
+            <SelectorBarItem x:Name="AdvancedSectionItem" x:Uid="AdvancedSection" Tag="advanced" />
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
         </SelectorBar>
 
@@ -125,6 +126,38 @@
                 </Grid>
                 <NumberBox x:Name="TileCapBox" x:Uid="TileCapBox" Minimum="1" Maximum="256" SmallChange="1" LargeChange="4" Width="220"
                            HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValueChanged="OnTileCapChanged" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Advanced: the training buckets of "Resize before" > "Auto (training buckets)" -->
+        <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
+                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />
+                <ComboBox x:Name="TrainerCombo" x:Uid="TrainerCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="TrainerAiToolkit" />
+                    <ComboBoxItem x:Uid="TrainerMusubi" />
+                </ComboBox>
+                <TextBlock x:Uid="TrainerNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="ResolutionCombo" x:Uid="ResolutionCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged" />
+                <TextBlock x:Uid="ResolutionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="TooSmallCombo" x:Uid="TooSmallCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="TooSmallLower" />
+                    <ComboBoxItem x:Uid="TooSmallX4" />
+                </ComboBox>
+                <TextBlock x:Uid="TooSmallNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="MinimumTierCombo" x:Uid="MinimumTierCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged" />
+                <TextBlock x:Uid="MinimumTierNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="FaithfulCombo" x:Uid="FaithfulCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="FaithfulReduced" />
+                    <ComboBoxItem x:Uid="FaithfulFull" />
+                </ComboBox>
+                <TextBlock x:Uid="FaithfulNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 

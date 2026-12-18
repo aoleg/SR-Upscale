@@ -2,8 +2,10 @@
 #include "MainWindow.g.h"
 
 #include "Compose.h"
+#include "Buckets.h"
 #include "Divider.h"
 #include "Downloader.h"
+#include "Grey.h"
 #include "Engine.h"
 #include "ImageDecode.h"
 #include "ModelCatalog.h"
@@ -201,12 +203,36 @@ namespace winrt::SRUpscale::implementation
             std::wstring preparingKey;
             std::vector<std::function<void(bool)>> waiters;
             std::wstring error;
+            // Auto (training buckets): what the decoded source gave; with `skipped` there is no job.
+            bool automatic = false;
+            bool skipped = false;
+            srup_app::PixelSize sourceSize;
+            srup_app::InputPlan plan;
+            srup_app::BwMeasure bw;
+            srup_app::PictureMeasures measures;
+        };
+        // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
+        struct AutoPrepared
+        {
+            bool skipped = false;
+            srup_app::PixelSize sourceSize;
+            srup_app::InputPlan plan;
+            srup_app::BwMeasure bw;
+            srup_app::PictureMeasures measures;
         };
         std::wstring JobKey() const;
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
-                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error);
+                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
+                           std::shared_ptr<AutoPrepared const> automatic);
+        // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
+        int32_t PlannedTiles(srup_app::PixelSize source) const;
+        // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
+        bool CurrentGrid(srup_grid& grid) const;
+        // Auto with a copy of the folder tree: a line in the copy's report (Report.h).
+        void AppendReport(uint64_t id, char const* status, std::wstring const& note);
+        static std::wstring AutoDetail(srup_app::InputPlan const& plan);
         void DropStaleJobs();
         void StartRun();
         // Copy of the folder tree: refuses a run that would write inside a source tree (false, message shown), marks
@@ -337,8 +363,10 @@ namespace winrt::SRUpscale::implementation
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
-        size_t m_runSaved = 0, m_runFailed = 0;
+        size_t m_runSaved = 0, m_runFailed = 0, m_runSkipped = 0;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
+        std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
+        std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
         std::set<std::wstring> m_reserved; // output names given in this run
         std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run

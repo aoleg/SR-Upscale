@@ -20,10 +20,15 @@
   <data name="AboutTitleFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
+  <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterLabelText.Text" xml:space="preserve"><value>After</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
+  <data name="AutoDetail" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="AutoDetailTier" xml:space="preserve"><value>{0} at tier {1}, {2}</value></data>
   <data name="BeforeLabelText.Text" xml:space="preserve"><value>Before</value></data>
+  <data name="BucketsHeader.Text" xml:space="preserve"><value>Training buckets</value></data>
+  <data name="BucketsIntro.Text" xml:space="preserve"><value>These settings apply when “Resize before” is “Auto (training buckets)”.</value></data>
   <data name="CancelButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="ChooseFolderCommand" xml:space="preserve"><value>Choose folder...</value></data>
   <data name="ChooseVaeFolderCommand" xml:space="preserve"><value>Choose VAE folder...</value></data>
@@ -81,6 +86,10 @@
   <data name="ErrorSameResultName" xml:space="preserve"><value>not upscaled, because {0} gets the same result name ({1})</value></data>
   <data name="ErrorUnreadable" xml:space="preserve"><value>the image could not be read</value></data>
   <data name="ErrorWrite" xml:space="preserve"><value>could not be written: {0}</value></data>
+  <data name="FaithfulCombo.Header" xml:space="preserve"><value>Faithful recipe</value></data>
+  <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
+  <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
+  <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 is the upscaled image only, 1 is the original enlarged with bicubic</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fidelity</value></data>
@@ -119,6 +128,8 @@
   <data name="Int8FusedSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fused INT8 kernels</value></data>
   <data name="JpegQualityBox.Header" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="JpegQualityBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>JPEG quality</value></data>
+  <data name="MinimumTierCombo.Header" xml:space="preserve"><value>Minimum tier</value></data>
+  <data name="MinimumTierNote.Text" xml:space="preserve"><value>A source too small even for this tier is skipped and listed in the report.</value></data>
   <data name="ModelCombo.PlaceholderText" xml:space="preserve"><value>No model</value></data>
   <data name="ModelCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model checkpoint</value></data>
   <data name="ModelComboEmpty" xml:space="preserve"><value>No model: choose a folder or download</value></data>
@@ -178,6 +189,7 @@
   <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” holds only earlier results. Use “Include them” to upscale them again.</value></data>
   <data name="MsgPasteFailed" xml:space="preserve"><value>The picture could not be pasted: {0}</value></data>
   <data name="MsgPreviewFailed" xml:space="preserve"><value>The preview could not be computed: {0}</value></data>
+  <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved as usual.</value></data>
   <data name="MsgRestoreAfterRun" xml:space="preserve"><value>Settings can be applied when the run ends.</value></data>
   <data name="MsgResultDuringRun" xml:space="preserve"><value>{0} is an SR Upscale result. Its settings can be applied when the run ends.</value></data>
   <data name="MsgResultNewer" xml:space="preserve"><value>{0} was made by a newer version of SR Upscale; its settings are not applied.</value></data>
@@ -252,7 +264,13 @@
   <data name="QueueStateTile" xml:space="preserve"><value>Tile {0} of {1}</value></data>
   <data name="QueueStateWaiting" xml:space="preserve"><value>Waiting</value></data>
   <data name="QueueStateWithNote" xml:space="preserve"><value>{0}; {1}</value></data>
+  <data name="QueueTooSmall" xml:space="preserve"><value>, {0} too small</value></data>
+  <data name="RecipeCheap" xml:space="preserve"><value>cheap</value></data>
+  <data name="RecipeFaithful" xml:space="preserve"><value>faithful</value></data>
+  <data name="RecipeX4" xml:space="preserve"><value>x4</value></data>
   <data name="RescanButton.Content" xml:space="preserve"><value>Scan again</value></data>
+  <data name="ResizeAuto.Content" xml:space="preserve"><value>Auto (training buckets)</value></data>
+  <data name="ResizeAutoSummary" xml:space="preserve"><value>{0}, {1} px; change in Settings &gt; Advanced</value></data>
   <data name="ResizeConditionCombo.Header" xml:space="preserve"><value>When</value></data>
   <data name="ResizeConditionCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize condition</value></data>
   <data name="ResizeExpander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize before upscaling</value></data>
@@ -267,10 +285,12 @@
   <data name="ResizeModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize mode</value></data>
   <data name="ResizeNone.Content" xml:space="preserve"><value>None</value></data>
   <data name="ResizeResult" xml:space="preserve"><value>{0}, resized to {1}, upscaled to {2}</value></data>
+  <data name="ResizeResultAuto" xml:space="preserve"><value>Crop {0}, into the model {1}, result {2}</value></data>
   <data name="ResizeResultNoImage" xml:space="preserve"><value>Open an image to see the resulting sizes.</value></data>
   <data name="ResizeResultUnchanged" xml:space="preserve"><value>{0}, not resized, upscaled to {1}</value></data>
   <data name="ResizeShortestSide.Content" xml:space="preserve"><value>Shortest side</value></data>
   <data name="ResizeSideHeader" xml:space="preserve"><value>Size</value></data>
+  <data name="ResizeStateAuto" xml:space="preserve"><value>Auto, {0}</value></data>
   <data name="ResizeStateBoth" xml:space="preserve"><value>{0} x {1}</value></data>
   <data name="ResizeStateHeight" xml:space="preserve"><value>Height {0}</value></data>
   <data name="ResizeStateLongest" xml:space="preserve"><value>Longest {0}</value></data>
@@ -281,6 +301,8 @@
   <data name="ResizeWidthAndHeight.Content" xml:space="preserve"><value>Width and height</value></data>
   <data name="ResizeWidthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Target width in pixels</value></data>
   <data name="ResizeWidthHeader" xml:space="preserve"><value>Width</value></data>
+  <data name="ResolutionCombo.Header" xml:space="preserve"><value>Resolution</value></data>
+  <data name="ResolutionNote.Text" xml:space="preserve"><value>The tier each picture aims for. A source too small for it goes to a lower tier.</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
@@ -290,6 +312,7 @@
   <data name="RunStatusLoading" xml:space="preserve"><value>Loading the model…</value></data>
   <data name="RunStatusPreparing" xml:space="preserve"><value>Reading {0}…</value></data>
   <data name="RunStatusSaving" xml:space="preserve"><value>Saving {0}…</value></data>
+  <data name="RunStatusSkipped" xml:space="preserve"><value>{0}, {1} skipped as too small</value></data>
   <data name="RunStatusTile" xml:space="preserve"><value>{0}: tile {1} of {2}</value></data>
   <data name="RunStatusTileLeft" xml:space="preserve"><value>{0}: tile {1} of {2}, about {3} left</value></data>
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as</value></data>
@@ -303,6 +326,7 @@
   <data name="Scale1Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 1x</value></data>
   <data name="Scale2Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 2x</value></data>
   <data name="Scale4Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 4x</value></data>
+  <data name="ScaleAutoNote.Text" xml:space="preserve"><value>Set for each picture by Auto (training buckets).</value></data>
   <data name="ScaleLabel.Text" xml:space="preserve"><value>Scale</value></data>
   <data name="ScaleSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale</value></data>
   <data name="SeedBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>A whole number, or -1 for a new random seed on each upscale</value></data>
@@ -314,6 +338,7 @@
   <data name="SettingsClose" xml:space="preserve"><value>Close</value></data>
   <data name="SettingsSections.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings sections</value></data>
   <data name="SettingsTitle" xml:space="preserve"><value>Settings</value></data>
+  <data name="SharpenAutoNote.Text" xml:space="preserve"><value>Off in Auto (training buckets): not for training sets.</value></data>
   <data name="SharpenBilateral.Content" xml:space="preserve"><value>Edge-aware (bilateral)</value></data>
   <data name="SharpenDeconvolution.Content" xml:space="preserve"><value>Deconvolution</value></data>
   <data name="SharpenHighPass.Content" xml:space="preserve"><value>High pass</value></data>
@@ -326,6 +351,7 @@
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
   <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
   <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>
+  <data name="SkippedTooSmall" xml:space="preserve"><value>Skipped: too small for {0}</value></data>
   <data name="StatusCopiesLeftOut" xml:space="preserve"><value>Left out {0} copies made beside their source folders.</value></data>
   <data name="StatusCopyLeftOut" xml:space="preserve"><value>Left out {0}: a copy made beside its source folder.</value></data>
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
@@ -338,10 +364,19 @@
   <data name="ThemeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>System theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Follow the Windows theme</value></data>
+  <data name="TierItem" xml:space="preserve"><value>{0} px</value></data>
   <data name="TileCapBox.Header" xml:space="preserve"><value>Preview tiles at most</value></data>
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
+  <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
+  <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps a small source at the resolution set, with more detail made up by the model; otherwise it goes to a lower tier at x2.</value></data>
+  <data name="TooSmallX4.Content" xml:space="preserve"><value>x4, then lower tier</value></data>
+  <data name="TrainerAiToolkit.Content" xml:space="preserve"><value>AI Toolkit</value></data>
+  <data name="TrainerCombo.Header" xml:space="preserve"><value>Trainer</value></data>
+  <data name="TrainerMusubi.Content" xml:space="preserve"><value>Musubi Tuner</value></data>
+  <data name="TrainerNote.Text" xml:space="preserve"><value>Whose bucket sizes the pictures are cropped to. Pictures of every tier go into the same folder tree.</value></data>
   <data name="TreeCopyExampleBeside" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes D:\Sets\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
   <data name="TreeCopyExampleFolder" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes {2}\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
   <data name="TreeCopyFolderBeside.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Put the copy beside the source folder</value></data>
@@ -377,6 +412,7 @@
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>
   <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, an upscaled result shown as it is</value></data>
   <data name="ViewerSizes" xml:space="preserve"><value>{0}: {1} x {2} to {3} x {4}</value></data>
+  <data name="ViewerSizeSkipped" xml:space="preserve"><value>{0}: {1} x {2}, too small</value></data>
   <data name="ViewerStatusFit" xml:space="preserve"><value>Fit, {0} %</value></data>
   <data name="ViewerStatusZoom" xml:space="preserve"><value>{0} %</value></data>
   <data name="ViewerTooLarge" xml:space="preserve"><value>“{0}” is too large to show with the memory available.</value></data>
