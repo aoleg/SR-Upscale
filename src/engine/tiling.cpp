@@ -26,6 +26,9 @@ Grid make_grid(int W, int H, int scale, double overlap) {
     g.lq = kTileOut / scale;
     // as Upscaler::run: int(lq * (1 - overlap)), at least 1
     g.stride = std::max(1, static_cast<int>(g.lq * (1.0 - overlap)));
+    // A tiny overlap can round 1 - overlap to 1: the tiles would only touch, which leaves a seam.
+    if (g.stride >= g.lq)
+        throw std::invalid_argument("overlap too small: neighbouring tiles must share at least one pixel");
     g.Wp = std::max(W, g.lq);
     g.Hp = std::max(H, g.lq);
     g.outW = W * scale, g.outH = H * scale;

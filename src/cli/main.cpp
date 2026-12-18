@@ -682,7 +682,9 @@ int cmd_upscale(const std::vector<std::string>& args) {
 
 // window-table [--check]: the blend window as the GPU computes it (C source), or a comparison with the CPU table
 int cmd_window_table(const std::vector<std::string>& args) {
-    if (!args.empty() && args[0] == "--check") {
+    const Opts o = parse_opts("window-table", args, {"check"}, {});
+    if (!o.positional.empty()) throw UsageError("window-table takes no arguments, only --check");
+    if (o.has("check")) {
         const int bad = window_table_mismatches();
         std::printf("window table: %d of 1024 entries differ from the GPU kernel\n", bad);
         return bad == 0 ? 0 : 1;

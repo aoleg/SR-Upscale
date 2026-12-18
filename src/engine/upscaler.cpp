@@ -7,6 +7,7 @@
 
 #include "dit_kernels.h"
 #include "parallel.h"
+#include "tiling.h"
 #include "upscale_kernels.h"
 
 // The bicubic weights and sums must round exactly like PyTorch's CPU kernel: no fused multiply-add.
@@ -165,7 +166,9 @@ std::vector<float> Upscaler::run(const std::vector<float>& img, int H, int W, co
         tr_->timestep_index(t);  // throws if not baked
     }
     const int lq = kTile / o.scale;
-    const int stride = std::max(1, static_cast<int>(lq * (1.0 - o.overlap)));
+    // the same checks as the grid of a job (tile count, a stride that leaves the tiles overlapping); throws
+    // std::invalid_argument
+    const int stride = make_grid(W, H, o.scale, o.overlap).stride;
     int Hp = 0, Wp = 0;
     const std::vector<float> padded = pad_to_min_tile(img, H, W, lq, Hp, Wp);
     const std::vector<int> tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);

@@ -70,7 +70,7 @@ uint32_t be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]
 
 // Description of an ICC profile (tag 'desc', v2 textDescription or v4 multiLocalizedUnicode), lower case. The offsets
 // and sizes come from the file: every bounds check is done in 64 bits, so that a corrupt value cannot wrap around.
-// A tag that does not fit gives an empty description.
+// A tag that lies outside the profile gives an empty description; a string longer than its tag gives what fits.
 std::string icc_description(const std::vector<uint8_t>& icc) {
     if (icc.size() < 132) return {};
     const uint64_t total = icc.size();

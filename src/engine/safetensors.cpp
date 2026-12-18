@@ -153,8 +153,14 @@ void SafeTensors::open(const std::filesystem::path& path) {
             close();
             throw std::runtime_error("bad data_offsets for " + key);
         }
-        t.begin = static_cast<uint64_t>(off[0].number());
-        t.end = static_cast<uint64_t>(off[1].number());
+        // the offsets are whole numbers from 0 up, as the dimensions are (a cast of anything else is undefined)
+        const double ob = off[0].number(), oe = off[1].number();
+        if (!(ob >= 0.0 && ob <= 9.0e15 && ob == std::floor(ob) && oe >= 0.0 && oe <= 9.0e15 && oe == std::floor(oe))) {
+            close();
+            throw std::runtime_error("tensor " + key + " has invalid offsets");
+        }
+        t.begin = static_cast<uint64_t>(ob);
+        t.end = static_cast<uint64_t>(oe);
         const uint64_t esize = dtype_size(t.dtype);
         if (t.end < t.begin || t.end > data_size ||
             (t.dtype != DType::Unknown && (numel > UINT64_MAX / esize || t.bytes() != numel * esize))) {

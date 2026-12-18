@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -324,4 +325,67 @@ TEST(record_with_a_huge_version_number_is_damaged_not_an_internal_error) {
     CHECK(st == SRUP_OK);
     CHECK(read_state("2.0", &st) == SRUP_RECORD_NEWER);
     CHECK(st == SRUP_OK);
+}
+
+// ---- review follow-ups ----------------------------------------------------------------------------------------------
+
+TEST(overlap_so_small_that_tiles_only_touch_is_rejected) {
+    srup_grid g{};
+    g.size = sizeof g;
+    CHECK(srup_grid_compute(1100, 600, 2, 1e-17, &g) == SRUP_E_INVALID_ARGUMENT);
+    std::vector<uint8_t> px(100 * 100 * 3, 128);
+    srup_image* img = nullptr;
+    CHECK(srup_image_from_pixels(100, 100, SRUP_FORMAT_RGB8, px.data(), 300, &img) == SRUP_OK);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.overlap = 1e-17;
+    srup_job* job = nullptr;
+    CHECK(srup_job_create(img, &s, &job) == SRUP_E_INVALID_ARGUMENT);
+    if (job) srup_job_destroy(job);
+    srup_image_destroy(img);
+}
+
+TEST(safetensors_rejects_offsets_that_are_not_whole_numbers_from_zero) {
+    const std::string good = safetensors_bytes({{"w", "F32", "[2]", 8}});
+    for (const char* bad : {"[-8,0]", "[0.5,8]", "[0,8.5]", "[1e30,1e30]"}) {
+        // the same file with its data_offsets replaced (the header length is rewritten)
+        const size_t at = good.find("\"data_offsets\":[") + 16;
+        const size_t close = good.find(']', at);
+        std::string json = good.substr(8, at - 1 - 8) + bad + good.substr(close + 1, good.find('}', close) + 1 - (close + 1));
+        std::string out(8, '\0');
+        const uint64_t n = json.size();
+        std::memcpy(out.data(), &n, 8);
+        out += json + std::string(8, '\0');
+        const fs::path p = scratch_dir() / "bad_offsets.safetensors";
+        write_file(p, out);
+        bool threw = false;
+        try {
+            srup::SafeTensors st(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        if (!threw) std::printf("  accepted offsets %s\n", bad);
+        CHECK(threw);
+    }
+}
+
+#include "upscaler.h"
+
+TEST(upscaler_run_checks_the_grid_before_any_gpu_work) {
+    srup::Upscaler up;  // no models: an identity run, which fails on the grid before it touches the device
+    srup::UpscaleOptions o;
+    o.identity = true;
+    o.scale = 4;
+    const std::vector<float> none;
+    auto fails = [&](int W, int H, double overlap) {
+        o.overlap = overlap;
+        try {
+            up.run(none, H, W, o, nullptr);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(fails(100000, 100000, 0.999));  // too many tiles
+    CHECK(fails(2000, 2000, 1e-17));      // tiles that only touch
 }
