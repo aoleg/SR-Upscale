@@ -11,6 +11,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 
 #include "common.h"
@@ -89,6 +90,10 @@ int cmd_info(std::vector<std::string> args) {
                             srup_record_version_minor(r), srup_record_software(r), srup_record_json(r));
                 srup_record_destroy(r);
             }
+            continue;
+        }
+        if (ext == L".jpg" || ext == L".jpeg" || ext == L".webp") {  // results in these types have no record
+            std::printf("record:      none (only PNG results carry one)\n");
             continue;
         }
         try {
@@ -413,7 +418,33 @@ int cmd_predict(const std::vector<std::string>& args) {
 // The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
 const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
-                                                 "transformer", "vae",        "int8", "gemm",       "out-tensor"};
+                                                 "transformer", "vae",        "int8", "gemm",       "out-tensor",
+                                                 "quality"};
+
+// The output file type, from the output path's extension.
+struct OutputType {
+    srup_file_type type = SRUP_FILE_TYPE_PNG;
+    int quality = SRUP_JPEG_QUALITY_DEFAULT;  // JPEG
+};
+OutputType output_type(const std::string& path, const Opts& o) {
+    std::wstring ext = fs::path(wide_from_utf8(path)).extension().wstring();
+    for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
+    OutputType t;
+    if (ext == L".png") t.type = SRUP_FILE_TYPE_PNG;
+    else if (ext == L".jpg" || ext == L".jpeg") t.type = SRUP_FILE_TYPE_JPEG;
+    else if (ext == L".webp") t.type = SRUP_FILE_TYPE_WEBP;
+    else throw UsageError("the output must end in .png, .jpg, .jpeg or .webp (it sets the file type)");
+    if (o.has("quality")) {
+        if (t.type != SRUP_FILE_TYPE_JPEG) throw UsageError("--quality applies to JPEG output (.jpg, .jpeg) only");
+        const std::string q = o.get("quality");
+        int v = 0;
+        const auto r = std::from_chars(q.data(), q.data() + q.size(), v);
+        if (r.ec != std::errc() || r.ptr != q.data() + q.size() || v < 1 || v > 100)
+            throw UsageError("--quality takes a whole number from 1 to 100", false);
+        t.quality = v;
+    }
+    return t;
+}
 
 // True when both paths name the same file: the same file on disk when both exist, else the same normalised path
 // (compared without regard to case, as Windows does).
@@ -535,12 +566,13 @@ struct TileTotals {
     int tiles = 0;
 };
 
-// upscale <in> <out.png>: the whole pipeline, through the engine's C interface (as the application uses it)
+// upscale <in> <out.png|.jpg|.webp>: the whole pipeline, through the engine's C interface (as the application uses it)
 int cmd_upscale(const std::vector<std::string>& args) {
     Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
     if (o.has("identity")) return cmd_upscale_identity(args);
-    SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output.png>");
+    SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output image>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    const OutputType out_type = output_type(o.positional[1], o);  // before any work, so that a wrong name fails at once
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     srup_job_settings js;
@@ -623,9 +655,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
     api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
     const double t_blend = sw.seconds();
     sw = Stopwatch();
-    {  // the PNG, with the parameter record unless --no-record (then byte-identical to earlier builds' output)
+    {  // the file; a PNG with the parameter record unless --no-record (then byte-identical to earlier builds' output)
         srup_record* rec = nullptr;
-        if (!o.has("no-record")) {
+        if (out_type.type != SRUP_FILE_TYPE_PNG && !o.has("no-record"))
+            std::fprintf(stderr, "note: a %s result carries no parameter record (only PNG does)\n",
+                         out_type.type == SRUP_FILE_TYPE_JPEG ? "JPEG" : "WebP");
+        if (out_type.type == SRUP_FILE_TYPE_PNG && !o.has("no-record")) {
             srup_record_extra x;
             srup_record_extra_init(&x);
             x.app_version = srup_engine_version();
@@ -635,9 +670,11 @@ int cmd_upscale(const std::vector<std::string>& args) {
         }
         std::unique_ptr<srup_record, void (*)(srup_record*)> rec_owner(rec, srup_record_destroy);
         const std::wstring out_path = upath(o.positional[1]).wstring();
-        srup_png_write_options po;
-        srup_png_write_options_init(&po);
+        srup_image_write_options po;
+        srup_image_write_options_init(&po);
         po.path = out_path.c_str();
+        po.file_type = out_type.type;
+        po.jpeg_quality = out_type.quality;
         po.width = W;
         po.height = H;
         po.format = SRUP_FORMAT_RGB8;
@@ -645,8 +682,8 @@ int cmd_upscale(const std::vector<std::string>& args) {
         po.stride = static_cast<size_t>(W) * 3;
         po.record = rec;
         po.flags = SRUP_WRITE_OVERWRITE;
-        if (o.has("metadata")) po.metadata_source = img;  // the source's EXIF, XMP and text
-        api_check(srup_png_write(&po), "write");
+        if (o.has("metadata")) po.metadata_source = img;  // the source's EXIF and XMP (and a PNG's text)
+        api_check(srup_image_write(&po), "write");
     }
     if (o.has("out-tensor")) {
         std::vector<float> f(static_cast<size_t>(3) * H * W);
@@ -772,10 +809,12 @@ void usage() {
         "  srupscale-cli gpu\n"
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
-        "  srupscale-cli upscale <in> <out.png> --transformer <file> --vae <file> [--scale 4] [--creativity 4] [--t <t>] [--seed N]\n"
-        "                    [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--identity]\n"
-        "                    [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
-        "                    [--gemm cutlass|cutlass-sk]\n"
+        "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
+        "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
+        "                    [--quality 95] [--gemm cutlass|cutlass-sk]\n"
+        "      The output's extension sets the file type: PNG (with the parameter record), JPEG (4:4:4, --quality 1-100,\n"
+        "      default 95) or lossless WebP (at most 16383 x 16383 pixels). JPEG and WebP carry no parameter record.\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
