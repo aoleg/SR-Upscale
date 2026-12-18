@@ -854,6 +854,88 @@ int cmd_convrot_check(const std::vector<std::string>& args) {
     return below == 0 ? 0 : 1;
 }
 
+// Colour restoration of one picture (no upscaling): the model's transform, applied in float, saved as an 8-bit PNG
+// (rounded to nearest). --json writes the transform and the engine's measures.
+int cmd_color(const std::vector<std::string>& args) {
+    const Opts o = parse_opts("color", args, {}, {"model", "gpu", "mode", "weight", "keep-tint", "json"});
+    if (o.positional.size() != 2) throw UsageError("color needs <in> <out.png>");
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    const std::string gpu = o.get("gpu", "0");
+    const int device = gpu == "cpu" ? -1 : std::stoi(gpu);
+    const std::string mode = o.get("mode", "auto");
+    if (mode != "auto" && mode != "always") throw UsageError("--mode is auto or always");
+
+    srup_image* img = nullptr;
+    api_check(srup_image_load(upath(o.positional[0]).wstring().c_str(), &img), "load the picture");
+    std::unique_ptr<srup_image, void (*)(srup_image*)> img_owner(img, srup_image_destroy);
+    Stopwatch sw;
+    srup_color_model* m = nullptr;
+    api_check(srup_color_model_load(upath(o.need("model")).wstring().c_str(), device, &m), "load the colour model");
+    std::unique_ptr<srup_color_model, void (*)(srup_color_model*)> m_owner(m, srup_color_model_destroy);
+    const double t_load = sw.seconds();
+    srup_color_model_info info;
+    srup_color_model_info_init(&info);
+    api_check(srup_color_model_get_info(m, &info), "model info");
+
+    srup_color_transform t;
+    srup_color_transform_init(&t);
+    sw = Stopwatch();
+    api_check(srup_color_predict(m, img, &t), "predict");
+    const double t_first = sw.seconds();
+    sw = Stopwatch();
+    api_check(srup_color_predict(m, img, &t), "predict");
+    const double t_pred = sw.seconds();
+
+    srup_color_apply_options ao;
+    srup_color_apply_options_init(&ao);
+    ao.weight = o.has("weight") ? std::stof(o.get("weight")) : mode == "auto" ? t.auto_weight : 1.0f;
+    ao.keep_tint = std::stof(o.get("keep-tint", "0"));
+    const int W = srup_image_width(img), H = srup_image_height(img);
+    const uint8_t* src = srup_image_rgb8(img);
+    std::vector<float> f(static_cast<size_t>(W) * H * 3);
+    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
+    sw = Stopwatch();
+    api_check(srup_color_apply(&t, &ao, f.data(), static_cast<size_t>(W) * H), "apply");
+    const double t_apply = sw.seconds();
+    std::vector<uint8_t> rgb(f.size());
+    for (size_t i = 0; i < f.size(); ++i)
+        rgb[i] = static_cast<uint8_t>(std::min(std::max(f[i] * 255.0f + 0.5f, 0.0f), 255.0f));
+
+    const std::wstring out_path = upath(o.positional[1]).wstring();
+    srup_png_write_options po;
+    srup_png_write_options_init(&po);
+    po.path = out_path.c_str();
+    po.width = W;
+    po.height = H;
+    po.format = SRUP_FORMAT_RGB8;
+    po.pixels = rgb.data();
+    po.stride = static_cast<size_t>(W) * 3;
+    po.flags = SRUP_WRITE_OVERWRITE;
+    api_check(srup_png_write(&po), "write");
+
+    std::printf("model %s (%s) on %s; change %.2f, residual %.2f, auto weight %.3f; applied weight %.3f, keep tint %.2f\n",
+                info.name, info.id, device < 0 ? "CPU" : ("GPU " + std::to_string(device)).c_str(), t.change, t.residual,
+                t.auto_weight, ao.weight, ao.keep_tint);
+    std::printf("time: load %.1f ms, first prediction %.1f ms, prediction %.1f ms, apply %.1f ms (%dx%d)\n", t_load * 1e3,
+                t_first * 1e3, t_pred * 1e3, t_apply * 1e3, W, H);
+    if (o.has("json")) {
+        std::FILE* js = nullptr;
+        if (_wfopen_s(&js, upath(o.get("json")).wstring().c_str(), L"w") != 0 || !js) throw std::runtime_error("cannot write " + o.get("json"));
+        std::fprintf(js, "{\"curves\": [");
+        for (int c = 0; c < 3; ++c) {
+            std::fprintf(js, c ? ", [" : "[");
+            for (int k = 0; k < SRUP_COLOR_KNOTS; ++k) std::fprintf(js, k ? ", %.9g" : "%.9g", t.curve[c][k]);
+            std::fprintf(js, "]");
+        }
+        std::fprintf(js, "], \"matrix\": [");
+        for (int i = 0; i < 9; ++i) std::fprintf(js, i ? ", %.9g" : "%.9g", t.matrix[i]);
+        std::fprintf(js, "], \"offset\": [%.9g, %.9g, %.9g], \"change\": %.9g, \"residual\": %.9g, \"auto_weight\": %.9g}\n",
+                     t.offset[0], t.offset[1], t.offset[2], t.change, t.residual, t.auto_weight);
+        std::fclose(js);
+    }
+    return 0;
+}
+
 void usage() {
     std::printf("SR Upscale %s\n", srup_engine_version());
     std::printf(
@@ -867,6 +949,9 @@ void usage() {
         "                    [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
+        "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
+        "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"
+        "                    restores the colours of a faded print (no upscaling)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
@@ -898,6 +983,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "vae-decode") return cmd_vae_decode(args);
         if (cmd == "predict") return cmd_predict(args);
         if (cmd == "upscale") return cmd_upscale(args);
+        if (cmd == "color") return cmd_color(args);
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);

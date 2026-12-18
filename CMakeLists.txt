@@ -45,6 +45,8 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/srupengine.dll"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
+        # the built-in colour-restoration model(s), beside the engine
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color" "${SRUP_RELEASE_DIR}/res/color"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
                 "${SRUP_RELEASE_DIR}"

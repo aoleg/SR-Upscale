@@ -382,6 +382,65 @@ SRUP_API void srup_run_options_init(srup_run_options* o);
    different devices can differ slightly in their pixels (other kernels per GPU architecture). */
 SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);
 
+/* ---- colour restoration ---------------------------------------------------------------------------------------- */
+/* For faded colour prints: a small model judges the whole picture once and returns one colour transform (three
+   curves, a matrix and an offset), which is then applied to every pixel of the result in float; it changes colour
+   and tone, never detail. Independent of the upscaling engine: a model may be loaded with no engine, on a GPU or on
+   the CPU. The prediction takes a few milliseconds; applying it is plain arithmetic, cheap enough to repeat whenever
+   a setting changes. */
+
+typedef struct srup_color_model srup_color_model;
+
+/* Loads a colour-restoration model (safetensors with metadata srup.kind "color-restore", about 1 MiB). device: a CUDA
+   device index, or -1 for the CPU. A model on a device must be destroyed before srup_device_release(device).
+   SRUP_E_UNSUPPORTED_FILE for another kind of file. */
+SRUP_API srup_status srup_color_model_load(const wchar_t* path, int32_t device, srup_color_model** out);
+SRUP_API void srup_color_model_destroy(srup_color_model* m);
+
+typedef struct srup_color_model_info {
+    uint32_t size;
+    char id[64];      /* "faded-prints-1" */
+    char name[64];    /* for menus: "Faded prints" (UTF-8) */
+    float kept_tint;  /* share of the original's tint the model already keeps (0.25: a quarter) */
+    int32_t device;   /* as loaded; -1 = CPU */
+} srup_color_model_info;
+SRUP_API void srup_color_model_info_init(srup_color_model_info* info);
+SRUP_API srup_status srup_color_model_get_info(const srup_color_model* m, srup_color_model_info* out);
+
+#define SRUP_COLOR_KNOTS 40
+typedef struct srup_color_transform {
+    uint32_t size;
+    /* Per channel R, G, B: input density D = -log10(linear) at knots k * dmax / (SRUP_COLOR_KNOTS - 1) maps to
+       curve[c][k] (linear between knots); then D' = matrix * D + offset, and the output is 10^-max(D', 0). */
+    float curve[3][SRUP_COLOR_KNOTS];
+    float dmax;
+    float matrix[9]; /* row-major */
+    float offset[3];
+    /* What the engine measured on the picture: */
+    float change;      /* mean CIE76 colour difference the transform makes (faded prints about 10-30, clean 0-4) */
+    float residual;    /* mean chroma left after each tone's own tint (about 0 for black-and-white and toned prints) */
+    float auto_weight; /* 0..1: the weight Auto uses: 0 for monochrome pictures and those the model would hardly
+                          change, 1 for clearly faded ones, a smooth ramp in between */
+} srup_color_transform;
+SRUP_API void srup_color_transform_init(srup_color_transform* t); /* the identity, auto_weight 0 */
+
+/* Judges the picture (all of it, whatever its size) and fills *out. Thread-safe for different models; one call at a
+   time per model. */
+SRUP_API srup_status srup_color_predict(srup_color_model* m, const srup_image* img, srup_color_transform* out);
+
+typedef struct srup_color_apply_options {
+    uint32_t size;
+    float weight;     /* 0..1: share of the correction (1 = the model's; Auto passes the transform's auto_weight) */
+    float keep_tint;  /* 0..1: share of the original's tint (CIELAB a*, b*) given back, lightness corrected anyway */
+} srup_color_apply_options;
+SRUP_API void srup_color_apply_options_init(srup_color_apply_options* o); /* weight 1, keep_tint 0 */
+/* Applies the transform in place to interleaved float RGB (sRGB, 0..1; values outside are clamped), `pixels` pixels
+   of 3 floats. Pixel by pixel, so tiles or rows may be done separately and in any order. weight 1 with keep_tint 0
+   is the transform itself; otherwise the original and the corrected pixel are mixed in CIELAB. Uses several CPU
+   threads; no GPU. */
+SRUP_API srup_status srup_color_apply(const srup_color_transform* t, const srup_color_apply_options* o, float* rgb,
+                                      size_t pixels);
+
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 
 typedef struct srup_record srup_record;
