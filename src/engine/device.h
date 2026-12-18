@@ -15,11 +15,15 @@ namespace srup {
 
 using bf16 = __nv_bfloat16;
 
+// Bytes held by DeviceBuffer objects, per device (CUDA ordinal; each buffer counts on the device it was allocated on).
 struct MemStats {
     size_t current = 0;  // bytes held by DeviceBuffer objects
     size_t peak = 0;
 };
-MemStats& mem_stats();
+MemStats mem_stats(int device);
+void reset_peak(int device);
+// The same for this thread's current device.
+MemStats mem_stats();
 void reset_peak();
 size_t device_used_bytes();  // total device memory in use (cudaMemGetInfo), all processes
 
@@ -56,7 +60,7 @@ public:
     ~DeviceBuffer() { free(); }
     DeviceBuffer(const DeviceBuffer&) = delete;
     DeviceBuffer& operator=(const DeviceBuffer&) = delete;
-    DeviceBuffer(DeviceBuffer&& o) noexcept : ptr_(o.ptr_), bytes_(o.bytes_) {
+    DeviceBuffer(DeviceBuffer&& o) noexcept : ptr_(o.ptr_), bytes_(o.bytes_), device_(o.device_) {
         o.ptr_ = nullptr;
         o.bytes_ = 0;
     }
@@ -65,6 +69,7 @@ public:
             free();
             ptr_ = o.ptr_;
             bytes_ = o.bytes_;
+            device_ = o.device_;
             o.ptr_ = nullptr;
             o.bytes_ = 0;
         }
@@ -89,6 +94,7 @@ public:
 private:
     void* ptr_ = nullptr;
     size_t bytes_ = 0;
+    int device_ = 0;  // the device it was allocated on (its memory figures)
 };
 
 // Device memory that several components use in turn for their scratch (the VAE's activations, the transformer's

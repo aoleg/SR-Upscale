@@ -44,6 +44,8 @@ EXPORTS
     srup_engine_trim
     srup_engine_get_file_info
     srup_engine_get_memory
+    srup_engine_get_device_count
+    srup_engine_get_device_memory
     srup_engine_reset_peak
     srup_run_options_init
     srup_engine_run

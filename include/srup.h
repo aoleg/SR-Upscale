@@ -1,4 +1,4 @@
-/* srup.h - SR Upscale engine, C interface (API version 1).
+/* srup.h - SR Upscale engine, C interface (API version 2).
 
    Conventions: every function returns srup_status unless it is a plain getter; nothing throws. Paths are UTF-16
    (wchar_t), every other string is UTF-8. Structs passed in or out start with `uint32_t size` (sizeof the struct;
@@ -30,7 +30,10 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 1
+#define SRUP_API_VERSION 2 /* 2: engines on several devices */
+
+/* Most devices one engine can use (srup_engine_options.devices). */
+#define SRUP_MAX_DEVICES 8
 
 /* ---- status ---------------------------------------------------------------------------------------------------- */
 
@@ -210,8 +213,9 @@ typedef struct srup_device_info {
     uint64_t total_bytes;
     uint8_t luid[8];   /* adapter LUID, to match a DXGI adapter */
     int32_t supported; /* compute capability 8.6 or newer */
+    uint8_t uuid[16];  /* the device's UUID: stays the same across restarts and device order (to remember a choice) */
 } srup_device_info;
-/* Device queries create no CUDA context. */
+/* Device queries create no CUDA context. Indices are CUDA's (CUDA_DEVICE_ORDER, CUDA_VISIBLE_DEVICES apply). */
 SRUP_API srup_status srup_device_count(int32_t* count);
 SRUP_API srup_status srup_device_get_info(int32_t index, srup_device_info* out);
 
@@ -295,16 +299,23 @@ typedef struct srup_engine_options {
     uint32_t size;
     const wchar_t* transformer_path;
     const wchar_t* vae_path;
-    int32_t device;      /* CUDA device index; default 0 */
+    int32_t device;      /* CUDA device index; default 0 (used when device_count is 0) */
     srup_int8_path int8; /* INT8 files only */
-    srup_progress_fn progress;
+    srup_progress_fn progress; /* over the whole load, all devices */
     void* progress_user;
+    /* Several devices: a copy of both models on each, and srup_engine_run shares the tiles of a job between them.
+       NULL or device_count 0 = the single `device` above. 1..SRUP_MAX_DEVICES distinct, supported device indices,
+       otherwise SRUP_E_INVALID_ARGUMENT; the order sets the slot numbers (srup_engine_get_device_memory). */
+    const int32_t* devices;
+    int32_t device_count;
 } srup_engine_options;
 SRUP_API void srup_engine_options_init(srup_engine_options* o);
 /* Synchronous: call from a worker thread. SRUP_CANCELLED or an error leaves nothing allocated. SRUP_E_BUSY if an
    engine exists already in this process. SRUP_E_DEVICE_OUT_OF_MEMORY (within 1 s, see srup_estimate_memory;
    figures from srup_last_error_memory) when the weights would not fit in dedicated VRAM; this call, not a comparison of
-   srup_estimate_memory with the free figure beforehand, is what decides (see srup_estimate_memory). */
+   srup_estimate_memory with the free figure beforehand, is what decides (see srup_estimate_memory). With several
+   devices every device must hold the models: a device that cannot fails the whole load (nothing stays allocated),
+   and the error message names that device. */
 SRUP_API srup_status srup_engine_load(const srup_engine_options* o, srup_cancel* cancel, srup_engine** out);
 /* Eject: frees all device memory of the engine. Callable from any thread at any time, also while srup_engine_run
    runs on another thread: that run is cancelled at its next cancellation point (it returns SRUP_CANCELLED, its job
@@ -314,7 +325,7 @@ SRUP_API srup_status srup_engine_load(const srup_engine_options* o, srup_cancel*
    loaded. */
 SRUP_API srup_status srup_engine_destroy(srup_engine* e);
 /* Resets the device: removes the process's CUDA context on it (any other CUDA user in the process loses its
-   allocations; Direct3D is not affected). SRUP_E_BUSY while an engine exists. */
+   allocations; Direct3D is not affected). SRUP_E_BUSY while an engine uses this device. */
 SRUP_API srup_status srup_device_release(int32_t device);
 /* Frees the scratch arena and per-tile buffers (the next run allocates them again). */
 SRUP_API srup_status srup_engine_trim(srup_engine* e);
@@ -327,7 +338,13 @@ typedef struct srup_engine_memory {
     uint64_t peak;                   /* engine allocations, peak since load or the last reset */
     uint64_t device_free, device_total;
 } srup_engine_memory;
+/* With several devices: the sum over all of them (device_free and device_total too). */
 SRUP_API srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out);
+/* The devices of an engine, by slot (0 .. count - 1, in the order of srup_engine_options.devices). */
+SRUP_API srup_status srup_engine_get_device_count(const srup_engine* e, int32_t* count);
+/* One device's figures; `device` (may be NULL) gets its CUDA index. */
+SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t slot, int32_t* device,
+                                                   srup_engine_memory* out);
 SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
 
 typedef struct srup_tile_result {
@@ -335,12 +352,14 @@ typedef struct srup_tile_result {
     int32_t index, row, col;
     srup_rect visible; /* output pixels the tile contributes to */
     double bicubic_ms, encode_ms, predict_ms, decode_ms;
+    int32_t device; /* CUDA index of the device that computed the tile */
 } srup_tile_result;
-/* After a tile is stored in the job; on the running thread; the GPU waits until it returns. Pixels:
-   srup_job_tile_pixels or srup_job_blend, both allowed here. */
+/* After a tile is stored in the job; on the running thread; the GPU that computed it waits until it returns.
+   Pixels: srup_job_tile_pixels or srup_job_blend, both allowed here. */
 typedef void (*srup_tile_fn)(void* user, srup_job* job, const srup_tile_result* tile);
 /* Pull order: asked before each tile, on the running thread; returns the next tile index, or -1 to stop (the run
-   then returns SRUP_OK). An index the job already has is skipped and the callback asked again. */
+   then returns SRUP_OK once the tiles in progress are done). An index the job already has, or one in progress on
+   another device, is skipped and the callback asked again. */
 typedef int32_t (*srup_next_tile_fn)(void* user, srup_job* job);
 
 typedef struct srup_run_options {
@@ -355,7 +374,11 @@ SRUP_API void srup_run_options_init(srup_run_options* o);
 /* Computes the listed (or pulled) tiles that the job does not have yet, in that order, and stores each in the job.
    Returns SRUP_OK when all listed tiles are present (or next_tile returned -1), SRUP_CANCELLED (finished tiles
    kept, the tile in progress discarded), or an error (finished tiles kept). Binds the job to this engine's model
-   on its first tile. */
+   on its first tile.
+   Several devices: each device computes one tile at a time and takes the next one when it is done, so the tiles
+   are finished out of order. next_tile and on_tile are still called only on the calling thread, one call at a time.
+   A cancel, an Eject or an error on one device stops all of them (the first error is returned). Tiles computed on
+   different devices can differ slightly in their pixels (other kernels per GPU architecture). */
 SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */

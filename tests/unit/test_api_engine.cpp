@@ -389,3 +389,55 @@ TEST(upscaler_run_checks_the_grid_before_any_gpu_work) {
     CHECK(fails(100000, 100000, 0.999));  // too many tiles
     CHECK(fails(2000, 2000, 1e-17));      // tiles that only touch
 }
+
+// ---- several devices: the options are checked before any file or device is touched --------------------------------
+
+namespace {
+
+srup_status load_with_devices(const int32_t* devices, int32_t count) {
+    srup_engine_options o;
+    srup_engine_options_init(&o);
+    o.transformer_path = L"no-such-transformer.safetensors";
+    o.vae_path = L"no-such-vae.safetensors";
+    o.devices = devices;
+    o.device_count = count;
+    srup_engine* e = nullptr;
+    const srup_status s = srup_engine_load(&o, nullptr, &e);
+    if (e) srup_engine_destroy(e);
+    return s;
+}
+
+}  // namespace
+
+TEST(engine_load_rejects_a_bad_device_list) {
+    const int32_t dup[] = {0, 1, 0};
+    CHECK(load_with_devices(dup, 3) == SRUP_E_INVALID_ARGUMENT);
+    const int32_t nine[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+    static_assert(sizeof nine / sizeof nine[0] == SRUP_MAX_DEVICES + 1, "one more than the most");
+    CHECK(load_with_devices(nine, SRUP_MAX_DEVICES + 1) == SRUP_E_INVALID_ARGUMENT);
+    const int32_t neg[] = {0, -1};
+    CHECK(load_with_devices(neg, 2) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(load_with_devices(dup, -1) == SRUP_E_INVALID_ARGUMENT);
+    // a well-formed list goes on to the files (missing here)
+    const int32_t two[] = {0, 1};
+    CHECK(load_with_devices(two, 2) == SRUP_E_NOT_FOUND);
+    // NULL or a count of 0: the single `device`
+    CHECK(load_with_devices(nullptr, 3) == SRUP_E_NOT_FOUND);
+    CHECK(load_with_devices(two, 0) == SRUP_E_NOT_FOUND);
+}
+
+TEST(engine_device_queries_reject_null_arguments) {
+    int32_t n = -1;
+    CHECK(srup_engine_get_device_count(nullptr, &n) == SRUP_E_INVALID_ARGUMENT);
+    srup_engine_memory m{};
+    m.size = sizeof m;
+    int32_t dev = -1;
+    CHECK(srup_engine_get_device_memory(nullptr, 0, &dev, &m) == SRUP_E_INVALID_ARGUMENT);
+}
+
+TEST(device_info_has_a_uuid_field_and_rejects_a_bad_index) {
+    srup_device_info di{};
+    di.size = sizeof di;
+    CHECK(srup_device_get_info(-1, &di) == SRUP_E_NO_DEVICE);
+    CHECK(srup_device_get_info(1000, &di) == SRUP_E_NO_DEVICE);
+}

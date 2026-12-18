@@ -30,6 +30,7 @@ add_executable(srup_unit_cpu
     ${SRUP_ROOT}/src/engine/metadata.cpp
     # app sources that need no WinRT (compiled the way SRUpscale.vcxproj compiles them)
     ${SRUP_ROOT}/src/app/Settings.cpp
+    ${SRUP_ROOT}/src/app/Gpus.cpp
     ${SRUP_ROOT}/src/app/Restore.cpp
     ${SRUP_ROOT}/src/app/Queue.cpp)
 target_include_directories(srup_unit_cpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRUP_ROOT}/include ${SRUP_ROOT}/src/engine

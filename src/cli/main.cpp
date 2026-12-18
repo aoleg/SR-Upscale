@@ -33,6 +33,12 @@ using namespace srup;
 
 namespace {
 
+// A mistake in the command line (exit code 2): the message, and the usage text unless show_usage is false.
+struct UsageError : std::runtime_error {
+    bool show_usage;
+    explicit UsageError(const std::string& what, bool usage = true) : std::runtime_error(what), show_usage(usage) {}
+};
+
 void print_gpu() {
     int count = 0;
     if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0) {
@@ -42,16 +48,42 @@ void print_gpu() {
     for (int i = 0; i < count; ++i) {
         cudaDeviceProp p{};
         SRUP_CUDA(cudaGetDeviceProperties(&p, i));
-        std::printf("GPU %d: %s, compute capability %d.%d, %.1f GiB\n", i, p.name, p.major, p.minor,
-                    p.totalGlobalMem / 1073741824.0);
+        srup_device_info di{};
+        di.size = sizeof di;
+        const bool supported = srup_device_get_info(i, &di) == SRUP_OK && di.supported;
+        std::printf("GPU %d: %s, compute capability %d.%d, %.1f GiB%s\n", i, p.name, p.major, p.minor,
+                    p.totalGlobalMem / 1073741824.0, supported ? "" : ", not supported (compute capability below 8.6)");
     }
 }
 
-// A mistake in the command line (exit code 2): the message, and the usage text unless show_usage is false.
-struct UsageError : std::runtime_error {
-    bool show_usage;
-    explicit UsageError(const std::string& what, bool usage = true) : std::runtime_error(what), show_usage(usage) {}
-};
+// --gpu: CUDA indices as `srupscale-cli gpu` lists them, "0", "1", "0,1", or "all" (every supported device).
+std::vector<int> parse_gpu_list(const std::string& s) {
+    std::vector<int> v;
+    if (s == "all") {
+        int32_t n = 0;
+        if (srup_device_count(&n) != SRUP_OK) throw std::runtime_error(srup_last_error_message());
+        for (int32_t i = 0; i < n; ++i) {
+            srup_device_info di{};
+            di.size = sizeof di;
+            if (srup_device_get_info(i, &di) == SRUP_OK && di.supported) v.push_back(i);
+        }
+        if (v.empty()) throw std::runtime_error("--gpu all: no supported CUDA device (compute capability 8.6 or newer)");
+        return v;
+    }
+    size_t p = 0;
+    while (p <= s.size()) {
+        size_t q = s.find(',', p);
+        if (q == std::string::npos) q = s.size();
+        const std::string item = s.substr(p, q - p);
+        if (item.empty() || item.find_first_not_of("0123456789") != std::string::npos || item.size() > 3)
+            throw UsageError("--gpu takes CUDA device indices separated by commas (0, 1, 0,1) or all, not \"" + s + "\"");
+        const int d = std::stoi(item);
+        if (std::find(v.begin(), v.end(), d) != v.end()) throw UsageError("--gpu lists device " + item + " twice");
+        v.push_back(d);
+        p = q + 1;
+    }
+    return v;
+}
 
 int cmd_info(std::vector<std::string> args) {
     std::string expect;
@@ -413,7 +445,7 @@ int cmd_predict(const std::vector<std::string>& args) {
 // The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
 const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
-                                                 "transformer", "vae",        "int8", "gemm",       "out-tensor"};
+                                                 "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu"};
 
 // True when both paths name the same file: the same file on disk when both exist, else the same normalised path
 // (compared without regard to case, as Windows does).
@@ -444,6 +476,13 @@ int cmd_upscale_identity(const std::vector<std::string>& args) {
     Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
     SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output.png>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    if (o.has("gpu")) {  // this test path runs the internal pipeline on one device
+        const std::vector<int> gpus = parse_gpu_list(o.get("gpu"));
+        if (gpus.size() != 1)
+            throw UsageError("--identity runs on one GPU only (the internal test pipeline); give --gpu with one index",
+                             false);
+        SRUP_CUDA(cudaSetDevice(gpus[0]));
+    }
     UpscaleOptions uo;
     uo.scale = std::stoi(o.get("scale", "4"));
     uo.creativity = std::stoi(o.get("creativity", "4"));
@@ -533,6 +572,7 @@ BOOL WINAPI on_ctrl_c(DWORD type) {
 struct TileTotals {
     double bicubic = 0, encode = 0, predict = 0, decode = 0;
     int tiles = 0;
+    std::map<int, std::pair<int, double>> per_device;  // CUDA index -> tiles, milliseconds computing them
 };
 
 // upscale <in> <out.png>: the whole pipeline, through the engine's C interface (as the application uses it)
@@ -573,6 +613,13 @@ int cmd_upscale(const std::vector<std::string>& args) {
     const std::string int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (int8 != "fused" && int8 != "dequant") throw std::runtime_error("unknown INT8 path " + int8 + " (fused|dequant)");
     eo.int8 = int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+    // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
+    const std::vector<int> gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
+    eo.device = gpus[0];
+    if (gpus.size() > 1) {
+        eo.devices = gpus.data();
+        eo.device_count = static_cast<int32_t>(gpus.size());
+    }
     srup_engine* eng = nullptr;
     api_check(srup_engine_load(&eo, g_ctrl_c, &eng), "engine");
     std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> eng_owner(eng, srup_engine_destroy);
@@ -586,6 +633,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
                         : int8 == "dequant" ? "INT8 ConvRot, dequantized to BF16 at load"
                                             : "INT8 ConvRot, W8A8 (INT8 weights resident)";
     std::printf("transformer: %s, engine weights and tables %.2f GiB\n", label, mem0.weights / 1073741824.0);
+    std::fflush(stdout);  // the models are loaded: visible at once also when the output goes to a file or pipe
     const double t_load_models = sw.seconds();
 
     sw = Stopwatch();
@@ -598,6 +646,9 @@ int cmd_upscale(const std::vector<std::string>& args) {
         auto* t = static_cast<TileTotals*>(user);
         t->bicubic += r->bicubic_ms, t->encode += r->encode_ms, t->predict += r->predict_ms, t->decode += r->decode_ms;
         ++t->tiles;
+        auto& d = t->per_device[r->device];
+        ++d.first;
+        d.second += r->bicubic_ms + r->encode_ms + r->predict_ms + r->decode_ms;
     };
     api_check(srup_engine_run(eng, job, &ro, g_ctrl_c), "run");
     const double t_tiles = sw.seconds();
@@ -673,6 +724,22 @@ int cmd_upscale(const std::vector<std::string>& args) {
         std::printf("per tile: %.3f s (encode %.0f ms, predict %.0f ms, decode %.0f ms)\n", t_tiles / tt.tiles,
                     tt.encode / tt.tiles, tt.predict / tt.tiles, tt.decode / tt.tiles);
     const double gib = 1073741824.0;
+    if (gpus.size() > 1) {  // each device: its tiles and its own time per tile; the tiles' wall time
+        int32_t slots = 0;
+        api_check(srup_engine_get_device_count(eng, &slots), "device count");
+        for (int32_t slot = 0; slot < slots; ++slot) {
+            int32_t dev = -1;
+            srup_engine_memory dm{};
+            dm.size = sizeof dm;
+            api_check(srup_engine_get_device_memory(eng, slot, &dev, &dm), "device memory");
+            const auto it = tt.per_device.find(dev);
+            const int n = it == tt.per_device.end() ? 0 : it->second.first;
+            const double ms = it == tt.per_device.end() ? 0.0 : it->second.second;
+            std::printf("GPU %d: %d tiles, %.3f s per tile, engine peak %.2f GiB\n", dev, n, n ? ms / 1e3 / n : 0.0,
+                        dm.peak / gib);
+        }
+        std::printf("tiles wall time %.2f s on %zu GPUs\n", t_tiles, gpus.size());
+    }
     std::printf("VRAM: engine peak %.2f GiB = weights and tables %.2f + scratch %.2f; device in use %.2f GiB "
                 "(all processes, CUDA context included)\n",
                 mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
@@ -775,7 +842,9 @@ void usage() {
         "  srupscale-cli upscale <in> <out.png> --transformer <file> --vae <file> [--scale 4] [--creativity 4] [--t <t>] [--seed N]\n"
         "                    [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--identity]\n"
         "                    [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
-        "                    [--gemm cutlass|cutlass-sk]\n"
+        "                    [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
+        "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
+        "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"

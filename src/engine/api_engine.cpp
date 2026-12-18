@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <thread>
 
 #include <cuda_runtime.h>
 
@@ -23,24 +24,37 @@
 #include "model_info.h"
 #include "upscaler.h"
 #include "vae.h"
+#include "tile_dispatch.h"
 #include "w8a8.h"
 
 
-struct srup_engine {
+namespace srup {
+
+// One device of an engine: its copy of both models and its per-tile buffers. Used by one thread at a time (the
+// running call's worker for this device).
+struct EngineSlot {
     int device = 0;
-    std::unique_ptr<srup::Upscaler> up;
+    std::string name;  // the device's name, for messages
+    std::unique_ptr<Upscaler> up;
+    std::atomic<bool> lost{false};
+    bool ran = false;  // a run has computed a tile (the first run loads further kernels)
+    size_t weights = 0;
+    // per-tile device buffers, allocated by the first run
+    DeviceBuffer d_tile, d_mode, d_lq, d_pred, d_corr, d_out;
+    std::vector<float> h_tile;
+};
+
+}  // namespace srup
+
+struct srup_engine {
+    std::vector<std::unique_ptr<srup::EngineSlot>> slots;  // one per device, in the order of the options
     srup_file_info tinfo{}, vinfo{};
     std::string tname, vname;
     int int8 = 0;  // resolved: 0 BF16 file, 1 fused, 2 dequant
     std::atomic<bool> busy{false};
     std::atomic<unsigned long> busy_thread{0};  // the thread of the running call (for destroy from a callback)
     std::atomic<int> abort{0};                  // set by srup_engine_destroy: stops the running call (Eject)
-    bool lost = false;
-    bool ran = false;  // a run has computed a tile (the first run loads further kernels)
-    size_t weights = 0;
-    // per-tile device buffers, allocated by the first run
-    srup::DeviceBuffer d_tile, d_mode, d_lq, d_pred, d_corr, d_out;
-    std::vector<float> h_tile;
+    std::atomic<bool> lost{false};              // a device was lost
 };
 
 namespace srup {
@@ -55,17 +69,25 @@ srup_engine* g_engine = nullptr;  // at most one engine per process
 // srup_engine_load and srup_device_release wait for that thread first (guarded by g_engine_mutex).
 HANDLE g_release_thread = nullptr;
 
+// Models to release, each with its device.
+using Releases = std::vector<std::pair<std::unique_ptr<Upscaler>, int>>;
+
+void release_now(Releases& ups) {
+    for (auto& [up, device] : ups) {
+        cudaSetDevice(device);
+        up.reset();
+        cudaGetLastError();
+    }
+}
+
 struct ReleaseJob {
-    std::unique_ptr<Upscaler> up;
-    int device;
+    Releases ups;
     HMODULE module;  // keeps this module loaded while the thread runs
 };
 
 DWORD WINAPI release_thread(void* p) {
     ReleaseJob* r = static_cast<ReleaseJob*>(p);
-    if (cudaSetDevice(r->device) == cudaSuccess) r->up.reset();
-    else r->up.reset();
-    cudaGetLastError();
+    release_now(r->ups);
     HMODULE m = r->module;
     delete r;
     if (m) FreeLibraryAndExitThread(m, 0);
@@ -81,20 +103,75 @@ void wait_for_release(CancelFlag cancel = nullptr) {
     g_release_thread = nullptr;
 }
 
-void release_in_background(std::unique_ptr<Upscaler> up, int device) {
-    if (!up) return;
+void release_in_background(Releases ups) {
+    ups.erase(std::remove_if(ups.begin(), ups.end(), [](const auto& u) { return !u.first; }), ups.end());
+    if (ups.empty()) return;
     wait_for_release();
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&release_thread),
                            &self)) {
-        auto* r = new ReleaseJob{std::move(up), device, self};
+        auto* r = new ReleaseJob{std::move(ups), self};
         g_release_thread = CreateThread(nullptr, 256 * 1024, release_thread, r, 0, nullptr);
         if (g_release_thread) return;
-        up = std::move(r->up);
+        ups = std::move(r->ups);
         delete r;
         FreeLibrary(self);
     }
-    up.reset();  // no thread: release here
+    release_now(ups);  // no thread: release here
+}
+
+// The models of the given slots (what each loaded so far), released in the background.
+void release_slots(std::vector<std::unique_ptr<EngineSlot>>& slots) {
+    Releases r;
+    for (auto& s : slots)
+        if (s && s->up) r.emplace_back(std::move(s->up), s->device);
+    release_in_background(std::move(r));
+}
+
+// One device's figures: its engine allocations (per device) and its free and total memory.
+srup_engine_memory slot_memory(const EngineSlot& s) {
+    srup_engine_memory r{};
+    r.size = sizeof r;
+    const MemStats m = mem_stats(s.device);
+    r.held = m.current;
+    r.weights = s.weights;
+    r.scratch = r.held > r.weights ? r.held - r.weights : 0;
+    r.peak = m.peak;
+    if (!s.lost) {
+        cudaSetDevice(s.device);
+        size_t f = 0, t = 0;
+        if (cudaMemGetInfo(&f, &t) == cudaSuccess) r.device_free = f, r.device_total = t;
+        cudaGetLastError();
+    }
+    return r;
+}
+
+std::string device_label(const EngineSlot& s) {
+    return "GPU " + std::to_string(s.device) + " (" + s.name + "): ";
+}
+
+// Rethrows the exception with `prefix` before its message, as the same type with the same figures (status, CUDA
+// error, the memory figures of DeviceOutOfMemory); a cancel as it is.
+[[noreturn]] void rethrow_with_prefix(std::exception_ptr ep, const std::string& prefix) {
+    try {
+        std::rethrow_exception(ep);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const ApiError& e) {
+        throw ApiError(e.status(), prefix + e.what());
+    } catch (const DeviceOutOfMemory& e) {
+        throw DeviceOutOfMemory(prefix + e.what(), e.needed(), e.free_bytes());
+    } catch (const CudaError& e) {
+        throw CudaError(e.code(), prefix + e.what());
+    } catch (const HostOutOfMemory& e) {
+        throw HostOutOfMemory(prefix + e.what());
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(prefix + e.what());
+    } catch (const std::exception& e) {
+        throw std::runtime_error(prefix + e.what());
+    }
 }
 
 constexpr size_t kTileElems = static_cast<size_t>(3) * kTileOut * kTileOut;
@@ -221,7 +298,7 @@ void validate_settings(const srup_job_settings& s) {
 }
 
 // Runs one tile through bicubic, encode, predict and decode; returns its BF16 pixels.
-std::unique_ptr<uint16_t[]> compute_tile(srup_engine& e, const Job& job, int idx, float t, srup_tile_result& res,
+std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx, float t, srup_tile_result& res,
                                          CancelFlag cancel) {
     const Grid& g = job.grid();
     const int r = idx / g.cols(), c = idx % g.cols();
@@ -250,6 +327,246 @@ std::unique_ptr<uint16_t[]> compute_tile(srup_engine& e, const Job& job, int idx
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.decode_ms = 1e3 * sw.seconds();
     return out;
+}
+
+// Binds the job to the engine's model at its first stored tile.
+void bind_job(Job& J, const srup_engine& e, float t, const std::string& att_name) {
+    std::lock_guard lk(J.binding_mutex);
+    if (!J.binding.bound) {
+        ModelBinding& b = J.binding;
+        b.bound = true;
+        b.transformer_fp = e.tinfo.fingerprint, b.vae_fp = e.vinfo.fingerprint;
+        b.int8_path = e.int8;
+        b.transformer = e.tinfo, b.vae = e.vinfo;
+        b.transformer_name = e.tname, b.vae_name = e.vname;
+        b.timestep = t;
+        b.attention = att_name;
+    }
+}
+
+struct MonitorScope {
+    LoadMonitor* prev;
+    explicit MonitorScope(LoadMonitor* m) : prev(current_load_monitor()) { current_load_monitor() = m; }
+    ~MonitorScope() { current_load_monitor() = prev; }
+    MonitorScope(const MonitorScope&) = delete;
+    MonitorScope& operator=(const MonitorScope&) = delete;
+};
+
+// What every device of a load needs.
+struct LoadPlan {
+    const wchar_t* transformer_path = nullptr;
+    const wchar_t* vae_path = nullptr;
+    Int8Path path = Int8Path::Fused;
+    uint64_t weights = 0;  // device bytes of both models
+    bool fused = false;
+};
+
+// Loads both models onto the slot's device, on this thread (its cancel scope and load monitor). If it throws, the
+// slot keeps what was loaded so far (s.up), for the caller to release.
+void load_slot(EngineSlot& s, const LoadPlan& p, LoadMonitor* monitor) {
+    select_device(s.device);
+    // Dedicated memory first: refuse at once instead of loading weights the driver would put in system RAM.
+    SRUP_CUDA(cudaFree(nullptr));  // the CUDA context, so that the free figure is the process's own
+    require_dedicated(p.weights + load_extra_bytes(p.fused), device_margin_bytes());
+    SpillGuard spill_guard;
+    const size_t before = mem_stats(s.device).current;
+    MonitorScope monitor_scope(monitor);
+    try {
+        s.up = std::make_unique<Upscaler>();
+        s.up->open(std::filesystem::path(p.transformer_path), std::filesystem::path(p.vae_path), p.path);
+    } catch (const ApiError&) {
+        throw;
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const DeviceOutOfMemory&) {
+        throw;
+    } catch (const CudaError&) {
+        throw;
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& ex) {
+        throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot load the model: ") + ex.what());
+    }
+    s.weights = mem_stats(s.device).current - before;
+    reset_peak(s.device);
+}
+
+// Load progress over several devices: the mean of their fractions, reported on the calling thread only.
+struct LoadProgressAll {
+    explicit LoadProgressAll(size_t n) : parts(n) {}
+    std::vector<std::atomic<int>> parts;  // per slot, in 1/10000
+    srup_progress_fn fn = nullptr;
+    void* user = nullptr;
+    double reported = 0.0;
+    void report() {
+        if (!fn) return;
+        double sum = 0;
+        for (const auto& q : parts) sum += q.load() / 10000.0;
+        const double f = std::min(1.0, sum / static_cast<double>(parts.size()));
+        if (f >= reported + 0.01) {
+            reported = f;
+            fn(user, f);
+        }
+    }
+};
+struct SlotProgress {
+    LoadProgressAll* all = nullptr;
+    size_t slot = 0;
+    bool caller = false;  // the calling thread's slot: reports the aggregate
+};
+void slot_progress(void* user, double f) {
+    auto* s = static_cast<SlotProgress*>(user);
+    s->all->parts[s->slot].store(static_cast<int>(f * 10000.0));
+    if (s->caller) s->all->report();
+}
+
+// Several devices: slot 0 loads on the calling thread, the others at the same time on threads of their own, each
+// with its own cancel scope (the caller's token and a stop flag that the first failure sets) and load monitor. Any
+// failure releases every slot and is rethrown with the device named.
+void load_slots_parallel(std::vector<std::unique_ptr<EngineSlot>>& slots, const LoadPlan& p, CancelFlag cf,
+                         uint64_t file_bytes, srup_progress_fn progress_fn, void* progress_user) {
+    const size_t n = slots.size();
+    std::atomic<int> stop{0};
+    const CancelFlag lf(cf.a, cf.b, &stop);
+    LoadProgressAll progress(n);
+    progress.fn = progress_fn;
+    progress.user = progress_user;
+    std::vector<SlotProgress> sp(n);
+    std::vector<LoadMonitor> monitors(n);
+    for (size_t i = 0; i < n; ++i) {
+        sp[i].all = &progress, sp[i].slot = i, sp[i].caller = i == 0;
+        monitors[i].total = file_bytes;
+        monitors[i].progress = &slot_progress;
+        monitors[i].user = &sp[i];
+    }
+    std::mutex em;
+    std::exception_ptr first;
+    size_t first_slot = 0;
+    auto record = [&](size_t i, std::exception_ptr ep) {
+        std::lock_guard lk(em);
+        if (!first) first = ep, first_slot = i;  // before the stop flag: the cancels it causes never come first
+        stop.store(1);
+    };
+    auto body = [&](size_t i) {
+        try {
+            CancelScope scope(lf);
+            load_slot(*slots[i], p, &monitors[i]);
+        } catch (...) {
+            record(i, std::current_exception());
+        }
+    };
+    std::atomic<size_t> finished{0};
+    std::vector<std::thread> threads;
+    threads.reserve(n - 1);
+    for (size_t i = 1; i < n; ++i) {
+        try {
+            threads.emplace_back([&body, &finished, i] {
+                body(i);
+                finished.fetch_add(1);
+            });
+        } catch (...) {
+            record(i, std::current_exception());
+            break;
+        }
+    }
+    body(0);
+    while (finished.load() < threads.size()) {  // the progress callback stays on this thread
+        Sleep(10);
+        progress.report();
+    }
+    for (auto& t : threads) t.join();
+    if (first) {
+        release_slots(slots);
+        rethrow_with_prefix(first, device_label(*slots[first_slot]));
+    }
+}
+
+// Several devices: the calling thread hands out the tiles (next_tile and on_tile run only here), each device computes
+// one tile at a time on a worker thread of its own (tile_dispatch.h).
+void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, float t, AttentionKind att,
+                    const std::string& att_name, CancelFlag cf) {
+    Job& J = *job->job;
+    const Grid& g = J.grid();
+    const srup_job_settings& s = J.settings();
+    const bool fused = e.int8 == 1;
+    // Per device, on this thread before any tile: the memory check (the scratch arena and tile buffers, unless already
+    // held: refuse at once instead of spilling), the settings and the tile buffers.
+    for (auto& sp : e.slots) {
+        EngineSlot& sl = *sp;
+        try {
+            select_device(sl.device);
+            SpillGuard spill_guard;
+            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t held = mem_stats(sl.device).current - sl.weights;
+            if (want > held + 64 * (1ull << 20)) require_dedicated(want - held, device_margin_bytes());
+            sl.up->transformer()->set_attention(att);
+            sl.up->vae()->set_exact_input(s.exact_input != 0);
+            sl.d_tile.ensure(kTileElems * 4);
+            sl.d_mode.ensure(kLatElems * 2);
+            sl.d_lq.ensure(kLatElems * 4);
+            sl.d_pred.ensure(kLatElems * 4);
+            sl.d_corr.ensure(kLatElems * 4);
+            sl.d_out.ensure(kTileElems * 2);
+            sl.h_tile.resize(kTileElems);
+        } catch (const CudaError& ce) {
+            if (is_sticky_cuda_error(ce.code())) sl.lost = true, e.lost = true;
+            rethrow_with_prefix(std::current_exception(), device_label(sl));
+        } catch (...) {
+            rethrow_with_prefix(std::current_exception(), device_label(sl));
+        }
+    }
+
+    const int total = g.count();
+    size_t li = 0;
+    TileDispatchHooks<srup_tile_result> h;
+    h.next = [&]() -> int {
+        if (o.next_tile) {
+            const int idx = o.next_tile(o.user, job);
+            if (idx >= total) throw ApiError(SRUP_E_INVALID_ARGUMENT, "next_tile returned " + std::to_string(idx));
+            return idx < 0 ? -1 : idx;
+        }
+        if (o.tiles) return li < static_cast<size_t>(std::max(o.tile_count, 0)) ? o.tiles[li++] : -1;
+        return li < static_cast<size_t>(total) ? static_cast<int>(li++) : -1;
+    };
+    h.has = [&](int i) { return J.has(i); };
+    h.done_count = [&] { return J.done(); };
+    h.poll = [&] { check_cancel(cf); };
+    h.finished = [&](int, int, srup_tile_result& res) {
+        if (o.on_tile) o.on_tile(o.user, job, &res);
+    };
+    h.worker_scope = [&](int w, const std::atomic<int>& stop, const std::function<void()>& body) {
+        EngineSlot& sl = *e.slots[w];
+        try {
+            select_device(sl.device);
+        } catch (...) {
+            rethrow_with_prefix(std::current_exception(), device_label(sl));
+        }
+        CancelScope cancel_scope(CancelFlag{cf.a, cf.b, &stop});  // the caller's token, Eject, and the other devices
+        SpillGuard spill_guard;
+        body();
+    };
+    h.compute = [&](int w, int idx) -> srup_tile_result {
+        EngineSlot& sl = *e.slots[w];
+        srup_tile_result res{};
+        res.size = sizeof res;
+        res.index = idx, res.row = idx / g.cols(), res.col = idx % g.cols();
+        const Rect v = g.visible_rect(idx);
+        res.visible = srup_rect{v.x, v.y, v.w, v.h};
+        res.device = sl.device;
+        try {
+            std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, current_cancel());
+            bind_job(J, e, t, att_name);
+            J.store(idx, std::move(px));
+            sl.ran = true;
+        } catch (const CudaError& ce) {
+            if (is_sticky_cuda_error(ce.code())) sl.lost = true, e.lost = true;
+            rethrow_with_prefix(std::current_exception(), device_label(sl));
+        } catch (...) {
+            rethrow_with_prefix(std::current_exception(), device_label(sl));
+        }
+        return res;
+    };
+    run_tile_dispatch(static_cast<int>(e.slots.size()), total, h);
 }
 
 }  // namespace
@@ -432,6 +749,24 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         srup_engine_options_init(&d);
         const srup_engine_options o = read_struct(opt, d);
         if (!o.transformer_path || !o.vae_path) throw ApiError(SRUP_E_INVALID_ARGUMENT, "transformer or VAE path is null");
+        // The devices: the list (distinct indices, at most SRUP_MAX_DEVICES), or the single `device`.
+        std::vector<int> devs;
+        if (o.device_count < 0) throw ApiError(SRUP_E_INVALID_ARGUMENT, "device_count must not be negative");
+        if (o.devices && o.device_count > 0) {
+            if (o.device_count > SRUP_MAX_DEVICES)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "at most " + std::to_string(SRUP_MAX_DEVICES) +
+                                                            " devices, not " + std::to_string(o.device_count));
+            for (int32_t i = 0; i < o.device_count; ++i) {
+                const int dev = o.devices[i];
+                if (dev < 0)
+                    throw ApiError(SRUP_E_INVALID_ARGUMENT, "device index " + std::to_string(dev) + " is negative");
+                if (std::find(devs.begin(), devs.end(), dev) != devs.end())
+                    throw ApiError(SRUP_E_INVALID_ARGUMENT, "device " + std::to_string(dev) + " is listed twice");
+                devs.push_back(dev);
+            }
+        } else {
+            devs.push_back(o.device);
+        }
         std::unique_lock lk(g_engine_mutex);
         if (g_engine) throw ApiError(SRUP_E_BUSY, "an engine is already loaded in this process; destroy it first");
         CancelFlag cf = cancel ? &cancel->flag : nullptr;
@@ -440,7 +775,10 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         if (o.progress) o.progress(o.progress_user, 0.0);
 
         auto e = std::make_unique<srup_engine>();
-        e->device = o.device;
+        for (int dev : devs) {
+            e->slots.push_back(std::make_unique<EngineSlot>());
+            e->slots.back()->device = dev;
+        }
         srup_file_info_init(&e->tinfo);
         srup_file_info_init(&e->vinfo);
         for (auto [path, info, kind, what] :
@@ -460,64 +798,52 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         int32_t n = 0;
         const srup_status dc = srup_device_count(&n);
         if (dc != SRUP_OK) throw ApiError(dc, srup_last_error_message());
-        if (o.device < 0 || o.device >= n) throw ApiError(SRUP_E_NO_DEVICE, "no CUDA device " + std::to_string(o.device));
-        srup_device_info di{};
-        di.size = sizeof di;
-        const srup_status ds = srup_device_get_info(o.device, &di);
-        if (ds != SRUP_OK) throw ApiError(ds, srup_last_error_message());
-        if (!di.supported)
-            throw ApiError(SRUP_E_DEVICE_UNSUPPORTED, std::string(di.name) + " (compute capability " +
-                                                          std::to_string(di.cc_major) + "." + std::to_string(di.cc_minor) +
-                                                          ") is older than the minimum, 8.6 (RTX 30 series)");
-        select_device(o.device);
+        const bool several = e->slots.size() > 1;
+        if (several && n == 0) throw ApiError(SRUP_E_NO_DEVICE, "no CUDA device");
+        for (auto& s : e->slots) {
+            // one device: as in API version 1; a list of several: every entry must be a supported device
+            if (s->device < 0 || s->device >= n)
+                throw ApiError(several ? SRUP_E_INVALID_ARGUMENT : SRUP_E_NO_DEVICE,
+                               "no CUDA device " + std::to_string(s->device));
+            srup_device_info di{};
+            di.size = sizeof di;
+            const srup_status ds = srup_device_get_info(s->device, &di);
+            if (ds != SRUP_OK) throw ApiError(ds, srup_last_error_message());
+            s->name = di.name;
+            if (!di.supported)
+                throw ApiError(several ? SRUP_E_INVALID_ARGUMENT : SRUP_E_DEVICE_UNSUPPORTED,
+                               (several ? "GPU " + std::to_string(s->device) + ": " : std::string()) +
+                                   std::string(di.name) + " (compute capability " + std::to_string(di.cc_major) +
+                                   "." + std::to_string(di.cc_minor) +
+                                   ") is older than the minimum, 8.6 (RTX 30 series)");
+        }
 
         const bool int8_file = e->tinfo.precision == SRUP_PRECISION_INT8_CONVROT;
-        Int8Path path = o.int8 == SRUP_INT8_DEQUANT ? Int8Path::Dequant : Int8Path::Fused;
-        if (path == Int8Path::Fused && int8_file && !have_w8a8())
+        LoadPlan plan;
+        plan.transformer_path = o.transformer_path;
+        plan.vae_path = o.vae_path;
+        plan.path = o.int8 == SRUP_INT8_DEQUANT ? Int8Path::Dequant : Int8Path::Fused;
+        if (plan.path == Int8Path::Fused && int8_file && !have_w8a8())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this build has no fused INT8 kernels; use SRUP_INT8_DEQUANT");
-        // Dedicated memory first: refuse at once instead of loading weights the driver would put in system RAM.
-        SRUP_CUDA(cudaFree(nullptr));  // the CUDA context, so that the free figure is the process's own
-        {
-            const bool fused = int8_file && path == Int8Path::Fused;
-            const uint64_t weights =
-                (fused || !int8_file ? e->tinfo.device_bytes : e->tinfo.device_bytes_dequant) + e->vinfo.device_bytes;
-            require_dedicated(weights + load_extra_bytes(fused), device_margin_bytes());
-        }
-        SpillGuard spill_guard;
-        const size_t before = mem_stats().current;
-        LoadMonitor monitor;
-        monitor.total = e->tinfo.file_bytes + e->vinfo.file_bytes;
-        monitor.progress = o.progress;
-        monitor.user = o.progress_user;
-        struct MonitorScope {
-            LoadMonitor* prev;
-            explicit MonitorScope(LoadMonitor* m) : prev(current_load_monitor()) { current_load_monitor() = m; }
-            ~MonitorScope() { current_load_monitor() = prev; }
-        } monitor_scope(&monitor);
-        try {
-            e->up = std::make_unique<Upscaler>();
+        plan.fused = int8_file && plan.path == Int8Path::Fused;
+        plan.weights =
+            (plan.fused || !int8_file ? e->tinfo.device_bytes : e->tinfo.device_bytes_dequant) + e->vinfo.device_bytes;
+        const uint64_t file_bytes = e->tinfo.file_bytes + e->vinfo.file_bytes;
+        if (!several) {
+            LoadMonitor monitor;
+            monitor.total = file_bytes;
+            monitor.progress = o.progress;
+            monitor.user = o.progress_user;
             try {
-                e->up->open(std::filesystem::path(o.transformer_path), std::filesystem::path(o.vae_path), path);
+                load_slot(*e->slots[0], plan, &monitor);
             } catch (...) {
-                release_in_background(std::move(e->up), o.device);
+                release_slots(e->slots);
                 throw;
             }
-        } catch (const ApiError&) {
-            throw;
-        } catch (const Cancelled&) {
-            throw;
-        } catch (const DeviceOutOfMemory&) {
-            throw;
-        } catch (const CudaError&) {
-            throw;
-        } catch (const std::bad_alloc&) {
-            throw;
-        } catch (const std::exception& ex) {
-            throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot load the model: ") + ex.what());
+        } else {
+            load_slots_parallel(e->slots, plan, cf, file_bytes, o.progress, o.progress_user);
         }
-        e->int8 = int8_file ? (e->up->transformer()->w8a8() ? 1 : 2) : 0;
-        e->weights = mem_stats().current - before;
-        reset_peak();
+        e->int8 = int8_file ? (e->slots[0]->up->transformer()->w8a8() ? 1 : 2) : 0;
         if (o.progress) o.progress(o.progress_user, 1.0);
         g_engine = e.get();
         *out = e.release();
@@ -535,7 +861,11 @@ srup_status srup_engine_destroy(srup_engine* e) {
         e->abort.store(1);
         while (e->busy.load()) Sleep(1);
         std::unique_lock lk(g_engine_mutex);
-        if (!e->lost) cudaSetDevice(e->device);
+        for (auto& s : e->slots) {  // each device's memory under that device
+            if (!s->lost) cudaSetDevice(s->device);
+            s.reset();
+            cudaGetLastError();
+        }
         delete e;
         cudaGetLastError();
         if (g_engine == e) g_engine = nullptr;
@@ -546,7 +876,11 @@ srup_status srup_engine_destroy(srup_engine* e) {
 srup_status srup_device_release(int32_t device) {
     return api_guard([&] {
         std::unique_lock lk(g_engine_mutex);
-        if (g_engine) throw ApiError(SRUP_E_BUSY, "an engine still exists; destroy it first");
+        if (g_engine)
+            for (const auto& s : g_engine->slots)
+                if (s->device == device)
+                    throw ApiError(SRUP_E_BUSY, "an engine still uses CUDA device " + std::to_string(device) +
+                                                    "; destroy it first");
         wait_for_release();
         int n = 0;
         if (cudaGetDeviceCount(&n) != cudaSuccess || device < 0 || device >= n) {
@@ -567,10 +901,13 @@ srup_status srup_engine_trim(srup_engine* e) {
         BusyFlag b(e->busy, "the engine");
         e->busy_thread.store(GetCurrentThreadId());
         if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
-        select_device(e->device);
-        e->up->transformer()->release_scratch();
-        e->up->vae()->release_scratch();
-        e->d_tile.free(), e->d_mode.free(), e->d_lq.free(), e->d_pred.free(), e->d_corr.free(), e->d_out.free();
+        for (auto& sp : e->slots) {
+            EngineSlot& s = *sp;
+            select_device(s.device);
+            s.up->transformer()->release_scratch();
+            s.up->vae()->release_scratch();
+            s.d_tile.free(), s.d_mode.free(), s.d_lq.free(), s.d_pred.free(), s.d_corr.free(), s.d_out.free();
+        }
         return SRUP_OK;
     });
 }
@@ -589,17 +926,33 @@ srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out
         if (!e || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or out is null");
         srup_engine_memory r{};
         r.size = sizeof r;
-        r.held = mem_stats().current;
-        r.weights = e->weights;
-        r.scratch = r.held > r.weights ? r.held - r.weights : 0;
-        r.peak = mem_stats().peak;
-        if (!e->lost) {
-            cudaSetDevice(e->device);
-            size_t f = 0, t = 0;
-            if (cudaMemGetInfo(&f, &t) == cudaSuccess) r.device_free = f, r.device_total = t;
-            cudaGetLastError();
+        for (const auto& s : e->slots) {  // the sum over the devices
+            const srup_engine_memory m = slot_memory(*s);
+            r.held += m.held, r.weights += m.weights, r.scratch += m.scratch, r.peak += m.peak;
+            r.device_free += m.device_free, r.device_total += m.device_total;
         }
         write_struct(out, r);
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_engine_get_device_count(const srup_engine* e, int32_t* count) {
+    return api_guard([&] {
+        if (!e || !count) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or count is null");
+        *count = static_cast<int32_t>(e->slots.size());
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t slot, int32_t* device,
+                                          srup_engine_memory* out) {
+    return api_guard([&] {
+        if (!e || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or out is null");
+        if (slot < 0 || slot >= static_cast<int32_t>(e->slots.size()))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "slot " + std::to_string(slot) + " out of range");
+        const EngineSlot& s = *e->slots[slot];
+        if (device) *device = s.device;
+        write_struct(out, slot_memory(s));
         return SRUP_OK;
     });
 }
@@ -607,7 +960,7 @@ srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out
 srup_status srup_engine_reset_peak(srup_engine* e) {
     return api_guard([&] {
         if (!e) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine is null");
-        reset_peak();
+        for (const auto& s : e->slots) reset_peak(s->device);
         return SRUP_OK;
     });
 }
@@ -645,7 +998,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this transformer file does not support x" + std::to_string(s.scale));
         const float t = s.timestep > 0.0f ? s.timestep : creativity_timesteps(s.scale).at(s.creativity);
         try {
-            e->up->transformer()->timestep_index(t);
+            e->slots[0]->up->transformer()->timestep_index(t);
         } catch (const std::exception& ex) {
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, ex.what());
         }
@@ -659,24 +1012,29 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         }
 
         require_system_commit();
-        select_device(e->device);
+        if (e->slots.size() > 1) {
+            run_on_devices(*e, job, o, t, att, att_name, cf);
+            return SRUP_OK;
+        }
+        EngineSlot& sl = *e->slots[0];
+        select_device(sl.device);
         SpillGuard spill_guard;
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
-            const uint64_t want = scratch_device_bytes(fused, s.attention) + (e->ran ? 0 : run_extra_bytes(fused));
-            const uint64_t held = mem_stats().current - e->weights;
+            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t held = mem_stats(sl.device).current - sl.weights;
             if (want > held + 64 * (1ull << 20)) require_dedicated(want - held, device_margin_bytes());
         }
         try {
-            e->up->transformer()->set_attention(att);
-            e->up->vae()->set_exact_input(s.exact_input != 0);
-            e->d_tile.ensure(kTileElems * 4);
-            e->d_mode.ensure(kLatElems * 2);
-            e->d_lq.ensure(kLatElems * 4);
-            e->d_pred.ensure(kLatElems * 4);
-            e->d_corr.ensure(kLatElems * 4);
-            e->d_out.ensure(kTileElems * 2);
-            e->h_tile.resize(kTileElems);
+            sl.up->transformer()->set_attention(att);
+            sl.up->vae()->set_exact_input(s.exact_input != 0);
+            sl.d_tile.ensure(kTileElems * 4);
+            sl.d_mode.ensure(kLatElems * 2);
+            sl.d_lq.ensure(kLatElems * 4);
+            sl.d_pred.ensure(kLatElems * 4);
+            sl.d_corr.ensure(kLatElems * 4);
+            sl.d_out.ensure(kTileElems * 2);
+            sl.h_tile.resize(kTileElems);
 
             size_t li = 0;
             for (;;) {
@@ -701,26 +1059,15 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                 res.index = idx, res.row = idx / g.cols(), res.col = idx % g.cols();
                 const Rect v = g.visible_rect(idx);
                 res.visible = srup_rect{v.x, v.y, v.w, v.h};
-                std::unique_ptr<uint16_t[]> px = compute_tile(*e, J, idx, t, res, cf);
-                {
-                    std::lock_guard lk(J.binding_mutex);
-                    if (!J.binding.bound) {
-                        ModelBinding& b = J.binding;
-                        b.bound = true;
-                        b.transformer_fp = e->tinfo.fingerprint, b.vae_fp = e->vinfo.fingerprint;
-                        b.int8_path = e->int8;
-                        b.transformer = e->tinfo, b.vae = e->vinfo;
-                        b.transformer_name = e->tname, b.vae_name = e->vname;
-                        b.timestep = t;
-                        b.attention = att_name;
-                    }
-                }
+                res.device = sl.device;
+                std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, cf);
+                bind_job(J, *e, t, att_name);
                 J.store(idx, std::move(px));
-                e->ran = true;
+                sl.ran = true;
                 if (o.on_tile) o.on_tile(o.user, job, &res);
             }
         } catch (const CudaError& ce) {
-            if (is_sticky_cuda_error(ce.code())) e->lost = true;
+            if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
             throw;
         }
         return SRUP_OK;

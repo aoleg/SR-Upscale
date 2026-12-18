@@ -1,5 +1,7 @@
 #include "Settings.h"
 
+#include "Gpus.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -69,6 +71,7 @@ namespace srup_app
         suffix = clean.empty() ? L"upscaled" : clean;
         overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
+        gpus = NormalizeGpuList(gpus);
         if (!std::isfinite(divider)) divider = 0.5;
         divider = std::clamp(divider, 0.0, 1.0);
         // The window clamps it again to its own limits (at least the default, at most 30 % of the window).
@@ -204,6 +207,7 @@ namespace srup_app
         kb("int8_fused", s.int8Fused);
         kd("overlap", s.overlap);
         ki("tile_cap", s.tileCap);
+        kv("gpus", JoinGpuList(s.gpus));
         if (s.window.valid)
         {
             kv("window", std::to_string(s.window.x) + "," + std::to_string(s.window.y) + "," + std::to_string(s.window.width) +
@@ -268,6 +272,7 @@ namespace srup_app
             else if (key == "int8_fused") b(s.int8Fused);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
+            else if (key == "gpus") s.gpus = SplitGpuList(v);
             else if (key == "window")
             {
                 int64_t f[4];

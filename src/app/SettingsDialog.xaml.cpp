@@ -7,6 +7,7 @@
 #include "AppContext.h"
 #include "Pickers.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -57,6 +58,7 @@ namespace winrt::SRUpscale::implementation
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
+        BuildGpuList();
         m_loading = false;
         UpdateOutputUi();
     }
@@ -361,6 +363,73 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         Ctx().settings.tileCap = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 256);
+    }
+
+    // ---- graphics cards ----------------------------------------------------------------------------------------
+
+    // One check box per CUDA device, labelled "name (memory)". The ticked ones are the saved choice as it resolves
+    // against the cards present (Gpus.h); a card the engine does not support is shown disabled. With a single usable
+    // card it is ticked and disabled, and at least one card always stays ticked.
+    void SettingsDialog::BuildGpuList()
+    {
+        GpuList().Children().Clear();
+        m_gpuBoxes.clear();
+        m_gpus = ListGpus(Ctx().engine);
+        GpuNone().Visibility(m_gpus.empty() ? Visibility::Visible : Visibility::Collapsed);
+        size_t usable = 0;
+        for (auto const& g : m_gpus)
+            if (g.supported) ++usable;
+        auto& s = Ctx().settings;
+        GpuChoice choice = ResolveGpus(s.gpus, m_gpus);
+        if (usable == 1)
+        {
+            // The only usable card is the one in use, even when card 0 (the default) is one the engine cannot use.
+            for (auto const& g : m_gpus)
+                if (g.supported && std::find(choice.devices.begin(), choice.devices.end(), g.index) == choice.devices.end())
+                {
+                    s.gpus = {g.uuid};
+                    choice = ResolveGpus(s.gpus, m_gpus);
+                }
+        }
+        for (auto const& g : m_gpus)
+        {
+            std::wstring const memory = StrF(L"GpuMemory", {std::to_wstring(std::lround(double(g.totalBytes) / 1073741824.0))}).c_str();
+            std::wstring const name = FromUtf8(g.name);
+            std::wstring const label = std::wstring(StrF(g.supported ? L"GpuCard" : L"GpuCardUnsupported", {name, memory}));
+            CheckBox box;
+            box.Content(box_value(label));
+            Automation::AutomationProperties::SetName(box, hstring(label));
+            box.Tag(box_value(g.index));
+            box.IsChecked(g.supported && std::find(choice.devices.begin(), choice.devices.end(), g.index) != choice.devices.end());
+            box.IsEnabled(g.supported && usable > 1);
+            box.Click({get_weak(), &SettingsDialog::OnGpuClicked}); // weak: the dialog owns the box
+            GpuList().Children().Append(box);
+            m_gpuBoxes.push_back(box);
+        }
+    }
+
+    void SettingsDialog::OnGpuClicked(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto const clicked = sender.as<CheckBox>();
+        std::vector<int32_t> chosen;
+        for (auto const& box : m_gpuBoxes)
+            if (box.IsChecked().GetBoolean()) chosen.push_back(unbox_value<int32_t>(box.Tag()));
+        if (chosen.empty())
+        {
+            // The last card cannot be unticked.
+            clicked.IsChecked(true);
+            chosen.push_back(unbox_value<int32_t>(clicked.Tag()));
+        }
+        else if (chosen.size() > kMaxGpus)
+        {
+            // One engine uses at most eight cards.
+            clicked.IsChecked(false);
+            chosen.erase(std::remove(chosen.begin(), chosen.end(), unbox_value<int32_t>(clicked.Tag())), chosen.end());
+        }
+        // Saved by card UUID, so the choice follows the card when the numbering changes. The main window reloads the
+        // model on the new cards when this dialog closes.
+        Ctx().settings.gpus = GpusToSave(m_gpus, chosen);
     }
 
     // ---- about -------------------------------------------------------------------------------------------------
