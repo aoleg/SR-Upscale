@@ -8,6 +8,7 @@
 
 #include "AppContext.h"
 #include "Buckets.h"
+#include "Measures.h"
 #include "Grey.h"
 #include "ImageInfo.h"
 #include "MemoryCheck.h"
@@ -202,7 +203,8 @@ namespace winrt::SRUpscale::implementation
             if (source && resize.mode == ResizeMode::Auto)
             {
                 // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
-                // measurement, the placement, the crop and reduction to the recipe's input in one step, the job.
+                // measurement, the placement, the print-screen score and (for a source at least as large as its
+                // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
                 automatic = std::make_shared<AutoPrepared>();
                 int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
                 PixelSize const size{uint32_t(sw), uint32_t(sh)};
@@ -218,6 +220,9 @@ namespace winrt::SRUpscale::implementation
                     rgb = flattened.data();
                 }
                 automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
+                InputPlan const placed = PlanInput(size, options);
+                if (!placed.skipped)
+                    automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
                 automatic->plan = PlanInput(size, options, automatic->measures);
                 InputPlan const& plan = automatic->plan;
                 if (plan.skipped) automatic->skipped = true;
@@ -306,8 +311,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (w.automatic && id == m_current)
         {
-            UpdateViewerGeometry(); // the model's output of this picture (the recipe may depend on its pixels)
-            UpdateRunEstimate();    // or why it is skipped
+            UpdateSizesText(); // the measured recipe and the model's output of this picture, or why it is skipped
         }
     }
 
@@ -912,6 +916,7 @@ namespace winrt::SRUpscale::implementation
             f.bwResidue = w.bw.residue;
             f.blackAndWhite = w.bw.blackAndWhite;
             f.measures = w.measures;
+            if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
         }
         std::wstring const report = copyRoot + L"\\" + kReportFileName;
         // The copy's top folder may not exist yet (a skipped first picture).

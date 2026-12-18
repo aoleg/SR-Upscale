@@ -47,6 +47,11 @@
   <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much new fine detail the upscaler draws. Lower keeps the original look; higher adds pores, hair and texture, and also sharpens noise already in the picture.</value></data>
   <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Creativity</value></data>
   <data name="CreativityValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Creativity value</value></data>
+  <data name="DetailSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Detail and grain</value></data>
+  <data name="DetailSliderFaithful.Text" xml:space="preserve"><value>More faithful</value></data>
+  <data name="DetailSliderFaster.Text" xml:space="preserve"><value>Faster</value></data>
+  <data name="DetailSliderHeader.Text" xml:space="preserve"><value>Detail and grain</value></data>
+  <data name="DetailSliderNote.Text" xml:space="preserve"><value>How much fine detail or grain makes a picture get the faithful recipe instead of the cheap one. A printed screen always gets the cheap one, which removes its dots.</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>New random seed</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>New random seed</value></data>
   <data name="DividerName" xml:space="preserve"><value>Before and after divider</value></data>

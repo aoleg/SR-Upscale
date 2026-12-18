@@ -158,6 +158,19 @@
                 </ComboBox>
                 <TextBlock x:Uid="FaithfulNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Spacing="2">
+                    <TextBlock x:Uid="DetailSliderHeader" />
+                    <Grid Width="260" HorizontalAlignment="Left">
+                        <Slider x:Name="DetailSlider" x:Uid="DetailSlider" Minimum="0" Maximum="2" StepFrequency="1" TickFrequency="1"
+                                TickPlacement="Outside" SnapsTo="Ticks" IsThumbToolTipEnabled="False" ValueChanged="OnDetailSliderChanged" />
+                    </Grid>
+                    <Grid Width="260" HorizontalAlignment="Left">
+                        <TextBlock x:Uid="DetailSliderFaster" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Left" />
+                        <TextBlock x:Uid="DetailSliderFaithful" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                    </Grid>
+                </StackPanel>
+                <TextBlock x:Uid="DetailSliderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 

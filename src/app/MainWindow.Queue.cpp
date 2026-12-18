@@ -570,7 +570,9 @@ namespace winrt::SRUpscale::implementation
             UpdateRunEstimate();
             return;
         }
-        InputPlan const plan = PlanInput(src, o);
+        // Auto: once the picture is prepared, its measured plan (the recipe depends on its pixels).
+        InputPlan plan = PlanInput(src, o);
+        if (auto w = m_work.find(m_current); w != m_work.end() && w->second.automatic && w->second.key == JobKey()) plan = w->second.plan;
         PixelSize const in = plan.input;
         PixelSize const out = plan.result;
         auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };

@@ -70,6 +70,7 @@ namespace winrt::SRUpscale::implementation
         ResolutionCombo().SelectedIndex(int32_t(std::find(std::begin(kTiers), std::end(kTiers), b.resolution) - std::begin(kTiers)));
         TooSmallCombo().SelectedIndex(static_cast<int32_t>(b.tooSmall));
         FaithfulCombo().SelectedIndex(static_cast<int32_t>(b.faithful));
+        DetailSlider().Value(b.slider);
         m_loading = false;
         UpdateOutputUi();
         UpdateMinimumTiers();
@@ -442,6 +443,13 @@ namespace winrt::SRUpscale::implementation
                 if (n++ == i) b.minimumTier = tier;
             }
         }
+    }
+
+    // Detail and grain: 0 "Faster" (the cheap recipe more often) to 2 "More faithful".
+    void SettingsDialog::OnDetailSliderChanged(IInspectable const&, Controls::Primitives::RangeBaseValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        Ctx().settings.options.buckets.slider = std::clamp(static_cast<int32_t>(std::lround(e.NewValue())), 0, 2);
     }
 
     // ---- engine ------------------------------------------------------------------------------------------------
