@@ -92,6 +92,14 @@ namespace srup_app
                 FindClose(h);
                 std::sort(files.begin(), files.end(), NaturalLess);
                 std::sort(dirs.begin(), dirs.end(), NaturalLess);
+                // A tree copy beside its source ("photos_upscaled" next to "photos") is results, not sources.
+                std::vector<std::wstring> sources;
+                for (auto const& name : dirs)
+                {
+                    if (IsTreeCopyBeside(name, dirs, suffix)) plan.copies.push_back(Join(dir, name));
+                    else sources.push_back(name);
+                }
+                dirs = std::move(sources);
                 for (auto const& name : files)
                 {
                     std::wstring full = Join(dir, name);
@@ -127,6 +135,17 @@ namespace srup_app
             if (!std::iswdigit(stem[i])) return false;
         std::wstring head = stem.substr(0, us);
         return head.size() > tail.size() && head.compare(head.size() - tail.size(), tail.size(), tail) == 0;
+    }
+
+    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix)
+    {
+        if (suffix.empty()) return false;
+        std::wstring const lower = Lower(name), tail = L"_" + Lower(suffix);
+        if (lower.size() <= tail.size() || lower.compare(lower.size() - tail.size(), tail.size(), tail) != 0) return false;
+        std::wstring const source = lower.substr(0, lower.size() - tail.size());
+        for (auto const& other : names)
+            if (Lower(other) == source) return true;
+        return false;
     }
 
     bool OutputFormatOfPath(std::wstring_view path, OutputFormat& format)

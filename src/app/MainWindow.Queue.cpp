@@ -113,6 +113,7 @@ namespace winrt::SRUpscale::implementation
         ExtensionSet extensions = m_extensions;
         std::wstring suffix = Ctx().settings.suffix;
         auto dispatcher = DispatcherQueue();
+        m_scanNote.clear();
         RunStatusText().Text(Str(L"QueueScanning"));
 
         co_await resume_background();
@@ -171,6 +172,12 @@ namespace winrt::SRUpscale::implementation
         else
             MessageBar().IsOpen(false);
 
+        // Tree copies found beside their sources were not scanned: said in the status line, ahead of the estimate,
+        // until the next add or run.
+        m_scanNote.clear();
+        if (!plan.copies.empty())
+            m_scanNote = plan.copies.size() == 1 ? std::wstring(StrF(L"StatusCopyLeftOut", {FileName(plan.copies.front())}))
+                                                 : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));
         bool const replacing = !m_running;
         auto added = m_queue.Add(std::move(plan), m_running);
         for (uint64_t id : added)
@@ -185,6 +192,7 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
         UpdateQueueSummary();
+        UpdateRunEstimate();
     }
 
     void MainWindow::OnIncludeSkippedClick(IInspectable const&, RoutedEventArgs const&)

@@ -61,12 +61,18 @@ namespace srup_app
         std::vector<QueueItem> skipped; // earlier results, offered with "Include them"
         std::vector<std::wstring> notImages; // files Windows cannot decode, by extension
         std::vector<std::wstring> missing;   // paths that no longer exist or cannot be read
+        std::vector<std::wstring> copies;    // subfolders "<X>_<suffix>" beside their "<X>": tree copies, not scanned
         bool hadFolder = false;
     };
 
+    // In a folder holding `names` (its subfolders), whether the subfolder `name` is a tree copy of one beside it:
+    // "<X>_<suffix>" while "<X>" is there too. Such a folder is not scanned as a source.
+    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix);
+
     // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
-    // results skipped; files given together are skipped by the same rule; a single file given alone is always queued
-    // (a single result is handled by its record, section 6.2). `cancelled` is polled during long scans.
+    // results skipped, tree copies beside their sources left out; files given together are skipped by the same rule;
+    // a single file given alone is always queued (a single result is handled by its record, section 6.2).
+    // `cancelled` is polled during long scans.
     AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
                     RecordProbe const& hasRecord, std::function<bool()> const& cancelled = {});
 

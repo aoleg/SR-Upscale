@@ -326,6 +326,8 @@
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
   <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
   <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>
+  <data name="StatusCopiesLeftOut" xml:space="preserve"><value>Left out {0} copies made beside their source folders.</value></data>
+  <data name="StatusCopyLeftOut" xml:space="preserve"><value>Left out {0}: a copy made beside its source folder.</value></data>
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
   <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>

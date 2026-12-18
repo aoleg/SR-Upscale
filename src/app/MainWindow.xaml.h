@@ -338,6 +338,7 @@ namespace winrt::SRUpscale::implementation
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
         size_t m_runSaved = 0, m_runFailed = 0;
+        std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
         std::set<std::wstring> m_reserved; // output names given in this run
         std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run

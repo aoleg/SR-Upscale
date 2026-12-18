@@ -317,6 +317,7 @@ namespace winrt::SRUpscale::implementation
         m_runItem = 0;
         m_runSaved = 0;
         m_runFailed = 0;
+        m_scanNote.clear();
         m_reserved.clear();
         m_runStart = std::chrono::steady_clock::now();
         for (uint64_t id : m_runIds)
@@ -803,22 +804,26 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateRunEstimate()
     {
         if (m_running) return;
+        // A note from the last scan (tree copies left out) comes first.
+        auto show = [this](std::wstring const& text) {
+            RunStatusText().Text(m_scanNote.empty() ? text : text.empty() ? m_scanNote : m_scanNote + L" " + text);
+        };
         if (CurrentViewOnly())
         {
-            RunStatusText().Text(L""); // a result shown on its own is not upscaled
+            show(L""); // a result shown on its own is not upscaled
             return;
         }
         auto known = m_sizeById.find(m_current);
         if (known == m_sizeById.end() || known->second.w == 0)
         {
-            RunStatusText().Text(L"");
+            show(L"");
             return;
         }
         auto const& s = Ctx().settings;
         int32_t const tiles = TileCountFor(PreResize(known->second, s.options.resize), s.options.scale, s.overlap);
         if (tiles <= 0)
         {
-            RunStatusText().Text(L"");
+            show(L"");
             return;
         }
         int32_t left = tiles;
@@ -842,7 +847,7 @@ namespace winrt::SRUpscale::implementation
             uint64_t const available = AvailableHostMemory();
             if (available && estimate.host_job > available) text += L" " + std::wstring(StrF(L"HostMemoryWarning", {FormatBytes(estimate.host_job), FormatBytes(available)}));
         }
-        RunStatusText().Text(text);
+        show(text);
     }
 
     void MainWindow::UpdateUpscaleUi()
