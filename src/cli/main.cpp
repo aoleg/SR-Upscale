@@ -63,7 +63,7 @@ int cmd_info(std::vector<std::string> args) {
     for (const auto& a : args)
         if (a.rfind("--", 0) == 0) throw UsageError("unknown option " + a + " for info");
     if (args.empty()) {
-        std::fprintf(stderr, "usage: srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png> [...]\n");
+        std::fprintf(stderr, "usage: srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n");
         return 2;
     }
     int rc = 0;
@@ -72,10 +72,10 @@ int cmd_info(std::vector<std::string> args) {
         std::printf("== %s\n", a.c_str());
         std::wstring ext = p.extension().wstring();
         for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
-        if (ext == L".png") {  // the parameter record of a result
+        if (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".webp") {  // the parameter record of a result
             srup_record_state st = SRUP_RECORD_NONE;
             srup_record* r = nullptr;
-            const srup_status s = srup_png_read_record(p.c_str(), &st, &r);
+            const srup_status s = srup_image_read_record(p.c_str(), &st, &r);
             if (s != SRUP_OK) {
                 std::printf("error: %s %s\n", srup_status_name(s), srup_last_error_message());
                 rc = 1;
@@ -90,10 +90,6 @@ int cmd_info(std::vector<std::string> args) {
                             srup_record_version_minor(r), srup_record_software(r), srup_record_json(r));
                 srup_record_destroy(r);
             }
-            continue;
-        }
-        if (ext == L".jpg" || ext == L".jpeg" || ext == L".webp") {  // results in these types have no record
-            std::printf("record:      none (only PNG results carry one)\n");
             continue;
         }
         try {
@@ -655,12 +651,9 @@ int cmd_upscale(const std::vector<std::string>& args) {
     api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
     const double t_blend = sw.seconds();
     sw = Stopwatch();
-    {  // the file; a PNG with the parameter record unless --no-record (then byte-identical to earlier builds' output)
+    {  // the file, with the parameter record unless --no-record (then a PNG is byte-identical to earlier builds' output)
         srup_record* rec = nullptr;
-        if (out_type.type != SRUP_FILE_TYPE_PNG && !o.has("no-record"))
-            std::fprintf(stderr, "note: a %s result carries no parameter record (only PNG does)\n",
-                         out_type.type == SRUP_FILE_TYPE_JPEG ? "JPEG" : "WebP");
-        if (out_type.type == SRUP_FILE_TYPE_PNG && !o.has("no-record")) {
+        if (!o.has("no-record")) {
             srup_record_extra x;
             srup_record_extra_init(&x);
             x.app_version = srup_engine_version();
@@ -807,14 +800,15 @@ void usage() {
     std::printf(
         "usage:\n"
         "  srupscale-cli gpu\n"
-        "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png> [...]\n"
+        "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
         "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk]\n"
-        "      The output's extension sets the file type: PNG (with the parameter record), JPEG (4:4:4, --quality 1-100,\n"
-        "      default 95) or lossless WebP (at most 16383 x 16383 pixels). JPEG and WebP carry no parameter record.\n"
+        "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
+        "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
+        "      the XMP packet) unless --no-record.\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
