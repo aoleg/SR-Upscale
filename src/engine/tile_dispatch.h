@@ -67,6 +67,16 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
         }
         cv_done.notify_one();
     };
+    // A worker's error: queued and `stop` set in one step under m. The dispatcher writes a task only under m with
+    // `stop` still 0, so no tile is handed out after the error; and the error is queued before any Cancelled it causes.
+    auto post_error = [&](int w, int idx, std::exception_ptr e) {
+        {
+            std::lock_guard lk(m);
+            completed.push_back(Done{w, idx, std::nullopt, std::move(e)});
+            stop.store(1);
+        }
+        cv_done.notify_one();
+    };
     auto worker_main = [&](int w) {
         try {
             h.worker_scope(w, stop, [&] {
@@ -83,16 +93,13 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                         R r = h.compute(w, idx);
                         post(Done{w, idx, std::optional<R>(std::move(r)), nullptr});
                     } catch (...) {
-                        // Posted before `stop` is set, so the dispatcher sees this error before any cancel it causes;
-                        // the others stop at once, even while the dispatcher is busy in a hook.
-                        post(Done{w, idx, std::nullopt, std::current_exception()});
-                        stop.store(1);
+                        // The others stop at once, even while the dispatcher is busy in a hook.
+                        post_error(w, idx, std::current_exception());
                     }
                 }
             });
         } catch (...) {
-            post(Done{w, -1, std::nullopt, std::current_exception()});
-            stop.store(1);
+            post_error(w, -1, std::current_exception());
         }
     };
     auto stop_and_join = [&](std::vector<std::thread>& threads) {
@@ -119,6 +126,20 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
         if (!error) error = e;  // recorded before `stop` is set: a cancel it causes elsewhere never comes first
         stop.store(1);
     };
+    // A hook on this thread threw. The first error in time wins: a worker error already queued (it may have come
+    // while the hook ran) is earlier than the hook's.
+    auto fail_hook = [&](std::exception_ptr e) {
+        hook_failed = true;
+        if (!error) {
+            std::lock_guard lk(m);
+            for (const auto& d : completed)
+                if (d.error) {
+                    e = d.error;
+                    break;
+                }
+        }
+        fail(e);
+    };
     constexpr int kExhausted = -1, kWait = -2;
     // The next index to hand out, kExhausted, or kWait (nothing new while tiles are in progress).
     auto pick = [&]() -> int {
@@ -144,19 +165,20 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                         if (dead[w] || assigned[w] >= 0) continue;
                         const int idx = pick();
                         if (idx == kExhausted) exhausted = true;
-                        if (idx < 0 || stop.load()) break;
+                        if (idx < 0) break;
+                        bool handed = false;
+                        {
+                            std::lock_guard lk(m);
+                            if (!stop.load()) task[w] = idx, handed = true;  // a worker sets `stop` under m
+                        }
+                        if (!handed) break;  // nothing recorded for this tile: it was never handed out
                         assigned[w] = idx;
                         in_flight[idx] = 1;
                         ++n_in_flight;
-                        {
-                            std::lock_guard lk(m);
-                            task[w] = idx;
-                        }
                         cv_work.notify_all();
                     }
                 } catch (...) {
-                    hook_failed = true;
-                    fail(std::current_exception());
+                    fail_hook(std::current_exception());
                 }
             }
             bool any_alive = false;
@@ -193,8 +215,7 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                 try {
                     h.finished(w, d.index, *d.result);
                 } catch (...) {
-                    hook_failed = true;
-                    fail(std::current_exception());
+                    fail_hook(std::current_exception());
                 }
             }
         }

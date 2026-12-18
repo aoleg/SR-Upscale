@@ -293,6 +293,82 @@ TEST(dispatch_worker_error_stops_the_other_worker_before_its_next_tile) {
     for (int i = 2; i < n; ++i) CHECK(j.computed[i].load() == 0);
 }
 
+TEST(dispatch_worker_error_during_a_callback_wins_over_the_callback_error) {
+    // Worker 0 fails tile 0 while the calling thread is held in worker 1's finished callback, which then throws: the
+    // worker's error came first and is the run's error.
+    const int n = 10;
+    FakeJob j(n);
+    std::atomic<int> errored{0};
+    auto h = make_hooks(j, in_order(n), 1, [&](int, int i) {
+        if (i == 0) {  // after worker 1 stored tile 1
+            for (int k = 0; k < 2000 && j.done.load() < 1; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            errored = 1;
+            throw DeviceError("device 0 failed", 5);
+        }
+    });
+    h.finished = [&](int, int i, Result&) {
+        if (i != 1) return;
+        for (int k = 0; k < 2000 && !errored.load(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the error is queued by now
+        throw std::runtime_error("on_tile failed");
+    };
+    int figure = 0;
+    std::string other;
+    try {
+        srup::run_tile_dispatch(2, n, h);
+    } catch (const DeviceError& e) {
+        figure = e.figure;
+    } catch (const std::exception& e) {
+        other = e.what();
+    }
+    CHECK(figure == 5);
+    CHECK(other.empty());
+    for (int i = 2; i < n; ++i) CHECK(j.computed[i].load() == 0);
+}
+
+TEST(dispatch_never_hands_out_a_tile_after_a_worker_error_stress) {
+    // Worker 0 fails its first tile at once; every tile the calling thread asked for after `stop` was set must never
+    // reach a worker, and the error is always worker 0's (never a Cancelled it caused).
+    int bad_error = 0, late = 0;
+    for (int run = 0; run < 200; ++run) {
+        const int n = 40;
+        FakeJob j(n);
+        std::atomic<const std::atomic<int>*> stop{nullptr};
+        std::vector<std::atomic<int>> asked_after_stop(n);
+        for (auto& a : asked_after_stop) a = 0;
+        auto order = in_order(n);
+        auto h = make_hooks(j, [&] {
+            const int i = order();
+            const std::atomic<int>* s = stop.load();
+            if (i >= 0 && s && s->load()) asked_after_stop[i] = 1;
+            return i;
+        }, 1, [&](int w, int) {
+            if (w == 0) throw DeviceError("device 0 failed", 3);
+        });
+        auto inner_scope = h.worker_scope;
+        h.worker_scope = [&, inner_scope](int w, const std::atomic<int>& s, const std::function<void()>& body) {
+            stop.store(&s);
+            inner_scope(w, s, body);
+        };
+        auto compute = h.compute;
+        h.compute = [&, compute](int w, int i) {
+            if (asked_after_stop[i].load()) ++late;
+            return compute(w, i);
+        };
+        try {
+            srup::run_tile_dispatch(2, n, h);
+            ++bad_error;
+        } catch (const DeviceError& e) {
+            if (e.figure != 3) ++bad_error;
+        } catch (...) {
+            ++bad_error;
+        }
+    }
+    CHECK(bad_error == 0);
+    CHECK(late == 0);
+}
+
 TEST(dispatch_setup_error_of_an_unused_worker_is_rethrown) {
     // A one-tile job on two workers: worker 1 never gets a tile, and its set-up fails only after the tile is done
     // (the dispatcher may have left its loop by then). The error must not be lost.
