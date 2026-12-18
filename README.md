@@ -89,7 +89,18 @@ The models folder (Default puts it back to `models` beside the program) and the 
 
 ![Settings, Output](img/settings-output.png)
 
-Where results go: beside the image, or in one folder. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+Where results go: beside the image, in one folder, or in a copy of the folder tree. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+
+**In a copy of the folder tree** is made for image sets, such as a training set with captions:
+
+- A dropped folder `D:\Sets\pick` is upscaled into `D:\Sets\pick_upscaled` (the folder's name, then `_<suffix>`), with the same subfolders. A result keeps its picture's name, with the extension of the chosen file type: `bw\photo.jpg` becomes `pick_upscaled\bw\photo.png`. A file dropped on its own goes into a copy of its folder the same way.
+- *Where the copy goes:* empty, the copy goes beside the folder; Browse puts it in another folder (`E:\Out\pick_upscaled`), and Beside the folder empties the box again.
+- **The files that belong to a picture come along:** every other file in its folder with the same name before the extension (`photo.txt`, `photo.caption`, `photo.json`, ...) is copied beside its result once the result is written. Pictures the app can open are not copied as companions, nor trainer caches (`.npz`, `.safetensors`). Other files (such as a `tree.txt` listing) are not copied, and folders without results are not made. Names are kept as they are, and an existing file is never replaced; a companion that cannot be copied is noted on the picture's row, and the result stays.
+- **Stop and go on later:** a result that is already in the copy counts as done. Click Upscale again and only the pictures without a result are upscaled; the others show *Done earlier* and are not touched, but companions missing beside them are copied.
+- **Two pictures, one result name:** `photo.jpg` and `photo.png` in one folder would both become `photo.png`. The first in the queue is upscaled; the other is marked *not upscaled* with the first one's name. Results are never numbered in this mode.
+- **Nothing is written in the folder being upscaled:** a run whose copy would land inside a dropped folder, be that folder, or contain it (for example a copy folder chosen inside the set) does not start, and the message says why.
+
+**Save grey pictures as greyscale** (off by default): when the source picture is grey, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to grey pictures; this takes it out, and the files are smaller. A picture counts as grey when its pixels hardly differ between R, G and B: a toned print (sepia, cyanotype) is colour. It applies to every place results go and to Save as.
 
 The file format: PNG (the default), JPEG or WebP (lossless).
 
@@ -101,7 +112,7 @@ JPEG and WebP results do not store the settings, so opening one again does not r
 
 ## Batch mode
 
-It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
+It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). For a set to be upscaled into a copy of itself, with captions and other companion files, and to be stopped and continued later, choose *In a copy of the folder tree* in Settings > Output. A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
 Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is an 8-bit sRGB image without transparency: PNG by default, or JPEG or lossless WebP (Settings > Output).
 
@@ -171,7 +182,7 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 - **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Only PNG results carry it: the app always writes it into a PNG; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
 - **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
-- **Disk:** results go beside the images or into the output folder you set; models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
+- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
 - **Removing it:** delete the folder.
 
 ## Licence
