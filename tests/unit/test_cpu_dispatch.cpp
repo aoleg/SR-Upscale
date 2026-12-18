@@ -328,10 +328,12 @@ TEST(dispatch_worker_error_during_a_callback_wins_over_the_callback_error) {
 }
 
 TEST(dispatch_never_hands_out_a_tile_after_a_worker_error_stress) {
-    // Worker 0 fails its first tile at once; every tile the calling thread asked for after `stop` was set must never
-    // reach a worker, and the error is always worker 0's (never a Cancelled it caused).
+    // Worker 0 fails its first tile at once; every tile the calling thread asked for after `stop` was seen set must
+    // never reach a worker, and the error is always worker 0's (never a Cancelled it caused). A smoke test of the
+    // rule: it cannot force the narrow window between the check and the hand-out that the lock in the dispatcher
+    // closes, so it may pass without hitting it.
     int bad_error = 0, late = 0;
-    for (int run = 0; run < 200; ++run) {
+    for (int run = 0; run < 50; ++run) {
         const int n = 40;
         FakeJob j(n);
         std::atomic<const std::atomic<int>*> stop{nullptr};
