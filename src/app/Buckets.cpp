@@ -1,5 +1,7 @@
 #include "Buckets.h"
 
+#include "Measures.h"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -252,7 +254,7 @@ namespace srup_app
         return g;
     }
 
-    RecipeChoice ChooseRecipe(Placement const& p, BucketSettings const& s, PictureMeasures const&)
+    RecipeChoice ChooseRecipe(Placement const& p, BucketSettings const& s, PictureMeasures const& m)
     {
         RecipeChoice c;
         if (p.scale == 4)
@@ -261,9 +263,37 @@ namespace srup_app
             c.reasons = "too small for x2";
             return c;
         }
-        // Task 4: every picture gets the faithful recipe at the size chosen in Settings.
-        c.recipe = s.faithful == FaithfulSize::Full ? Recipe::Full : Recipe::Reduced;
-        c.reasons = "faithful for every picture";
+        Recipe const faithful = s.faithful == FaithfulSize::Full ? Recipe::Full : Recipe::Reduced;
+        // A printed screen: only the cheap recipe removes the dots (the faithful ones keep them).
+        if (m.screenMeasured && m.screened)
+        {
+            c.recipe = Recipe::Cheap;
+            c.reasons = "screened";
+            return c;
+        }
+        // Smaller than its bucket: no pixels to spare.
+        if (int64_t(p.crop.width) * p.crop.height < int64_t(p.bucket.w) * p.bucket.h)
+        {
+            c.recipe = faithful;
+            c.reasons = "smaller than its bucket";
+            return c;
+        }
+        // Not measured (planning before the pixels are read): the faithful recipe, as the larger estimate.
+        if (!m.detailMeasured)
+        {
+            c.recipe = faithful;
+            c.reasons = "not measured";
+            return c;
+        }
+        measure::DetailCut const cut = measure::kDetailCuts[std::clamp(s.slider, 0, measure::kSliderCount - 1)];
+        if (m.top > cut.top || m.grain > cut.grain)
+        {
+            c.recipe = faithful;
+            c.reasons = m.top > cut.top && m.grain > cut.grain ? "detail and grain" : m.top > cut.top ? "detail" : "grain";
+            return c;
+        }
+        c.recipe = Recipe::Cheap;
+        c.reasons = "plain";
         return c;
     }
 

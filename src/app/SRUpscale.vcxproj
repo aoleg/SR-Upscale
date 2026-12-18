@@ -131,6 +131,7 @@
     <ClInclude Include="TreeCopy.h" />
     <ClInclude Include="Buckets.h" />
     <ClInclude Include="Report.h" />
+    <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ImageInfo.h" />
     <ClInclude Include="ImageDecode.h" />
@@ -189,6 +190,7 @@
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageInfo.cpp" />
     <ClCompile Include="MainWindow.Shell.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
