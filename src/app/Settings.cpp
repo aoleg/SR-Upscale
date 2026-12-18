@@ -57,7 +57,17 @@ namespace srup_app
             options.sharpenMethod = SharpenMethod::Bilateral;
         if (static_cast<int>(options.colorFix) < 0 || static_cast<int>(options.colorFix) > 2) options.colorFix = ColorFix::None;
         auto& r = options.resize;
-        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 5) r.mode = ResizeMode::None;
+        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 6) r.mode = ResizeMode::None;
+        auto& bk = options.buckets;
+        auto isTier = [](int32_t t) { return t == 2048 || t == 1536 || t == 1280 || t == 1024 || t == 768 || t == 512; };
+        if (bk.trainer != Trainer::AiToolkit && bk.trainer != Trainer::Musubi) bk.trainer = Trainer::AiToolkit;
+        if (!isTier(bk.resolution)) bk.resolution = 1024;
+        if (bk.tooSmall != TooSmall::LowerTier && bk.tooSmall != TooSmall::X4ThenLowerTier) bk.tooSmall = TooSmall::LowerTier;
+        if (!isTier(bk.minimumTier)) bk.minimumTier = 512;
+        bk.minimumTier = std::min(bk.minimumTier, bk.resolution);
+        if (bk.faithful != FaithfulSize::Reduced && bk.faithful != FaithfulSize::Full) bk.faithful = FaithfulSize::Reduced;
+        bk.slider = std::clamp(bk.slider, 0, 2);
+        bk.creativity = std::clamp(bk.creativity, 0, 8);
         if (static_cast<int>(r.fit) < 0 || static_cast<int>(r.fit) > 2) r.fit = FitMode::Proportional;
         if (static_cast<int>(r.condition) < 0 || static_cast<int>(r.condition) > 2) r.condition = ResizeCondition::OnlyIfLarger;
         r.width = std::clamp(r.width, 16, 65536);
@@ -149,6 +159,7 @@ namespace srup_app
             case ResizeMode::WidthAndHeight: return "width_and_height";
             case ResizeMode::LongestSide: return "longest_side";
             case ResizeMode::ShortestSide: return "shortest_side";
+            case ResizeMode::Auto: return "auto";
             default: return "none";
             }
         }
@@ -169,7 +180,10 @@ namespace srup_app
         const char* kThemes[] = {"system", "dark", "light"};
         const char* kColorFix[] = {"none", "wavelet", "adain"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
-        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side"};
+        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto"};
+        const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
+        const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
+        const char* kFaithful[] = {"reduced", "full"};
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
         const char* kOutputFormat[] = {"png", "jpeg", "webp"};
@@ -200,6 +214,13 @@ namespace srup_app
         kv("resize_fit", FitName(s.options.resize.fit));
         kv("resize_condition", ConditionName(s.options.resize.condition));
         kb("resize_expanded", s.resizeExpanded);
+        kv("bucket_trainer", kTrainer[std::clamp(static_cast<int>(s.options.buckets.trainer), 0, 1)]);
+        ki("bucket_resolution", s.options.buckets.resolution);
+        kv("bucket_too_small", kTooSmall[std::clamp(static_cast<int>(s.options.buckets.tooSmall), 0, 1)]);
+        ki("bucket_minimum_tier", s.options.buckets.minimumTier);
+        kv("bucket_faithful", kFaithful[std::clamp(static_cast<int>(s.options.buckets.faithful), 0, 1)]);
+        ki("bucket_slider", s.options.buckets.slider);
+        ki("bucket_creativity", s.options.buckets.creativity);
         ki("files_in_parallel", s.filesInParallel);
         kb("save_automatically", s.saveAutomatically);
         kw("models_folder", s.modelsFolder);
@@ -270,6 +291,13 @@ namespace srup_app
             else if (key == "resize_fit") ParseEnum(v, s.options.resize.fit, kFit);
             else if (key == "resize_condition") ParseEnum(v, s.options.resize.condition, kCondition);
             else if (key == "resize_expanded") b(s.resizeExpanded);
+            else if (key == "bucket_trainer") ParseEnum(v, s.options.buckets.trainer, kTrainer);
+            else if (key == "bucket_resolution" && ParseInt(v, i)) s.options.buckets.resolution = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
+            else if (key == "bucket_too_small") ParseEnum(v, s.options.buckets.tooSmall, kTooSmall);
+            else if (key == "bucket_minimum_tier" && ParseInt(v, i)) s.options.buckets.minimumTier = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
+            else if (key == "bucket_faithful") ParseEnum(v, s.options.buckets.faithful, kFaithful);
+            else if (key == "bucket_slider" && ParseInt(v, i)) s.options.buckets.slider = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
+            else if (key == "bucket_creativity" && ParseInt(v, i)) s.options.buckets.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
             else if (key == "files_in_parallel" && ParseInt(v, i)) s.filesInParallel = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 99));
             else if (key == "save_automatically") b(s.saveAutomatically);
             else if (key == "models_folder") s.modelsFolder = FromUtf8(v);

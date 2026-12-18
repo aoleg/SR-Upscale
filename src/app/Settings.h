@@ -13,7 +13,8 @@ namespace srup_app
     enum class Theme { System = 0, Dark = 1, Light = 2 };
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
-    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5 };
+    // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
+    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6 };
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
     enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
@@ -36,6 +37,25 @@ namespace srup_app
         ResizeCondition condition = ResizeCondition::OnlyIfLarger;
     };
 
+    // "Auto (training buckets)" (Settings > Advanced; Buckets.h): the trainer whose buckets are used, the target tier and the
+    // lowest one, what a source too small for x2 gets, the size of the faithful recipe, the slider of the choice between
+    // the cheap and the faithful recipe, and the mode's own Creativity.
+    enum class Trainer { AiToolkit = 0, Musubi = 1 };
+    enum class TooSmall { LowerTier = 0, X4ThenLowerTier = 1 };
+    enum class FaithfulSize { Reduced = 0, Full = 1 };
+
+    struct BucketSettings
+    {
+        Trainer trainer = Trainer::AiToolkit;
+        int32_t resolution = 1024;  // the target tier: 2048, 1536, 1280, 1024, 768 or 512
+        TooSmall tooSmall = TooSmall::LowerTier;
+        int32_t minimumTier = 512;  // a tier of the ladder, not above the resolution
+        FaithfulSize faithful = FaithfulSize::Reduced;
+        int32_t slider = 1;         // 0 faster .. 2 more faithful
+        int32_t creativity = 1;     // 0..8, used instead of the ordinary Creativity in this mode
+        bool operator==(BucketSettings const&) const = default;
+    };
+
     // Options that change pixels and travel in the parameter record (with the engine choices).
     struct UpscaleOptions
     {
@@ -47,6 +67,7 @@ namespace srup_app
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
         ResizeSettings resize;
+        BucketSettings buckets; // with resize.mode Auto
     };
 
     struct Settings

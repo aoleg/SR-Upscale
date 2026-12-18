@@ -217,6 +217,64 @@ namespace srup_app
         return DecodeResult::Ok;
     }
 
+    bool ReadAlpha(std::wstring const& path, uint32_t& width, uint32_t& height, std::vector<uint8_t>& alpha)
+    {
+        ComScope com;
+        Com<IWICImagingFactory> factory;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())))) return false;
+        Com<IWICBitmapDecoder> decoder;
+        if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put()))) return false;
+        Com<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, frame.put()))) return false;
+        // Formats without transparency are answered from the pixel format alone, with no pixels read.
+        WICPixelFormatGUID native{};
+        if (FAILED(frame->GetPixelFormat(&native))) return false;
+        Com<IWICComponentInfo> info;
+        Com<IWICPixelFormatInfo2> format;
+        BOOL transparency = FALSE;
+        if (FAILED(factory->CreateComponentInfo(native, info.put())) || FAILED(info->QueryInterface(IID_PPV_ARGS(format.put()))) ||
+            FAILED(format->SupportsTransparency(&transparency)) || !transparency)
+            return false;
+
+        IWICBitmapSource* source = frame.p;
+        Com<IWICBitmapFlipRotator> rotator;
+        WICBitmapTransformOptions const transform = OrientationTransform(ReadOrientation(frame.p));
+        if (transform != WICBitmapTransformRotate0 && SUCCEEDED(factory->CreateBitmapFlipRotator(rotator.put())) &&
+            SUCCEEDED(rotator->Initialize(source, transform)))
+            source = rotator.p;
+        Com<IWICFormatConverter> converter;
+        if (FAILED(factory->CreateFormatConverter(converter.put())) ||
+            FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+            return false;
+        UINT w = 0, h = 0;
+        if (FAILED(converter->GetSize(&w, &h)) || w == 0 || h == 0) return false;
+        std::vector<uint8_t> row(size_t(w) * 4);
+        try
+        {
+            alpha.assign(size_t(w) * h, 255);
+        }
+        catch (std::bad_alloc const&)
+        {
+            return false;
+        }
+        bool any = false;
+        for (UINT y = 0; y < h; ++y)
+        {
+            WICRect rect{0, static_cast<INT>(y), static_cast<INT>(w), 1};
+            if (FAILED(converter->CopyPixels(&rect, w * 4, w * 4, row.data()))) return false;
+            uint8_t* a = alpha.data() + size_t(y) * w;
+            for (UINT x = 0; x < w; ++x)
+            {
+                a[x] = row[size_t(x) * 4 + 3];
+                any |= a[x] != 255;
+            }
+        }
+        width = w;
+        height = h;
+        if (!any) alpha.clear();
+        return any;
+    }
+
     bool BuildPyramid(ImagePyramid& pyramid, uint32_t smallest, std::function<bool()> const& cancelled)
     {
         if (pyramid.levels.empty()) return false;
