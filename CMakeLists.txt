@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 
-project(SRUpscale VERSION 0.1.1 LANGUAGES CXX CUDA)
+project(SRUpscale VERSION 0.1.2 LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,9 @@ if(NOT EXISTS ${CUTLASS_DIR}/include/cutlass/cutlass.h)
 endif()
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Optional cache of the prebuilt CUDA kernel objects (SRUP_KERNEL_CACHE_DIR); off when the variable is empty
+include(cmake/KernelCache.cmake)
 
 add_subdirectory(src/engine)
 add_subdirectory(src/dll)
