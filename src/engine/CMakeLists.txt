@@ -50,7 +50,7 @@ if(SRUP_FLASH_ATTENTION)
         ${SRUP_THIRD_PARTY}/comfy-kitchen/comfy_kitchen/backends/cuda/flash_compat
         ${CUTLASS_DIR}/include)
     target_compile_options(srup_flash2 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} --use_fast_math -O3>)
-    target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_flash2>)
+    srup_link_kernel_objects(srup_flash2 srup_engine)
     target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_FLASH2=1)
 endif()
 
@@ -74,7 +74,7 @@ if(SRUP_INT8)
         --expt-relaxed-constexpr --expt-extended-lambda --use_fast_math
         -Xcompiler=/Zc:preprocessor --diag-suppress=177 -O3)
     target_compile_options(srup_ck_int8 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
-    target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_ck_int8>)
+    srup_link_kernel_objects(srup_ck_int8 srup_engine)
     target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_INT8=1)
 endif()
 
@@ -83,7 +83,7 @@ endif()
 add_library(srup_gemm OBJECT gemm.cu)
 target_include_directories(srup_gemm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CUTLASS_DIR}/include)
 target_compile_options(srup_gemm PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} -O3>)
-target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_gemm>)
+srup_link_kernel_objects(srup_gemm srup_engine)
 
 # Memory-efficient attention (the kernel behind PyTorch's SDPA "efficient" backend), compiled from CUTLASS
 # example 41 in the pinned submodule; its own include directory keeps the example's header names apart.
@@ -94,7 +94,7 @@ target_include_directories(srup_mea PRIVATE
     ${CUTLASS_DIR}/include)
 target_compile_options(srup_mea PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${SRUP_CUDA_FLAGS} -O3>)
 target_compile_definitions(srup_mea PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_sources(srup_engine PRIVATE $<TARGET_OBJECTS:srup_mea>)
+srup_link_kernel_objects(srup_mea srup_engine)
 
 target_include_directories(srup_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include)
 target_include_directories(srup_engine PRIVATE ${CUTLASS_DIR}/include ${CUTLASS_DIR}/tools/util/include)

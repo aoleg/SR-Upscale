@@ -22,6 +22,29 @@ This fetches the pinned submodules if needed, configures with the `release` CMak
 
 Release order with the desktop application: `build.cmd release` (the engine and the CLI), then `src\app\build-app.cmd`, then `build.cmd package`. The folder then holds `SRUpscale.exe` (a small launcher for the desktop application), `srupscale-cli.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses` (the Windows App SDK's licence and notices) and `res`, which holds the application itself (`SRUpscale.App.exe`), `srupengine.dll` and the Windows App SDK files. The application keeps its settings (`SRUpscale.ini`) and looks for a `models` folder at the top of the folder, beside the launcher, also when `res\SRUpscale.App.exe` is started directly. The package step copies `LICENSE` and `THIRD_PARTY_NOTICES.md` from the repository root into the folder again, so the root `THIRD_PARTY_NOTICES.md` is the one list of third-party components for everything in the archive.
 
+### Kernel cache
+
+Most of a full build is spent compiling a few CUDA kernel files, mostly third-party ones from the submodules: comfy-kitchen's INT8 GEMM and SageAttention launcher alone take about 16 minutes of compiler time, and the longest of them bounds the build's wall time. An optional cache keeps the compiled objects of the four kernel libraries (`srup_ck_int8`, `srup_flash2`, `srup_gemm`, `srup_mea`) in a folder outside the repository, and any later build with the same inputs, in any folder, links them instead of compiling them again.
+
+```
+set SRUP_KERNEL_CACHE_DIR=%LOCALAPPDATA%\SR-Upscale\kernel-cache
+build.cmd
+```
+
+The environment variable is read at the first configure of a build folder; after that the CMake variable of the same name holds it (`cmake --preset release -DSRUP_KERNEL_CACHE_DIR=<folder>` sets it directly, an empty value turns the cache off). Without it the build is the same as before. The folder must be outside the source tree and outside `RELEASE`.
+
+Each library is stored under a key: the SHA-256 of the submodule commits, the nvcc and MSVC versions, the CUDA architectures, the build type, the library's compile options, definitions and include folders, the CMake compiler flags, and the contents of the library's own source files and of every header of this repository they include (line endings ignored, paths taken relative to the checkout). The configure output names each library as taken from the cache or compiled; a compiled library is stored at the end of the build, as `<folder>\<library>-<key>`, with the key's text in `key.txt` beside the objects.
+
+Editing a source or header that went into a key reruns CMake, which then compiles that library again. The submodules are named by commit only, so a submodule with uncommitted changes turns the cache off for that configure, and edits inside `third_party` made after a configure are not noticed until the next one. A source tree that is not a git checkout builds without the cache.
+
+The build never deletes entries. `build\release\kernel-cache-entries.txt` lists the ones the current configure uses; anything else in the folder can be deleted. One set of entries for the release preset takes about 80 MB.
+
+Measured with the release preset (CUDA 13.5, architectures 8.6, 8.9 and 12.0, 24 threads): a clean build in a new folder took 785 s with an empty cache, which it filled, and 121 s in a second checkout at another path that found the entries; a normal build without the cache took 765 s. With the cache the longest step is the engine's own `conv2d.cu`, about 100 s.
+
+nvcc writes the source paths into its objects, so an engine linked from cached objects is not byte for byte the one a build in its own folder would make, just as two normal builds in different folders differ; the cached objects come from the same sources, flags and compilers.
+
+The release workflow (`.github/workflows/release.yml`) keeps the folder in the GitHub Actions cache: it restores the newest saved copy, builds, removes the entries the build did not use, and saves the folder again only when it changed. GitHub lets a run restore caches of its own branch or tag and of the default branch only, so a tag build finds the kernels when a Run workflow on `main` has stored them first.
+
 ## Model files
 
 A transformer file and a VAE file, both safetensors:

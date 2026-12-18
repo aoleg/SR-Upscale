@@ -25,6 +25,9 @@ endif()
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# Optional cache of the prebuilt CUDA kernel objects (SRUP_KERNEL_CACHE_DIR); off when the variable is empty
+include(cmake/KernelCache.cmake)
+
 add_subdirectory(src/engine)
 add_subdirectory(src/dll)
 add_subdirectory(src/cli)

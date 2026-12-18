@@ -81,9 +81,52 @@ jobs:
           "CUDACXX=$dest\bin\nvcc.exe" >> $env:GITHUB_ENV
           "$dest\bin" >> $env:GITHUB_PATH
 
+      # Prebuilt CUDA kernel objects (cmake/KernelCache.cmake), so that kernels whose sources, submodule commits, flags and
+      # compilers have not changed are not compiled again. CMake checks every entry against its own key: a missing or
+      # stale entry is compiled as usual and stored. A run restores the newest cache of its own ref or of the default
+      # branch (GitHub's rule; a tag run does not see another tag's cache), so a Run workflow on main fills it for tags.
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\srup-kernel-cache
+          key: srup-kernels-cuda${{ env.CUDA_VERSION }}-${{ github.run_id }}
+          restore-keys: srup-kernels-cuda${{ env.CUDA_VERSION }}-
+
+      - name: Use the kernel cache
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'srup-kernel-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $before = (Get-ChildItem -Directory $dir -Name | Sort-Object) -join ','
+          Write-Host "Kernel cache entries restored: $before"
+          "SRUP_KERNEL_CACHE_DIR=$dir" >> $env:GITHUB_ENV
+          "KERNEL_CACHE_BEFORE=$before" >> $env:GITHUB_ENV
+
       - name: Build the engine and the command-line program
         shell: cmd
         run: .\build.cmd release
+
+      # Keeps the entries this build used (build\release\kernel-cache-entries.txt) and saves the folder only when it
+      # changed, so that the cache holds one set of kernels and is not uploaded again by a run that compiled none.
+      - name: Prune the kernel cache
+        id: kernel-cache
+        shell: pwsh
+        run: |
+          $dir = $env:SRUP_KERNEL_CACHE_DIR
+          $list = 'build/release/kernel-cache-entries.txt'
+          if (-not (Test-Path $list)) { Write-Host 'The kernel cache was off in this build'; 'changed=0' >> $env:GITHUB_OUTPUT; exit 0 }
+          $used = Get-Content $list | Where-Object { $_ }
+          Get-ChildItem -Directory $dir | Where-Object { $_.Name -notin $used } | Remove-Item -Recurse -Force
+          $after = (Get-ChildItem -Directory $dir -Name | Sort-Object) -join ','
+          Write-Host "Kernel cache entries now: $after"
+          "changed=$([int]($after -ne $env:KERNEL_CACHE_BEFORE))" >> $env:GITHUB_OUTPUT
+
+      - name: Save the kernel cache
+        if: ${{ steps.kernel-cache.outputs.changed == '1' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\srup-kernel-cache
+          key: srup-kernels-cuda${{ env.CUDA_VERSION }}-${{ github.run_id }}
 
       - name: Build the desktop application and its launcher
         shell: cmd
