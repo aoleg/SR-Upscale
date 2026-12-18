@@ -468,6 +468,7 @@ namespace winrt::SRUpscale::implementation
         }
         Ctx().engine.srup_grid_order_nearest(&g, std::clamp(fx, 0, g.output_width - 1), std::clamp(fy, 0, g.output_height - 1), order.data(), g.tile_count);
         m_lastTileAt = {};
+        m_tilesSinceMark = 0;
         uint64_t const generation = m_runGeneration;
         Engine::RunCallbacks callbacks;
         callbacks.tile = [this, id](srup_tile_result const& t) { OnRunTile(id, t, true); };
@@ -476,18 +477,29 @@ namespace winrt::SRUpscale::implementation
     }
 
     // A tile stored in the job, from a run or a preview: progress, the measured time per tile, the viewer.
+    // With several cards the tiles arrive out of order and in bursts; nothing here depends on their order (the count
+    // comes from the job, the viewer composes the tile's own rectangle).
     void MainWindow::OnRunTile(uint64_t id, srup_tile_result const& t, bool fullRun)
     {
         if (m_closing) return;
         auto const now = std::chrono::steady_clock::now();
-        if (m_lastTileAt != std::chrono::steady_clock::time_point{})
+        // The time per tile is wall time per finished tile, so it already counts the cards working side by side. It is
+        // taken over one tile per card (a single card: every tile, as always), because the cards' tiles arrive close
+        // together and one gap alone says little.
+        int32_t const group = std::max<int32_t>(1, int32_t(m_loadedDevices.size()));
+        if (++m_tilesSinceMark >= group)
         {
-            // The first tile of each run also allocates the engine's scratch memory: only later tiles are measured.
-            double const s = std::chrono::duration<double>(now - m_lastTileAt).count();
-            auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
-            spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
+            // The first tile of each card in a run also allocates its scratch memory: those are not measured, the
+            // clock starts when every card has delivered one.
+            if (m_lastTileAt != std::chrono::steady_clock::time_point{})
+            {
+                double const s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
+                auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
+                spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
+            }
+            m_lastTileAt = now;
+            m_tilesSinceMark = 0;
         }
-        m_lastTileAt = now;
         QueueItem* item = m_queue.Find(id);
         auto it = m_work.find(id);
         if (item && it != m_work.end() && it->second.job)
@@ -524,7 +536,9 @@ namespace winrt::SRUpscale::implementation
         if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
         {
             item->error = Str(L"ErrorNoGraphicsMemory");
-            ShowMessage(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}), InfoBarSeverity::Error);
+            std::wstring text = std::wstring(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}));
+            if (m_loadedDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")"; // names the card
+            ShowMessage(hstring(text), InfoBarSeverity::Error);
         }
         else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
         {
@@ -539,7 +553,9 @@ namespace winrt::SRUpscale::implementation
             {
                 m_modelState = ModelState::NotLoaded;
                 m_loadedModel.clear();
-                ShowMessage(Str(L"MsgDeviceLost"), InfoBarSeverity::Error);
+                std::wstring text = std::wstring(Str(L"MsgDeviceLost"));
+                if (m_loadedDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")"; // names the card
+                ShowMessage(hstring(text), InfoBarSeverity::Error);
             }
             FinishRun(false);
             return;
@@ -608,7 +624,18 @@ namespace winrt::SRUpscale::implementation
     {
         ModelFile const* m = SelectedModel();
         std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
-        return fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
+        std::wstring key = fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
+        // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
+        // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
+        std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
+        if (devices.size() == 1 && devices[0] == 0) return key;
+        std::vector<std::string> ids;
+        for (int32_t device : devices)
+            for (auto const& g : m_gpus)
+                if (g.index == device) ids.push_back(g.uuid.substr(0, 8));
+        std::sort(ids.begin(), ids.end());
+        for (auto const& id : ids) key += L"|g" + FromUtf8(id);
+        return key;
     }
 
     double MainWindow::SecondsPerTile() const
@@ -1135,6 +1162,7 @@ namespace winrt::SRUpscale::implementation
         m_previewOrder = std::make_shared<TileOrder>();
         m_previewOrder->Set(wanted);
         m_lastTileAt = {};
+        m_tilesSinceMark = 0;
         auto order = m_previewOrder;
         Engine::RunCallbacks callbacks;
         callbacks.tile = [this, id](srup_tile_result const& t) {

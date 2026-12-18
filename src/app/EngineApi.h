@@ -55,6 +55,8 @@
     X(srup_engine_trim)                                                                                                \
     X(srup_engine_get_file_info)                                                                                       \
     X(srup_engine_get_memory)                                                                                          \
+    X(srup_engine_get_device_count)                                                                                    \
+    X(srup_engine_get_device_memory)                                                                                   \
     X(srup_engine_reset_peak)                                                                                          \
     X(srup_run_options_init)                                                                                           \
     X(srup_engine_run)                                                                                                 \

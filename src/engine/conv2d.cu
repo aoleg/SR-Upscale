@@ -1,6 +1,7 @@
 #include "conv2d.h"
 
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -216,20 +217,29 @@ cutlass::Status try_run_up(const UpConv2xArgs& a, cudaStream_t stream) {
     return op(stream);
 }
 
+// Blocks of one full wave of the kernel on the current device, cached per device ordinal (several devices, of
+// different SM counts and architectures, run at the same time from threads of their own).
 template <typename Op>
 int wave_of() {
     using K = typename Op::UnderlyingKernel;
-    static const int wave = [] {
-        const int smem = int(sizeof(typename K::SharedStorage));
-        if (smem >= (48 << 10))
-            SRUP_CUDA(cudaFuncSetAttribute(cutlass::Kernel<K>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
-        int per_sm = 0;
-        SRUP_CUDA(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, cutlass::Kernel<K>, K::kThreadCount, smem));
-        int dev = 0, sms = 0;
-        SRUP_CUDA(cudaGetDevice(&dev));
-        SRUP_CUDA(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev));
-        return std::max(1, per_sm) * sms;
-    }();
+    constexpr int kDevices = 64;
+    static std::atomic<int> waves[kDevices];  // zero: not measured yet
+    int dev = 0;
+    SRUP_CUDA(cudaGetDevice(&dev));
+    const bool cacheable = dev >= 0 && dev < kDevices;
+    if (cacheable) {
+        const int w = waves[dev].load(std::memory_order_relaxed);
+        if (w > 0) return w;
+    }
+    const int smem = int(sizeof(typename K::SharedStorage));
+    if (smem >= (48 << 10))
+        SRUP_CUDA(cudaFuncSetAttribute(cutlass::Kernel<K>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
+    int per_sm = 0;
+    SRUP_CUDA(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, cutlass::Kernel<K>, K::kThreadCount, smem));
+    int sms = 0;
+    SRUP_CUDA(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev));
+    const int wave = std::max(1, per_sm) * sms;
+    if (cacheable) waves[dev].store(wave, std::memory_order_relaxed);
     return wave;
 }
 

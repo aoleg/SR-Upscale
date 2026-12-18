@@ -1,6 +1,7 @@
 #include "device.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstring>
 #include <string>
@@ -17,12 +18,49 @@
 
 namespace srup {
 
-MemStats& mem_stats() {
-    static MemStats s;
-    return s;
+namespace {
+// Per device ordinal; several devices allocate at the same time from threads of their own. Ordinals from 64 up
+// (none in practice) share the last entry.
+constexpr int kStatDevices = 64;
+struct DeviceStats {
+    std::atomic<size_t> current{0}, peak{0};
+};
+DeviceStats& stats_of(int device) {
+    static DeviceStats s[kStatDevices];
+    return s[device >= 0 && device < kStatDevices ? device : kStatDevices - 1];
+}
+int current_device() {
+    int d = 0;
+    if (cudaGetDevice(&d) != cudaSuccess) {
+        cudaGetLastError();
+        d = 0;
+    }
+    return d;
+}
+void add_bytes(int device, size_t bytes) {
+    DeviceStats& s = stats_of(device);
+    const size_t now = s.current.fetch_add(bytes) + bytes;
+    size_t p = s.peak.load();
+    while (now > p && !s.peak.compare_exchange_weak(p, now)) {
+    }
+}
+}  // namespace
+
+MemStats mem_stats(int device) {
+    const DeviceStats& s = stats_of(device);
+    MemStats r;
+    r.current = s.current.load();
+    r.peak = std::max(s.peak.load(), r.current);
+    return r;
 }
 
-void reset_peak() { mem_stats().peak = mem_stats().current; }
+void reset_peak(int device) {
+    DeviceStats& s = stats_of(device);
+    s.peak.store(s.current.load());
+}
+
+MemStats mem_stats() { return mem_stats(current_device()); }
+void reset_peak() { reset_peak(current_device()); }
 
 void cancel_now() {
     cudaDeviceSynchronize();
@@ -240,6 +278,7 @@ SpillGuard::~SpillGuard() { t_spill_guard = prev_; }
 void DeviceBuffer::alloc(size_t bytes) {
     free();
     if (bytes == 0) return;
+    device_ = current_device();
     cudaError_t e = cudaMalloc(&ptr_, bytes);
     if (e != cudaSuccess) {
         ptr_ = nullptr;
@@ -248,7 +287,7 @@ void DeviceBuffer::alloc(size_t bytes) {
         cudaMemGetInfo(&free_b, &total);
         cudaGetLastError();
         const std::string msg = "out of GPU memory allocating " + mib_text(bytes) + " (engine holds " +
-                                mib_text(mem_stats().current) + ", " + mib_text(free_b) + " free): " +
+                                mib_text(mem_stats(device_).current) + ", " + mib_text(free_b) + " free): " +
                                 cudaGetErrorString(e);
         if (e == cudaErrorMemoryAllocation)
             throw DeviceOutOfMemory(msg, bytes, free_b);
@@ -266,9 +305,7 @@ void DeviceBuffer::alloc(size_t bytes) {
         }
     }
     bytes_ = bytes;
-    auto& s = mem_stats();
-    s.current += bytes;
-    if (s.current > s.peak) s.peak = s.current;
+    add_bytes(device_, bytes);
 }
 
 namespace {
@@ -312,7 +349,7 @@ void SharedArena::release(cudaStream_t stream) noexcept {
 void DeviceBuffer::free() {
     if (ptr_) {
         cudaFree(ptr_);
-        mem_stats().current -= bytes_;
+        stats_of(device_).current.fetch_sub(bytes_);
     }
     ptr_ = nullptr;
     bytes_ = 0;

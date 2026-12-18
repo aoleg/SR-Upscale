@@ -1,6 +1,7 @@
 #pragma once
 #include "SettingsDialog.g.h"
 
+#include "Gpus.h"
 #include "ModelsHost.h"
 
 namespace winrt::SRUpscale::implementation
@@ -25,12 +26,14 @@ namespace winrt::SRUpscale::implementation
         void OnOverlapChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnOverlapBoxChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnTileCapChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnGpuClicked(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     private:
         void LoadFromSettings();
         void RefreshModels();
         void UpdateDownloadRows();
         void UpdateOutputUi();
+        void BuildGpuList();
         void LoadAbout();
         HWND OwnerWindow();
         srup_app::ModelsHost* m_host = nullptr;
@@ -43,6 +46,8 @@ namespace winrt::SRUpscale::implementation
             Microsoft::UI::Xaml::Controls::ProgressBar bar{nullptr};
         };
         std::vector<OfficialRow> m_officialRows;
+        std::vector<srup_app::GpuInfo> m_gpus;                         // the CUDA devices, as the engine lists them
+        std::vector<Microsoft::UI::Xaml::Controls::CheckBox> m_gpuBoxes; // one per entry of m_gpus
         bool m_loading = true; // true until the stored values are in the controls: XAML loading fires change events (a slider coerced to its minimum)
     };
 }

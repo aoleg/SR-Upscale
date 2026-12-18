@@ -242,7 +242,7 @@ namespace srup_app
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
         if (release && m_deviceUsed)
         {
-            m_api.srup_device_release(m_device);
+            for (int32_t device : m_devices) m_api.srup_device_release(device);
             m_deviceUsed = false;
         }
     }
@@ -273,11 +273,16 @@ namespace srup_app
                 m_api.srup_engine_options_init(&o);
                 o.transformer_path = options.transformer.c_str();
                 o.vae_path = options.vae.c_str();
-                o.device = options.device;
+                // Every device holds its own copy of the models; the engine shares the tiles of a job between them.
+                std::vector<int32_t> devices = options.devices;
+                if (devices.empty()) devices.push_back(0);
+                o.device = devices.front();
+                o.devices = devices.data();
+                o.device_count = static_cast<int32_t>(devices.size());
                 o.int8 = options.int8;
                 o.progress = &LoadProgress::Callback;
                 o.progress_user = &progress;
-                m_device = options.device;
+                m_devices = devices;
                 m_deviceUsed = true;
                 srup_engine* engine = nullptr;
                 srup_status const status = m_api.srup_engine_load(&o, token, &engine);
@@ -365,13 +370,27 @@ namespace srup_app
         });
     }
 
-    void Engine::QueryMemory(std::function<void(srup_engine_memory const&, EngineError const&)> done)
+    void Engine::QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done)
     {
         Enqueue([this, done = std::move(done)] {
-            srup_engine_memory memory{};
-            memory.size = sizeof(memory);
-            EngineError result = m_engine ? CaptureError(m_api, m_api.srup_engine_get_memory(m_engine, &memory)) : NoModel();
-            PostToUi([done, memory, result] {
+            ModelMemory memory;
+            memory.total.size = sizeof(memory.total);
+            EngineError result = m_engine ? CaptureError(m_api, m_api.srup_engine_get_memory(m_engine, &memory.total)) : NoModel();
+            // Each device by slot; the sum above is what counts if the engine cannot say.
+            int32_t slots = 0;
+            if (result.Ok() && m_api.srup_engine_get_device_count(m_engine, &slots) == SRUP_OK)
+                for (int32_t slot = 0; slot < slots; ++slot)
+                {
+                    DeviceMemory d;
+                    d.memory.size = sizeof(d.memory);
+                    if (m_api.srup_engine_get_device_memory(m_engine, slot, &d.device, &d.memory) != SRUP_OK)
+                    {
+                        memory.devices.clear();
+                        break;
+                    }
+                    memory.devices.push_back(d);
+                }
+            PostToUi([done, memory = std::move(memory), result] {
                 if (done) done(memory, result);
             });
         });
