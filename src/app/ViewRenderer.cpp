@@ -300,7 +300,7 @@ namespace srup_app
         m_ctx->PopAxisAlignedClip();
     }
 
-    void ViewRenderer::Render(ViewState const& view, double dividerX, bool beforeOnly)
+    bool ViewRenderer::Render(ViewState const& view, double dividerX, bool beforeOnly)
     {
         double const t0 = Now();
         ++m_frame;
@@ -308,9 +308,9 @@ namespace srup_app
         if (!m_ctx && !CreateDevice())
         {
             ReleaseDevice();
-            return;
+            return true; // no device to lose: asking again at once would only loop
         }
-        if (!m_target) return;
+        if (!m_target) return true;
         m_ctx->SetTarget(m_target.get());
         m_ctx->BeginDraw();
         m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -359,10 +359,22 @@ namespace srup_app
 
         HRESULT hr = m_ctx->EndDraw();
         if (SUCCEEDED(hr)) hr = m_swapChain->Present(1, 0);
+        bool presented = true;
         if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+        {
             ReleaseDevice(); // recreated on the next render
+            // The caller asks for that next render once; if the new device fails too, it is not asked again until a
+            // frame has been presented.
+            presented = m_deviceLostReported;
+            m_deviceLostReported = true;
+        }
+        else if (SUCCEEDED(hr))
+        {
+            m_deviceLostReported = false;
+        }
         Trim();
         m_stats.cacheBytes = m_cacheBytes;
         m_stats.renderMs = Now() - t0;
+        return presented;
     }
 }

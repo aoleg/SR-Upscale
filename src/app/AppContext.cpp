@@ -120,15 +120,28 @@ namespace srup_app
 
     winrt::hstring StrF(std::wstring_view key, std::initializer_list<std::wstring_view> args)
     {
-        std::wstring s(Str(key));
-        size_t i = 0;
-        for (auto a : args)
+        std::wstring const tmpl(Str(key));
+        std::vector<std::wstring_view> const list(args);
+        // One pass over the template: argument text is copied as it is and never searched again for "{n}".
+        std::wstring out;
+        for (size_t p = 0; p < tmpl.size();)
         {
-            std::wstring token = L"{" + std::to_wstring(i++) + L"}";
-            for (size_t p = s.find(token); p != std::wstring::npos; p = s.find(token, p + a.size()))
-                s.replace(p, token.size(), a);
+            if (tmpl[p] == L'{')
+            {
+                size_t q = p + 1;
+                size_t n = 0;
+                while (q < tmpl.size() && tmpl[q] >= L'0' && tmpl[q] <= L'9' && n < list.size())
+                    n = n * 10 + (tmpl[q++] - L'0');
+                if (q > p + 1 && q < tmpl.size() && tmpl[q] == L'}' && n < list.size())
+                {
+                    out.append(list[n]);
+                    p = q + 1;
+                    continue;
+                }
+            }
+            out.push_back(tmpl[p++]);
         }
-        return winrt::hstring(s);
+        return winrt::hstring(out);
     }
 
     winrt::Windows::Globalization::NumberFormatting::DecimalFormatter MakeValueFormatter(int decimals)

@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -225,6 +226,15 @@ namespace srup_app
 
         double NumberOr(JsonValue const* v, double fallback) { return v && v->type == JsonValue::Type::Number ? v->number : fallback; }
         std::string StringOr(JsonValue const* v, std::string fallback = {}) { return v && v->type == JsonValue::Type::String ? v->string : fallback; }
+
+        // A number of the record as an integer inside lo..hi: a value outside the range is brought to the nearest end,
+        // because converting it as it is would be undefined.
+        int64_t IntIn(double v, int64_t lo, int64_t hi)
+        {
+            if (std::isnan(v) || v <= double(lo)) return lo;
+            if (v >= double(hi)) return hi;
+            return std::clamp(int64_t(v), lo, hi);
+        }
     }
 
     JsonValue const* JsonValue::Find(std::string_view key) const
@@ -260,9 +270,9 @@ namespace srup_app
         if (!scale || scale->type != JsonValue::Type::Number) return false;
         r = {};
         auto& o = r.options;
-        o.scale = int32_t(scale->number);
-        o.creativity = int32_t(NumberOr(root.Path({"upscale", "creativity"}), o.creativity));
-        o.seed = int64_t(NumberOr(root.Path({"upscale", "seed"}), double(o.seed)));
+        o.scale = int32_t(IntIn(scale->number, INT32_MIN, INT32_MAX));
+        o.creativity = int32_t(IntIn(NumberOr(root.Path({"upscale", "creativity"}), o.creativity), INT32_MIN, INT32_MAX));
+        o.seed = IntIn(NumberOr(root.Path({"upscale", "seed"}), double(o.seed)), -1, INT64_MAX);
         if (JsonValue const* ov = root.Path({"upscale", "overlap"}); ov && ov->type == JsonValue::Type::Number)
         {
             r.hasOverlap = true;
@@ -288,8 +298,8 @@ namespace srup_app
                             : mode == "longest_side"     ? ResizeMode::LongestSide
                             : mode == "shortest_side"    ? ResizeMode::ShortestSide
                                                          : ResizeMode::None;
-            o.resize.width = int32_t(NumberOr(rs->Find("width"), o.resize.width));
-            o.resize.height = int32_t(NumberOr(rs->Find("height"), o.resize.height));
+            o.resize.width = int32_t(IntIn(NumberOr(rs->Find("width"), o.resize.width), INT32_MIN, INT32_MAX));
+            o.resize.height = int32_t(IntIn(NumberOr(rs->Find("height"), o.resize.height), INT32_MIN, INT32_MAX));
             std::string const fit = StringOr(rs->Find("fit"), "proportional");
             o.resize.fit = fit == "stretch" ? FitMode::Stretch : fit == "crop" ? FitMode::Crop : FitMode::Proportional;
             std::string const cond = StringOr(rs->Find("condition"), "only_if_larger");
@@ -303,8 +313,15 @@ namespace srup_app
         r.modelGeneration = StringOr(root.Path({"model", "generation"}));
         r.engineAttention = StringOr(root.Path({"engine", "attention"}));
         r.engineInt8 = StringOr(root.Path({"engine", "int8_path"}));
-        r.outputWidth = int32_t(NumberOr(root.Path({"output", "width"}), 0));
-        r.outputHeight = int32_t(NumberOr(root.Path({"output", "height"}), 0));
+        r.outputWidth = int32_t(IntIn(NumberOr(root.Path({"output", "width"}), 0), 0, INT32_MAX));
+        r.outputHeight = int32_t(IntIn(NumberOr(root.Path({"output", "height"}), 0), 0, INT32_MAX));
+        // The same limits as the settings file: whatever a damaged or hand-made record says, the options are valid.
+        Settings limits;
+        limits.options = o;
+        limits.overlap = r.overlap;
+        limits.Normalize();
+        o = limits.options;
+        if (r.hasOverlap) r.overlap = limits.overlap;
         return true;
     }
 
