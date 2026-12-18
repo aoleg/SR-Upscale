@@ -39,6 +39,7 @@ namespace srup_app
         std::wstring outputPath;
         std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)
         bool viewOnly = false;
+        bool doneEarlier = false; // copy of the folder tree: its result was already there at the start of the run (TreeCopy.h)
         bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
     };
 

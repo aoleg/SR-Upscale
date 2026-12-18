@@ -63,7 +63,8 @@ namespace srup_app
         r.width = std::clamp(r.width, 16, 65536);
         r.height = std::clamp(r.height, 16, 65536);
         filesInParallel = std::clamp(filesInParallel, 1, 8);
-        if (outputLocation != OutputLocation::BesideImage && outputLocation != OutputLocation::Folder)
+        if (outputLocation != OutputLocation::BesideImage && outputLocation != OutputLocation::Folder &&
+            outputLocation != OutputLocation::TreeCopy)
             outputLocation = OutputLocation::BesideImage;
         if (static_cast<int>(outputFormat) < 0 || static_cast<int>(outputFormat) > 2) outputFormat = OutputFormat::Png;
         jpegQuality = std::clamp(jpegQuality, 1, 100);
@@ -204,11 +205,15 @@ namespace srup_app
         kw("models_folder", s.modelsFolder);
         kw("vae_folder", s.vaeFolder);
         kb("vae_folder_manual", s.vaeFolderManual);
-        kv("output_location", s.outputLocation == OutputLocation::Folder ? "folder" : "beside_image");
+        kv("output_location", s.outputLocation == OutputLocation::Folder     ? "folder"
+                              : s.outputLocation == OutputLocation::TreeCopy ? "tree_copy"
+                                                                             : "beside_image");
         kw("suffix", s.suffix);
         kw("output_folder", s.outputFolder);
         kv("output_format", kOutputFormat[std::clamp(static_cast<int>(s.outputFormat), 0, 2)]);
         ki("jpeg_quality", s.jpegQuality);
+        kw("tree_copy_folder", s.treeCopyFolder);
+        kb("save_grey_as_greyscale", s.saveGreyAsGreyscale);
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
@@ -270,11 +275,16 @@ namespace srup_app
             else if (key == "models_folder") s.modelsFolder = FromUtf8(v);
             else if (key == "vae_folder") s.vaeFolder = FromUtf8(v);
             else if (key == "vae_folder_manual") b(s.vaeFolderManual);
-            else if (key == "output_location") s.outputLocation = v == "folder" ? OutputLocation::Folder : OutputLocation::BesideImage;
+            else if (key == "output_location")
+                s.outputLocation = v == "folder"      ? OutputLocation::Folder
+                                   : v == "tree_copy" ? OutputLocation::TreeCopy
+                                                      : OutputLocation::BesideImage;
             else if (key == "suffix") s.suffix = FromUtf8(v);
             else if (key == "output_folder") s.outputFolder = FromUtf8(v);
             else if (key == "output_format") ParseEnum(v, s.outputFormat, kOutputFormat);
             else if (key == "jpeg_quality" && ParseInt(v, i)) s.jpegQuality = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 1000));
+            else if (key == "tree_copy_folder") s.treeCopyFolder = FromUtf8(v);
+            else if (key == "save_grey_as_greyscale") b(s.saveGreyAsGreyscale);
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);

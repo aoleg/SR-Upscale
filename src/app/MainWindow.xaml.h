@@ -13,6 +13,7 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "TreeCopy.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
 
@@ -208,6 +209,13 @@ namespace winrt::SRUpscale::implementation
                            std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error);
         void DropStaleJobs();
         void StartRun();
+        // Copy of the folder tree: refuses a run that would write inside a source tree (false, message shown), marks
+        // the files whose result is already there as done and those with a taken result name as not upscaled, and
+        // leaves in `ids` the files to upscale. `notice` gets what to tell about it.
+        bool PlanTreeCopyRun(std::vector<uint64_t>& ids, std::wstring& notice);
+        std::wstring ResultPathFor(srup_app::QueueItem const& item, std::set<std::wstring>& reserved) const;
+        void CopySidecarsLater(std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work);
+        void ReportSidecars(uint64_t id, srup_app::SidecarCopy const& copy);
         void PumpRun();
         void PrepareAhead(uint64_t id);
         void ReadRunSizes();
@@ -228,7 +236,8 @@ namespace winrt::SRUpscale::implementation
         bool SaveResult(uint64_t id); // true when its PNG is being written
         // format: the file type to write (automatic saves: the one set in Settings; Save as: the one chosen).
         void WriteResult(uint64_t id, std::wstring const& path, srup_app::OutputFormat format, bool saveAs);
-        void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs);
+        void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs,
+                             srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;
         void SyncAfter();
         void ResyncAfter();
@@ -331,6 +340,7 @@ namespace winrt::SRUpscale::implementation
         size_t m_runSaved = 0, m_runFailed = 0;
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
         std::set<std::wstring> m_reserved; // output names given in this run
+        std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run
         std::set<uint64_t> m_writesPending;
         uint64_t m_writeCounter = 0;
         winrt::com_ptr<ITaskbarList3> m_taskbar;

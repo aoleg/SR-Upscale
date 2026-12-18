@@ -207,7 +207,11 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
         case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
         case ItemState::Saving: return Str(L"QueueStateSaving");
-        case ItemState::Saved: return Str(m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+        case ItemState::Saved:
+        {
+            hstring const state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            return item.error.empty() ? state : StrF(L"QueueStateWithNote", {std::wstring(state), item.error}); // a sidecar not copied
+        }
         case ItemState::Finished: return Str(L"QueueStateFinished");
         case ItemState::Failed: return StrF(L"QueueStateFailed", {item.error});
         case ItemState::Cancelled: return Str(L"QueueStateCancelled");

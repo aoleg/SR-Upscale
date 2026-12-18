@@ -78,6 +78,7 @@
   <data name="ErrorNoGraphicsMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
   <data name="ErrorNoHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ErrorNoModel" xml:space="preserve"><value>no model loaded</value></data>
+  <data name="ErrorSameResultName" xml:space="preserve"><value>not upscaled, because {0} gets the same result name ({1})</value></data>
   <data name="ErrorUnreadable" xml:space="preserve"><value>the image could not be read</value></data>
   <data name="ErrorWrite" xml:space="preserve"><value>could not be written: {0}</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
@@ -107,6 +108,9 @@
   <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The settings are not stored in the file, and opening it again does not restore them.</value></data>
   <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
   <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
+  <data name="GreyNote.Text" xml:space="preserve"><value>When the source picture is grey (black and white), the result is saved with one channel. The model adds a slight tint to grey pictures; this removes it, and the files are smaller.</value></data>
+  <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save grey pictures as greyscale</value></data>
+  <data name="GreySwitch.Header" xml:space="preserve"><value>Save grey pictures as greyscale</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
   <data name="IncludeSkippedButton.Content" xml:space="preserve"><value>Include them</value></data>
   <data name="Int8AttentionSwitch.Header" xml:space="preserve"><value>INT8 attention (approximate, faster)</value></data>
@@ -182,6 +186,9 @@
   <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough free graphics memory to upscale: it needs about {0}, and {1} is available. Close programs that use the graphics card, then press Upscale again.</value></data>
   <data name="MsgSaveFailed" xml:space="preserve"><value>{0} could not be saved: {1}</value></data>
   <data name="MsgSavedAs" xml:space="preserve"><value>Saved as {0}</value></data>
+  <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already in the copy of the folder tree: nothing to upscale. Delete a result to upscale its picture again.</value></data>
+  <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files are already in the copy of the folder tree and count as done; the others are upscaled now.</value></data>
+  <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files are not upscaled because another file of their folder gets the same result name (see the queue).</value></data>
   <data name="MsgTryInt8" xml:space="preserve"><value>, or choose the INT8 model, which needs less</value></data>
   <data name="NoModelMessage" xml:space="preserve"><value>Choose the folder where your model files are, or download a model. The INT8 model needs less graphics memory and is suggested for cards with less than 16 GB.</value></data>
   <data name="NoModelTitle" xml:space="preserve"><value>No model found</value></data>
@@ -209,6 +216,7 @@
   <data name="OutputLocationRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Output location</value></data>
   <data name="OutputOneFolder.Content" xml:space="preserve"><value>In one folder</value></data>
   <data name="OutputSection.Text" xml:space="preserve"><value>Output</value></data>
+  <data name="OutputTreeCopy.Content" xml:space="preserve"><value>In a copy of the folder tree</value></data>
   <data name="OverlapLabel.Text" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap value</value></data>
@@ -219,6 +227,7 @@
   <data name="PastedName" xml:space="preserve"><value>Pasted image {0}</value></data>
   <data name="PickModelsFolderTitle" xml:space="preserve"><value>Models folder</value></data>
   <data name="PickOutputFolderTitle" xml:space="preserve"><value>Output folder</value></data>
+  <data name="PickTreeCopyFolderTitle" xml:space="preserve"><value>Where the copy of the folder tree goes</value></data>
   <data name="PickVaeFolderTitle" xml:space="preserve"><value>VAE folder</value></data>
   <data name="QueueClearItem.Text" xml:space="preserve"><value>Clear all</value></data>
   <data name="QueueDone" xml:space="preserve"><value>, {0} done</value></data>
@@ -233,6 +242,7 @@
   <data name="QueueStateCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="QueueStateDecoded" xml:space="preserve"><value>Decoded, waiting</value></data>
   <data name="QueueStateDecoding" xml:space="preserve"><value>Decoding</value></data>
+  <data name="QueueStateDoneEarlier" xml:space="preserve"><value>Done earlier</value></data>
   <data name="QueueStateFailed" xml:space="preserve"><value>Failed: {0}</value></data>
   <data name="QueueStateFinished" xml:space="preserve"><value>Done, not saved</value></data>
   <data name="QueueStateRestored" xml:space="preserve"><value>Upscaled result</value></data>
@@ -241,6 +251,7 @@
   <data name="QueueStateSaving" xml:space="preserve"><value>Saving</value></data>
   <data name="QueueStateTile" xml:space="preserve"><value>Tile {0} of {1}</value></data>
   <data name="QueueStateWaiting" xml:space="preserve"><value>Waiting</value></data>
+  <data name="QueueStateWithNote" xml:space="preserve"><value>{0}; {1}</value></data>
   <data name="RescanButton.Content" xml:space="preserve"><value>Scan again</value></data>
   <data name="ResizeConditionCombo.Header" xml:space="preserve"><value>When</value></data>
   <data name="ResizeConditionCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize condition</value></data>
@@ -313,6 +324,8 @@
   <data name="SharpenUnsharp.Content" xml:space="preserve"><value>Unsharp mask</value></data>
   <data name="SharpenValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen value</value></data>
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
+  <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
+  <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
   <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>
@@ -327,6 +340,19 @@
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="TreeCopyExampleBeside" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes D:\Sets\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
+  <data name="TreeCopyExampleFolder" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes {2}\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
+  <data name="TreeCopyFolderBeside.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Put the copy beside the source folder</value></data>
+  <data name="TreeCopyFolderBeside.Content" xml:space="preserve"><value>Beside the folder</value></data>
+  <data name="TreeCopyFolderBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Where the copy goes</value></data>
+  <data name="TreeCopyFolderBox.Header" xml:space="preserve"><value>Where the copy goes</value></data>
+  <data name="TreeCopyFolderBox.PlaceholderText" xml:space="preserve"><value>Beside the source folder</value></data>
+  <data name="TreeCopyFolderBrowse.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose where the copy goes</value></data>
+  <data name="TreeCopyFolderBrowse.Content" xml:space="preserve"><value>Browse...</value></data>
+  <data name="TreeCopyRefusedContains" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, which contains {2}, a folder being upscaled. Choose where the copy goes in Settings &gt; Output.</value></data>
+  <data name="TreeCopyRefusedInside" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, inside {2}, which is being upscaled. Nothing is written inside a source folder: choose where the copy goes in Settings &gt; Output.</value></data>
+  <data name="TreeCopyRefusedNoName" xml:space="preserve"><value>Not started: {0} is a drive, and a copy of the folder tree needs a folder name. Add a folder inside it instead.</value></data>
+  <data name="TreeCopyRefusedSame" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, which is itself a folder being upscaled.</value></data>
   <data name="UndoButton" xml:space="preserve"><value>Undo</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Upscale</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>

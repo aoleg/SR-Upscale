@@ -16,7 +16,7 @@ namespace srup_app
     enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5 };
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
-    enum class OutputLocation { BesideImage = 0, Folder = 1 };
+    enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
 
     struct WindowPlacement
@@ -70,6 +70,8 @@ namespace srup_app
         std::wstring outputFolder;
         OutputFormat outputFormat = OutputFormat::Png;
         int32_t jpegQuality = 95;               // 1..100, JPEG only
+        std::wstring treeCopyFolder;            // where a copy of a folder tree goes; empty = beside the source folder
+        bool saveGreyAsGreyscale = false;       // a grey source gives a one-channel result (Grey.h)
 
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel

@@ -1,10 +1,12 @@
 // Upscaling (UI design 3.4, 5.3 and 6): the job of each file, Upscale and Cancel with progress and time left, the
 // tiles under the viewport computed on demand, the viewer's "after" side composed as tiles finish, and the result
-// written as a PNG with its parameter record, or as a JPEG or lossless WebP (without one).
+// written as a PNG with its parameter record, or as a JPEG or lossless WebP (without one); beside the image, in one
+// folder, or in a copy of the folder tree with the sidecar files (TreeCopy.h); grey pictures as greyscale (Grey.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "Grey.h"
 #include "ImageInfo.h"
 #include "MemoryCheck.h"
 
@@ -286,10 +288,26 @@ namespace winrt::SRUpscale::implementation
                 ids.push_back(item.id);
         if (ids.empty() && m_queue.Find(m_current) && !CurrentViewOnly()) ids.push_back(m_current);
         if (ids.empty()) return;
+        // Copy of the folder tree: results already there are done (resume), taken names are not upscaled, and a copy
+        // that would land in a source tree stops the run before anything happens.
+        std::wstring treeNotice;
+        m_treeSources.reset();
+        if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && Ctx().settings.saveAutomatically)
+        {
+            if (!PlanTreeCopyRun(ids, treeNotice)) return;
+            if (ids.empty())
+            {
+                RefreshQueueRows();
+                UpdateQueueSummary();
+                ShowMessage(hstring(treeNotice), InfoBarSeverity::Informational);
+                return;
+            }
+        }
 
         StopPreview();
         DropStaleJobs();
         MessageBar().IsOpen(false);
+        if (!treeNotice.empty()) ShowMessage(hstring(treeNotice), InfoBarSeverity::Informational);
         m_running = true;
         ++m_runGeneration;
         m_runIds = std::move(ids);
@@ -305,6 +323,7 @@ namespace winrt::SRUpscale::implementation
             {
                 item->state = ItemState::Waiting;
                 item->error.clear();
+                item->doneEarlier = false;
                 if (item->tileCount == 0 || !m_work.count(id) || !m_work[id].job)
                 {
                     auto known = m_sizeById.find(id);
@@ -334,6 +353,130 @@ namespace winrt::SRUpscale::implementation
             if (ok) PumpRun();
             else FinishRun(false);
         });
+    }
+
+    bool MainWindow::PlanTreeCopyRun(std::vector<uint64_t>& ids, std::wstring& notice)
+    {
+        auto const& s = Ctx().settings;
+        // Every source tree of the run, each once: no copy may land in any of them.
+        std::vector<std::wstring> roots;
+        for (uint64_t id : ids)
+        {
+            QueueItem const* item = m_queue.Find(id);
+            if (!item || item->pasted) continue;
+            std::wstring root = SourceRootOf(*item);
+            if (std::none_of(roots.begin(), roots.end(), [&](std::wstring const& r) { return SamePath(r, root); })) roots.push_back(std::move(root));
+        }
+        TreeCopyRefusal const refusal = CheckTreeCopy(roots, s);
+        if (refusal.problem != TreeCopyProblem::None)
+        {
+            hstring text;
+            switch (refusal.problem)
+            {
+            case TreeCopyProblem::NoFolderName: text = StrF(L"TreeCopyRefusedNoName", {refusal.sourceRoot}); break;
+            case TreeCopyProblem::Same: text = StrF(L"TreeCopyRefusedSame", {refusal.sourceRoot, refusal.copyRoot}); break;
+            case TreeCopyProblem::Inside: text = StrF(L"TreeCopyRefusedInside", {refusal.sourceRoot, refusal.copyRoot, refusal.otherRoot}); break;
+            default: text = StrF(L"TreeCopyRefusedContains", {refusal.sourceRoot, refusal.copyRoot, refusal.otherRoot}); break;
+            }
+            ShowMessage(text, InfoBarSeverity::Error);
+            return false;
+        }
+        m_treeSources = std::make_unique<FolderFiles>(m_extensions);
+        FolderFiles targets;
+        std::vector<TreeCopyStep> const steps = PlanTreeCopy(m_queue.Items(), ids, s, *m_treeSources, targets);
+        std::set<uint64_t> notRun;
+        std::vector<std::pair<uint64_t, std::vector<std::wstring>>> fill;
+        size_t done = 0, taken = 0;
+        for (auto const& step : steps)
+        {
+            QueueItem* item = m_queue.Find(step.id);
+            if (!item || step.action == TreeCopyAction::Run) continue;
+            notRun.insert(step.id);
+            if (step.action == TreeCopyAction::Done)
+            {
+                item->state = ItemState::Saved;
+                item->outputPath = step.target;
+                item->doneEarlier = true;
+                item->error.clear();
+                item->resultKey.clear();
+                item->tileDone = item->tileCount = 0;
+                if (!step.missingSidecars.empty()) fill.emplace_back(step.id, step.missingSidecars);
+                ++done;
+            }
+            else
+            {
+                // Same folder: the other file's name says it; across folders (two trees merged under one chosen
+                // folder) its path does.
+                std::filesystem::path const first(step.firstSource), mine(item->path);
+                std::wstring const who = SamePath(first.parent_path().wstring(), mine.parent_path().wstring()) ? first.filename().wstring() : step.firstSource;
+                item->state = ItemState::Failed;
+                item->error = StrF(L"ErrorSameResultName", {who, FileNameOf(step.target)});
+                ++taken;
+            }
+        }
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](uint64_t id) { return notRun.count(id) != 0; }), ids.end());
+        if (done > 0) notice = ids.empty() ? std::wstring(StrF(L"MsgTreeCopyAllDone", {std::to_wstring(done)}))
+                                           : std::wstring(StrF(L"MsgTreeCopyResumed", {std::to_wstring(done)}));
+        if (taken > 0)
+        {
+            if (!notice.empty()) notice += L" ";
+            notice += StrF(L"MsgTreeCopyTaken", {std::to_wstring(taken)});
+        }
+        if (!fill.empty()) CopySidecarsLater(std::move(fill));
+        return true;
+    }
+
+    // Where an automatic save goes: the copy of the folder tree (never numbered), or beside the image or in the
+    // output folder (numbered, never over an existing file).
+    std::wstring MainWindow::ResultPathFor(QueueItem const& item, std::set<std::wstring>& reserved) const
+    {
+        auto const& s = Ctx().settings;
+        if (s.outputLocation == OutputLocation::TreeCopy && !item.pasted)
+            if (std::wstring target = TreeCopyTarget(item, s); !target.empty()) return target;
+        return OutputPathFor(item, s, FileExists, reserved);
+    }
+
+    // The sidecars a finished picture's copy lacks (resume), copied on a worker thread.
+    void MainWindow::CopySidecarsLater(std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work)
+    {
+        std::vector<std::wstring> dirs;
+        for (auto const& [id, list] : work)
+        {
+            QueueItem const* item = m_queue.Find(id);
+            dirs.push_back(item ? std::filesystem::path(item->outputPath).parent_path().wstring() : std::wstring());
+        }
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher,
+           std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work, std::vector<std::wstring> dirs) -> fire_and_forget {
+            co_await resume_background();
+            auto results = std::make_shared<std::vector<std::pair<uint64_t, SidecarCopy>>>();
+            for (size_t i = 0; i < work.size(); ++i)
+                if (!dirs[i].empty()) results->emplace_back(work[i].first, CopySidecars(work[i].second, dirs[i]));
+            dispatcher.TryEnqueue([weak, results] {
+                if (auto self = weak.get())
+                    for (auto const& r : *results) self->ReportSidecars(r.first, r.second);
+            });
+        }(get_weak(), DispatcherQueue(), std::move(work), std::move(dirs));
+    }
+
+    // A sidecar that could not be copied is noted on its file; the result stays.
+    void MainWindow::ReportSidecars(uint64_t id, SidecarCopy const& copy)
+    {
+        if (copy.Ok() || m_closing) return;
+        QueueItem* item = m_queue.Find(id);
+        if (!item || item->state != ItemState::Saved) return;
+        std::wstring note;
+        for (auto const& name : copy.vanished)
+        {
+            if (!note.empty()) note += L"; ";
+            note += StrF(L"SidecarVanished", {name});
+        }
+        for (auto const& [name, code] : copy.failed)
+        {
+            if (!note.empty()) note += L"; ";
+            note += StrF(L"SidecarFailed", {name, std::to_wstring(code)});
+        }
+        item->error = note;
+        RefreshRow(id);
     }
 
     // Moves the run on (RunPipeline decides the order): decodes ahead while there is room, starts the next file when
@@ -746,7 +889,7 @@ namespace winrt::SRUpscale::implementation
             UpdateUpscaleUi();
             return false;
         }
-        std::wstring const path = OutputPathFor(*item, Ctx().settings, FileExists, m_reserved);
+        std::wstring const path = ResultPathFor(*item, m_reserved);
         item->state = ItemState::Saving;
         if (m_running) m_runWrites.insert(id);
         RefreshRow(id);
@@ -761,7 +904,17 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = m_work[id];
         if (!item || !w.job) return;
         // The folder of a mirrored subfolder may not exist yet.
-        if (size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos) SHCreateDirectoryExW(nullptr, path.substr(0, slash).c_str(), nullptr);
+        if (size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos)
+        {
+            std::wstring const dir = path.substr(0, slash);
+            SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+            // SHCreateDirectoryExW stops at MAX_PATH; a deeper folder (copy of a folder tree) is made level by level.
+            if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES)
+            {
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+            }
+        }
         auto const& o = Ctx().settings.options;
         PostOptions post = PostOptionsFrom(o);
         EngineApi const& api = Ctx().engine;
@@ -770,16 +923,38 @@ namespace winrt::SRUpscale::implementation
         std::string const options = OptionsJson(o, inputSize);
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
+        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale;
+        // Copy of the folder tree: the source's sidecars go beside its result once it is written (not with Save as).
+        std::vector<std::wstring> sidecars;
+        if (!saveAs && Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted)
+        {
+            if (!m_treeSources) m_treeSources = std::make_unique<FolderFiles>(m_extensions);
+            sidecars = m_treeSources->SidecarsOf(item->path);
+        }
         uint64_t const pendingId = ++m_writeCounter;
         m_writesPending.insert(pendingId);
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
-           std::wstring key, OutputFormat format, int32_t jpegQuality, bool saveAs) -> fire_and_forget {
+           std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             std::vector<uint8_t> rgb;
             if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
             EngineError e = ComposeResult(*job, post, rgb);
+            // A grey source gives a one-channel result (Rec. 601 luma of the composed RGB): the model's output on a grey
+            // picture is not exactly neutral.
+            std::vector<uint8_t> grey;
+            if (e.Ok() && greyAsGrey)
+            {
+                srup_image const* const src = source.get();
+                int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
+                if (MeasureGrey(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3).grey)
+                {
+                    LumaFromRgb(rgb.data(), job->Grid().output_width, job->Grid().output_height, size_t(job->Grid().output_width) * 3, grey);
+                    rgb.clear();
+                    rgb.shrink_to_fit();
+                }
+            }
             srup_record* record = nullptr;
             if (e.Ok() && format == OutputFormat::Png) // only a PNG carries the record
             {
@@ -805,9 +980,9 @@ namespace winrt::SRUpscale::implementation
                 pw.jpeg_quality = jpegQuality;
                 pw.width = job->Grid().output_width;
                 pw.height = job->Grid().output_height;
-                pw.format = SRUP_FORMAT_RGB8;
-                pw.pixels = rgb.data();
-                pw.stride = size_t(pw.width) * 3;
+                pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
+                pw.pixels = grey.empty() ? rgb.data() : grey.data();
+                pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
                 pw.record = record;
                 pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
                 pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
@@ -816,14 +991,19 @@ namespace winrt::SRUpscale::implementation
             if (record) api.srup_record_destroy(record);
             rgb.clear();
             rgb.shrink_to_fit();
+            grey.clear();
+            grey.shrink_to_fit();
+            SidecarCopy copied;
+            if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs);
+                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          saveAs);
+          greyAsGrey, std::move(sidecars), saveAs);
     }
 
-    void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs)
+    void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
+                                     SidecarCopy const& sidecars)
     {
         m_writesPending.erase(pendingId);
         if (m_closing) return;
@@ -852,6 +1032,9 @@ namespace winrt::SRUpscale::implementation
             item->state = ItemState::Saved;
             item->outputPath = path;
             item->resultKey = key;
+            item->doneEarlier = false;
+            item->error.clear();
+            ReportSidecars(id, sidecars);
         }
         else
         {
@@ -888,7 +1071,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
         std::set<std::wstring> none;
-        std::wstring const automatic = OutputPathFor(*item, Ctx().settings, FileExists, none);
+        std::wstring const automatic = ResultPathFor(*item, none);
         std::wstring suggested = FileNameOf(automatic);
         auto& s = Ctx().settings;
         // The last folder chosen; before that, where the result would be saved automatically. A pasted picture has

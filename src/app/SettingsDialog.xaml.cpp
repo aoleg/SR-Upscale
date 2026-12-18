@@ -47,9 +47,11 @@ namespace winrt::SRUpscale::implementation
     {
         m_loading = true;
         auto const& s = Ctx().settings;
-        OutputLocationRadios().SelectedIndex(s.outputLocation == OutputLocation::Folder ? 1 : 0);
+        OutputLocationRadios().SelectedIndex(static_cast<int32_t>(s.outputLocation)); // in the order of OutputLocation
         SuffixBox().Text(s.suffix);
         OutputFolderBox().Text(s.outputFolder);
+        TreeCopyFolderBox().Text(s.treeCopyFolder);
+        GreySwitch().IsOn(s.saveGreyAsGreyscale);
         FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
         JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
         JpegQualityBox().Value(s.jpegQuality);
@@ -284,9 +286,17 @@ namespace winrt::SRUpscale::implementation
     {
         auto const& s = Ctx().settings;
         bool folder = s.outputLocation == OutputLocation::Folder;
+        bool const tree = s.outputLocation == OutputLocation::TreeCopy;
         OutputFolderBox().IsEnabled(folder);
         OutputFolderBrowse().IsEnabled(folder);
-        SuffixExample().Text(StrF(L"SuffixExample", {s.suffix, OutputExtension(s.outputFormat)}));
+        // Where the copy of a folder tree goes: only with that choice. Empty means beside the source folder.
+        TreeCopyFolderGrid().Visibility(tree ? Visibility::Visible : Visibility::Collapsed);
+        TreeCopyFolderBeside().IsEnabled(!s.treeCopyFolder.empty());
+        if (tree)
+            SuffixExample().Text(s.treeCopyFolder.empty()
+                                     ? StrF(L"TreeCopyExampleBeside", {s.suffix, OutputExtension(s.outputFormat)})
+                                     : StrF(L"TreeCopyExampleFolder", {s.suffix, OutputExtension(s.outputFormat), s.treeCopyFolder}));
+        else SuffixExample().Text(StrF(L"SuffixExample", {s.suffix, OutputExtension(s.outputFormat)}));
         // The quality box only for JPEG; a note on what each format keeps.
         JpegQualityBox().Visibility(s.outputFormat == OutputFormat::Jpeg ? Visibility::Visible : Visibility::Collapsed);
         FormatNote().Text(Str(s.outputFormat == OutputFormat::Jpeg   ? L"FormatNoteJpeg"
@@ -297,7 +307,8 @@ namespace winrt::SRUpscale::implementation
     void SettingsDialog::OnOutputLocationChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (m_loading) return;
-        Ctx().settings.outputLocation = OutputLocationRadios().SelectedIndex() == 1 ? OutputLocation::Folder : OutputLocation::BesideImage;
+        int32_t const i = OutputLocationRadios().SelectedIndex();
+        Ctx().settings.outputLocation = i == 1 ? OutputLocation::Folder : i == 2 ? OutputLocation::TreeCopy : OutputLocation::BesideImage;
         UpdateOutputUi();
     }
 
@@ -343,6 +354,32 @@ namespace winrt::SRUpscale::implementation
             OutputFolderBox().Text(folder);
         }
         co_return;
+    }
+
+    Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseTreeCopyFolder(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto strong = get_strong();
+        std::wstring folder = PickFolder(OwnerWindow(), std::wstring(Str(L"PickTreeCopyFolderTitle")), Ctx().settings.treeCopyFolder);
+        if (!folder.empty())
+        {
+            Ctx().settings.treeCopyFolder = folder;
+            TreeCopyFolderBox().Text(folder);
+            UpdateOutputUi();
+        }
+        co_return;
+    }
+
+    void SettingsDialog::OnTreeCopyBesideClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        Ctx().settings.treeCopyFolder.clear();
+        TreeCopyFolderBox().Text(L"");
+        UpdateOutputUi();
+    }
+
+    void SettingsDialog::OnGreyToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
     }
 
     // ---- engine ------------------------------------------------------------------------------------------------
