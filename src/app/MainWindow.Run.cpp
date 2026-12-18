@@ -957,7 +957,7 @@ namespace winrt::SRUpscale::implementation
                 }
             }
             srup_record* record = nullptr;
-            if (e.Ok() && format == OutputFormat::Png) // only a PNG carries the record
+            if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
             {
                 srup_record_extra x{};
                 api.srup_record_extra_init(&x);

@@ -1,4 +1,4 @@
-// Dropping an upscaled PNG (UI design 6.2): the parameter record read back into settings, and the original looked
+// Dropping an upscaled PNG, JPEG or WebP (UI design 6.2): the parameter record read back into settings, and the original looked
 // for beside the result by its recorded name and confirmed by its recorded hash. Plain C++, testable on its own.
 #pragma once
 

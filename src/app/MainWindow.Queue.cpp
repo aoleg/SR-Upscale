@@ -116,7 +116,7 @@ namespace winrt::SRUpscale::implementation
         RunStatusText().Text(Str(L"QueueScanning"));
 
         co_await resume_background();
-        // A single upscaled PNG on its own restores its settings instead of being queued (UI design 6.2).
+        // A single upscaled picture (PNG, JPEG or WebP) on its own restores its settings instead of being queued (UI design 6.2).
         if (paths.size() == 1)
         {
             DWORD const attributes = GetFileAttributesW(paths.front().c_str());

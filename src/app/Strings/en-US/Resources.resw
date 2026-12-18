@@ -103,9 +103,9 @@
   <data name="FormatCombo.Header" xml:space="preserve"><value>File format</value></data>
   <data name="FormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File format</value></data>
   <data name="FormatJpeg.Content" xml:space="preserve"><value>JPEG</value></data>
-  <data name="FormatNoteJpeg" xml:space="preserve"><value>Smaller files, with full colour resolution (no chroma subsampling). The settings are not stored in the file, and opening it again does not restore them.</value></data>
+  <data name="FormatNoteJpeg" xml:space="preserve"><value>Smaller files, with full colour resolution (no chroma subsampling). The file stores the settings it was made with: opening it again restores them.</value></data>
   <data name="FormatNotePng" xml:space="preserve"><value>Lossless. The file stores the settings it was made with: opening it again restores them.</value></data>
-  <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The settings are not stored in the file, and opening it again does not restore them.</value></data>
+  <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The file stores the settings it was made with: opening it again restores them.</value></data>
   <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
   <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>

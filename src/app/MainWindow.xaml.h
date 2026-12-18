@@ -251,7 +251,7 @@ namespace winrt::SRUpscale::implementation
         void UpdatePreview();
         int32_t TilesUnderView(std::vector<int32_t>* wanted);
 
-        // A dropped upscaled PNG (MainWindow.Restore.cpp).
+        // A dropped upscaled picture (MainWindow.Restore.cpp).
         void OnResultDropped(DroppedResult d);
         void ApplyDroppedSettings(uint64_t id);
         void UndoRestore();

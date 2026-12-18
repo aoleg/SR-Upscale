@@ -67,7 +67,7 @@
     X(srup_record_destroy)                                                                                             \
     X(srup_image_write_options_init)                                                                                   \
     X(srup_image_write)                                                                                                \
-    X(srup_png_read_record)
+    X(srup_image_read_record)
 
 namespace srup_app
 {
