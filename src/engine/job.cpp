@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "api_internal.h"
+#include "parallel.h"
 #include "upscale_kernels.h"
 #include "upscaler.h"
 
@@ -52,16 +53,7 @@ inline float tile_value(uint16_t b) {
 template <typename F>
 void parallel_for(int n, F&& fn) {
     const int nt = std::max(1, std::min<int>({static_cast<int>(std::thread::hardware_concurrency()), 16, n}));
-    if (nt == 1) {
-        for (int i = 0; i < n; ++i) fn(i);
-        return;
-    }
-    std::vector<std::thread> th;
-    for (int k = 0; k < nt; ++k)
-        th.emplace_back([&, k] {
-            for (int i = k; i < n; i += nt) fn(i);
-        });
-    for (auto& t : th) t.join();
+    parallel_strided(n, nt, fn);  // an exception in a worker is rethrown here, not std::terminate
 }
 
 void put_pixel(srup_pixel_format fmt, uint8_t* row, int x, float r, float g, float b) {
@@ -118,7 +110,7 @@ Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s)
     for (size_t i = 0; i < n; ++i)
         for (int c = 0; c < 3; ++c) planar[c * n + i] = static_cast<float>(rgb[i * 3 + c]) / 255.0f;
     int Hp = 0, Wp = 0;
-    padded_ = pad_to_min_tile(planar, H, W, grid_.lq, Hp, Wp);
+    padded_ = pad_to_min_tile(std::move(planar), H, W, grid_.lq, Hp, Wp);
     tiles_.resize(grid_.count());
 }
 
@@ -160,7 +152,9 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     const size_t px = format_bytes(o.format);
     Rect r{o.region.x, o.region.y, o.region.width, o.region.height};
     if (r.w == 0 || r.h == 0) r = Rect{0, 0, g.outW, g.outH};
-    if (r.x < 0 || r.y < 0 || r.w < 0 || r.h < 0 || r.x + r.w > g.outW || r.y + r.h > g.outH)
+    // (in 64 bits: a region from the caller can be near INT_MAX)
+    if (r.x < 0 || r.y < 0 || r.w < 0 || r.h < 0 || static_cast<int64_t>(r.x) + r.w > g.outW ||
+        static_cast<int64_t>(r.y) + r.h > g.outH)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "region outside the result");
     if (!o.pixels || o.stride < px * r.w) throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
     if (o.coverage && o.coverage_stride < static_cast<size_t>(r.w))

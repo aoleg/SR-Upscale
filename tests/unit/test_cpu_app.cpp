@@ -1,0 +1,193 @@
+// Tests of the app's plain C++ logic: the record read back on a drop (Restore.cpp) and the file queue (Queue.cpp).
+#include <chrono>
+#include <cstdio>
+#include <string>
+
+#include "Queue.h"
+#include "Restore.h"
+#include "test.h"
+
+using namespace srup_app;
+
+namespace {
+
+// A queue file with the given path.
+QueueItem Item(std::wstring const& path)
+{
+    QueueItem q;
+    q.path = path;
+    return q;
+}
+
+std::wstring PathNumber(int n) { return L"C:\\pictures\\folder\\image_" + std::to_wstring(n) + L".png"; }
+
+// What Settings::Normalize makes of options: the ranges the app accepts.
+UpscaleOptions Normalized(UpscaleOptions o)
+{
+    Settings s;
+    s.options = o;
+    s.Normalize();
+    return s.options;
+}
+
+bool SameOptions(UpscaleOptions const& a, UpscaleOptions const& b)
+{
+    return a.scale == b.scale && a.creativity == b.creativity && a.seed == b.seed && a.fidelity == b.fidelity &&
+           a.sharpen == b.sharpen && a.sharpenMethod == b.sharpenMethod && a.colorFix == b.colorFix &&
+           a.resize.mode == b.resize.mode && a.resize.width == b.resize.width && a.resize.height == b.resize.height &&
+           a.resize.fit == b.resize.fit && a.resize.condition == b.resize.condition;
+}
+
+}
+
+TEST(restore_valid_record_round_trips)
+{
+    RecordSettings r;
+    CHECK(ReadRecordSettings(
+        R"({"upscale":{"scale":4,"creativity":6,"seed":1234567890123,"overlap":0.4},)"
+        R"("options":{"fidelity":0.35,"sharpen":{"amount":0.5,"method":"wavelet"},"color_fix":"adain",)"
+        R"("resize":{"mode":"width_and_height","width":1920,"height":1080,"fit":"crop","condition":"always"}}})",
+        r));
+    CHECK(r.options.scale == 4);
+    CHECK(r.options.creativity == 6);
+    CHECK(r.options.seed == 1234567890123);
+    CHECK(r.hasOverlap && r.overlap == 0.4);
+    CHECK(r.options.fidelity == 0.35);
+    CHECK(r.options.sharpen == 0.5);
+    CHECK(r.options.sharpenMethod == SharpenMethod::Wavelet);
+    CHECK(r.options.colorFix == ColorFix::AdaIN);
+    CHECK(r.options.resize.mode == ResizeMode::WidthAndHeight);
+    CHECK(r.options.resize.width == 1920);
+    CHECK(r.options.resize.height == 1080);
+    CHECK(r.options.resize.fit == FitMode::Crop);
+    CHECK(r.options.resize.condition == ResizeCondition::Always);
+    CHECK(SameOptions(r.options, Normalized(r.options)));
+}
+
+TEST(restore_out_of_range_record_is_clamped)
+{
+    RecordSettings r;
+    CHECK(ReadRecordSettings(
+        R"({"upscale":{"scale":1e300,"creativity":-5,"seed":1e300,"overlap":99},)"
+        R"("options":{"fidelity":7,"sharpen":{"amount":-3},"resize":{"mode":"width","width":0,"height":-1e300}}})", r));
+    UpscaleOptions const& o = r.options;
+    CHECK(SameOptions(o, Normalized(o)));
+    CHECK(o.scale == 1 || o.scale == 2 || o.scale == 4);
+    CHECK(o.creativity == 0);
+    CHECK(o.seed >= -1);
+    CHECK(o.fidelity == 1.0);
+    CHECK(o.sharpen == 0.0);
+    CHECK(o.resize.width == 16);
+    CHECK(o.resize.height == 16);
+    CHECK(r.hasOverlap && r.overlap == 0.75);
+}
+
+TEST(restore_scale_and_creativity_outside_the_list_are_clamped)
+{
+    RecordSettings r;
+    CHECK(ReadRecordSettings(R"({"upscale":{"scale":3,"creativity":99}})", r));
+    CHECK(r.options.scale == 2);
+    CHECK(r.options.creativity == 8);
+    CHECK(ReadRecordSettings(R"({"upscale":{"scale":-1e300,"creativity":1e300,"seed":-1e300}})", r));
+    CHECK(r.options.scale == 2);
+    CHECK(r.options.creativity == 8);
+    CHECK(r.options.seed == -1);
+}
+
+TEST(queue_append_drops_paths_differing_only_in_case)
+{
+    Queue q;
+    AddPlan plan;
+    plan.files.push_back(Item(L"C:\\Pictures\\A.png"));
+    plan.files.push_back(Item(L"c:\\pictures\\a.PNG"));
+    plan.files.push_back(Item(L"C:\\Pictures\\B.png"));
+    plan.files.push_back(Item(L"C:\\Pictures\\A.png"));
+    auto ids = q.Add(std::move(plan), false);
+    CHECK(ids.size() == 2);
+    CHECK(q.Items().size() == 2);
+    CHECK(q.Items()[0].path == L"C:\\Pictures\\A.png");
+    CHECK(q.Items()[1].path == L"C:\\Pictures\\B.png");
+    // A second drop during a run adds only what is new.
+    AddPlan more;
+    more.files.push_back(Item(L"C:\\PICTURES\\b.png"));
+    more.files.push_back(Item(L"C:\\Pictures\\C.png"));
+    auto ids2 = q.Add(std::move(more), true);
+    CHECK(ids2.size() == 1);
+    CHECK(q.Items().size() == 3);
+}
+
+TEST(queue_find_after_removals)
+{
+    Queue q;
+    AddPlan plan;
+    for (int i = 0; i < 10; ++i) plan.files.push_back(Item(PathNumber(i)));
+    auto ids = q.Add(std::move(plan), false);
+    CHECK(ids.size() == 10);
+    for (uint64_t id : ids)
+    {
+        QueueItem* f = q.Find(id);
+        CHECK(f != nullptr && f->id == id);
+    }
+    CHECK(q.Find(0) == nullptr);
+    CHECK(q.Find(ids.back() + 1) == nullptr);
+    CHECK(q.Remove(ids[0]));
+    CHECK(q.Remove(ids[5]));
+    CHECK(q.Remove(ids[9]));
+    CHECK(q.Find(ids[0]) == nullptr);
+    CHECK(q.Find(ids[5]) == nullptr);
+    CHECK(q.Find(ids[9]) == nullptr);
+    for (int i : {1, 2, 3, 4, 6, 7, 8})
+    {
+        QueueItem* f = q.Find(ids[i]);
+        CHECK(f != nullptr && f->id == ids[i] && f->path == PathNumber(i));
+    }
+    // Ids are not reused: later additions are found too, and a cleared queue finds nothing.
+    AddPlan more;
+    more.files.push_back(Item(L"C:\\x\\new.png"));
+    auto ids2 = q.Add(std::move(more), true);
+    CHECK(ids2.size() == 1 && ids2[0] > ids.back());
+    CHECK(q.Find(ids2[0]) != nullptr && q.Find(ids2[0])->path == L"C:\\x\\new.png");
+    q.Clear();
+    CHECK(q.Find(ids[1]) == nullptr);
+    CHECK(q.Find(ids2[0]) == nullptr);
+}
+
+TEST(queue_find_after_include_skipped)
+{
+    Queue q;
+    AddPlan plan;
+    plan.files.push_back(Item(L"C:\\a\\one.png"));
+    plan.skipped.push_back(Item(L"C:\\a\\one_upscaled.png"));
+    plan.skipped.push_back(Item(L"C:\\a\\two_upscaled.png"));
+    auto first = q.Add(std::move(plan), false);
+    auto later = q.IncludeSkipped();
+    CHECK(first.size() == 1 && later.size() == 2);
+    CHECK(q.Items().size() == 3);
+    for (uint64_t id : first) CHECK(q.Find(id) != nullptr && q.Find(id)->id == id);
+    for (uint64_t id : later) CHECK(q.Find(id) != nullptr && q.Find(id)->id == id);
+    CHECK(q.Find(later[1])->path == L"C:\\a\\two_upscaled.png");
+}
+
+// Timing only (nothing is asserted on the time): a big folder added to the queue, then a lookup for every id.
+TEST(queue_big_folder_timing)
+{
+    using Clock = std::chrono::steady_clock;
+    constexpr int N = 30000;
+    AddPlan plan;
+    for (int i = 0; i < N; ++i) plan.files.push_back(Item(PathNumber(i)));
+    // Some duplicates that differ only in letter case.
+    for (int i = 0; i < 100; ++i) plan.files.push_back(Item(L"C:\\PICTURES\\FOLDER\\IMAGE_" + std::to_wstring(i * 7) + L".PNG"));
+    Queue q;
+    auto t0 = Clock::now();
+    auto ids = q.Add(std::move(plan), false);
+    auto t1 = Clock::now();
+    size_t found = 0;
+    for (uint64_t id : ids)
+        if (q.Find(id)) ++found;
+    auto t2 = Clock::now();
+    auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("  timing: append %d paths (+100 case duplicates) %.1f ms, find %d ids %.1f ms\n", N, ms(t0, t1), N, ms(t1, t2));
+    CHECK(ids.size() == size_t(N));
+    CHECK(q.Items().size() == size_t(N));
+    CHECK(found == size_t(N));
+}

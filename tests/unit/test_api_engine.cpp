@@ -1,0 +1,391 @@
+// Tests of the engine's C API on the CPU: image loading, tile grids, blending, model file checks, the record reader.
+// No GPU is used. Test data is in tests/unit/data (SRUP_TEST_DATA).
+#include <windows.h>
+
+#include <climits>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "safetensors.h"
+#include "srup.h"
+#include "test.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path data_file(const char* name) { return fs::path(SRUP_TEST_DATA) / name; }
+
+// A folder for this process's scratch files, emptied at the start.
+fs::path scratch_dir() {
+    static const fs::path p = [] {
+        fs::path d = fs::temp_directory_path() / ("srup_unit_api_" + std::to_string(GetCurrentProcessId()));
+        std::error_code ec;
+        fs::remove_all(d, ec);
+        fs::create_directories(d);
+        return d;
+    }();
+    return p;
+}
+
+void write_file(const fs::path& p, const std::string& bytes) {
+    std::ofstream f(p, std::ios::binary);
+    f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// ---- safetensors files written by hand ----------------------------------------------------------------------------
+
+struct Tensor {
+    std::string name, dtype, shape;  // shape: the JSON array text, e.g. "[2,2]"
+    size_t bytes;                    // size of its data
+};
+
+// An 8-byte little-endian header length, the JSON header (offsets laid out one tensor after the other), zero data.
+std::string safetensors_bytes(const std::vector<Tensor>& ts) {
+    std::string json = "{";
+    size_t off = 0;
+    for (size_t i = 0; i < ts.size(); ++i) {
+        if (i) json += ",";
+        json += "\"" + ts[i].name + "\":{\"dtype\":\"" + ts[i].dtype + "\",\"shape\":" + ts[i].shape +
+                ",\"data_offsets\":[" + std::to_string(off) + "," + std::to_string(off + ts[i].bytes) + "]}";
+        off += ts[i].bytes;
+    }
+    json += "}";
+    std::string out(8, '\0');
+    const uint64_t n = json.size();
+    std::memcpy(out.data(), &n, 8);
+    out += json;
+    out.append(off, '\0');
+    return out;
+}
+
+// The tensors identify_transformer looks for, with 1 x 1 matrices; `norm_shape` is query_norm.weight's shape.
+std::vector<Tensor> transformer_like(const std::string& norm_shape, size_t norm_bytes) {
+    const std::string b = "visual_transformer_blocks.0.";
+    return {{b + "self_attention.to_query.weight", "BF16", "[4,4]", 32},
+            {"time_embed_table", "BF16", "[1,1]", 2},
+            {"visual_embeddings.in_layer.weight", "BF16", "[1,64]", 128},
+            {"out_layer.out_layer.weight", "BF16", "[1,1]", 2},
+            {"out_layer.modulation.out_layer.weight", "BF16", "[1,1]", 2},
+            {b + "self_attention.query_norm.weight", "BF16", norm_shape, norm_bytes},
+            {b + "feed_forward.in_layer.weight", "BF16", "[1,1]", 2}};
+}
+
+std::wstring wpath(const fs::path& p) { return p.wstring(); }
+
+}  // namespace
+
+// ---- B1: corrupt ICC profile tags must not crash the image load ---------------------------------------------------
+
+TEST(image_load_survives_icc_tag_offsets_that_wrap) {
+    for (const char* name : {"icc_ok.png", "icc_desc_wrap.png", "icc_mluc_wrap.png"}) {
+        srup_image* img = nullptr;
+        const srup_status st = srup_image_load(wpath(data_file(name)).c_str(), &img);
+        CHECK(st == SRUP_OK);
+        if (st == SRUP_OK) {
+            CHECK(srup_image_width(img) == 8);
+            CHECK(srup_image_height(img) == 8);
+        } else {
+            std::printf("  %s: %s\n", name, srup_last_error_message());
+        }
+        srup_image_destroy(img);
+    }
+}
+
+// ---- E1, B6: model files that are not usable are reported, never a crash ------------------------------------------
+
+TEST(identify_file_with_empty_query_norm_is_unusable) {
+    const fs::path p = scratch_dir() / "empty_query_norm.safetensors";
+    write_file(p, safetensors_bytes(transformer_like("[0]", 0)));
+    srup_file_info info;
+    srup_file_info_init(&info);
+    CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
+    CHECK(info.kind != SRUP_FILE_TRANSFORMER);
+    CHECK(info.reason[0] != 0);
+}
+
+TEST(identify_file_with_head_size_that_does_not_divide_model_dim_is_unusable) {
+    const fs::path p = scratch_dir() / "odd_heads.safetensors";
+    write_file(p, safetensors_bytes(transformer_like("[3]", 6)));  // model_dim 4, head_dim 3
+    srup_file_info info;
+    srup_file_info_init(&info);
+    CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
+    CHECK(info.kind != SRUP_FILE_TRANSFORMER);
+    CHECK(std::string(info.reason).find("multiple") != std::string::npos);
+}
+
+TEST(safetensors_rejects_shapes_that_wrap_the_size_check) {
+    struct Case {
+        const char* name;
+        std::string shape;
+        size_t bytes;
+    };
+    // [-2,-2] has a product of 4 (16 bytes of F32); the others are fractional or have a product of 2^64 or more.
+    const Case cases[] = {{"negative", "[-2,-2]", 16},
+                          {"fractional", "[2.5,2]", 20},
+                          {"huge", "[4294967296,4294967296]", 0},
+                          {"huge_f32", "[4294967296,4294967297]", 16}};
+    for (const Case& c : cases) {
+        const fs::path p = scratch_dir() / (std::string("bad_shape_") + c.name + ".safetensors");
+        write_file(p, safetensors_bytes({{"w", "F32", c.shape, c.bytes}}));
+        bool threw = false;
+        try {
+            srup::SafeTensors st(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        if (!threw) std::printf("  accepted: %s\n", c.name);
+        CHECK(threw);
+        srup_file_info info;
+        srup_file_info_init(&info);
+        CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
+        CHECK(info.kind == SRUP_FILE_UNKNOWN);
+        CHECK(info.reason[0] != 0);
+    }
+}
+
+TEST(safetensors_accepts_a_zero_size_tensor_and_a_normal_one) {
+    const fs::path p = scratch_dir() / "fine.safetensors";
+    write_file(p, safetensors_bytes({{"a", "F32", "[0]", 0}, {"b", "BF16", "[2,3]", 12}}));
+    srup::SafeTensors st(p);
+    CHECK(st.has("a"));
+    CHECK(st.has("b"));
+}
+
+// ---- B3, B4: tile grid ---------------------------------------------------------------------------------------------
+
+TEST(grid_rejects_overlap_zero_and_one) {
+    srup_grid g{};
+    g.size = sizeof g;
+    CHECK(srup_grid_compute(1100, 600, 2, 0.0, &g) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_grid_compute(1100, 600, 2, 1.0, &g) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_grid_compute(1100, 600, 2, -0.1, &g) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_grid_compute(1100, 600, 2, 0.25, &g) == SRUP_OK);
+}
+
+TEST(grid_with_a_tiny_overlap_has_overlapping_tiles) {
+    srup_grid g{};
+    g.size = sizeof g;
+    CHECK(srup_grid_compute(1024, 512, 2, 0.001, &g) == SRUP_OK);
+    CHECK(g.cols >= 2);  // 0, 511 and 512 on the input: three columns
+    CHECK(g.rows == 1);
+    // every tile's output rectangle overlaps the next one's by at least one pixel
+    for (int i = 0; i + 1 < g.tile_count; ++i) {
+        srup_tile_info a{}, b{};
+        a.size = b.size = sizeof a;
+        CHECK(srup_grid_tile(&g, i, 0, &a) == SRUP_OK);
+        CHECK(srup_grid_tile(&g, i + 1, 0, &b) == SRUP_OK);
+        CHECK(b.output.x < a.output.x + a.output.width);
+    }
+}
+
+TEST(grid_with_too_many_tiles_is_rejected_quickly) {
+    srup_grid g{};
+    g.size = sizeof g;
+    // stride 1 over a huge image: billions of tiles, and a tile count that does not fit an int
+    CHECK(srup_grid_compute(50000, 50000, 4, 0.999, &g) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_grid_compute(100000, 100000, 4, 0.999, &g) == SRUP_E_INVALID_ARGUMENT);
+}
+
+// ---- B3: no black seam at a small overlap; E8: a region that wraps ------------------------------------------------
+
+namespace {
+
+srup_job* make_grey_job(int w, int h, double overlap) {
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 3, 128);
+    srup_image* img = nullptr;
+    CHECK(srup_image_from_pixels(w, h, SRUP_FORMAT_RGB8, px.data(), static_cast<size_t>(w) * 3, &img) == SRUP_OK);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.scale = 2;
+    s.overlap = overlap;
+    srup_job* job = nullptr;
+    const srup_status st = srup_job_create(img, &s, &job);
+    srup_image_destroy(img);
+    CHECK(st == SRUP_OK);
+    return job;
+}
+
+}  // namespace
+
+TEST(bicubic_blend_of_a_uniform_image_has_no_seam_at_a_small_overlap) {
+    // overlap 0 would leave a black column and row (the blend weight of a tile's first row and column is 0)
+    {
+        std::vector<uint8_t> px(100 * 100 * 3, 128);
+        srup_image* img = nullptr;
+        CHECK(srup_image_from_pixels(100, 100, SRUP_FORMAT_RGB8, px.data(), 300, &img) == SRUP_OK);
+        srup_job_settings s;
+        srup_job_settings_init(&s);
+        s.overlap = 0.0;
+        srup_job* job = nullptr;
+        CHECK(srup_job_create(img, &s, &job) == SRUP_E_INVALID_ARGUMENT);
+        if (job) srup_job_destroy(job);
+        srup_image_destroy(img);
+    }
+    for (double overlap : {0.001, 0.25}) {
+        srup_job* job = make_grey_job(1100, 600, overlap);
+        if (!job) return;
+        srup_grid g{};
+        g.size = sizeof g;
+        CHECK(srup_job_get_grid(job, &g) == SRUP_OK);
+        std::vector<uint8_t> out(static_cast<size_t>(g.output_width) * g.output_height * 3, 0);
+        srup_blend_options o;
+        srup_blend_options_init(&o);
+        o.mode = SRUP_BLEND_FINAL;
+        o.layer = SRUP_LAYER_BICUBIC;
+        o.format = SRUP_FORMAT_RGB8;
+        o.pixels = out.data();
+        o.stride = static_cast<size_t>(g.output_width) * 3;
+        CHECK(srup_job_blend(job, &o, nullptr) == SRUP_OK);
+        size_t bad = 0;
+        for (uint8_t v : out)
+            if (v < 126 || v > 130) ++bad;
+        if (bad) std::printf("  overlap %g: %zu bytes off 128\n", overlap, bad);
+        CHECK(bad == 0);
+        CHECK(srup_job_destroy(job) == SRUP_OK);
+    }
+}
+
+TEST(job_rejects_a_blend_region_that_overflows) {
+    srup_job* job = make_grey_job(100, 100, 0.25);
+    if (!job) return;
+    std::vector<uint8_t> out(1000 * 3);
+    srup_blend_options o;
+    srup_blend_options_init(&o);
+    o.layer = SRUP_LAYER_BICUBIC;
+    o.format = SRUP_FORMAT_RGB8;
+    o.pixels = out.data();
+    o.stride = 1000 * 3;
+    o.region = srup_rect{INT32_MAX - 10, 0, 100, 1};
+    CHECK(srup_job_blend(job, &o, nullptr) == SRUP_E_INVALID_ARGUMENT);
+    o.region = srup_rect{0, INT32_MAX - 10, 1, 100};
+    CHECK(srup_job_blend(job, &o, nullptr) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_job_destroy(job) == SRUP_OK);
+}
+
+// ---- E10: a record version that does not fit an int is a damaged record -------------------------------------------
+
+namespace {
+
+uint32_t crc32_of(const std::string& s) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (unsigned char ch : s) {
+        c ^= ch;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+void put_be32(std::string& s, uint32_t v) {
+    for (int sh = 24; sh >= 0; sh -= 8) s += static_cast<char>((v >> sh) & 0xFF);
+}
+
+std::string png_chunk(const std::string& type, const std::string& data) {
+    std::string c;
+    put_be32(c, static_cast<uint32_t>(data.size()));
+    c += type + data;
+    put_be32(c, crc32_of(type + data));
+    return c;
+}
+
+// A PNG file with nothing but our record chunk and an IEND (the reader stops at the first IDAT or IEND).
+std::string png_with_record(const std::string& version) {
+    const std::string text = "{\"record\":\"SR Upscale parameters\",\"version\":\"" + version +
+                             "\",\"software\":{\"name\":\"x\"},\"upscale\":{\"scale\":2},\"output\":{}}";
+    // keyword NUL, compression flag, method, language tag NUL, translated keyword NUL, text
+    std::string itxt = std::string("SR-Upscale-Record") + '\0' + '\0' + '\0' + '\0' + '\0' + text;
+    return std::string("\x89PNG\r\n\x1a\n", 8) + png_chunk("iTXt", itxt) + png_chunk("IEND", "");
+}
+
+srup_record_state read_state(const std::string& version, srup_status* status) {
+    const fs::path p = scratch_dir() / "record.png";
+    write_file(p, png_with_record(version));
+    srup_record_state state = SRUP_RECORD_NONE;
+    srup_record* rec = nullptr;
+    *status = srup_png_read_record(wpath(p).c_str(), &state, &rec);
+    srup_record_destroy(rec);
+    return state;
+}
+
+}  // namespace
+
+TEST(record_with_a_huge_version_number_is_damaged_not_an_internal_error) {
+    srup_status st = SRUP_OK;
+    CHECK(read_state("1.0", &st) == SRUP_RECORD_VALID);
+    CHECK(st == SRUP_OK);
+    CHECK(read_state("9999999999.1", &st) == SRUP_RECORD_DAMAGED);
+    CHECK(st == SRUP_OK);
+    CHECK(read_state("1.9999999999", &st) == SRUP_RECORD_DAMAGED);
+    CHECK(st == SRUP_OK);
+    CHECK(read_state("2.0", &st) == SRUP_RECORD_NEWER);
+    CHECK(st == SRUP_OK);
+}
+
+// ---- review follow-ups ----------------------------------------------------------------------------------------------
+
+TEST(overlap_so_small_that_tiles_only_touch_is_rejected) {
+    srup_grid g{};
+    g.size = sizeof g;
+    CHECK(srup_grid_compute(1100, 600, 2, 1e-17, &g) == SRUP_E_INVALID_ARGUMENT);
+    std::vector<uint8_t> px(100 * 100 * 3, 128);
+    srup_image* img = nullptr;
+    CHECK(srup_image_from_pixels(100, 100, SRUP_FORMAT_RGB8, px.data(), 300, &img) == SRUP_OK);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.overlap = 1e-17;
+    srup_job* job = nullptr;
+    CHECK(srup_job_create(img, &s, &job) == SRUP_E_INVALID_ARGUMENT);
+    if (job) srup_job_destroy(job);
+    srup_image_destroy(img);
+}
+
+TEST(safetensors_rejects_offsets_that_are_not_whole_numbers_from_zero) {
+    const std::string good = safetensors_bytes({{"w", "F32", "[2]", 8}});
+    for (const char* bad : {"[-8,0]", "[0.5,8]", "[0,8.5]", "[1e30,1e30]"}) {
+        // the same file with its data_offsets replaced (the header length is rewritten)
+        const size_t at = good.find("\"data_offsets\":[") + 16;
+        const size_t close = good.find(']', at);
+        std::string json = good.substr(8, at - 1 - 8) + bad + good.substr(close + 1, good.find('}', close) + 1 - (close + 1));
+        std::string out(8, '\0');
+        const uint64_t n = json.size();
+        std::memcpy(out.data(), &n, 8);
+        out += json + std::string(8, '\0');
+        const fs::path p = scratch_dir() / "bad_offsets.safetensors";
+        write_file(p, out);
+        bool threw = false;
+        try {
+            srup::SafeTensors st(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        if (!threw) std::printf("  accepted offsets %s\n", bad);
+        CHECK(threw);
+    }
+}
+
+#include "upscaler.h"
+
+TEST(upscaler_run_checks_the_grid_before_any_gpu_work) {
+    srup::Upscaler up;  // no models: an identity run, which fails on the grid before it touches the device
+    srup::UpscaleOptions o;
+    o.identity = true;
+    o.scale = 4;
+    const std::vector<float> none;
+    auto fails = [&](int W, int H, double overlap) {
+        o.overlap = overlap;
+        try {
+            up.run(none, H, W, o, nullptr);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(fails(100000, 100000, 0.999));  // too many tiles
+    CHECK(fails(2000, 2000, 1e-17));      // tiles that only touch
+}

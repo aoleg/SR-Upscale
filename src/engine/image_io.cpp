@@ -68,23 +68,26 @@ namespace {
 
 uint32_t be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
 
-// Description of an ICC profile (tag 'desc', v2 textDescription or v4 multiLocalizedUnicode), lower case.
+// Description of an ICC profile (tag 'desc', v2 textDescription or v4 multiLocalizedUnicode), lower case. The offsets
+// and sizes come from the file: every bounds check is done in 64 bits, so that a corrupt value cannot wrap around.
+// A tag that lies outside the profile gives an empty description; a string longer than its tag gives what fits.
 std::string icc_description(const std::vector<uint8_t>& icc) {
     if (icc.size() < 132) return {};
+    const uint64_t total = icc.size();
     const uint32_t n = be32(&icc[128]);
-    for (uint32_t i = 0; i < n && 132 + 12 * (i + 1) <= icc.size(); ++i) {
-        const uint8_t* e = &icc[132 + 12 * i];
+    for (uint32_t i = 0; i < n && 132 + 12 * (static_cast<uint64_t>(i) + 1) <= total; ++i) {
+        const uint8_t* e = &icc[132 + 12 * static_cast<size_t>(i)];
         if (be32(e) != 0x64657363u) continue;  // 'desc'
-        const uint32_t off = be32(e + 4), size = be32(e + 8);
-        if (off + size > icc.size() || size < 12) return {};
-        const uint8_t* t = &icc[off];
+        const uint64_t off = be32(e + 4), size = be32(e + 8);
+        if (off > total || size > total - off || size < 12) return {};
+        const uint8_t* t = &icc[static_cast<size_t>(off)];
         std::string s;
         if (be32(t) == 0x64657363u) {  // textDescriptionType
-            const uint32_t len = be32(t + 8);
-            for (uint32_t k = 0; k < len && 12 + k < size && t[12 + k]; ++k) s += static_cast<char>(t[12 + k]);
+            const uint64_t len = be32(t + 8);
+            for (uint64_t k = 0; k < len && 12 + k < size && t[12 + k]; ++k) s += static_cast<char>(t[12 + k]);
         } else if (be32(t) == 0x6D6C7563u && size >= 28) {  // 'mluc': first record
-            const uint32_t len = be32(t + 20), so = be32(t + 24);
-            for (uint32_t k = 0; k + 1 < len && so + k + 1 < size; k += 2) {
+            const uint64_t len = be32(t + 20), so = be32(t + 24);
+            for (uint64_t k = 0; k + 1 < len && so + k + 1 < size; k += 2) {
                 const unsigned c = (unsigned(t[so + k]) << 8) | t[so + k + 1];
                 s += c < 128 ? static_cast<char>(c) : '?';
             }

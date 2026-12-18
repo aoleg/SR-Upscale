@@ -39,7 +39,7 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 
 - `--scale 1|2|4`: output scale.
 - `--creativity 0..8`: how much the model may invent (selects the diffusion time step); default 4.
-- `--overlap 0.25`: tile overlap as a fraction of the tile.
+- `--overlap 0.25`: tile overlap as a fraction of the tile, above 0 and below 1 (at 0 the tiles would only touch and leave a seam).
 - `--attention flash2|mea|int8`: attention kernel. `flash2` (default) is FlashAttention-2, as accurate as the reference's kernel and faster; `mea` is the memory-efficient kernel the reference itself uses; `int8` is an approximate INT8 attention (SageAttention), faster again, off unless chosen.
 - `--int8 fused|dequant`: for INT8 transformer files, run INT8 matrix multiplications with the weights kept in INT8 (`fused`, default: half the memory, faster) or expand the weights to BF16 at load (`dequant`).
 - `--exact-input`: feed the VAE encoder the exact pixel values instead of BF16-rounded ones (the reference rounds them). Closer to exact arithmetic, slightly different from the reference's output.

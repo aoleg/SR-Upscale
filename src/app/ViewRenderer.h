@@ -42,8 +42,10 @@ namespace srup_app
         // How the source maps to the displayed image: `region` of the source fills displayW x displayH.
         void SetGeometry(SourceRect region, double displayW, double displayH);
         // Draws and presents. `dividerX` is the divider's position in physical pixels from the pane's left edge: the
-        // "before" side is left of it. `beforeOnly` shows the "before" side everywhere.
-        void Render(ViewState const& view, double dividerX, bool beforeOnly);
+        // "before" side is left of it. `beforeOnly` shows the "before" side everywhere. False when the graphics device was
+        // lost while presenting (it is recreated by the next Render, which the caller should ask for); reported once per
+        // loss, so a device that keeps failing does not make the caller loop.
+        bool Render(ViewState const& view, double dividerX, bool beforeOnly);
 
         struct Stats
         {
@@ -96,6 +98,7 @@ namespace srup_app
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0;
         uint64_t m_frame = 0;
+        bool m_deviceLostReported = false; // Render has returned false for a loss and no frame has been presented since
         Stats m_stats;
     };
 }

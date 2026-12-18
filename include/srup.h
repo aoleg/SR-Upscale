@@ -57,7 +57,7 @@ typedef enum srup_status {
 } srup_status;
 
 SRUP_API uint32_t srup_api_version(void);             /* SRUP_API_VERSION of the library */
-SRUP_API const char* srup_engine_version(void);       /* "0.1.0"; static */
+SRUP_API const char* srup_engine_version(void);       /* "major.minor.patch", such as "0.1.1"; static */
 SRUP_API const char* srup_status_name(srup_status s); /* "SRUP_E_BUSY"; static */
 /* Message of the last failed call on this thread (UTF-8); valid until this thread's next call into the engine. */
 SRUP_API const char* srup_last_error_message(void);
@@ -140,7 +140,7 @@ typedef struct srup_grid {
     uint32_t size;
     int32_t width, height;               /* input size (after any pre-resize) */
     int32_t scale;                       /* 1, 2 or 4 */
-    double overlap;                      /* [0, 1) */
+    double overlap;                      /* (0, 1) */
     int32_t tile;                        /* output tile edge, 1024 */
     int32_t input_tile;                  /* tile / scale */
     int32_t stride;                      /* input pixels between tile origins */
@@ -239,7 +239,7 @@ typedef struct srup_job_settings {
     int32_t scale;            /* 1, 2 or 4; default 2 */
     int32_t creativity;       /* 0..8, the reference's presets; default 4 */
     float timestep;           /* > 0: explicit timestep (must be baked in the file; test aid); default 0 */
-    double overlap;           /* [0, 1); default 0.25 */
+    double overlap;           /* (0, 1), above 0 so that tiles overlap; default 0.25 */
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */

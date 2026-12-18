@@ -14,7 +14,7 @@ struct UpscaleOptions {
     int scale = 4;
     int creativity = 4;
     float t = -1.0f;  // explicit timestep; < 0: from the creativity preset
-    double overlap = 0.25;
+    double overlap = 0.25;  // in (0, 1)
     bool identity = false;  // test switch: skip encode/predict/decode (a tile's output is its bicubic input)
 };
 
@@ -31,6 +31,8 @@ struct StageTimes {
 std::vector<int> tile_positions(int length, int tile, int stride);
 // Replicate-pads planar [3, H, W] on the bottom/right to at least `tile` in each dimension.
 std::vector<float> pad_to_min_tile(const std::vector<float>& img, int H, int W, int tile, int& Hp, int& Wp);
+// The same, taking the picture over: when no padding is needed it is moved into the result, not copied.
+std::vector<float> pad_to_min_tile(std::vector<float>&& img, int H, int W, int tile, int& Hp, int& Wp);
 // Bicubic (PyTorch CPU upsample_bicubic2d, A = -0.75, align_corners = false) of the lq x lq crop at (top, left)
 // of planar [3, Hp, Wp] to out x out, then clamped to [0, 1]. out == lq copies the crop.
 void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst);

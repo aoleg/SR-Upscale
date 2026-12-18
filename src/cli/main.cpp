@@ -47,12 +47,20 @@ void print_gpu() {
     }
 }
 
+// A mistake in the command line (exit code 2): the message, and the usage text unless show_usage is false.
+struct UsageError : std::runtime_error {
+    bool show_usage;
+    explicit UsageError(const std::string& what, bool usage = true) : std::runtime_error(what), show_usage(usage) {}
+};
+
 int cmd_info(std::vector<std::string> args) {
     std::string expect;
     if (args.size() >= 2 && args[0] == "--expect") {
         expect = args[1];
         args.erase(args.begin(), args.begin() + 2);
     }
+    for (const auto& a : args)
+        if (a.rfind("--", 0) == 0) throw UsageError("unknown option " + a + " for info");
     if (args.empty()) {
         std::fprintf(stderr, "usage: srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png> [...]\n");
         return 2;
@@ -121,13 +129,18 @@ struct Opts {
     }
 };
 
-Opts parse_opts(const std::vector<std::string>& args, const std::vector<std::string>& flags = {}) {
+// `flags` are the options of `cmd` that take no value, `values` the ones that do; any other --name is an error (a typo
+// such as --sacle would otherwise be taken for an option and ignored).
+Opts parse_opts(const std::string& cmd, const std::vector<std::string>& args, const std::vector<std::string>& flags,
+                const std::vector<std::string>& values) {
     Opts o;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         if (a.rfind("--", 0) == 0) {
             std::string k = a.substr(2);
             bool is_flag = std::find(flags.begin(), flags.end(), k) != flags.end();
+            if (!is_flag && std::find(values.begin(), values.end(), k) == values.end())
+                throw UsageError("unknown option " + a + " for " + cmd);
             if (is_flag) {
                 o.named[k] = "1";
             } else {
@@ -191,7 +204,7 @@ void print_vae_profile(const std::vector<std::vector<Vae::ProfileEntry>>& runs) 
 }
 
 int cmd_vae_encode(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args, {"exact-input", "profile"});
+    Opts o = parse_opts("vae-encode", args, {"exact-input", "profile"}, {"in", "key", "vae", "dump", "reps", "out"});
     std::vector<int64_t> shape;
     DeviceBuffer rgb = load_f32(o.need("in"), o.get("key", "bicubic"), &shape);
     const int H = static_cast<int>(shape[shape.size() - 2]), W = static_cast<int>(shape.back());
@@ -226,7 +239,7 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
 }
 
 int cmd_vae_decode(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args, {"profile"});
+    Opts o = parse_opts("vae-decode", args, {"profile"}, {"in", "key", "vae", "reps", "out"});
     std::vector<int64_t> shape;
     DeviceBuffer z = load_f32(o.need("in"), o.get("key", "corrected"), &shape);
     const int h = static_cast<int>(shape[shape.size() - 2]), w = static_cast<int>(shape.back());
@@ -294,7 +307,9 @@ const char* precision_label(const Transformer& tr) {
 
 // predict on a dumped tile: lq -> prediction, corrected latent, optionally the decoded tile
 int cmd_predict(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args, {"graph"});
+    Opts o = parse_opts("predict", args, {"graph"},
+                        {"in", "key", "t", "gemm", "transformer", "int8", "attention", "dump", "dump-blocks", "reps", "vae",
+                         "out"});
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
     DeviceBuffer lq = load_f32(in, o.get("key", "lq"), &shape);
@@ -395,11 +410,40 @@ int cmd_predict(const std::vector<std::string>& args) {
     return 0;
 }
 
+// The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
+const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata"};
+const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
+                                                 "transformer", "vae",        "int8", "gemm",       "out-tensor"};
+
+// True when both paths name the same file: the same file on disk when both exist, else the same normalised path
+// (compared without regard to case, as Windows does).
+bool same_file(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (fs::exists(a, ec) && fs::exists(b, ec)) {
+        const bool eq = fs::equivalent(a, b, ec);
+        if (!ec) return eq;
+    }
+    ec.clear();
+    fs::path ca = fs::weakly_canonical(a, ec);
+    fs::path cb = ec ? fs::path() : fs::weakly_canonical(b, ec);
+    if (ec) return false;
+    ca.make_preferred();
+    cb.make_preferred();
+    return _wcsicmp(ca.c_str(), cb.c_str()) == 0;
+}
+
+// The result is written over an existing file, so an output path that names the input picture would destroy it.
+void refuse_to_overwrite_input(const std::string& in, const std::string& out) {
+    if (same_file(upath(in), upath(out)))
+        throw UsageError("the output would overwrite the input picture; choose another output path", false);
+}
+
 // upscale --identity: the test switch of phase 4a (a tile's output is its bicubic input), on the engine's own
 // GPU pipeline; not part of the C interface
 int cmd_upscale_identity(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args, {"identity", "exact-input"});
+    Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
     SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output.png>");
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     UpscaleOptions uo;
     uo.scale = std::stoi(o.get("scale", "4"));
     uo.creativity = std::stoi(o.get("creativity", "4"));
@@ -493,12 +537,10 @@ struct TileTotals {
 
 // upscale <in> <out.png>: the whole pipeline, through the engine's C interface (as the application uses it)
 int cmd_upscale(const std::vector<std::string>& args) {
-    {
-        Opts probe = parse_opts(args, {"identity", "exact-input", "no-record", "metadata"});
-        if (probe.has("identity")) return cmd_upscale_identity(args);
-    }
-    Opts o = parse_opts(args, {"identity", "exact-input", "no-record", "metadata"});
+    Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
+    if (o.has("identity")) return cmd_upscale_identity(args);
     SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output.png>");
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     srup_job_settings js;
@@ -640,7 +682,9 @@ int cmd_upscale(const std::vector<std::string>& args) {
 
 // window-table [--check]: the blend window as the GPU computes it (C source), or a comparison with the CPU table
 int cmd_window_table(const std::vector<std::string>& args) {
-    if (!args.empty() && args[0] == "--check") {
+    const Opts o = parse_opts("window-table", args, {"check"}, {});
+    if (!o.positional.empty()) throw UsageError("window-table takes no arguments, only --check");
+    if (o.has("check")) {
         const int bad = window_table_mismatches();
         std::printf("window table: %d of 1024 entries differ from the GPU kernel\n", bad);
         return bad == 0 ? 0 : 1;
@@ -662,7 +706,7 @@ int cmd_window_table(const std::vector<std::string>& args) {
 
 // bicubic-tile: the pipeline's bicubic tile (row, col) of an image, for comparison with the reference dump
 int cmd_bicubic_tile(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args);
+    Opts o = parse_opts("bicubic-tile", args, {}, {"in", "scale", "overlap", "row", "col", "out"});
     RgbImage in = load_image_srgb(upath(o.need("in")));
     for (const std::string& note : in.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
     const int scale = std::stoi(o.get("scale", "4"));
@@ -684,7 +728,7 @@ int cmd_bicubic_tile(const std::vector<std::string>& args) {
 
 // convrot-check: every INT8 ConvRot layer dequantized as the engine loads it, cosine against the BF16 file
 int cmd_convrot_check(const std::vector<std::string>& args) {
-    Opts o = parse_opts(args);
+    Opts o = parse_opts("convrot-check", args, {}, {"int8", "bf16", "bar", "out"});
     SafeTensors qf(upath(o.need("int8"))), bf(upath(o.need("bf16")));
     TransformerInfo qi = require_transformer(qf), bi = require_transformer(bf);
     SRUP_REQUIRE(qi.precision == Precision::Int8ConvRot, "--int8 must be an INT8 ConvRot transformer file");
@@ -767,6 +811,10 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
         usage();
+        return 2;
+    } catch (const UsageError& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        if (e.show_usage) usage();
         return 2;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
