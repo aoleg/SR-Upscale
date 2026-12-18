@@ -97,6 +97,13 @@
   <data name="FlashAttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>FlashAttention-2</value></data>
   <data name="FolderMissingMessage" xml:space="preserve"><value>The models folder {0} does not exist. If it is on a drive that is not connected, connect it; otherwise choose another folder.</value></data>
   <data name="FolderMissingTitle" xml:space="preserve"><value>Models folder not found</value></data>
+  <data name="GpuCard" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="GpuCardUnsupported" xml:space="preserve"><value>{0} ({1}) (not supported)</value></data>
+  <data name="GpuHeader.Text" xml:space="preserve"><value>Graphics cards</value></data>
+  <data name="GpuList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Graphics cards</value></data>
+  <data name="GpuMemory" xml:space="preserve"><value>{0} GB</value></data>
+  <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
+  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
   <data name="IncludeSkippedButton.Content" xml:space="preserve"><value>Include them</value></data>
   <data name="Int8AttentionSwitch.Header" xml:space="preserve"><value>INT8 attention (approximate, faster)</value></data>
@@ -112,6 +119,9 @@
   <data name="ModelList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model files</value></data>
   <data name="ModelListEmpty" xml:space="preserve"><value>No model files found. Put .safetensors files into the models folder, or choose another folder.</value></data>
   <data name="ModelMemoryWarning" xml:space="preserve"><value>The graphics card may not have enough free memory: this model needs about {0}, {1} available.</value></data>
+  <data name="ModelGpuMissing" xml:space="preserve"><value>A graphics card you chose is not available or not supported.</value></data>
+  <data name="ModelGpuUsing" xml:space="preserve"><value>Using {0}.</value></data>
+  <data name="ModelMemoryWarningCard" xml:space="preserve"><value>{2} may not have enough free memory: this model needs about {0} on each card, {1} available.</value></data>
   <data name="ModelNone" xml:space="preserve"><value>no model</value></data>
   <data name="ModelProblemHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ModelProblemMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
@@ -122,6 +132,8 @@
   <data name="ModelStatusFailed" xml:space="preserve"><value>Not loaded: {0}</value></data>
   <data name="ModelStatusFolderMissing" xml:space="preserve"><value>Folder not found: {0}</value></data>
   <data name="ModelStatusLoaded" xml:space="preserve"><value>Loaded, {0} on the graphics card</value></data>
+  <data name="ModelStatusLoadedOn" xml:space="preserve"><value>Loaded, {0} on {1}</value></data>
+  <data name="ModelStatusLoadedOnCards" xml:space="preserve"><value>Loaded on {0}</value></data>
   <data name="ModelStatusLoadedPlain" xml:space="preserve"><value>Loaded</value></data>
   <data name="ModelStatusLoading" xml:space="preserve"><value>Loading the model… {0} %</value></data>
   <data name="ModelStatusNoEngine" xml:space="preserve"><value>Engine not available</value></data>

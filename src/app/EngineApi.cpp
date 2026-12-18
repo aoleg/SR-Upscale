@@ -25,6 +25,24 @@ namespace srup_app
             if (detail.empty()) detail = L"error " + std::to_wstring(code);
             return ApiLoad::Unusable;
         }
+        // The version first: an older engine lacks functions this one calls, and must be refused as "another version"
+        // rather than as a missing function.
+        {
+            auto const versionFn = reinterpret_cast<decltype(&::srup_api_version)>(reinterpret_cast<void*>(GetProcAddress(module, "srup_api_version")));
+            if (!versionFn)
+            {
+                detail = L"srup_api_version";
+                FreeLibrary(module);
+                return ApiLoad::Unusable;
+            }
+            uint32_t const found = versionFn();
+            if (found != SRUP_API_VERSION)
+            {
+                detail = std::to_wstring(found);
+                FreeLibrary(module);
+                return ApiLoad::WrongVersion;
+            }
+        }
         EngineApi loaded;
 #define SRUP_APP_WIDE2(text) L##text
 #define SRUP_APP_WIDE(text) SRUP_APP_WIDE2(text)

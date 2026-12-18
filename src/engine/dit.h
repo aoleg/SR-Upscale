@@ -106,6 +106,9 @@ private:
 #else
     AttentionKind attention_ = AttentionKind::Mea;
 #endif
+    // FlashAttention-2 kernel variant for this transformer's device (Flash2Variant), chosen at its first attention;
+    // per transformer, not per process: several devices of different architectures run at the same time
+    int flash2_variant_ = -1;
     SafeTensorsWriter* dbg_ = nullptr;
     std::vector<int> dbg_blocks_;
 };

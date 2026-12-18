@@ -44,18 +44,22 @@ public:
     const char* what() const noexcept override { return "cancelled"; }
 };
 // The cancel flags the engine polls: the caller's token and, for engine calls, the engine's own flag, which
-// srup_engine_destroy sets to stop a call in progress (Eject). Either one set means cancelled; none: no cancellation.
+// srup_engine_destroy sets to stop a call in progress (Eject); with several devices also the call's own stop flag,
+// which an error on one device sets to stop the others. Any one set means cancelled; none: no cancellation.
 struct CancelFlag {
     const std::atomic<int>* a = nullptr;
     const std::atomic<int>* b = nullptr;
+    const std::atomic<int>* c = nullptr;
     CancelFlag() = default;
     CancelFlag(std::nullptr_t) {}
     CancelFlag(const std::atomic<int>* f) : a(f) {}
     CancelFlag(const std::atomic<int>* f, const std::atomic<int>* g) : a(f), b(g) {}
-    explicit operator bool() const { return a || b; }
+    CancelFlag(const std::atomic<int>* f, const std::atomic<int>* g, const std::atomic<int>* h) : a(f), b(g), c(h) {}
+    explicit operator bool() const { return a || b || c; }
 };
 inline bool cancel_requested(CancelFlag f) {
-    return (f.a && f.a->load(std::memory_order_relaxed) != 0) || (f.b && f.b->load(std::memory_order_relaxed) != 0);
+    return (f.a && f.a->load(std::memory_order_relaxed) != 0) || (f.b && f.b->load(std::memory_order_relaxed) != 0) ||
+           (f.c && f.c->load(std::memory_order_relaxed) != 0);
 }
 inline void check_cancel(CancelFlag f) {
     if (cancel_requested(f)) throw Cancelled();

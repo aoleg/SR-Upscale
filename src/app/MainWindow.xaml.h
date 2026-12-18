@@ -5,6 +5,7 @@
 #include "Divider.h"
 #include "Downloader.h"
 #include "Engine.h"
+#include "Gpus.h"
 #include "ImageDecode.h"
 #include "ModelCatalog.h"
 #include "ModelsHost.h"
@@ -173,6 +174,11 @@ namespace winrt::SRUpscale::implementation
         void OnModelLoaded(uint64_t request, srup_app::EngineError const& e, std::wstring const& model, std::wstring const& vae, bool bf16);
         void OnModelReady() { RequestPreview(); }
         void RefreshModelMemory();
+        void RefreshGpus();
+        srup_app::GpuChoice ChosenGpus() const;
+        std::wstring CardName(int32_t device) const;
+        std::wstring CardList(std::vector<int32_t> const& devices) const;
+        std::wstring LoadedStatusText() const;
         void UpdateModelUi();
         void UpdateModelStatus();
         // The drop-down's commands, the banner's actions, downloads (MainWindow.Models.cpp).
@@ -317,7 +323,11 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_loadedModel, m_loadedVae, m_loadingModel, m_loadingVae;
         bool m_loadedFused = true, m_loadingFused = true; // the INT8 path the model was loaded with
         uint64_t m_loadRequest = 0;
-        uint64_t m_modelVram = 0;
+        uint64_t m_modelVram = 0;                          // the model's memory on all its cards together
+        std::vector<srup_app::DeviceMemory> m_modelDevices; // and on each card
+        std::vector<srup_app::GpuInfo> m_gpus;              // the CUDA devices present (Gpus.h)
+        std::vector<int32_t> m_loadedDevices, m_loadingDevices; // the cards the model is on, or being loaded on (CUDA indices)
+        winrt::hstring m_gpuNote;                           // a chosen card that is gone, for the status line
         winrt::hstring m_modelProblem;
         winrt::hstring m_scaleNote;
         bool m_ejected = false;
@@ -329,6 +339,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
         size_t m_runSaved = 0, m_runFailed = 0;
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
+        int32_t m_tilesSinceMark = 0; // tiles seen since m_lastTileAt (the time per tile is measured over one tile per card)
         std::set<std::wstring> m_reserved; // output names given in this run
         std::set<uint64_t> m_writesPending;
         uint64_t m_writeCounter = 0;

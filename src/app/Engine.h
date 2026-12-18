@@ -76,6 +76,18 @@ namespace srup_app
         bool m_open = false;
     };
 
+    // The model's memory: the sum over its devices, and each device by slot (the order of LoadOptions::devices).
+    struct DeviceMemory
+    {
+        int32_t device = 0; // CUDA index
+        srup_engine_memory memory{};
+    };
+    struct ModelMemory
+    {
+        srup_engine_memory total{};
+        std::vector<DeviceMemory> devices; // empty when the engine gave no per-device figures
+    };
+
     class Engine
     {
     public:
@@ -104,7 +116,7 @@ namespace srup_app
         struct LoadOptions
         {
             std::wstring transformer, vae;
-            int32_t device = 0;
+            std::vector<int32_t> devices; // CUDA indices, at most SRUP_MAX_DEVICES, distinct; empty = {0}
             srup_int8_path int8 = SRUP_INT8_DEFAULT;
         };
         struct LoadCallbacks
@@ -139,7 +151,7 @@ namespace srup_app
         // Frees the scratch memory kept between runs (the next run allocates it again).
         void Trim();
         // The model's memory now, after the calls queued before it.
-        void QueryMemory(std::function<void(srup_engine_memory const&, EngineError const&)> done);
+        void QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done);
 
     private:
         enum class Kind { Load, Run };
@@ -170,8 +182,8 @@ namespace srup_app
 
         // Engine thread only.
         srup_engine* m_engine = nullptr;
-        int32_t m_device = 0;
-        bool m_deviceUsed = false; // a load ran on m_device since the last release
+        std::vector<int32_t> m_devices;
+        bool m_deviceUsed = false; // a load ran on m_devices since the last release
 
         State m_uiState = State::Empty;
         std::thread m_worker; // last: started when everything above exists

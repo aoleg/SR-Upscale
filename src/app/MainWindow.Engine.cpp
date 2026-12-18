@@ -55,6 +55,7 @@ namespace winrt::SRUpscale::implementation
         case ApiLoad::Ok:
         {
             Ctx().engine = *api;
+            RefreshGpus();
             auto dispatcher = DispatcherQueue();
             m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
             m_composer = std::make_unique<SerialWorker>();
@@ -225,12 +226,24 @@ namespace winrt::SRUpscale::implementation
         }
         std::wstring const vae = m_catalog.vae.path;
         bool const fused = Ctx().settings.int8Fused;
-        if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused)
+        // The cards the model goes on: the chosen ones that are still there (Gpus.h). A different choice than the
+        // model was loaded with unloads it and loads it again on the new cards.
+        RefreshGpus();
+        GpuChoice const gpus = ChosenGpus();
+        m_gpuNote = {};
+        if (gpus.dropped)
+        {
+            std::wstring const names = CardList(gpus.devices);
+            m_gpuNote = names.empty() ? Str(L"ModelGpuMissing") : hstring(std::wstring(Str(L"ModelGpuMissing")) + L" " + std::wstring(StrF(L"ModelGpuUsing", {names})));
+        }
+        if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused &&
+            m_loadedDevices == gpus.devices)
         {
             finish(true);
             return;
         }
-        if (m_modelState == ModelState::Loading && SamePath(m_loadingModel, m->path) && SamePath(m_loadingVae, vae) && m_loadingFused == fused)
+        if (m_modelState == ModelState::Loading && SamePath(m_loadingModel, m->path) && SamePath(m_loadingVae, vae) && m_loadingFused == fused &&
+            m_loadingDevices == gpus.devices)
             return; // `then` waits
 
         if (m_modelState == ModelState::Loading) m_engine->Cancel(m_loadRequest);
@@ -241,6 +254,7 @@ namespace winrt::SRUpscale::implementation
         m_loadingModel = m->path;
         m_loadingVae = vae;
         m_loadingFused = fused;
+        m_loadingDevices = gpus.devices;
         m_loadedModel.clear();
         m_loadedVae.clear();
         m_modelProblem.clear();
@@ -250,6 +264,7 @@ namespace winrt::SRUpscale::implementation
         options.transformer = m->path;
         options.vae = vae;
         options.int8 = Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        options.devices = gpus.devices;
         auto request = std::make_shared<uint64_t>(0);
         std::wstring const model = m->path;
         bool const bf16 = m->info.precision == SRUP_PRECISION_BF16;
@@ -274,7 +289,9 @@ namespace winrt::SRUpscale::implementation
             m_loadedModel = model;
             m_loadedVae = vae;
             m_loadedFused = m_loadingFused;
+            m_loadedDevices = m_loadingDevices;
             m_modelVram = 0;
+            m_modelDevices.clear();
             ok = true;
             RefreshModelMemory();
         }
@@ -288,8 +305,10 @@ namespace winrt::SRUpscale::implementation
             if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
             {
                 m_modelProblem = Str(L"ModelProblemMemory");
-                ShowMessage(StrF(L"MsgModelNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes), bf16 ? Str(L"MsgTryInt8") : hstring()}),
-                            InfoBarSeverity::Error);
+                std::wstring text = std::wstring(StrF(L"MsgModelNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes), bf16 ? Str(L"MsgTryInt8") : hstring()}));
+                // With several cards the engine's message says which one could not hold the models.
+                if (m_loadingDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")";
+                ShowMessage(hstring(text), InfoBarSeverity::Error);
             }
             else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
             {
@@ -312,12 +331,58 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RefreshModelMemory()
     {
         if (!m_engine) return;
-        m_engine->QueryMemory([weak = get_weak()](srup_engine_memory const& m, EngineError const& e) {
+        m_engine->QueryMemory([weak = get_weak()](ModelMemory const& m, EngineError const& e) {
             auto self = weak.get();
             if (!self || !e.Ok() || self->m_modelState != ModelState::Loaded) return;
-            self->m_modelVram = m.weights + m.scratch;
+            self->m_modelVram = m.total.weights + m.total.scratch;
+            self->m_modelDevices = m.devices;
             self->UpdateModelStatus();
         });
+    }
+
+    // ---- the graphics cards ------------------------------------------------------------------------------------
+
+    void MainWindow::RefreshGpus() { m_gpus = ListGpus(Ctx().engine); }
+
+    GpuChoice MainWindow::ChosenGpus() const { return ResolveGpus(Ctx().settings.gpus, m_gpus); }
+
+    // A card's name for the status line, "RTX 5060 Ti"; "GPU 1" when the engine did not list it.
+    std::wstring MainWindow::CardName(int32_t device) const
+    {
+        for (auto const& g : m_gpus)
+            if (g.index == device) return FromUtf8(ShortGpuName(g.name));
+        return L"GPU " + std::to_wstring(device);
+    }
+
+    // "RTX 5060 Ti + RTX 4060 Ti"
+    std::wstring MainWindow::CardList(std::vector<int32_t> const& devices) const
+    {
+        std::wstring s;
+        for (int32_t d : devices) s += (s.empty() ? L"" : L" + ") + CardName(d);
+        return s;
+    }
+
+    // "Loaded, 11.2 GB on the graphics card" on a PC with one card (as it always was); with several cards in the PC the
+    // cards used are named, and with several used each one's share is given: "Loaded, 11.2 GB + 11.2 GB on A + B".
+    std::wstring MainWindow::LoadedStatusText() const
+    {
+        bool const several = m_gpus.size() > 1 || m_loadedDevices.size() > 1;
+        if (!several) return m_modelVram ? std::wstring(StrF(L"ModelStatusLoaded", {FormatBytes(m_modelVram)})) : std::wstring(Str(L"ModelStatusLoadedPlain"));
+        std::vector<int32_t> cards = m_loadedDevices;
+        if (cards.empty()) cards.push_back(0);
+        if (!m_modelVram) return std::wstring(StrF(L"ModelStatusLoadedOnCards", {CardList(cards)}));
+        std::wstring memory = FormatBytes(m_modelVram);
+        if (m_modelDevices.size() > 1)
+        {
+            memory.clear();
+            cards.clear();
+            for (auto const& d : m_modelDevices)
+            {
+                memory += (memory.empty() ? L"" : L" + ") + FormatBytes(d.memory.weights + d.memory.scratch);
+                cards.push_back(d.device);
+            }
+        }
+        return std::wstring(StrF(L"ModelStatusLoadedOn", {memory, CardList(cards)}));
     }
 
     // Eject (UI design 3.2) is a toggle: pressed, the model and the CUDA context are freed and preview tiles pause;
@@ -415,7 +480,7 @@ namespace winrt::SRUpscale::implementation
         case ModelState::Scanning: text = Str(L"ModelStatusScanning"); break;
         case ModelState::Loading: text = StrF(L"ModelStatusLoading", {std::to_wstring(std::lround(m_loadProgress * 100))}); break;
         case ModelState::Loaded:
-            text = m_modelVram ? StrF(L"ModelStatusLoaded", {FormatBytes(m_modelVram)}) : Str(L"ModelStatusLoadedPlain");
+            text = LoadedStatusText();
             break;
         case ModelState::Ejecting: text = Str(L"ModelStatusEjecting"); break;
         case ModelState::Ejected: text = Str(L"ModelStatusEjected"); break;
@@ -430,17 +495,27 @@ namespace winrt::SRUpscale::implementation
             break;
         }
         if (!m_scaleNote.empty()) text = text + L" " + m_scaleNote;
+        if (!m_gpuNote.empty() && m_modelState != ModelState::NoEngine) text = text + L" " + m_gpuNote;
         UpdateDownloadUi();
         // Before a load: the checkpoint's estimate against the card's free memory (advisory, UI design 9).
         if ((m_modelState == ModelState::NotLoaded || m_modelState == ModelState::Ejected) && m_engine && !m_catalog.vae.path.empty())
             if (ModelFile const* m = SelectedModel())
             {
+                // Every card holds a whole copy of the models: each chosen card is checked, and the one that is short is named.
+                std::vector<int32_t> devices = ChosenGpus().devices;
+                if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
-                uint64_t const free = FreeDeviceMemory(Ctx().engine, 0);
-                if (free && EstimateMemory(Ctx().engine, m->info, m_catalog.vae.info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
-                                           JobAttention(), nullptr, estimate) &&
-                    estimate.device_total > free)
-                    text = text + L" " + StrF(L"ModelMemoryWarning", {FormatBytes(estimate.device_total), FormatBytes(free)});
+                if (EstimateMemory(Ctx().engine, m->info, m_catalog.vae.info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
+                                   JobAttention(), nullptr, estimate))
+                    for (int32_t device : devices)
+                    {
+                        uint64_t const free = FreeDeviceMemory(Ctx().engine, device);
+                        if (!free || estimate.device_total <= free) continue;
+                        if (m_gpus.size() > 1)
+                            text = text + L" " + StrF(L"ModelMemoryWarningCard", {FormatBytes(estimate.device_total), FormatBytes(free), CardName(device)});
+                        else
+                            text = text + L" " + StrF(L"ModelMemoryWarning", {FormatBytes(estimate.device_total), FormatBytes(free)});
+                    }
             }
         ModelStatusText().Text(text);
     }
