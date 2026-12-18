@@ -77,6 +77,7 @@ The gear at the top right.
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
 - **Preview tiles at most:** default 16. The preview runs only when the view holds no more than this many tiles.
 - Changing any of these discards the tiles already computed.
+- **Graphics cards:** the NVIDIA cards in the PC, by name and memory; tick the ones to use (default: the first card). With several ticked, each card holds its own copy of the model, so each needs the free memory the model needs, and the cards share the tiles of every picture, each taking the next tile when it finishes one. Cards of different models compute slightly different pixels (a change about as small as switching FlashAttention-2 off), so a picture done on several cards is not bit-for-bit the same as one done on a single card, or as the same picture done again. A card the engine cannot use (older than RTX 30) is shown greyed out. Changing the cards reloads the model; tiles already computed are kept. The choice is remembered per card, so it still holds when the cards are numbered differently.
 
 ### Models
 
@@ -109,6 +110,7 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 - `--overlap 0.25`: tile overlap, as a fraction of the tile: above 0 and below 1.
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
+- `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
 - `--metadata`: copy the source's EXIF, XMP and text into the PNG. Off by default, unlike the app.
 - `--no-record`: write the PNG without the parameter record.
 
@@ -124,7 +126,7 @@ Tells you what a model file is and whether it can be used. Given a PNG written b
 srupscale-cli gpu
 ```
 
-Lists the CUDA devices with their compute capability and memory. Running `srupscale-cli` with no arguments prints the usage and the same list.
+Lists the CUDA devices with their compute capability and memory, and marks the ones that are not supported. These are the numbers `--gpu` takes; CUDA may number the cards differently from other tools such as nvidia-smi. Running `srupscale-cli` with no arguments prints the usage and the same list.
 
 Other commands and options in the usage text are for development.
 

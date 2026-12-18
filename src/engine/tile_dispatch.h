@@ -37,9 +37,11 @@ struct TileDispatchHooks {
 // have and that is not in progress on a worker goes to the next idle worker; an index in progress or done is skipped
 // and next() asked again (after `max_skips` skips in a row, while tiles are in progress, it waits for one of them
 // first). Ends when next() returns -1 or every tile is held or in progress, once the tiles in progress are done.
-// The first exception (from a worker, its set-up or a hook on the calling thread) sets `stop` for the others; all
-// workers are joined and that exception is rethrown as the original object. `finished` is called for every tile a
-// worker computed, before that worker gets its next tile, unless a hook on the calling thread threw.
+// The first exception (from a worker, its set-up or a hook on the calling thread) sets `stop` for the others and no
+// tile is handed out after it; all workers are joined and that exception is rethrown as the original object. A run
+// with no error polls once more after the join, so a cancel during the last tile still ends it with an error.
+// `finished` is called for every tile a worker computed, before that worker gets its next tile, unless a hook on the
+// calling thread threw.
 template <typename R>
 void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, int max_skips = 0) {
     if (workers < 1) throw std::invalid_argument("tile dispatch: no workers");
@@ -81,12 +83,16 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                         R r = h.compute(w, idx);
                         post(Done{w, idx, std::optional<R>(std::move(r)), nullptr});
                     } catch (...) {
+                        // Posted before `stop` is set, so the dispatcher sees this error before any cancel it causes;
+                        // the others stop at once, even while the dispatcher is busy in a hook.
                         post(Done{w, idx, std::nullopt, std::current_exception()});
+                        stop.store(1);
                     }
                 }
             });
         } catch (...) {
             post(Done{w, -1, std::nullopt, std::current_exception()});
+            stop.store(1);
         }
     };
     auto stop_and_join = [&](std::vector<std::thread>& threads) {
@@ -99,19 +105,13 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
             if (t.joinable()) t.join();
     };
 
-    std::vector<std::thread> threads;
-    threads.reserve(static_cast<size_t>(workers));
-    try {
-        for (int w = 0; w < workers; ++w) threads.emplace_back(worker_main, w);
-    } catch (...) {
-        stop.store(1);
-        stop_and_join(threads);
-        throw;
-    }
-
+    // Everything the dispatcher allocates comes before the first thread starts; after that, any exception on this
+    // thread sets `stop` and joins the workers before it leaves (a std::thread destroyed unjoined would terminate).
     std::vector<int> assigned(static_cast<size_t>(workers), -1);  // the dispatcher's view: tile in progress per worker
     std::vector<char> dead(static_cast<size_t>(workers), 0);
     std::vector<char> in_flight(static_cast<size_t>(total > 0 ? total : 0), 0);
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<size_t>(workers));
     int n_in_flight = 0;
     std::exception_ptr error;
     bool hook_failed = false, exhausted = false;
@@ -134,68 +134,94 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
         }
     };
 
-    for (;;) {
-        if (!error && !exhausted) {
-            try {
-                for (int w = 0; w < workers && !error && !exhausted; ++w) {
-                    if (dead[w] || assigned[w] >= 0) continue;
-                    const int idx = pick();
-                    if (idx == kExhausted) exhausted = true;
-                    if (idx < 0) break;
-                    assigned[w] = idx;
-                    in_flight[idx] = 1;
-                    ++n_in_flight;
-                    {
-                        std::lock_guard lk(m);
-                        task[w] = idx;
+    try {
+        for (int w = 0; w < workers; ++w) threads.emplace_back(worker_main, w);
+        for (;;) {
+            // No tile is handed out once `stop` is set: a worker sets it with its error, which may still be queued.
+            if (!error && !exhausted && !stop.load()) {
+                try {
+                    for (int w = 0; w < workers && !error && !exhausted && !stop.load(); ++w) {
+                        if (dead[w] || assigned[w] >= 0) continue;
+                        const int idx = pick();
+                        if (idx == kExhausted) exhausted = true;
+                        if (idx < 0 || stop.load()) break;
+                        assigned[w] = idx;
+                        in_flight[idx] = 1;
+                        ++n_in_flight;
+                        {
+                            std::lock_guard lk(m);
+                            task[w] = idx;
+                        }
+                        cv_work.notify_all();
                     }
-                    cv_work.notify_all();
+                } catch (...) {
+                    hook_failed = true;
+                    fail(std::current_exception());
                 }
-            } catch (...) {
-                hook_failed = true;
-                fail(std::current_exception());
             }
-        }
-        bool any_alive = false;
-        for (int w = 0; w < workers; ++w) any_alive = any_alive || !dead[w];
-        if (n_in_flight == 0 && (error || exhausted || !any_alive)) break;
-        if (n_in_flight == 0) continue;  // every worker idle and more to hand out: ask again
-        Done d;
-        {
-            std::unique_lock lk(m);
-            cv_done.wait(lk, [&] { return !completed.empty(); });
-            d = std::move(completed.front());
-            completed.pop_front();
-        }
-        const int w = d.worker;
-        if (assigned[w] >= 0) {
-            in_flight[assigned[w]] = 0;
-            --n_in_flight;
-            assigned[w] = -1;
-        }
-        if (d.index < 0) {
-            dead[w] = 1;
+            bool any_alive = false;
+            for (int w = 0; w < workers; ++w) any_alive = any_alive || !dead[w];
+            if (n_in_flight == 0 && (error || exhausted || !any_alive || stop.load())) break;
+            if (n_in_flight == 0) continue;  // every worker idle and more to hand out: ask again
+            Done d;
             {
-                std::lock_guard lk(m);
-                task[w] = -1;  // a tile handed to it before its set-up failed
+                std::unique_lock lk(m);
+                cv_done.wait(lk, [&] { return !completed.empty(); });
+                d = std::move(completed.front());
+                completed.pop_front();
             }
-            fail(d.error);
-            continue;
-        }
-        if (d.error) {
-            fail(d.error);
-            continue;
-        }
-        if (!hook_failed) {
-            try {
-                h.finished(w, d.index, *d.result);
-            } catch (...) {
-                hook_failed = true;
-                fail(std::current_exception());
+            const int w = d.worker;
+            if (assigned[w] >= 0) {
+                in_flight[assigned[w]] = 0;
+                --n_in_flight;
+                assigned[w] = -1;
+            }
+            if (d.index < 0) {
+                dead[w] = 1;
+                {
+                    std::lock_guard lk(m);
+                    task[w] = -1;  // a tile handed to it before its set-up failed
+                }
+                fail(d.error);
+                continue;
+            }
+            if (d.error) {
+                fail(d.error);
+                continue;
+            }
+            if (!hook_failed) {
+                try {
+                    h.finished(w, d.index, *d.result);
+                } catch (...) {
+                    hook_failed = true;
+                    fail(std::current_exception());
+                }
             }
         }
+    } catch (...) {
+        stop.store(1);
+        stop_and_join(threads);
+        throw;
     }
     stop_and_join(threads);
+    // A worker that never had a tile can fail its set-up after the loop ended (or while nothing was in flight): its
+    // Done is still queued. Take the first such error.
+    if (!error) {
+        for (auto& d : completed)
+            if (d.error) {
+                error = d.error;
+                break;
+            }
+    }
+    // A cancel (or Eject) that came during the last tile, after that tile's last cancel point, must still fail the
+    // run: poll once more.
+    if (!error) {
+        try {
+            h.poll();
+        } catch (...) {
+            error = std::current_exception();
+        }
+    }
     if (error) std::rethrow_exception(error);
 }
 

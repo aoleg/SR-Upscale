@@ -74,7 +74,8 @@ using Releases = std::vector<std::pair<std::unique_ptr<Upscaler>, int>>;
 
 void release_now(Releases& ups) {
     for (auto& [up, device] : ups) {
-        cudaSetDevice(device);
+        cudaSetDevice(device);  // a failure is ignored and cleared before the frees
+        cudaGetLastError();
         up.reset();
         cudaGetLastError();
     }
@@ -861,8 +862,12 @@ srup_status srup_engine_destroy(srup_engine* e) {
         e->abort.store(1);
         while (e->busy.load()) Sleep(1);
         std::unique_lock lk(g_engine_mutex);
-        for (auto& s : e->slots) {  // each device's memory under that device
-            if (!s->lost) cudaSetDevice(s->device);
+        // Each device's memory under that device, a lost one included (its frees then fail harmlessly): a failed
+        // cudaSetDevice is ignored and its error cleared, so it neither frees on another device nor is left behind.
+        for (auto& s : e->slots) {
+            if (!s) continue;
+            cudaSetDevice(s->device);
+            cudaGetLastError();
             s.reset();
             cudaGetLastError();
         }

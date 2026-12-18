@@ -625,12 +625,16 @@ namespace winrt::SRUpscale::implementation
         ModelFile const* m = SelectedModel();
         std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
         std::wstring key = fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
-        // The speed depends on the cards: another choice of cards is another figure. The default (card 0 alone, nothing
-        // chosen) keeps the key it always had, so a measured time stays.
-        if (!Ctx().settings.gpus.empty())
-            for (int32_t device : ChosenGpus().devices)
-                for (auto const& g : m_gpus)
-                    if (g.index == device) key += L"|g" + FromUtf8(g.uuid.substr(0, 8));
+        // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
+        // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
+        std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
+        if (devices.size() == 1 && devices[0] == 0) return key;
+        std::vector<std::string> ids;
+        for (int32_t device : devices)
+            for (auto const& g : m_gpus)
+                if (g.index == device) ids.push_back(g.uuid.substr(0, 8));
+        std::sort(ids.begin(), ids.end());
+        for (auto const& id : ids) key += L"|g" + FromUtf8(id);
         return key;
     }
 

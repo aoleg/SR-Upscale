@@ -632,7 +632,22 @@ int cmd_upscale(const std::vector<std::string>& args) {
     const char* label = tinfo.precision == SRUP_PRECISION_BF16 ? "BF16"
                         : int8 == "dequant" ? "INT8 ConvRot, dequantized to BF16 at load"
                                             : "INT8 ConvRot, W8A8 (INT8 weights resident)";
-    std::printf("transformer: %s, engine weights and tables %.2f GiB\n", label, mem0.weights / 1073741824.0);
+    if (gpus.size() == 1) {
+        std::printf("transformer: %s, engine weights and tables %.2f GiB\n", label, mem0.weights / 1073741824.0);
+    } else {  // the figures are sums over the devices: say so, and give each device's share
+        std::string each;
+        for (int32_t slot = 0; slot < static_cast<int32_t>(gpus.size()); ++slot) {
+            int32_t dev = -1;
+            srup_engine_memory dm{};
+            dm.size = sizeof dm;
+            api_check(srup_engine_get_device_memory(eng, slot, &dev, &dm), "device memory");
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%sGPU %d %.2f", slot ? ", " : "", dev, dm.weights / 1073741824.0);
+            each += buf;
+        }
+        std::printf("transformer: %s, engine weights and tables %.2f GiB on %zu GPUs (%s GiB)\n", label,
+                    mem0.weights / 1073741824.0, gpus.size(), each.c_str());
+    }
     std::fflush(stdout);  // the models are loaded: visible at once also when the output goes to a file or pipe
     const double t_load_models = sw.seconds();
 
@@ -735,10 +750,17 @@ int cmd_upscale(const std::vector<std::string>& args) {
             const auto it = tt.per_device.find(dev);
             const int n = it == tt.per_device.end() ? 0 : it->second.first;
             const double ms = it == tt.per_device.end() ? 0.0 : it->second.second;
-            std::printf("GPU %d: %d tiles, %.3f s per tile, engine peak %.2f GiB\n", dev, n, n ? ms / 1e3 / n : 0.0,
-                        dm.peak / gib);
+            std::printf("GPU %d: %d tiles, %.3f s per tile, engine peak %.2f GiB = weights and tables %.2f + scratch "
+                        "%.2f; device in use %.2f GiB\n",
+                        dev, n, n ? ms / 1e3 / n : 0.0, dm.peak / gib, dm.weights / gib,
+                        (dm.peak - std::min(dm.peak, dm.weights)) / gib, (dm.device_total - dm.device_free) / gib);
         }
         std::printf("tiles wall time %.2f s on %zu GPUs\n", t_tiles, gpus.size());
+        std::printf("VRAM, summed over the %zu GPUs: engine peaks %.2f GiB = weights and tables %.2f + scratch %.2f; "
+                    "devices in use %.2f GiB (all processes, CUDA contexts included)\n",
+                    gpus.size(), mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
+                    (mem.device_total - mem.device_free) / gib);
+        return 0;
     }
     std::printf("VRAM: engine peak %.2f GiB = weights and tables %.2f + scratch %.2f; device in use %.2f GiB "
                 "(all processes, CUDA context included)\n",

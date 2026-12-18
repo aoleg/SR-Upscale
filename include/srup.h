@@ -304,8 +304,9 @@ typedef struct srup_engine_options {
     srup_progress_fn progress; /* over the whole load, all devices */
     void* progress_user;
     /* Several devices: a copy of both models on each, and srup_engine_run shares the tiles of a job between them.
-       NULL or device_count 0 = the single `device` above. 1..SRUP_MAX_DEVICES distinct, supported device indices,
-       otherwise SRUP_E_INVALID_ARGUMENT; the order sets the slot numbers (srup_engine_get_device_memory). */
+       NULL or device_count 0 = the single `device` above. A list of one is checked like `device` (SRUP_E_NO_DEVICE,
+       SRUP_E_DEVICE_UNSUPPORTED). A longer list: 2..SRUP_MAX_DEVICES distinct, supported device indices, otherwise
+       SRUP_E_INVALID_ARGUMENT; the order sets the slot numbers (srup_engine_get_device_memory). */
     const int32_t* devices;
     int32_t device_count;
 } srup_engine_options;

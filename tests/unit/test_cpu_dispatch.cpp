@@ -236,6 +236,89 @@ TEST(dispatch_cancel_stops_all_workers_and_keeps_finished_tiles) {
     CHECK(j.concurrent.load() == 0);  // every worker returned
 }
 
+TEST(dispatch_cancel_during_the_last_tile_is_rethrown) {
+    // next() runs out (-1) while tiles are still in progress, so nothing is asked of the job after the last tile; a
+    // cancel that comes during that tile, after its last cancel point, must still end the run with Cancelled.
+    const int n = 4;
+    FakeJob j(n);
+    std::atomic<int> stores{0};
+    auto h = make_hooks(j, in_order(2), 2, [&](int, int) {
+        if (++stores == 2) j.cancel = 1;  // the second (last) tile, past the compute's cancel checks
+    });
+    bool cancelled = false;
+    try {
+        srup::run_tile_dispatch(3, n, h);
+    } catch (const Cancelled&) {
+        cancelled = true;
+    }
+    CHECK(cancelled);
+    CHECK(j.computed[0].load() == 1 && j.computed[1].load() == 1);  // both tiles kept
+    CHECK(j.done.load() == 2);
+}
+
+TEST(dispatch_worker_error_stops_the_other_worker_before_its_next_tile) {
+    // Worker 0 fails tile 0 while the calling thread is busy in worker 1's finished callback; when the callback
+    // returns, worker 1 must not get another tile (the failing worker sets `stop` itself).
+    const int n = 10;
+    FakeJob j(n);
+    std::atomic<int> errored{0}, late{0};
+    auto h = make_hooks(j, in_order(n), 1, [&](int, int i) {
+        if (i == 0) {  // after worker 1 stored tile 1, so its finished callback is what the calling thread runs
+            for (int k = 0; k < 2000 && j.done.load() < 1; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            errored = 1;
+            throw DeviceError("device 0 failed", 5);
+        }
+    });
+    auto compute = h.compute;
+    h.compute = [&, compute](int w, int i) {
+        if (errored.load()) ++late;  // a tile handed out after the error
+        return compute(w, i);
+    };
+    h.finished = [&](int, int i, Result&) {
+        if (i != 1) return;
+        for (int k = 0; k < 2000 && !errored.load(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the error is posted (and `stop` set) by now
+    };
+    int figure = 0;
+    try {
+        srup::run_tile_dispatch(2, n, h);
+    } catch (const DeviceError& e) {
+        figure = e.figure;
+    }
+    CHECK(figure == 5);
+    CHECK(errored.load() == 1);
+    CHECK(late.load() == 0);
+    CHECK(j.computed[1].load() == 1);
+    for (int i = 2; i < n; ++i) CHECK(j.computed[i].load() == 0);
+}
+
+TEST(dispatch_setup_error_of_an_unused_worker_is_rethrown) {
+    // A one-tile job on two workers: worker 1 never gets a tile, and its set-up fails only after the tile is done
+    // (the dispatcher may have left its loop by then). The error must not be lost.
+    const int n = 1;
+    FakeJob j(n);
+    auto h = make_hooks(j, in_order(n), 2);
+    auto inner = h.worker_scope;
+    h.worker_scope = [inner, &j](int w, const std::atomic<int>& stop, const std::function<void()>& body) {
+        if (w == 1) {
+            for (int k = 0; k < 2000 && j.done.load() < 1; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            throw DeviceError("cannot select device", 9);
+        }
+        inner(w, stop, body);
+    };
+    int figure = 0;
+    try {
+        srup::run_tile_dispatch(2, n, h);
+    } catch (const DeviceError& e) {
+        figure = e.figure;
+    }
+    CHECK(figure == 9);
+    CHECK(j.computed[0].load() == 1);
+    CHECK(j.by[0].load() == 0);
+}
+
 TEST(dispatch_callback_error_is_rethrown_and_ends_the_run) {
     const int n = 30;
     FakeJob j(n);
