@@ -44,6 +44,10 @@ namespace srup_app
     // carries a colour profile. `cancelled` is polled between bands of rows.
     DecodeResult DecodeImage(std::wstring const& path, std::function<bool()> const& cancelled, HostImage& out);
 
+    // The alpha channel of the first frame, oriented as DecodeImage orients it, one byte a pixel; false when the file's
+    // pixel format has no transparency or every pixel is opaque (nothing to do), or it cannot be read.
+    bool ReadAlpha(std::wstring const& path, uint32_t& width, uint32_t& height, std::vector<uint8_t>& alpha);
+
     // Adds the reduced levels below `pyramid.levels[0]`, each down to `smallest` pixels on its longer side. Returns
     // false when cancelled or out of memory (the levels made so far stay).
     bool BuildPyramid(ImagePyramid& pyramid, uint32_t smallest, std::function<bool()> const& cancelled);

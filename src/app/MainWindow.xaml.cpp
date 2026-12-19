@@ -206,21 +206,37 @@ namespace winrt::SRUpscale::implementation
         bool const was = m_loading;
         m_loading = true;
         auto const& o = Ctx().settings.options;
-        CreativitySlider().Value(o.creativity);
-        CreativityValueBox().Value(o.creativity);
+        // Auto (training buckets): the mode's own Creativity, and Sharpen off (shown as 0, greyed out).
+        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        int32_t const creativity = automatic ? o.buckets.creativity : o.creativity;
+        CreativitySlider().Value(creativity);
+        CreativityValueBox().Value(creativity);
         FidelitySlider().Value(o.fidelity);
         FidelityValueBox().Value(o.fidelity);
-        SharpenSlider().Value(o.sharpen);
-        SharpenValueBox().Value(o.sharpen);
+        SharpenSlider().Value(automatic ? 0.0 : o.sharpen);
+        SharpenValueBox().Value(automatic ? 0.0 : o.sharpen);
+        SharpenSlider().IsEnabled(!automatic);
+        SharpenValueBox().IsEnabled(!automatic);
+        SharpenMethodCombo().IsEnabled(!automatic);
+        SharpenAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
         m_loading = was;
     }
 
+    // The scale buttons: the selected one, and those the model can do. Auto (training buckets) sets the scale of each
+    // picture itself: the buttons are greyed out with a note.
     void MainWindow::UpdateScaleButtons()
     {
-        int32_t sc = Ctx().settings.options.scale;
-        Scale1Button().IsChecked(sc == 1);
-        Scale2Button().IsChecked(sc == 2);
-        Scale4Button().IsChecked(sc == 4);
+        auto const& o = Ctx().settings.options;
+        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        int32_t const sc = o.scale;
+        ModelFile const* m = SelectedModel();
+        Scale1Button().IsChecked(!automatic && sc == 1);
+        Scale2Button().IsChecked(!automatic && sc == 2);
+        Scale4Button().IsChecked(!automatic && sc == 4);
+        Scale1Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 1)));
+        Scale2Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 2)));
+        Scale4Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 4)));
+        ScaleAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
     }
 
     void MainWindow::OnScaleClick(IInspectable const& sender, RoutedEventArgs const&)
@@ -240,9 +256,10 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         auto slider = sender.as<Slider>();
         double v = e.NewValue();
-        if (slider == CreativitySlider()) o.creativity = static_cast<int32_t>(std::lround(v));
+        if (slider == CreativitySlider())
+            (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
-        else if (slider == SharpenSlider()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
         else OnPostOptionsChanged();
@@ -257,9 +274,10 @@ namespace winrt::SRUpscale::implementation
         double const v = e.NewValue();
         if (std::isfinite(v))
         {
-            if (box == CreativityValueBox()) o.creativity = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
+            if (box == CreativityValueBox())
+                (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
-            else if (box == SharpenValueBox()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+            else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         }
         // Posted, so the box finishes its own update before it is given the corrected value.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {
@@ -432,7 +450,18 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         if (combo == SharpenMethodCombo()) o.sharpenMethod = static_cast<SharpenMethod>(i);
         else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
-        else if (combo == ResizeModeCombo()) o.resize.mode = static_cast<ResizeMode>(i);
+        else if (combo == ResizeModeCombo())
+        {
+            bool const was = o.resize.mode == ResizeMode::Auto;
+            o.resize.mode = static_cast<ResizeMode>(i);
+            // Entering or leaving Auto: its Creativity and Sharpen off, or the ordinary values back.
+            if (was != (o.resize.mode == ResizeMode::Auto))
+            {
+                UpdateScaleButtons();
+                SyncValueControls();
+                OnPostOptionsChanged();
+            }
+        }
         else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
         else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
         UpdateResizeUi();
@@ -459,7 +488,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateResizeUi()
     {
         auto const& r = Ctx().settings.options.resize;
-        bool none = r.mode == ResizeMode::None;
+        auto const& b = Ctx().settings.options.buckets;
+        bool const automatic = r.mode == ResizeMode::Auto;
+        bool none = r.mode == ResizeMode::None || automatic; // Auto: the width, height, fit and condition do not apply
         bool side = r.mode == ResizeMode::LongestSide || r.mode == ResizeMode::ShortestSide;
         // Fields that do not apply are hidden (UI design 3.3).
         ResizeWidthBox().Visibility(r.mode == ResizeMode::Width || r.mode == ResizeMode::WidthAndHeight || side ? Visibility::Visible : Visibility::Collapsed);
@@ -477,8 +508,13 @@ namespace winrt::SRUpscale::implementation
         case ResizeMode::WidthAndHeight: state = StrF(L"ResizeStateBoth", {std::to_wstring(r.width), std::to_wstring(r.height)}); break;
         case ResizeMode::LongestSide: state = StrF(L"ResizeStateLongest", {std::to_wstring(r.width)}); break;
         case ResizeMode::ShortestSide: state = StrF(L"ResizeStateShortest", {std::to_wstring(r.width)}); break;
+        case ResizeMode::Auto: state = StrF(L"ResizeStateAuto", {std::to_wstring(b.resolution)}); break;
         }
         ResizeStateText().Text(state);
+        ResizeAutoSummary().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        if (automatic)
+            ResizeAutoSummary().Text(StrF(L"ResizeAutoSummary", {std::wstring(Str(b.trainer == Trainer::Musubi ? L"TrainerMusubi/Content" : L"TrainerAiToolkit/Content")),
+                                                                  std::to_wstring(b.resolution)}));
         UpdateSizesText();
     }
 
@@ -534,7 +570,8 @@ namespace winrt::SRUpscale::implementation
         if (!failure.empty()) ShowMessage(failure, InfoBarSeverity::Error);
         Ctx().Save();
         RefreshModelList();
-        OnJobOptionsChanged(); // overlap and the engine choices make the tiles too
+        UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
+        OnJobOptionsChanged(); // overlap, the engine choices and the bucket settings make the tiles too
     }
 
     void MainWindow::OnAcceleratorOpen(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)

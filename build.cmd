@@ -33,6 +33,9 @@ if errorlevel 1 (
 if not exist "%~dp0third_party\cutlass\include\cutlass\cutlass.h" (
   git -C "%~dp0." submodule update --init third_party/cutlass third_party/flash-attention third_party/comfy-kitchen || exit /b 1
 )
+if not exist "%~dp0third_party\libwebp\src\webp\encode.h" (
+  git -C "%~dp0." submodule update --init third_party/libwebp || exit /b 1
+)
 pushd "%~dp0"
 cmake --preset %PRESET% || (popd & exit /b 1)
 cmake --build --preset %PRESET% || (popd & exit /b 1)

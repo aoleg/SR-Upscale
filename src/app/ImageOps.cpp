@@ -290,7 +290,7 @@ namespace srup_app
     {
         PostOptions p;
         p.fidelity = o.fidelity;
-        p.sharpen = o.sharpen;
+        p.sharpen = o.resize.mode == ResizeMode::Auto ? 0.0 : o.sharpen; // Auto (training buckets): Sharpen is off
         p.sharpenMethod = o.sharpenMethod;
         p.colorFix = o.colorFix;
         return p;

@@ -26,8 +26,16 @@ SourceMetadata extract_metadata(const uint8_t* data, size_t size);
 // The orientation tag (1..8) of a TIFF-layout EXIF block's first IFD, or 0 when there is none.
 int exif_block_orientation(const std::vector<uint8_t>& exif);
 
+// The source's EXIF block and XMP packet as they go into the result (width x height): orientation 1, the result's
+// pixel dimensions, the EXIF thumbnail removed, the XMP without a parameter record of an earlier upscale. Either is empty when the source has none or its EXIF cannot be read.
+struct ResultMetadata {
+    std::vector<uint8_t> exif;  // TIFF layout
+    std::string xmp;            // UTF-8
+};
+ResultMetadata result_metadata(const SourceMetadata& m, int width, int height);
+
 // The PNG chunks for the result (width x height): eXIf, an iTXt "XML:com.adobe.xmp" and the text chunks, each
-// with length and CRC, ready to go before the first IDAT.
+// with length and CRC, ready to go before the first IDAT (EXIF and XMP from result_metadata).
 std::vector<uint8_t> metadata_chunks(const SourceMetadata& m, int width, int height);
 
 // Shared with the record writer: one PNG chunk with length and CRC.

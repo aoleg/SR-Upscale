@@ -24,6 +24,7 @@ namespace srup_app
         Finished,  // upscaled, not saved (saving automatically is off): Save as writes it
         Failed,    // error holds the reason; the queue goes on
         Cancelled, // stopped by Cancel; finished tiles are kept for the next run
+        Skipped,   // Auto (training buckets): too small for the minimum tier; error holds the reason
     };
 
     struct QueueItem
@@ -39,6 +40,8 @@ namespace srup_app
         std::wstring outputPath;
         std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)
         bool viewOnly = false;
+        bool doneEarlier = false; // copy of the folder tree: its result was already there at the start of the run (TreeCopy.h)
+        std::wstring detail;     // Auto (training buckets): the bucket and the recipe of the saved result
         bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
     };
 
@@ -60,17 +63,23 @@ namespace srup_app
         std::vector<QueueItem> skipped; // earlier results, offered with "Include them"
         std::vector<std::wstring> notImages; // files Windows cannot decode, by extension
         std::vector<std::wstring> missing;   // paths that no longer exist or cannot be read
+        std::vector<std::wstring> copies;    // subfolders "<X>_<suffix>" beside their "<X>": tree copies, not scanned
         bool hadFolder = false;
     };
 
+    // In a folder holding `names` (its subfolders), whether the subfolder `name` is a tree copy of one beside it:
+    // "<X>_<suffix>" while "<X>" is there too. Such a folder is not scanned as a source.
+    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix);
+
     // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
-    // results skipped; files given together are skipped by the same rule; a single file given alone is always queued
-    // (a single result is handled by its record, section 6.2). `cancelled` is polled during long scans.
+    // results skipped, tree copies beside their sources left out; files given together are skipped by the same rule;
+    // a single file given alone is always queued (a single result is handled by its record, section 6.2).
+    // `cancelled` is polled during long scans.
     AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
                     RecordProbe const& hasRecord, std::function<bool()> const& cancelled = {});
 
     // Where the result of `item` goes: beside the source, or in the output folder with the scanned subfolders mirrored.
-    // "<stem>_<suffix>.png", then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
+    // "<stem>_<suffix><ext>" (".png", ".jpg" or ".webp", from the output format), then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
     // file of this run (`reserved`, which receives the returned path).
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
@@ -98,6 +107,9 @@ namespace srup_app
         std::vector<QueueItem> m_skipped;
         uint64_t m_nextId = 1;
     };
+
+    // The result format a file name asks for by its extension (.png; .jpg or .jpeg; .webp, any case); false for others.
+    bool OutputFormatOfPath(std::wstring_view path, OutputFormat& format);
 
     // Case-insensitive comparison of two paths in the file system's sense.
     bool SamePath(std::wstring const& a, std::wstring const& b);

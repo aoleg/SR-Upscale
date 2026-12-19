@@ -30,6 +30,7 @@ The idea came from [AGSoft Kandinsky Image SR Upscale](https://github.com/Art-xm
 - **[CUTLASS](https://github.com/NVIDIA/cutlass)** (NVIDIA, BSD-3-Clause): every matrix multiply, in the transformer and in the VAE, and the VAE's convolutions. Also the memory-efficient attention kernel, used when FlashAttention-2 is switched off.
 - **[FlashAttention](https://github.com/Dao-AILab/flash-attention)** 2.7.4 (BSD-3-Clause): the default attention kernel.
 - **[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen)** 0.2.44 (Comfy-Org, Apache-2.0): the INT8 path. Its kernels quantize the activations and run the INT8 matrix multiplies of the INT8 model, and its SageAttention kernels do the optional INT8 attention.
+- **[libwebp](https://chromium.googlesource.com/webm/libwebp)** 1.6.0 (Google, BSD-3-Clause): the lossless WebP encoder, linked in statically.
 - **Windows App SDK (WinUI 3)** (Microsoft): the desktop app. Chosen for native DPI scaling and a native dark theme, with nothing foreign-looking like Qt. It ships self-contained in `res\`, so nothing gets installed.
 
 Licences and notices for all of these are in `THIRD_PARTY_NOTICES.md` and the `licenses` folder.
@@ -40,11 +41,11 @@ Get the zip from [Releases](https://github.com/aoleg/SR-Upscale/releases), unzip
 
 Choose where the weights go. If you already have the weights downloaded somewhere, like your ComfyUI `diffusion_models` folder, point SR Upscale to that folder (Choose folder... in the model list); it looks through its subfolders too. It tries to find the VAE automatically: in the models folder itself, then in a `vae` folder up to three levels above it, which is where ComfyUI and SwarmUI keep it. Or just click to download the weights into the tool's own `models` folder; a model download fetches the VAE too if there is none. Downloads can be paused and resumed, and each file is checked against its SHA-256 when it is done.
 
-After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real, as long as there are no more than 16 of them (Settings > Engine). A big picture at Fit has more than that, so click into it to zoom in and preview that part. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten.
+After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real, as long as there are no more than 16 of them (Settings > Engine). A big picture at Fit has more than that, so click into it to zoom in and preview that part. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten. PNG is the default; Settings > Output switches to JPEG or lossless WebP.
 
 ![SR Upscale in the light theme: a ×4 upscale, before and after](img/light.jpg)
 
-Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too) or by that record. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
+Tip: upscaled pictures embed the upscaling parameters, in all three output formats. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too, in any of the three output formats) or by that record (which also catches a result that was renamed). The queue says how many were skipped and offers to include them. If you drop a single upscaled picture into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
 
 ## The knobs and buttons
 
@@ -58,6 +59,7 @@ Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mix
 - **Color fix:** None, Wavelet or AdaIN. Pulls the colours back to the original's if the model shifted them. Wavelet takes the colours from the original and keeps the model's detail; AdaIN matches the per-channel average and contrast of the whole picture, so on a partial preview it is approximate until every tile is done.
 - Fidelity, Sharpen and Color fix are applied on the CPU after the model, so changing them shows at once and costs no GPU time.
 - **Resize before:** shrinks or enlarges the source before the upscale. Mode: by width, height, width and height, longest side or shortest side. Fit (width and height only): proportional, stretch or crop. When: always, only if larger, only if smaller. The line under it shows the resulting sizes.
+- **Resize before > Auto (training buckets):** makes each picture fit a bucket of a LoRA trainer, for training sets. See *Training buckets* below.
 - **Files in parallel:** 1 to 8, default 2. How many files are in flight in a batch: decoded ahead and written behind while the GPU works on one. The GPU still upscales one file at a time; 2 keeps it busy, more rarely helps.
 - **Save automatically:** on by default. Off, nothing is written until you use Save as (Ctrl+S).
 - **The viewer:** click toggles between Fit and 100 %, drag pans, the wheel zooms up to 400 %. Drag the divider to compare before and after; hold B to see the whole "before".
@@ -89,21 +91,68 @@ The models folder (Default puts it back to `models` beside the program) and the 
 
 ![Settings, Output](img/settings-output.png)
 
-Where results go: beside the image, or in one folder. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+Where results go: beside the image, in one folder, or in a copy of the folder tree. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+
+**In a copy of the folder tree** is made for image sets, such as a training set with captions:
+
+- A dropped folder `D:\Sets\pick` is upscaled into `D:\Sets\pick_upscaled` (the folder's name, then `_<suffix>`), with the same subfolders. A result keeps its picture's name, with the extension of the chosen file type: `bw\photo.jpg` becomes `pick_upscaled\bw\photo.png`. A file dropped on its own goes into a copy of its folder the same way.
+- *Where the copy goes:* empty, the copy goes beside the folder; Browse puts it in another folder (`E:\Out\pick_upscaled`), and Beside the folder empties the box again.
+- **The files that belong to a picture come along:** every other file in its folder with the same name before the extension (`photo.txt`, `photo.caption`, `photo.json`, ...) is copied beside its result once the result is written. Pictures the app can open are not copied as companions, nor trainer caches (`.npz`, `.safetensors`). Other files (such as a `tree.txt` listing) are not copied, and folders without results are not made. Names are kept as they are, and an existing file is never replaced; a companion that cannot be copied is noted on the picture's row, and the result stays.
+- **Stop and go on later:** a result that is already in the copy counts as done. Click Upscale again and only the pictures without a result are upscaled; the others show *Done earlier* and are not touched, but companions missing beside them are copied.
+- **Two pictures, one result name:** `photo.jpg` and `photo.png` in one folder would both become `photo.png`. The first in the queue is upscaled; the other is marked *not upscaled* with the first one's name. Results are never numbered in this mode.
+- **Nothing is written in the folder being upscaled:** a run whose copy would land inside a dropped folder, be that folder, or contain it (for example a copy folder chosen inside the set) does not start, and the message says why.
+
+**Save black-and-white sources as greyscale** (off by default): when the source is black and white, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to such pictures; this takes it out, and the files are smaller. Toned prints (sepia, cyanotype) count as black and white, and their tone is dropped on purpose: what decides is whether colours differ at the same brightness, which a single overall tint does not do. It applies to every place results go and to Save as.
+
+The file format: PNG (the default), JPEG or WebP (lossless).
+
+- **PNG** is lossless.
+- **JPEG** makes much smaller files. JPEG quality (1 to 100, default 95) appears when JPEG is chosen. Colour is kept at full resolution (4:4:4, no chroma subsampling).
+- **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 25 to 32 % on upscaled photographs), and saves quickly (about 0.2 s for 4 megapixels, writing included), but is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
+
+Every result stores the settings it was made with, whatever the format, so opening it again restores them: a PNG in a text chunk of its own, a JPEG or WebP in its XMP metadata, beside the source's own (other programs show and decode the file as usual). Save as offers all three types, whatever is set here; a name typed with `.png`, `.jpg` or `.webp` is saved in that type.
+
+### Advanced
+
+**Training buckets** apply when Resize before is *Auto (training buckets)*:
+
+- **Trainer:** AI Toolkit or Musubi Tuner: whose bucket sizes the pictures are cropped to.
+- **Resolution:** 2048, 1536, 1280, 1024 (the default), 768 or 512: the tier each picture aims for.
+- **When a source is too small:** *Lower tier* (the default) or *x4, then lower tier*.
+- **Minimum tier:** 512 by default, never above the resolution. A source too small even for it is skipped.
+- **Faithful recipe:** *Slightly reduced* (the default) gives the model a little less than the bucket, in whole tiles, at about half the time; *Full size* gives it the whole bucket and reduces the output by half.
+- **Detail and grain:** a slider from *Faster* (0) to *More faithful* (2), default 1: how much fine detail or film grain makes a picture get the faithful recipe instead of the cheap one (see *Which recipe* below).
+
+## Training buckets
+
+*Resize before > Auto (training buckets)* prepares a set for training a LoRA. Each picture goes to the family of aspect ratios nearest its own (9:16, 2:3, 4:5, 1:1, 5:4, 3:2 or 16:9) and is cropped to the bucket the trainer would use for it, so the trainer does not crop or rescale it again. The crop is centred, or a third from the top for portrait buckets.
+
+- **Which tier:** from the resolution set in Settings > Advanced down to the minimum tier, the first whose bucket the crop reaches at x2 (within 3 %), or at x4 when *x4, then lower tier* is chosen. Tiers below the resolution go into the same folders. A source too small for the minimum tier is skipped, not failed: its row says *Skipped: too small for 512*.
+- **Which recipe:** each picture gets one of two. The *cheap* one gives the model half the bucket and takes the model's x2 output as it is: the fastest, and it smooths what lies below the model's input size, which is what removes the dots of a printed screen. The *faithful* one gives the model more of the source (see *Faithful recipe* above), so fine detail and film grain survive. Three numbers, measured on each picture before it goes to the model, decide:
+  - *screen score*: how strongly a regular dot pattern (a printed halftone screen) stands out in the picture's spectrum, on up to 36 patches of 256 x 256 across the whole source. A score of 10 or more means a printed screen: always the cheap recipe.
+  - *top*: the fine detail the cheap recipe would lose, the standard deviation of the crop at bucket size minus the crop at half size enlarged back.
+  - *grain*: the noise in the flattest fifth of the picture, after a slight blur is taken away.
+  - A crop smaller than its bucket always gets the faithful recipe (there is nothing to spare); a picture that needs x4 has no choice. Otherwise the faithful recipe when *top* or *grain* is above the slider's value: top 9.0, 7.0 or 6.0; grain 4.0, 3.0 or 2.5, for 0, 1 and 2. Measuring takes about a tenth of a second per picture.
+- **What the model gets:** the crop is reduced to the recipe's input, never enlarged; after the model, Fidelity and Colour fix, the result is resampled to the bucket exactly. Both reductions take, for each output pixel, the plain average of the source pixels whose centres fall inside it (the box filter of the Pillow library, with which the recipes were tested): softer filters, an exact area average included, lose part of the grain and the finest detail. The same size is copied as it is; an enlargement, at most 3 %, is Mitchell. A transparent source is put on white.
+- **In the window:** Scale is set per picture and greyed out; Sharpen is off (it does not belong in a training set); Creativity is the mode's own (1 by default) and the ordinary one comes back when you leave the mode. The line under the mode names the trainer and resolution. A saved row reads *Saved; 1152 x 768, faithful* or *Saved; 1152 x 768, cheap*, with *at tier 768* when a lower tier was used. The viewer's *before* is the crop.
+- **The report:** with *In a copy of the folder tree*, the copy's top folder gets `_sr-upscale-report.csv` (UTF-8, comma-separated, one header): one line per picture saved, skipped or failed, written as each one finishes. It lists the source and result, the source size, the trainer, resolution and tier, the bucket, the crop box, the scale, the recipe and the model's input size, the tiles, Creativity, whether the picture is black and white, the screen score and its period in pixels, top and grain (for a crop at least as large as its bucket) and the slider; a saved row's note says why it got its recipe (*screened*, *detail*, *grain*, *plain*, *smaller than its bucket*). A resumed run adds lines for the new pictures only. Other output locations write no report.
+- Each result's stored settings include the mode, its settings and what it did with the picture, so opening a result restores the mode.
 
 ## Batch mode
 
-It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
+It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above), and so is a copy of a folder tree found beside its source folder (`pick_upscaled` beside `pick`); the status line says so. For a set to be upscaled into a copy of itself, with captions and other companion files, and to be stopped and continued later, choose *In a copy of the folder tree* in Settings > Output. A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
-Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is always an 8-bit sRGB PNG, without transparency.
+Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is an 8-bit sRGB image without transparency: PNG by default, or JPEG or lossless WebP (Settings > Output).
 
 ## The command-line tool
 
 `srupscale-cli.exe` sits next to the app and runs the same engine. It does one file per call, with no queue and no model search: you give it both model files.
 
 ```
-srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <file> [options]
+srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
 ```
+
+The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:4) or `.webp` (lossless WebP, at most 16383 pixels on a side). Any other extension is refused. All three carry the parameter record (see `info`).
 
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
@@ -111,8 +160,9 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
-- `--metadata`: copy the source's EXIF, XMP and text into the PNG. Off by default, unlike the app.
-- `--no-record`: write the PNG without the parameter record.
+- `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
+- `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
+- `--no-record`: write the result without the parameter record.
 
 An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
@@ -120,7 +170,7 @@ An existing output file is overwritten, but never the input picture: an output p
 srupscale-cli info <file.safetensors | result.png> [...]
 ```
 
-Tells you what a model file is and whether it can be used. Given a PNG written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
+Tells you what a model file is and whether it can be used. Given a PNG, JPEG or WebP written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
 
 ```
 srupscale-cli gpu
@@ -158,10 +208,10 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 
 ## What it writes and sends
 
-- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. The app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
-- **The source's metadata is copied** into the result: EXIF, XMP and text, which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
+- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
+- **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
-- **Disk:** results go beside the images or into the output folder you set; models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
+- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
 - **Removing it:** delete the folder.
 
 ## Licence

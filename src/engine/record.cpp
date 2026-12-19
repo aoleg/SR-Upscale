@@ -10,14 +10,15 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
-#include <random>
 #include <string>
 #include <vector>
 
 #include "api_internal.h"
 #include "api_objects.h"
 #include "image_io.h"
+#include "image_write.h"
 #include "record_json.h"
+#include "record_xmp.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -272,13 +273,6 @@ void hr_ok(HRESULT hr, const char* what) {
     }
 }
 
-std::wstring temp_name_beside(const std::filesystem::path& target) {
-    std::random_device rd;
-    wchar_t buf[40];
-    std::swprintf(buf, 40, L".%08x%08x.srup-tmp", rd(), rd());
-    return target.wstring() + buf;
-}
-
 void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
     const std::filesystem::path target(o.path);
     const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
@@ -311,15 +305,20 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
         hr_ok(enc->CreateNewFrame(&frame, nullptr), "frame");
         hr_ok(frame->Initialize(nullptr), "frame init");
         hr_ok(frame->SetSize(static_cast<UINT>(o.width), static_cast<UINT>(o.height)), "frame size");
-        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        // GRAY8 (srup_image_write only) is written as PNG colour type 0, 8 bits
+        const bool grey = o.format == SRUP_FORMAT_GRAY8;
+        const WICPixelFormatGUID want = grey ? GUID_WICPixelFormat8bppGray : GUID_WICPixelFormat24bppBGR;
+        WICPixelFormatGUID fmt = want;
         hr_ok(frame->SetPixelFormat(&fmt), "pixel format");
-        if (!IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR))
-            throw ApiError(SRUP_E_INTERNAL, "PNG encoder does not take 24-bit BGR");
+        if (!IsEqualGUID(fmt, want))
+            throw ApiError(SRUP_E_INTERNAL, grey ? "PNG encoder does not take 8-bit grey" : "PNG encoder does not take 24-bit BGR");
         // the whole image in one WritePixels call, as the CLI always did (the encoded bytes depend on it)
-        const size_t row = static_cast<size_t>(o.width) * 3;
+        const size_t row = static_cast<size_t>(o.width) * (grey ? 1 : 3);
         std::vector<uint8_t> bgr(row * o.height);
         const int src_px = o.format == SRUP_FORMAT_BGRA8 ? 4 : 3;
-        for (int y = 0; y < o.height; ++y) {
+        for (int y = 0; grey && y < o.height; ++y)
+            std::memcpy(bgr.data() + row * y, static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride, row);
+        for (int y = 0; !grey && y < o.height; ++y) {
             const uint8_t* s = static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride;
             uint8_t* d = bgr.data() + row * y;
             for (int x = 0; x < o.width; ++x) {
@@ -358,8 +357,26 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
 
 // ---- reading ------------------------------------------------------------------------------------------------------
 
+// The record in the result's XMP packet (JPEG and WebP): merged into the source's packet, or a minimal packet. A JPEG
+// keeps its packet in one APP1 segment; when the merged packet does not fit, the source's padding goes, and when it
+// still does not fit, the source's XMP gives way to a packet with the record alone: the record wins.
+void add_record_xmp(ResultMetadata& meta, const srup_record& r, bool jpeg) {
+    if (!xml_can_carry(r.json) || !xml_can_carry(r.software))
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "the record holds a control character that XMP cannot carry");
+    std::string x = xmp_with_record(meta.xmp, r.json, r.software);
+    if (jpeg && x.size() > kJpegMaxXmpBytes) x = xmp_with_record(xmp_without_padding(meta.xmp), r.json, r.software);
+    if (jpeg && x.size() > kJpegMaxXmpBytes) x = xmp_minimal_record(r.json, r.software);
+    if (jpeg && x.size() > kJpegMaxXmpBytes)
+        throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the record is too large for a JPEG's XMP segment");
+    meta.xmp = std::move(x);
+}
+
 struct FileHandle {
     HANDLE h = INVALID_HANDLE_VALUE;
+    FileHandle() = default;
+    FileHandle(FileHandle&& o) noexcept : h(o.h) { o.h = INVALID_HANDLE_VALUE; }
+    FileHandle(const FileHandle&) = delete;
+    FileHandle& operator=(const FileHandle&) = delete;
     ~FileHandle() {
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     }
@@ -373,6 +390,178 @@ struct FileHandle {
         return SetFilePointerEx(h, d, nullptr, FILE_CURRENT) != 0;
     }
 };
+
+// What a reader found of the record, before the JSON is checked.
+struct RecordText {
+    bool found = false, damaged = false;
+    std::string text, software, why;
+};
+
+// PNG, after the signature: chunk headers up to the first IDAT; the record's iTXt and the first "Software" tEXt.
+void png_record_text(FileHandle& f, RecordText& t) {
+    for (;;) {
+        uint8_t ch[8];
+        if (!f.read(ch, 8)) break;  // truncated file: whatever was found so far
+        const uint32_t len = be32(ch);
+        const std::string type(reinterpret_cast<char*>(ch + 4), 4);
+        if (type == "IDAT" || type == "IEND") break;
+        const bool want = (type == "iTXt" && !t.found) || (type == "tEXt" && t.software.empty());
+        if (!want || len > kMaxRecordBytes) {  // a text chunk this large is not a record
+            if (!f.skip(static_cast<int64_t>(len) + 4)) break;
+            continue;
+        }
+        std::vector<uint8_t> data(len + 4);
+        if (!f.read(data.data(), len + 4)) {
+            if (type == "iTXt") t.damaged = true, t.why = "file ends inside a text chunk";
+            break;
+        }
+        uint32_t c = crc32(ch + 4, 4);
+        c = crc32(data.data(), len, c);
+        const bool crc_ok = c == be32(data.data() + len);
+        const std::string body(reinterpret_cast<char*>(data.data()), len);
+        const size_t nul = body.find('\0');
+        const std::string key = body.substr(0, nul);
+        if (type == "tEXt") {
+            if (key == "Software" && crc_ok && nul != std::string::npos) t.software = body.substr(nul + 1);
+            continue;
+        }
+        if (key != kRecordKeyword) continue;
+        t.found = true;
+        if (!crc_ok) {
+            t.damaged = true, t.why = "CRC mismatch";
+            continue;
+        }
+        // compression flag, method, language tag NUL, translated keyword NUL, text
+        size_t p = nul + 1;
+        if (p + 2 > body.size()) {
+            t.damaged = true, t.why = "iTXt header cut";
+            continue;
+        }
+        const uint8_t flag = static_cast<uint8_t>(body[p]);
+        p += 2;
+        const size_t lang_end = body.find('\0', p);
+        const size_t tk_end = lang_end == std::string::npos ? lang_end : body.find('\0', lang_end + 1);
+        if (tk_end == std::string::npos) {
+            t.damaged = true, t.why = "iTXt header cut";
+            continue;
+        }
+        if (flag != 0) {
+            t.damaged = true, t.why = "compressed text";
+            continue;
+        }
+        t.text = body.substr(tk_end + 1);
+    }
+}
+
+constexpr uint32_t kMaxXmpBytes = 16u << 20;  // a WebP XMP chunk larger than this is not read
+
+// The record in an XMP packet. `cut`: the packet ends early (the file was truncated inside it).
+void xmp_record_text(const std::string& xmp, bool cut, RecordText& t) {
+    if (cut) {
+        if (xmp.find(kRecordXmpNamespace) != std::string::npos)
+            t.found = true, t.damaged = true, t.why = "file ends inside the XMP packet";
+        return;
+    }
+    switch (xmp_find_record(xmp, &t.text, &t.software, &t.why)) {
+        case XmpRecord::None: return;
+        case XmpRecord::Damaged: t.found = true, t.damaged = true; return;
+        case XmpRecord::Found:
+            t.found = true;
+            if (t.text.size() > kMaxRecordBytes) t.damaged = true, t.why = "record too large";
+            return;
+    }
+}
+
+// JPEG, after SOI: segment headers up to the first SOS; the first APP1 that holds an XMP packet.
+void jpeg_record_text(FileHandle& f, RecordText& t) {
+    static const char kXmpNs[] = "http://ns.adobe.com/xap/1.0/";  // with its NUL: 29 bytes
+    for (;;) {
+        uint8_t b;
+        if (!f.read(&b, 1)) return;
+        if (b != 0xFF) return;  // not a marker: the structure ends here
+        uint8_t m;
+        do {
+            if (!f.read(&m, 1)) return;
+        } while (m == 0xFF);  // fill bytes
+        if (m == 0xDA || m == 0xD9) return;                    // SOS, EOI: no more metadata
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) continue;   // markers without a length
+        uint8_t l[2];
+        if (!f.read(l, 2)) return;
+        const uint32_t len = (uint32_t(l[0]) << 8) | l[1];
+        if (len < 2) return;
+        uint32_t rest = len - 2;
+        if (m == 0xE1 && rest >= sizeof kXmpNs) {
+            char ns[sizeof kXmpNs];
+            if (!f.read(ns, sizeof ns)) return;
+            rest -= sizeof ns;
+            if (std::memcmp(ns, kXmpNs, sizeof ns) == 0) {
+                std::string xmp(rest, '\0');
+                DWORD got = 0;
+                ReadFile(f.h, xmp.data(), rest, &got, nullptr);
+                const bool cut = got != rest;
+                xmp.resize(got);
+                xmp_record_text(xmp, cut, t);
+                return;
+            }
+        }
+        if (!f.skip(rest)) return;
+    }
+}
+
+// WebP, after "RIFF", size and "WEBP": chunk headers; the first "XMP " chunk.
+void webp_record_text(FileHandle& f, RecordText& t) {
+    for (;;) {
+        uint8_t ch[8];
+        if (!f.read(ch, 8)) return;
+        const uint32_t len = uint32_t(ch[4]) | (uint32_t(ch[5]) << 8) | (uint32_t(ch[6]) << 16) | (uint32_t(ch[7]) << 24);
+        if (std::memcmp(ch, "XMP ", 4) == 0 && len <= kMaxXmpBytes) {
+            std::string xmp(len, '\0');
+            DWORD got = 0;
+            ReadFile(f.h, xmp.data(), len, &got, nullptr);
+            const bool cut = got != len;
+            xmp.resize(got);
+            xmp_record_text(xmp, cut, t);
+            return;
+        }
+        if (!f.skip(static_cast<int64_t>(len) + (len & 1))) return;
+    }
+}
+
+// The record from what a reader found: NONE, DAMAGED (with the reason as the message), VALID or NEWER.
+void finish_record(RecordText& t, srup_record_state* state, srup_record** out) {
+    if (!t.found) return;
+    int major = 0, minor = 0;
+    srup_record_state st = SRUP_RECORD_DAMAGED;
+    if (!t.damaged) {
+        rjson::Value v;
+        if (!rjson::parse(t.text, &v, &t.why)) t.why = "not JSON: " + t.why;
+        else st = check_record(v, &major, &minor, &t.why);
+    }
+    *state = st;
+    if (st == SRUP_RECORD_DAMAGED) {
+        api_set_message("damaged record: " + t.why);
+        return;
+    }
+    auto r = std::make_unique<srup_record>();
+    r->json = std::move(t.text);
+    r->major = major, r->minor = minor;
+    r->software = std::move(t.software);
+    *out = r.release();
+}
+
+FileHandle open_for_record(const wchar_t* path) {
+    FileHandle f;
+    f.h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                      OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (f.h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        const bool nf = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        throw ApiError(nf ? SRUP_E_NOT_FOUND : SRUP_E_IO, "cannot open " + utf8_from_wide(path));
+    }
+    return f;
+}
+
+const uint8_t kPngSignature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
 
 }  // namespace
 
@@ -482,99 +671,109 @@ srup_status srup_png_write(const srup_png_write_options* oin) {
     });
 }
 
+void srup_image_write_options_init(srup_image_write_options* o) {
+    if (!o) return;
+    std::memset(o, 0, sizeof *o);
+    o->size = sizeof *o;
+    o->file_type = SRUP_FILE_TYPE_PNG;
+    o->format = SRUP_FORMAT_RGB8;
+    o->jpeg_quality = SRUP_JPEG_QUALITY_DEFAULT;
+}
+
+srup_status srup_image_write(const srup_image_write_options* oin) {
+    return api_guard([&] {
+        if (!size_ok(oin)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "options are null");
+        srup_image_write_options d;
+        srup_image_write_options_init(&d);
+        const srup_image_write_options o = read_struct(oin, d);
+        if (!o.path || !o.pixels || o.width < 1 || o.height < 1)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, pixels or size missing");
+        if (o.format != SRUP_FORMAT_RGB8 && o.format != SRUP_FORMAT_BGRA8 && o.format != SRUP_FORMAT_GRAY8)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "format must be RGB8, BGRA8 or GRAY8");
+        const int bytes_per_pixel = o.format == SRUP_FORMAT_BGRA8 ? 4 : o.format == SRUP_FORMAT_GRAY8 ? 1 : 3;
+        if (o.stride < static_cast<size_t>(o.width) * bytes_per_pixel)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
+        const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
+        switch (o.file_type) {
+            case SRUP_FILE_TYPE_PNG: {
+                // the same writer as srup_png_write, byte for byte
+                srup_png_write_options p;
+                srup_png_write_options_init(&p);
+                p.path = o.path;
+                p.width = o.width;
+                p.height = o.height;
+                p.format = o.format;
+                p.pixels = o.pixels;
+                p.stride = o.stride;
+                p.record = o.record;
+                p.flags = o.flags;
+                p.metadata_source = o.metadata_source;
+                write_png_file(p, p.record);
+                return SRUP_OK;
+            }
+            case SRUP_FILE_TYPE_JPEG:
+            case SRUP_FILE_TYPE_WEBP: {
+                const int quality = o.jpeg_quality == 0 ? SRUP_JPEG_QUALITY_DEFAULT : o.jpeg_quality;
+                if (o.file_type == SRUP_FILE_TYPE_JPEG && (quality < 1 || quality > 100))
+                    throw ApiError(SRUP_E_INVALID_ARGUMENT, "JPEG quality must be 1..100");
+                const std::filesystem::path target(o.path);
+                check_target_free(target, overwrite);  // before encoding, which can take seconds
+                EncodePixels px;
+                px.width = o.width, px.height = o.height, px.format = o.format;
+                px.data = static_cast<const uint8_t*>(o.pixels);
+                px.stride = o.stride;
+                ResultMetadata meta;
+                if (o.metadata_source) meta = result_metadata(o.metadata_source->meta, o.width, o.height);
+                if (o.record) add_record_xmp(meta, *o.record, o.file_type == SRUP_FILE_TYPE_JPEG);
+                const ResultMetadata* m = o.metadata_source || o.record ? &meta : nullptr;
+                const std::vector<uint8_t> bytes = o.file_type == SRUP_FILE_TYPE_JPEG ? encode_jpeg(px, quality, m)
+                                                                                      : encode_webp_lossless(px, m);
+                write_file_via_temp(target, overwrite, bytes);
+                return SRUP_OK;
+            }
+        }
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "file type must be PNG, JPEG or WebP");
+    });
+}
+
 srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out) {
     return api_guard([&] {
         if (!path || !state || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, state or out is null");
         *state = SRUP_RECORD_NONE;
         *out = nullptr;
-        FileHandle f;
-        f.h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                          OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-        if (f.h == INVALID_HANDLE_VALUE) {
-            const DWORD e = GetLastError();
-            const bool nf = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
-            throw ApiError(nf ? SRUP_E_NOT_FOUND : SRUP_E_IO, "cannot open " + utf8_from_wide(path));
-        }
-        static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        FileHandle f = open_for_record(path);
         uint8_t head[8];
-        if (!f.read(head, 8) || std::memcmp(head, sig, 8) != 0)
+        if (!f.read(head, 8) || std::memcmp(head, kPngSignature, 8) != 0)
             throw ApiError(SRUP_E_UNSUPPORTED_FILE, utf8_from_wide(path) + " is not a PNG file");
-        std::string software, text;
-        bool found = false, damaged = false;
-        std::string why;
-        for (;;) {
-            uint8_t ch[8];
-            if (!f.read(ch, 8)) break;  // truncated file: whatever was found so far
-            const uint32_t len = be32(ch);
-            const std::string type(reinterpret_cast<char*>(ch + 4), 4);
-            if (type == "IDAT" || type == "IEND") break;
-            const bool want = (type == "iTXt" && !found) || (type == "tEXt" && software.empty());
-            if (!want || len > kMaxRecordBytes) {
-                if (want && type == "iTXt" && len > kMaxRecordBytes) {
-                    // could be ours; too large to be a record
-                }
-                if (!f.skip(static_cast<int64_t>(len) + 4)) break;
-                continue;
-            }
-            std::vector<uint8_t> data(len + 4);
-            if (!f.read(data.data(), len + 4)) {
-                if (type == "iTXt") damaged = true, why = "file ends inside a text chunk";
-                break;
-            }
-            uint32_t c = crc32(ch + 4, 4);
-            c = crc32(data.data(), len, c);
-            const bool crc_ok = c == be32(data.data() + len);
-            const std::string body(reinterpret_cast<char*>(data.data()), len);
-            const size_t nul = body.find('\0');
-            const std::string key = body.substr(0, nul);
-            if (type == "tEXt") {
-                if (key == "Software" && crc_ok && nul != std::string::npos) software = body.substr(nul + 1);
-                continue;
-            }
-            if (key != kRecordKeyword) continue;
-            found = true;
-            if (!crc_ok) {
-                damaged = true, why = "CRC mismatch";
-                continue;
-            }
-            // compression flag, method, language tag NUL, translated keyword NUL, text
-            size_t p = nul + 1;
-            if (p + 2 > body.size()) {
-                damaged = true, why = "iTXt header cut";
-                continue;
-            }
-            const uint8_t flag = static_cast<uint8_t>(body[p]);
-            p += 2;
-            const size_t lang_end = body.find('\0', p);
-            const size_t tk_end = lang_end == std::string::npos ? lang_end : body.find('\0', lang_end + 1);
-            if (tk_end == std::string::npos) {
-                damaged = true, why = "iTXt header cut";
-                continue;
-            }
-            if (flag != 0) {
-                damaged = true, why = "compressed text";
-                continue;
-            }
-            text = body.substr(tk_end + 1);
+        RecordText t;
+        png_record_text(f, t);
+        finish_record(t, state, out);
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_image_read_record(const wchar_t* path, srup_record_state* state, srup_record** out) {
+    return api_guard([&] {
+        if (!path || !state || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, state or out is null");
+        *state = SRUP_RECORD_NONE;
+        *out = nullptr;
+        FileHandle f = open_for_record(path);
+        uint8_t head[12] = {};
+        DWORD got = 0;
+        if (!ReadFile(f.h, head, sizeof head, &got, nullptr)) got = 0;
+        RecordText t;
+        if (got >= 8 && std::memcmp(head, kPngSignature, 8) == 0) {
+            f.skip(8 - static_cast<int64_t>(got));
+            png_record_text(f, t);
+        } else if (got >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) {
+            f.skip(2 - static_cast<int64_t>(got));
+            jpeg_record_text(f, t);
+        } else if (got == 12 && std::memcmp(head, "RIFF", 4) == 0 && std::memcmp(head + 8, "WEBP", 4) == 0) {
+            webp_record_text(f, t);
+        } else {
+            throw ApiError(SRUP_E_UNSUPPORTED_FILE, utf8_from_wide(path) + " is not a PNG, JPEG or WebP file");
         }
-        if (!found) return SRUP_OK;
-        int major = 0, minor = 0;
-        srup_record_state st = SRUP_RECORD_DAMAGED;
-        if (!damaged) {
-            rjson::Value v;
-            if (!rjson::parse(text, &v, &why)) why = "not JSON: " + why;
-            else st = check_record(v, &major, &minor, &why);
-        }
-        *state = st;
-        if (st == SRUP_RECORD_DAMAGED) {
-            api_set_message("damaged record: " + why);
-            return SRUP_OK;
-        }
-        auto r = std::make_unique<srup_record>();
-        r->json = std::move(text);
-        r->major = major, r->minor = minor;
-        r->software = std::move(software);
-        *out = r.release();
+        finish_record(t, state, out);
         return SRUP_OK;
     });
 }
