@@ -943,9 +943,10 @@ int cmd_color(const std::vector<std::string>& args) {
     po.flags = SRUP_WRITE_OVERWRITE;
     api_check(srup_png_write(&po), "write");
 
-    std::printf("model %s (%s) on %s; change %.2f, residual %.2f, auto weight %.3f; applied weight %.3f, keep tint %.2f\n",
+    std::printf("model %s (%s) on %s; change %.2f, residual %.2f, chroma out %.2f, white %.2f, tone shift %.2f; "
+                "auto score %.3f, weight %.3f; applied weight %.3f, keep tint %.2f\n",
                 info.name, info.id, device < 0 ? "CPU" : ("GPU " + std::to_string(device)).c_str(), t.change, t.residual,
-                t.auto_weight, ao.weight, ao.keep_tint);
+                t.chroma_out, t.white, t.tone_shift, t.auto_score, t.auto_weight, ao.weight, ao.keep_tint);
     std::printf("time: load %.1f ms, first prediction %.1f ms, prediction %.1f ms, apply %.1f ms (%dx%d)\n", t_load * 1e3,
                 t_first * 1e3, t_pred * 1e3, t_apply * 1e3, W, H);
     if (o.has("json")) {
@@ -959,8 +960,10 @@ int cmd_color(const std::vector<std::string>& args) {
         }
         std::fprintf(js, "], \"matrix\": [");
         for (int i = 0; i < 9; ++i) std::fprintf(js, i ? ", %.9g" : "%.9g", t.matrix[i]);
-        std::fprintf(js, "], \"offset\": [%.9g, %.9g, %.9g], \"change\": %.9g, \"residual\": %.9g, \"auto_weight\": %.9g}\n",
-                     t.offset[0], t.offset[1], t.offset[2], t.change, t.residual, t.auto_weight);
+        std::fprintf(js, "], \"offset\": [%.9g, %.9g, %.9g], \"change\": %.9g, \"residual\": %.9g, \"auto_weight\": %.9g, "
+                         "\"chroma_out\": %.9g, \"white\": %.9g, \"tone_shift\": %.9g, \"auto_score\": %.9g}\n",
+                     t.offset[0], t.offset[1], t.offset[2], t.change, t.residual, t.auto_weight, t.chroma_out, t.white,
+                     t.tone_shift, t.auto_score);
         std::fclose(js);
     }
     return 0;

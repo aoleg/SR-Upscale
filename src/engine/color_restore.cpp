@@ -356,7 +356,7 @@ void color_transform_pixel(const ColorTransform& t, const float in[3], float out
 void color_measure(ColorTransform& t, const std::vector<float>& small) {
     const int N = kColorInput * kColorInput;
     std::vector<float> L(N), A(N), B(N);
-    double change = 0;
+    double change = 0, chroma_out = 0;
     for (int i = 0; i < N; ++i) {
         const float c[3] = {small[i], small[N + i], small[2 * N + i]};
         float o[3], la[3], lb[3];
@@ -365,6 +365,7 @@ void color_measure(ColorTransform& t, const std::vector<float>& small) {
         srgb_to_lab(o, lb);
         change += std::sqrt((la[0] - lb[0]) * (la[0] - lb[0]) + (la[1] - lb[1]) * (la[1] - lb[1]) +
                             (la[2] - lb[2]) * (la[2] - lb[2]));
+        chroma_out += std::sqrt(lb[1] * lb[1] + lb[2] * lb[2]);
         L[i] = la[0];
         A[i] = la[1];
         B[i] = la[2];
@@ -385,13 +386,32 @@ void color_measure(ColorTransform& t, const std::vector<float>& small) {
         const double ma = sa[k] / std::max(cnt[k], 1), mb = sb[k] / std::max(cnt[k], 1);
         resid += std::sqrt((A[i] - ma) * (A[i] - ma) + (B[i] - mb) * (B[i] - mb));
     }
+    // pixels in order of lightness (ties by position, as a stable sort): the 99th percentile (linear between ranks)
+    // and the mean tint of the darkest and the lightest third
+    std::vector<int> order(N);
+    for (int i = 0; i < N; ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return L[a] < L[b] || (L[a] == L[b] && a < b); });
+    const double pos = 0.99 * (N - 1);
+    const int k0 = static_cast<int>(std::floor(pos));
+    const double white = L[order[k0]] + (pos - k0) * (L[order[std::min(k0 + 1, N - 1)]] - L[order[k0]]);
+    double da = 0, db = 0, wa = 0, wb = 0;
+    const int third = N / 3, upper = 2 * N / 3;
+    for (int r = 0; r < third; ++r) da += A[order[r]], db += B[order[r]];
+    for (int r = upper; r < N; ++r) wa += A[order[r]], wb += B[order[r]];
+    da /= third, db /= third, wa /= (N - upper), wb /= (N - upper);
+
     t.change = static_cast<float>(change / N);
     t.residual = static_cast<float>(resid / N);
-    if (t.residual < kAutoMonochrome) {
+    t.chroma_out = static_cast<float>(chroma_out / N);
+    t.white = static_cast<float>(white);
+    t.tone_shift = static_cast<float>(std::sqrt((da - wa) * (da - wa) + (db - wb) * (db - wb)));
+    t.auto_score = kAutoBias + kAutoChange * t.change + kAutoChromaOut * t.chroma_out + kAutoWhite * t.white +
+                   kAutoToneShift * t.tone_shift;
+    if (!(t.residual >= kAutoMonochrome) || !(t.change >= kAutoMinChange) || !std::isfinite(t.auto_score)) {
         t.auto_weight = 0.0f;
     } else {
-        const float u = std::min(std::max((t.change - kAutoChangeLow) / (kAutoChangeHigh - kAutoChangeLow), 0.0f), 1.0f);
-        t.auto_weight = u * u * (3.0f - 2.0f * u);
+        const float p = 1.0f / (1.0f + std::exp(-t.auto_score));
+        t.auto_weight = std::min(std::max((p - kAutoSureNot) / (kAutoSure - kAutoSureNot), 0.0f), 1.0f);
     }
 }
 

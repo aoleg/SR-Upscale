@@ -26,11 +26,25 @@ struct ColorTransform {
     std::array<float, 3> offset{};
     float change = 0;       // mean CIE76 colour difference the transform makes on the 256 x 256 copy
     float residual = 0;     // mean chroma left after each tone's own tint: about 0 for black-and-white and toned prints
-    float auto_weight = 0;  // what Auto applies: 0 for monochrome or nearly unchanged pictures, 1 for clearly faded
+    float chroma_out = 0;   // mean CIELAB chroma of the transformed copy: how colourful the corrected picture is
+    float white = 0;        // lightness (L*) of the copy's lightest 1% (the 99th percentile): dull whites mark a fade
+    float tone_shift = 0;   // length of the difference of mean a*b* between the darkest and the lightest third
+    float auto_score = 0;   // log-odds that the picture needs correcting (probability 1 / (1 + exp(-score)))
+    float auto_weight = 0;  // what Auto applies: 0 when surely not needed, 1 when surely needed, graded between
 };
 
-// Auto (see ColorTransform::auto_weight): monochrome below this residual; otherwise a smooth ramp of the change.
-constexpr float kAutoMonochrome = 1.0f, kAutoChangeLow = 4.0f, kAutoChangeHigh = 12.0f;
+// Auto (see ColorTransform::auto_weight). 0 for monochrome pictures (residual below kAutoMonochrome) and for those
+// the transform hardly changes (change below kAutoMinChange). Otherwise a linear score of four measures, fitted
+// (logistic regression) on eye-labelled pictures so that slight casts that may pass for the look of the period are
+// left alone and moderate or severe fades are corrected:
+//   score = kAutoBias + kAutoChange * change + kAutoChromaOut * chroma_out + kAutoWhite * white + kAutoToneShift * tone_shift
+// The score is a log-odds: p = 1 / (1 + exp(-score)) is how sure the rule is that the picture needs correcting.
+// Below kAutoSureNot the picture is left alone, above kAutoSure corrected in full, and in between it gets a share
+// of the correction that grows with p: weight = (p - kAutoSureNot) / (kAutoSure - kAutoSureNot). The measures come
+// from the transform the model predicts, so the rule holds for any model file of this format.
+constexpr float kAutoMonochrome = 1.0f, kAutoMinChange = 4.0f;
+constexpr float kAutoBias = 2.102f, kAutoChange = 0.2580f, kAutoChromaOut = -0.1800f, kAutoWhite = -0.04629f,
+                kAutoToneShift = 0.05342f, kAutoSureNot = 0.25f, kAutoSure = 0.75f;
 
 class ColorModel {
 public:
@@ -79,7 +93,7 @@ void color_apply(const ColorTransform& t, float weight, float keep_tint, float* 
 // The transform of one pixel (sRGB in, sRGB out), without weight or tint.
 void color_transform_pixel(const ColorTransform& t, const float in[3], float out[3]);
 
-// The change, residual and Auto weight of a transform on its 256 x 256 copy (planar).
+// The measures and the Auto weight of a transform on its 256 x 256 copy (planar).
 void color_measure(ColorTransform& t, const std::vector<float>& small);
 
 // The device part (color_restore_kernels.cu): the five convolutions with LeakyReLU, then the mean and the maximum of

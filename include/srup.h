@@ -420,8 +420,14 @@ typedef struct srup_color_transform {
     /* What the engine measured on the picture: */
     float change;      /* mean CIE76 colour difference the transform makes (faded prints about 10-30, clean 0-4) */
     float residual;    /* mean chroma left after each tone's own tint (about 0 for black-and-white and toned prints) */
-    float auto_weight; /* 0..1: the weight Auto uses: 0 for monochrome pictures and those the model would hardly
-                          change, 1 for clearly faded ones, a smooth ramp in between */
+    float auto_weight; /* 0..1: the weight Auto uses: 0 for monochrome pictures and for those surely not in need (no
+                          cast, or a slight one that may be the look of the period), 1 for sure fades, and the share
+                          of the correction matching the rule's certainty in between */
+    /* The measures Auto weighs (added after auto_weight; a caller with an older, shorter struct gets them cut off): */
+    float chroma_out;  /* mean CIELAB chroma of the transformed picture */
+    float white;       /* L* of the picture's lightest 1% (99th percentile) */
+    float tone_shift;  /* difference of the mean a*b* of the darkest and the lightest third */
+    float auto_score;  /* log-odds that the picture needs correcting: weight 0 below -1.1 (25%), 1 above +1.1 (75%) */
 } srup_color_transform;
 SRUP_API void srup_color_transform_init(srup_color_transform* t); /* the identity, auto_weight 0 */
 

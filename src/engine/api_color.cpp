@@ -1,4 +1,5 @@
 // C interface of the colour restoration (srup.h, "colour restoration"; color_restore.h).
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -56,6 +57,10 @@ ColorTransform to_internal(const srup_color_transform& t) {
     for (int i = 0; i < 3; ++i) r.offset[i] = t.offset[i];
     r.change = t.change;
     r.residual = t.residual;
+    r.chroma_out = t.chroma_out;
+    r.white = t.white;
+    r.tone_shift = t.tone_shift;
+    r.auto_score = t.auto_score;
     r.auto_weight = t.auto_weight;
     return r;
 }
@@ -69,6 +74,10 @@ srup_color_transform to_public(const ColorTransform& t) {
     for (int i = 0; i < 3; ++i) r.offset[i] = t.offset[i];
     r.change = t.change;
     r.residual = t.residual;
+    r.chroma_out = t.chroma_out;
+    r.white = t.white;
+    r.tone_shift = t.tone_shift;
+    r.auto_score = t.auto_score;
     r.auto_weight = t.auto_weight;
     return r;
 }
@@ -173,7 +182,7 @@ void srup_color_apply_options_init(srup_color_apply_options* o) {
 
 srup_status srup_color_apply(const srup_color_transform* t, const srup_color_apply_options* o, float* rgb, size_t pixels) {
     return api_guard([&] {
-        if (!size_ok(t) || t->size < sizeof(srup_color_transform) - 3 * sizeof(float) || (pixels && !rgb))
+        if (!size_ok(t) || t->size < offsetof(srup_color_transform, change) || (pixels && !rgb))
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_color_apply: bad argument");
         const srup_color_apply_options opt = read_struct(o, default_apply());
         if (!(t->dmax > 0.0f)) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_color_apply: dmax must be positive");
