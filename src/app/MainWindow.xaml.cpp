@@ -211,6 +211,12 @@ namespace winrt::SRUpscale::implementation
         auto models = std::make_shared<ColorModels>();
         models->Load(Ctx().engine, Ctx().exeDir + L"color\\");
         m_colorModels = models;
+        // The colorizers of res\colorize\, listed from their files; each loads on the card at its first use, and is
+        // freed whenever the upscaler's cards are released (before the upscaler loads, on Eject, on closing).
+        auto colorizers = std::make_shared<Colorizers>();
+        colorizers->Scan(Ctx().engine, Ctx().exeDir + L"colorize\\");
+        m_colorizers = colorizers;
+        if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
         UpdateColorUi();
     }
 
@@ -222,24 +228,45 @@ namespace winrt::SRUpscale::implementation
         m_loading = true;
         auto const& o = Ctx().settings.options;
         size_t const count = m_colorModels ? m_colorModels->Entries().size() : 0;
+        size_t const colorizers = m_colorizers ? m_colorizers->Entries().size() : 0;
         ColorModelCombo().Items().Clear();
+        m_colorModelIds.clear();
         int32_t selected = -1;
+        std::string const colorizer = SelectedColorizer();
+        auto add = [&](hstring const& text, std::string const& id, bool enabled) {
+            ComboBoxItem item;
+            item.Content(box_value(text));
+            item.IsEnabled(enabled);
+            ColorModelCombo().Items().Append(item);
+            m_colorModelIds.push_back(id);
+            return item;
+        };
         if (count > 0)
         {
-            ColorModels::Entry const* chosen = m_colorModels->Find(o.colorModel);
-            for (size_t i = 0; i < count; ++i)
+            ColorModels::Entry const* chosen = colorizer.empty() ? m_colorModels->Find(o.colorModel) : nullptr;
+            for (auto const& e : m_colorModels->Entries())
             {
-                auto const& e = m_colorModels->Entries()[i];
-                ColorModelCombo().Items().Append(box_value(to_hstring(e.name)));
-                if (&e == chosen) selected = int32_t(i);
+                if (&e == chosen) selected = int32_t(m_colorModelIds.size());
+                add(to_hstring(e.name), e.id, true);
+            }
+        }
+        // The colorizers after a heading that cannot be chosen; without a graphics card they are listed but off.
+        if (colorizers > 0)
+        {
+            bool const gpu = ColorizeDevice() >= 0;
+            add(gpu ? Str(L"ColorizeHeading") : Str(L"ColorizeHeadingNoGpu"), std::string(), false);
+            for (auto const& e : m_colorizers->Entries())
+            {
+                if (e.id == colorizer) selected = int32_t(m_colorModelIds.size());
+                add(StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu); // the files' descriptions name the model: not shown
             }
         }
         ColorModelCombo().SelectedIndex(selected);
         bool const on = o.colorRestore != ColorRestoreMode::Never;
         // Before the engine has loaded the list is not known yet: the controls stay usable and keep their settings.
-        bool const none = m_colorModels && count == 0;
+        bool const none = m_colorModels && count == 0 && colorizers == 0;
         ColorRestoreCombo().IsEnabled(!none);
-        ColorModelCombo().IsEnabled(count > 1 && on);
+        ColorModelCombo().IsEnabled(count + colorizers > 1 && on);
         KeepTintSlider().IsEnabled(on && !none);
         KeepTintValueBox().IsEnabled(on && !none);
         ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
@@ -504,9 +531,15 @@ namespace winrt::SRUpscale::implementation
         {
             if (combo == ColorRestoreCombo())
                 o.colorRestore = i == 0 ? ColorRestoreMode::Auto : i == 1 ? ColorRestoreMode::Always : ColorRestoreMode::Never;
-            else if (m_colorModels && size_t(i) < m_colorModels->Entries().size())
-                o.colorModel = m_colorModels->Entries()[size_t(i)].id;
+            else if (size_t(i) < m_colorModelIds.size() && !m_colorModelIds[size_t(i)].empty())
+                o.colorModel = m_colorModelIds[size_t(i)];
             UpdateColorUi();
+            // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
+            if (m_colorizers && (o.colorRestore == ColorRestoreMode::Never || SelectedColorizer().empty()))
+                [](std::shared_ptr<Colorizers> colorizers) -> fire_and_forget {
+                    co_await resume_background();
+                    colorizers->Release();
+                }(m_colorizers);
             EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
             OnPostOptionsChanged(true);
             return;

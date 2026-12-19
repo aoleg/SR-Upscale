@@ -72,7 +72,7 @@ namespace srup_app
                     FillUncovered(bicubic, areaCoverage);
                 }
                 FloatImage before;
-                ApplyOperations(post, model, bicubic, plain ? &before : nullptr);
+                ApplyOperations(post, model, bicubic, plain ? &before : nullptr, {area.x, area.y, g.output_width, g.output_height});
                 if (plain) plain->assign(n * 4, 0);
                 for (int32_t y = 0; y < region.height; ++y)
                 {
@@ -178,7 +178,7 @@ namespace srup_app
         return {};
     }
 
-    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, AfterPatch& out)
+    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, int32_t fullWidth, int32_t fullHeight, AfterPatch& out)
     {
         size_t const n = size_t(out.w) * out.h;
         out.bgra.assign(n * 4, 0);
@@ -194,14 +194,7 @@ namespace srup_app
                 d[x * 3 + 2] = s[x * 4] / 255.0f;
             }
         }
-        if (color.Active())
-        {
-            srup_color_apply_options co{};
-            co.size = sizeof(co);
-            co.weight = float(std::clamp(color.weight, 0.0, 1.0));
-            co.keep_tint = float(std::clamp(color.keepTint, 0.0, 1.0));
-            color.apply(&color.transform, &co, rgb.data(), n);
-        }
+        ApplyColorStep(color, rgb.data(), int32_t(out.w), int32_t(out.h), {int32_t(out.x), int32_t(out.y), fullWidth, fullHeight});
         for (uint32_t y = 0; y < out.h; ++y)
         {
             uint8_t const* s = plain + size_t(y) * stride;
@@ -247,7 +240,7 @@ namespace srup_app
                               cancel);
                 if (!e.Ok()) return e;
             }
-            ApplyOperations(post, model, bicubic);
+            ApplyOperations(post, model, bicubic, nullptr, {area.x, area.y, g.output_width, g.output_height});
             for (int32_t y = y0; y < y1; ++y)
             {
                 float const* s = model.Row(y - area.y);

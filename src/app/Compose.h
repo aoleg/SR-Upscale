@@ -33,8 +33,8 @@ namespace srup_app
 
     // `out` (its x, y, w and h set by the caller) from a patch's `plain` pixels (w * h BGRA, rows `stride` bytes
     // apart): Restore colors applied, Sharpen not. The viewer's instant answer to a change of the colour settings,
-    // at the size shown; the exact patches follow.
-    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, AfterPatch& out);
+    // at the size shown (fullWidth x fullHeight: the whole picture's, for a colorizer's chroma); the exact patches follow.
+    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, int32_t fullWidth, int32_t fullHeight, AfterPatch& out);
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.

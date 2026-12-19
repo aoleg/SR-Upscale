@@ -75,13 +75,14 @@ namespace winrt::SRUpscale::implementation
         std::string Pair(uint32_t a, uint32_t b) { return "[" + std::to_string(a) + ", " + std::to_string(b) + "]"; }
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
-        std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& colorJson)
+        std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& colorJson,
+                                std::string const& colorizeJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
                             Number(automatic ? 0.0 : o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
                             (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"color_restore\": " +
-                            colorJson + ", \"resize\": {\"mode\": \"" +
+                            colorJson + (colorizeJson.empty() ? std::string() : ", \"colorize\": " + colorizeJson) + ", \"resize\": {\"mode\": \"" +
                             ResizeKey(o.resize.mode) + "\"";
             if (automatic) return j.substr(0, j.rfind("\"mode\"")) + AutoRecordFields(o.buckets, *plan) + "}}";
             if (o.resize.mode != ResizeMode::None && o.resize.mode != ResizeMode::Auto)
@@ -197,9 +198,12 @@ namespace winrt::SRUpscale::implementation
         // every model's, so that a change of model needs no new one.
         std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
         int32_t const colorThreads = Ctx().settings.threadCount;
+        // Colorize: the black-and-white measure whenever the mode is on, and the selected colorizer's chroma.
+        std::string const colorizeId = s.options.colorRestore != ColorRestoreMode::Never ? SelectedColorizer() : std::string();
+        int32_t const colorizeDevice = ColorizeDevice();
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
-           int32_t colorThreads) -> fire_and_forget {
+           int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
@@ -269,15 +273,24 @@ namespace winrt::SRUpscale::implementation
                 colors = std::make_shared<ColorEstimates>();
                 colorModels->PredictAll(input.get(), colorThreads, *colors);
             }
+            std::shared_ptr<ColorizePrepared> colorize;
+            if (options.colorRestore != ColorRestoreMode::Never && job)
+            {
+                colorize = std::make_shared<ColorizePrepared>();
+                int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                colorize->residue = automatic ? automatic->bw.residue : MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                if (colorizers && !colorizeId.empty())
+                    if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
+            }
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors);
+                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
             });
-        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads);
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
                                    int64_t seed, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic,
-                                   std::shared_ptr<ColorEstimates const> colors)
+                                   std::shared_ptr<ColorEstimates const> colors, std::shared_ptr<ColorizePrepared const> colorize)
     {
         if (m_closing) return;
         auto it = m_work.find(id);
@@ -311,6 +324,8 @@ namespace winrt::SRUpscale::implementation
             w.key = key;
             w.seed = seed;
             w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
+            w.chroma = colorize ? colorize->chroma : ChromaMaps{};
+            w.bwResidue = colorize ? colorize->residue : -1.0;
             item->tileCount = job->Grid().tile_count;
             item->tileDone = job->TilesDone();
         }
@@ -955,6 +970,11 @@ namespace winrt::SRUpscale::implementation
                 f.colorWeight = ColorWeight(s.options.colorRestore, *color);
                 f.colorChange = color->transform.change;
             }
+            else if (s.options.colorRestore != ColorRestoreMode::Never && ColorReady(w)) // a colorizer: no change measured
+            {
+                f.colorMeasured = true;
+                f.colorWeight = ColorizeWeight(s.options.colorRestore, w.bwResidue);
+            }
             if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
         }
         std::wstring const report = copyRoot + L"\\" + kReportFileName;
@@ -1169,9 +1189,15 @@ namespace winrt::SRUpscale::implementation
         int8_t const knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
         ColorModels::Entry const* colorModel = m_colorModels ? m_colorModels->Find(o.colorModel) : nullptr;
         ColorEstimate const* color = SelectedColor(w);
-        std::string const colorJson = ColorRecordJson(o.colorRestore, color ? color->modelId : colorModel ? colorModel->id : o.colorModel,
+        std::string const colorizer = SelectedColorizer();
+        std::string const colorJson = ColorRecordJson(o.colorRestore,
+                                                      !colorizer.empty() ? colorizer : color ? color->modelId : colorModel ? colorModel->id : o.colorModel,
                                                       post.color.Active() ? post.color.weight : 0.0, o.keepTint);
-        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson);
+        // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
+        std::string const colorizeJson = post.color.Active() && post.color.colorize
+                                             ? ColorizeRecordJson(colorizer, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)))
+                                             : std::string();
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson, colorizeJson);
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale;
@@ -1379,10 +1405,41 @@ namespace winrt::SRUpscale::implementation
     {
         auto const& o = Ctx().settings.options;
         PostOptions post = PostOptionsFrom(o);
-        if (o.colorRestore == ColorRestoreMode::Never || !m_colorModels) return post;
+        if (o.colorRestore == ColorRestoreMode::Never) return post;
         auto it = m_work.find(id);
         if (it == m_work.end()) return post;
         ItemWork& w = it->second;
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
+        {
+            // Colorize: the chroma of the picture by the selected colorizer, made when it was prepared or now.
+            int32_t const device = ColorizeDevice();
+            if (device < 0) return post;
+            auto chroma = w.chroma.find(colorizer);
+            if (chroma == w.chroma.end())
+            {
+                if (!wait || !w.input)
+                {
+                    EnsureColorEstimate(id);
+                    return post;
+                }
+                ChromaMap made = m_colorizers->Predict(colorizer, device, w.input.get());
+                if (!made) return post;
+                chroma = w.chroma.emplace(colorizer, std::move(made)).first;
+            }
+            if (w.bwResidue < 0 && w.input)
+            {
+                EngineApi const& api = Ctx().engine;
+                int32_t const iw = api.srup_image_width(w.input.get()), ih = api.srup_image_height(w.input.get());
+                w.bwResidue = MeasureBlackAndWhite(api.srup_image_rgb8(w.input.get()), iw, ih, size_t(iw) * 3).residue;
+            }
+            post.color.colorize = Ctx().engine.srup_colorize_apply;
+            post.color.chroma = chroma->second;
+            post.color.chromaSize = SRUP_COLORIZE_INPUT;
+            post.color.weight = ColorizeWeight(o.colorRestore, w.bwResidue);
+            post.color.keepTint = o.keepTint;
+            return post;
+        }
+        if (!m_colorModels) return post;
         ColorModels::Entry const* model = m_colorModels->Find(o.colorModel);
         if (!model) return post;
         ColorEstimate const* color = FindEstimate(w.colors, model->id);
@@ -1404,8 +1461,28 @@ namespace winrt::SRUpscale::implementation
         return post;
     }
 
+    std::string MainWindow::SelectedColorizer() const
+    {
+        std::string const& id = Ctx().settings.options.colorModel;
+        return m_colorizers && m_colorizers->Find(id) ? id : std::string();
+    }
+
+    // The first of the cards the upscaler uses; -1 without one (the colorizers need a graphics card).
+    int32_t MainWindow::ColorizeDevice() const
+    {
+        GpuChoice const gpus = ChosenGpus();
+        return gpus.devices.empty() ? -1 : gpus.devices.front();
+    }
+
+    bool MainWindow::ColorReady(ItemWork const& w) const
+    {
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty()) return w.chroma.count(colorizer) > 0;
+        return SelectedColor(w) != nullptr;
+    }
+
     srup_app::ColorEstimate const* MainWindow::SelectedColor(ItemWork const& w) const
     {
+        if (!SelectedColorizer().empty()) return nullptr;
         ColorModels::Entry const* model = m_colorModels ? m_colorModels->Find(Ctx().settings.options.colorModel) : nullptr;
         return model ? FindEstimate(w.colors, model->id) : nullptr;
     }
@@ -1415,7 +1492,43 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::EnsureColorEstimate(uint64_t id)
     {
         auto const& o = Ctx().settings.options;
-        if (o.colorRestore == ColorRestoreMode::Never || !m_colorModels) return;
+        if (o.colorRestore == ColorRestoreMode::Never) return;
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
+        {
+            // Colorize: the selected colorizer's chroma, on the card in the background (its first use loads it).
+            auto it = m_work.find(id);
+            int32_t const device = ColorizeDevice();
+            if (it == m_work.end() || !it->second.input || it->second.colorizing || it->second.chroma.count(colorizer) || device < 0) return;
+            ItemWork& w = it->second;
+            w.colorizing = true;
+            [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Colorizers> colorizers,
+               std::string colorizer, int32_t device, double residue, EngineImage input) -> fire_and_forget {
+                co_await resume_background();
+                ChromaMap chroma = colorizers->Predict(colorizer, device, input.get());
+                if (residue < 0)
+                {
+                    EngineApi const& api = Ctx().engine;
+                    int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                    residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                }
+                dispatcher.TryEnqueue([weak, id, input, chroma, colorizer, residue] {
+                    auto self = weak.get();
+                    if (!self || self->m_closing) return;
+                    auto it = self->m_work.find(id);
+                    if (it == self->m_work.end()) return;
+                    ItemWork& w = it->second;
+                    w.colorizing = false;
+                    if (w.input != input) return; // prepared again meanwhile: its own chroma comes with it
+                    if (w.bwResidue < 0) w.bwResidue = residue;
+                    if (chroma) w.chroma.try_emplace(colorizer, chroma);
+                    if (id == self->m_current) self->SyncAfter();
+                    // Another colorizer chosen while this one ran: its chroma now.
+                    if (chroma || self->SelectedColorizer() != colorizer) self->EnsureColorEstimate(id);
+                });
+            }(get_weak(), DispatcherQueue(), id, m_colorizers, colorizer, device, w.bwResidue, w.input);
+            return;
+        }
+        if (!m_colorModels) return;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.input || it->second.colorPredicting) return;
         ItemWork& w = it->second;
@@ -1461,7 +1574,7 @@ namespace winrt::SRUpscale::implementation
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(o.sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
-            if (work && SelectedColor(*work)) signature += L",c";
+            if (work && ColorReady(*work)) signature += L",c";
         }
         if (signature == m_afterSignature) return;
         // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
@@ -1542,10 +1655,11 @@ namespace winrt::SRUpscale::implementation
             std::memcpy(pixels.data() + size_t(y) * patch->w * 4, plain.Row(y0 + y) + size_t(x0) * 4, size_t(patch->w) * 4);
         ColorStep const color = PostFor(m_current).color;
         uint64_t const generation = m_afterGeneration->load();
+        uint32_t const plainW = plain.w, plainH = plain.h;
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), patch, pixels = std::move(pixels), color, generation,
-                          current = m_afterGeneration] {
+                          current = m_afterGeneration, plainW, plainH] {
             if (current->load() != generation) return;
-            RecolorPlain(color, pixels.data(), size_t(patch->w) * 4, *patch);
+            RecolorPlain(color, pixels.data(), size_t(patch->w) * 4, int32_t(plainW), int32_t(plainH), *patch);
             dispatcher.TryEnqueue([weak, patch, generation] {
                 if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
             });

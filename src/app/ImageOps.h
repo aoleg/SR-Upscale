@@ -9,6 +9,7 @@
 #include <srup.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "Settings.h"
@@ -33,16 +34,32 @@ namespace srup_app
         double sourceMean[3]{}, sourceStd[3]{};
     };
 
-    // Restore colors: the picture's colour transform, applied pixel by pixel by the engine (srup_color_apply).
+    // Restore colors: the picture's colour transform, applied pixel by pixel by the engine (srup_color_apply); or,
+    // with a colorizer chosen instead (Colorize.h), the picture's predicted chroma laid on the result's own lightness
+    // (srup_colorize_apply).
     using ColorApplyFn = srup_status (*)(const srup_color_transform*, const srup_color_apply_options*, float*, size_t);
+    using ColorizeApplyFn = decltype(&srup_colorize_apply);
     struct ColorStep
     {
         ColorApplyFn apply = nullptr; // the engine's srup_color_apply; nullptr = off
         srup_color_transform transform{};
-        double weight = 0;            // 0..1, as ColorWeight gives it for the mode
-        double keepTint = 0;          // 0..1
-        bool Active() const { return apply && weight > 0; }
+        ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
+        std::shared_ptr<std::vector<float> const> chroma; // a* then b* planes, chromaSize square each
+        int32_t chromaSize = 0;
+        double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
+        double keepTint = 0;          // 0..1 (Keep original tone)
+        bool Active() const { return weight > 0 && (colorize ? chroma && chromaSize > 0 : apply != nullptr); }
     };
+
+    // Where an image being processed lies in the whole picture (the colorizer's chroma is stretched over the whole
+    // picture): its top-left corner and the picture's size; a size of 0 means the image is the whole picture.
+    struct ImagePlace
+    {
+        int32_t x = 0, y = 0, fullWidth = 0, fullHeight = 0;
+    };
+
+    // The Restore colors step alone, on interleaved float RGB (0..1) in place.
+    void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
 
     struct PostOptions
     {
@@ -65,7 +82,9 @@ namespace srup_app
     // Applies the operations to `image` in place. `bicubic` is the original enlarged, same size (needed when
     // NeedsBicubic(); otherwise ignored). Pixels beyond the image edge repeat the edge. `beforeColor`, when given,
     // receives the image as it is before Restore colors and Sharpen (the viewer recolours it at once on a change).
-    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr);
+    // `place`: where the image lies in the whole picture.
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr,
+                         ImagePlace const& place = {});
 
     // Where `covered` is 0, takes the nearest covered pixel of the row, else of the column: keeps the filters from
     // reading undefined pixels next to tiles not computed yet. All zero leaves the image as it is.

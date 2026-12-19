@@ -302,6 +302,16 @@ namespace srup_app
                     r.colorWeight = std::clamp(w->number, 0.0, 1.0);
             }
         }
+        // Colorize as the command line records it, with no Restore colors of its own: the colorizer, always applied.
+        if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->type == JsonValue::Type::Object && o.colorRestore == ColorRestoreMode::Never)
+        {
+            if (std::string const model = StringOr(cz->Find("model")); !model.empty())
+            {
+                o.colorRestore = ColorRestoreMode::Always;
+                o.colorModel = model;
+                o.keepTint = 0.0;
+            }
+        }
         if (JsonValue const* rs = root.Path({"options", "resize"}))
         {
             std::string const mode = StringOr(rs->Find("mode"), "none");

@@ -77,7 +77,12 @@
     X(srup_color_transform_init)                                                                                       \
     X(srup_color_predict)                                                                                              \
     X(srup_color_apply_options_init)                                                                                   \
-    X(srup_color_apply)
+    X(srup_color_apply)                                                                                                \
+    X(srup_colorize_model_load)                                                                                        \
+    X(srup_colorize_model_destroy)                                                                                     \
+    X(srup_colorize_options_init)                                                                                      \
+    X(srup_colorize_predict)                                                                                           \
+    X(srup_colorize_apply)
 
 namespace srup_app
 {

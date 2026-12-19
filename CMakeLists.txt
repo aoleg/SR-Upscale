@@ -40,6 +40,11 @@ add_subdirectory(src/cli)
 # and the models folder.
 set(SRUP_RELEASE_DIR "" CACHE PATH "Folder to fill with the release files; empty for none")
 if(SRUP_RELEASE_DIR)
+    # the colorizers (435 MiB each, git-ignored like every large model): copied when the checkout has them
+    set(SRUP_COLORIZE_COPY "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/assets/colorize")
+        set(SRUP_COLORIZE_COPY COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/colorize" "${SRUP_RELEASE_DIR}/res/colorize")
+    endif()
     add_custom_target(release_folder ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}"
         # earlier builds shipped cuBLASLt; the engine no longer uses it, so a copy left from them is removed
@@ -50,6 +55,7 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
         # the built-in colour-restoration model(s), beside the engine
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color" "${SRUP_RELEASE_DIR}/res/color"
+        ${SRUP_COLORIZE_COPY}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
                 "${CMAKE_SOURCE_DIR}/TRAIN.md" "${SRUP_RELEASE_DIR}"

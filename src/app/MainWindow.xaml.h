@@ -2,6 +2,7 @@
 #include "MainWindow.g.h"
 
 #include "ColorRestore.h"
+#include "Colorize.h"
 #include "Compose.h"
 #include "Buckets.h"
 #include "Divider.h"
@@ -221,6 +222,17 @@ namespace winrt::SRUpscale::implementation
             // mode is not Never, otherwise when the mode is turned on.
             srup_app::ColorEstimates colors;
             bool colorPredicting = false;
+            // Colorize (Colorize.h): the chroma of `input` by each colorizer used on it (the selected one's made with the
+            // job, another's when it is chosen), and the black-and-white measure Auto weighs (negative: not measured).
+            srup_app::ChromaMaps chroma;
+            double bwResidue = -1;
+            bool colorizing = false;
+        };
+        // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
+        struct ColorizePrepared
+        {
+            double residue = -1;
+            srup_app::ChromaMaps chroma;
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
         struct AutoPrepared
@@ -236,15 +248,21 @@ namespace winrt::SRUpscale::implementation
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
                            std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
-                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors);
+                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors,
+                           std::shared_ptr<ColorizePrepared const> colorize);
         // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
         // controls, the estimate of a prepared file made in the background when it is missing, and the operations
         // after the model for one file (its colour transform included).
         void LoadColorModels();
         void UpdateColorUi();
         void EnsureColorEstimate(uint64_t id);
-        // The estimate of `w`'s input by the selected colour model, or nullptr.
+        // The estimate of `w`'s input by the selected colour model, or nullptr (also when a colorizer is selected).
         srup_app::ColorEstimate const* SelectedColor(ItemWork const& w) const;
+        // Colorize: the selected colorizer's id ("" when the selection is a colour restoration model), the card it runs
+        // on (-1: none, the control is off), and whether `w` has what the selection needs (estimate or chroma).
+        std::string SelectedColorizer() const;
+        int32_t ColorizeDevice() const;
+        bool ColorReady(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
@@ -355,6 +373,8 @@ namespace winrt::SRUpscale::implementation
         std::unique_ptr<srup_app::Engine> m_engine; // set once srupengine.dll has loaded
         std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
+        std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
+        std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for its heading)
         bool m_closing = false;
         std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();
         srup_app::ModelCatalog m_catalog;

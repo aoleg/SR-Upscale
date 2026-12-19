@@ -132,6 +132,7 @@
     <ClInclude Include="Buckets.h" />
     <ClInclude Include="Report.h" />
     <ClInclude Include="ColorRestore.h" />
+    <ClInclude Include="Colorize.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ImageInfo.h" />
@@ -194,6 +195,7 @@
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ColorRestore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageInfo.cpp" />
@@ -282,6 +284,13 @@
       <SrupColorModel Include="$(MSBuildThisFileDirectory)..\..\assets\color\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupColorModel)" DestinationFolder="$(OutDir)color\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The colorizers (Colorize.h, 435 MiB each, git-ignored like every large model) go into colorize\ the same way. -->
+  <Target Name="SrupCopyColorizers" AfterTargets="Build">
+    <ItemGroup>
+      <SrupColorizer Include="$(MSBuildThisFileDirectory)..\..\assets\colorize\*.safetensors" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupColorizer)" DestinationFolder="$(OutDir)colorize\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">
