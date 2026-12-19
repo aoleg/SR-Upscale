@@ -192,6 +192,35 @@ struct Colorizer::Impl {
         SRUP_CUDA(cudaStreamSynchronize(stream));
         (*dump)[name] = download_f32(d, n);
     }
+    // Fine timing (tests): an event after each step, the time since the previous event summed per step name.
+    std::map<std::string, double>* fine = nullptr;
+    std::vector<cudaEvent_t> events;
+    std::vector<const char*> event_names;
+    size_t n_events = 0;
+    void tick(const char* name) {
+        if (!fine) return;
+        if (n_events == events.size()) {
+            cudaEvent_t e;
+            SRUP_CUDA(cudaEventCreate(&e));
+            events.push_back(e);
+            event_names.push_back(nullptr);
+        }
+        event_names[n_events] = name;
+        SRUP_CUDA(cudaEventRecord(events[n_events++], stream));
+    }
+    void collect() {
+        if (!fine) return;
+        SRUP_CUDA(cudaStreamSynchronize(stream));
+        for (size_t i = 1; i < n_events; ++i) {
+            float ms = 0;
+            SRUP_CUDA(cudaEventElapsedTime(&ms, events[i - 1], events[i]));
+            (*fine)[event_names[i]] += ms;
+        }
+        n_events = 0;
+    }
+    ~Impl() {
+        for (cudaEvent_t e : events) cudaEventDestroy(e);
+    }
 };
 
 void Colorizer::Impl::load(const SafeTensors& st) {
@@ -402,7 +431,9 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
     const size_t bytes = static_cast<size_t>(width) * height * 3;
     take(rgb8, bytes);
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, bytes, cudaMemcpyHostToDevice, s));
+    tick("start");
     cz_prep_input(rgb8.as<uint8_t>(), width, height, sh, sw, mean, std, in8.as<bf16>(), xn.as<float>(), s);
+    tick("input");
     mark(0);
 
     // ---- encoder
@@ -415,6 +446,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         conv2d_bf16(a, s);
         cz_layernorm(xs2.as<float>(), H * W, kDims[0], stem_lng.as<float>(), stem_lnb.as<float>(), 1e-6f, false,
                      xs.as<float>(), kDims[0], s);
+        tick("enc stem");
     }
     for (int i = 0; i < 4; ++i) {
         const int C = kDims[i];
@@ -428,6 +460,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
             a.w = sg.down_w.as<bf16>(), a.K = C, a.R = 2, a.S = 2, a.stride = 2, a.pad = 0, a.P = H / 2, a.Q = W / 2;
             a.y32 = xs.as<float>(), a.bias32 = sg.down_b.as<float>();
             conv2d_bf16(a, s);
+            tick("enc downsample");
             H /= 2;
             W /= 2;
         }
@@ -435,17 +468,21 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         for (const Block& b : sg.blocks) {
             cz_dwconv_ln(xs.as<float>(), H, W, C, b.dw.as<float>(), b.dwb.as<float>(), b.lng.as<float>(),
                          b.lnb.as<float>(), tmp.as<bf16>(), s);
+            tick(i == 0 ? "enc dwconv+ln s0" : i == 1 ? "enc dwconv+ln s1" : i == 2 ? "enc dwconv+ln s2" : "enc dwconv+ln s3");
             Conv2dArgs a;
             a.x = tmp.as<bf16>(), a.H = H, a.W = W, a.C = C;
             a.w = b.w1.as<bf16>(), a.K = 4 * C, a.R = 1, a.S = 1, a.pad = 0, a.P = H, a.Q = W;
             a.bias = b.b1.as<bf16>(), a.y = hid.as<bf16>();
             conv2d_bf16(a, s);
+            tick(i == 0 ? "enc linear1 s0" : i == 1 ? "enc linear1 s1" : i == 2 ? "enc linear1 s2" : "enc linear1 s3");
             dit_gelu(hid.as<bf16>(), static_cast<size_t>(hw) * 4 * C, s);
+            tick("enc gelu");
             Conv2dArgs c;
             c.x = hid.as<bf16>(), c.H = H, c.W = W, c.C = 4 * C;
             c.w = b.w2.as<bf16>(), c.K = C, c.R = 1, c.S = 1, c.pad = 0, c.P = H, c.Q = W;
             c.y32 = xs.as<float>(), c.bias32 = b.b2.as<float>(), c.res32 = xs.as<float>();
             conv2d_bf16(c, s);
+            tick(i == 0 ? "enc linear2 s0" : i == 1 ? "enc linear2 s1" : i == 2 ? "enc linear2 s2" : "enc linear2 s3");
         }
         if (i < 3) {
             const UnetBlock& u = unet[2 - i];
@@ -457,6 +494,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
                          hook3.as<bf16>(), C, s);
         }
     }
+    tick("enc norms");
     keep("enc_norm3", hook3.as<bf16>(), static_cast<size_t>(H) * W * kDims[3]);
     mark(1);
 
@@ -466,8 +504,10 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         const UnetBlock& u = unet[j];
         const int ni = u.cout + u.cskip;
         gemm.linear(up_in, u.shuf_w.as<bf16>(), nullptr, shufc.as<bf16>(), H * W, u.cout * 4, u.cin, s);
+        tick("dec shuffle gemm");
         cz_shuffle_blur(shufc.as<bf16>(), H, W, u.cout, 2, u.shuf_s.as<float>(), u.shuf_t.as<float>(), cat[j].as<bf16>(),
                         ni, s);
+        tick("dec shuffle+blur");
         H *= 2;
         W *= 2;
         Conv2dArgs a;
@@ -475,12 +515,15 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         a.w = u.conv_w.as<bf16>(), a.K = u.cout, a.R = 3, a.S = 3, a.pad = 1, a.P = H, a.Q = W;
         a.y = dout[j].as<bf16>();
         conv2d_bf16(a, s);
+        tick("dec conv3x3");
         cz_relu_affine(dout[j].as<bf16>(), H * W, u.cout, u.conv_s.as<float>(), u.conv_t.as<float>(), s);
+        tick("dec relu+bn");
         keep(j == 0 ? "dec_out0" : j == 1 ? "dec_out1" : "dec_out2", dout[j].as<bf16>(), static_cast<size_t>(H) * W * u.cout);
         up_in = dout[j].as<bf16>();
     }
     // the last pixel shuffle's convolution (its ReLU, shuffle and blur are applied with the output, below)
     gemm.linear(dout[2].as<bf16>(), last_w.as<bf16>(), last_b.as<bf16>(), lastc.as<bf16>(), H * W, 4096, 256, s);
+    tick("dec last gemm");
     mark(2);
 
     // ---- colour decoder
@@ -491,6 +534,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
                     kHidden, unet[l].cout, s);
         add_bf16(src[l].as<bf16>(), pos[l].as<bf16>(), srcpos[l].as<bf16>(), static_cast<size_t>(hwl[l]) * kHidden, s);
     }
+    tick("cd input proj");
     SRUP_CUDA(cudaMemcpyAsync(qo.get(), query_feat.get(), kQueries * kHidden * sizeof(float), cudaMemcpyDeviceToDevice, s));
     float* const Q = qo.as<float>();
     const float* const QE = query_embed.as<float>();
@@ -500,16 +544,19 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         // cross-attention
         cz_small_linear(Q, QE, kHidden, L.cq_wt.as<bf16>(), L.cq_b.as<float>(), nullptr, false, qq.as<float>(),
                         kHidden, kQueries, kHidden, kHidden, s);
+        tick("cd small linears");
         gemm.linear(srcpos[l].as<bf16>(), L.ck_w.as<bf16>(), L.ck_b.as<bf16>(), kb.as<bf16>(), hwl[l], kHidden,
                     kHidden, s);
         gemm.linear(src[l].as<bf16>(), L.cv_w.as<bf16>(), L.cv_b.as<bf16>(), vb.as<bf16>(), hwl[l], kHidden, kHidden,
                     s);
         cz_attention(qq.as<float>(), kHidden, kb.as<bf16>(), kHidden, vb.as<bf16>(), kHidden, kQueries, hwl[l],
                      att.as<float>(), part.as<float>(), 16, s);
+        tick("cd cross attention");
         cz_small_linear(att.as<float>(), nullptr, kHidden, L.co_wt.as<bf16>(), L.co_b.as<float>(), Q, false,
                         tq.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
         cz_layernorm(tq.as<float>(), kQueries, kHidden, L.c_lng.as<float>(), L.c_lnb.as<float>(), 1e-5f, false, Q,
                      kHidden, s);
+        tick("cd small linears");
         // self-attention
         cz_small_linear(Q, QE, kHidden, L.sqk_wt.as<bf16>(), L.sqk_b.as<float>(), nullptr, false, qq.as<float>(),
                         2 * kHidden, kQueries, 2 * kHidden, kHidden, s);
@@ -517,6 +564,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
                         kHidden, kQueries, kHidden, kHidden, s);
         cz_attention(qq.as<float>(), 2 * kHidden, qq.as<float>() + kHidden, 2 * kHidden, qv.as<float>(), kHidden,
                      kQueries, kQueries, att.as<float>(), part.as<float>(), 1, s);
+        tick("cd self attention");
         cz_small_linear(att.as<float>(), nullptr, kHidden, L.so_wt.as<bf16>(), L.so_b.as<float>(), Q, false,
                         tq.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
         cz_layernorm(tq.as<float>(), kQueries, kHidden, L.s_lng.as<float>(), L.s_lnb.as<float>(), 1e-5f, false, Q,
@@ -528,6 +576,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
                         tq.as<float>(), kHidden, kQueries, kHidden, kFfn, s);
         cz_layernorm(tq.as<float>(), kQueries, kHidden, L.f_lng.as<float>(), L.f_lnb.as<float>(), 1e-5f, false, Q,
                      kHidden, s);
+        tick("cd small linears");
     }
     cz_layernorm(Q, kQueries, kHidden, dn_g.as<float>(), dn_b.as<float>(), 1e-5f, false, tq.as<float>(), kHidden, s);
     cz_small_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[0].as<bf16>(), mlp_b[0].as<float>(), nullptr, true,
@@ -538,11 +587,14 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
                     emb.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
     keep("color_embed", emb.as<float>(), static_cast<size_t>(kQueries) * kHidden);
     cz_fold_refine(refine_w.as<float>(), emb.as<float>(), kQueries, mm.as<float>(), s);
+    tick("cd small linears");
     cz_output_ab(lastc.as<bf16>(), sh / 4, sw / 4, mm.as<float>(), refine_w.as<float>(), kQueries,
                  refine_b.as<float>(), xn.as<float>(), G.as<float>(), ab.as<float>(), s);
+    tick("output");
     SRUP_CUDA(cudaMemcpyAsync(ab_host, ab.get(), 2 * static_cast<size_t>(sh) * sw * sizeof(float),
                               cudaMemcpyDeviceToHost, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
+    collect();
     mark(3);
 }
 
@@ -580,6 +632,7 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
                  "colorize: the input size must be a multiple of 32 from 64 to " + std::to_string(kColorizeMaxInput));
     impl_->prepare(size, size);
     impl_->dump = dump_;
+    impl_->fine = fine_;
     impl_->run(rgb, width, height, ab, timings);
 }
 

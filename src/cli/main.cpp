@@ -1105,6 +1105,14 @@ int cmd_colorize(const std::vector<std::string>& args) {
                     "decoder and output %.2f ms; scratch %.0f MiB\n",
                     reps, sum[0] / reps, sum[1] / reps, sum[2] / reps, sum[3] / reps,
                     static_cast<double>(cz.scratch_bytes()) / 1048576.0);
+        std::map<std::string, double> fine;
+        cz.set_fine_timing(&fine);
+        for (int r = 0; r < reps; ++r) cz.predict(src, W, H, S, ab.data());
+        cz.set_fine_timing(nullptr);
+        double all = 0;
+        for (const auto& [k, v] : fine) all += v;
+        for (const auto& [k, v] : fine) std::printf("  %-22s %7.3f ms\n", k.c_str(), v / reps);
+        std::printf("  %-22s %7.3f ms (device time between steps)\n", "total", all / reps);
     }
     return 0;
 }

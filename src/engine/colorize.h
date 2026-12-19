@@ -45,6 +45,8 @@ public:
     // For tests: when set, each prediction also stores some intermediate features there (float32, NHWC rows):
     // enc_norm3 (the encoder's last hooked norm), dec_out0..2 (the U-Net blocks' outputs), color_embed.
     void set_feature_dump(std::map<std::string, std::vector<float>>* dump) { dump_ = dump; }
+    // For tests: when set, each prediction adds the device time of each step there (milliseconds, by step name).
+    void set_fine_timing(std::map<std::string, double>* fine) { fine_ = fine; }
 
     // Device memory the weights hold, and the scratch of the last prediction.
     size_t weight_bytes() const;
@@ -55,6 +57,7 @@ public:
 private:
     std::unique_ptr<Impl> impl_;
     std::map<std::string, std::vector<float>>* dump_ = nullptr;
+    std::map<std::string, double>* fine_ = nullptr;
     std::string id_, name_, description_;
     int device_ = 0;
 };
