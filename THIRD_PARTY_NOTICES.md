@@ -465,6 +465,12 @@ litigation is filed.
 
 This program statically links the NVIDIA CUDA Runtime library (cudart_static). Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rights reserved. This library is redistributed under the terms of the NVIDIA CUDA Toolkit End User License Agreement: https://docs.nvidia.com/cuda/eula/index.html
 
+## Colour-restoration model (Faded prints)
+
+The colour-restoration model `res\color\faded-prints-1.safetensors`, used by Restore colors in the desktop application and by `srupscale-cli color`, was trained partly on photographs by Aurel Manea, from the Aurel Manea archive, whose terms allow free use except selling.
+
+The model's weights contain no pictures.
+
 ## Desktop application (SR Upscale)
 
 The components below are used by the desktop application (`res\SRUpscale.App.exe`, started through `SRUpscale.exe` at the top of the folder) and, where stated, shipped beside it in the `res` folder.
