@@ -49,6 +49,8 @@ Tip: upscaled pictures embed the upscaling parameters, in all three output forma
 
 ## The knobs and buttons
 
+![The Upscale settings, with Restore colors on Auto](img/restore-colors.png)
+
 - **Model:** the checkpoints found in the models folder, plus the commands Choose folder... and Download... at the bottom of the list. The line under it says what is loaded and how much GPU memory it takes.
 - **Eject** (top row): unloads the model and frees GPU and system memory. Press it again, or press Upscale, to load the model back.
 - **Scale:** 1x, 2x or 4x. The art0123 checkpoints have no 1x.
@@ -116,6 +118,8 @@ The file format: PNG (the default), JPEG or WebP (lossless).
 Every result stores the settings it was made with, whatever the format, so opening it again restores them: a PNG in a text chunk of its own, a JPEG or WebP in its XMP metadata, beside the source's own (other programs show and decode the file as usual). Save as offers all three types, whatever is set here; a name typed with `.png`, `.jpg` or `.webp` is saved in that type.
 
 ### Advanced
+
+![Settings, Advanced](img/settings-advanced.png)
 
 **Training buckets** apply when Resize before is *Auto (training buckets)*:
 
