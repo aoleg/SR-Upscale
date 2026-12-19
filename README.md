@@ -64,7 +64,7 @@ Tip: upscaled pictures embed the upscaling parameters, in all three output forma
 - **Color fix:** None, Wavelet or AdaIN. Pulls the colours back to the original's if the model shifted them. Wavelet takes the colours from the original and keeps the model's detail; AdaIN matches the per-channel average and contrast of the whole picture, so on a partial preview it is approximate until every tile is done.
 - Color fix, Fidelity, Restore colors and Sharpen are applied on the CPU after the model, in that order, so changing them shows at once and costs no GPU time. A result's parameter record keeps them, Restore colors with the model and the share of the correction that was applied, and opening the result again restores them.
 - **Resize before:** shrinks or enlarges the source before the upscale. Mode: by width, height, width and height, longest side or shortest side. Fit (width and height only): proportional, stretch or crop. When: always, only if larger, only if smaller. The line under it shows the resulting sizes.
-- **Resize before > Auto (training buckets):** makes each picture fit a bucket of a LoRA trainer, for training sets. See *Training buckets* below.
+- **Resize before > Auto (training buckets):** makes each picture fit a bucket of a LoRA trainer, for training sets. See [TRAIN.md](TRAIN.md).
 - **Files in parallel:** 1 to 8, default 2. How many files are in flight in a batch: decoded ahead and written behind while the GPU works on one. The GPU still upscales one file at a time; 2 keeps it busy, more rarely helps.
 - **Save automatically:** on by default. Off, nothing is written until you use Save as (Ctrl+S).
 - **The viewer:** click toggles between Fit and 100 %, drag pans, the wheel zooms up to 400 %. Drag the divider to compare before and after; hold B to see the whole "before".
@@ -98,14 +98,7 @@ The models folder (Default puts it back to `models` beside the program) and the 
 
 Where results go: beside the image, in one folder, or in a copy of the folder tree. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
 
-**In a copy of the folder tree** is made for image sets, such as a training set with captions:
-
-- A dropped folder `D:\Sets\pick` is upscaled into `D:\Sets\pick_upscaled` (the folder's name, then `_<suffix>`), with the same subfolders. A result keeps its picture's name, with the extension of the chosen file type: `bw\photo.jpg` becomes `pick_upscaled\bw\photo.png`. A file dropped on its own goes into a copy of its folder the same way.
-- *Where the copy goes:* empty, the copy goes beside the folder; Browse puts it in another folder (`E:\Out\pick_upscaled`), and Beside the folder empties the box again.
-- **The files that belong to a picture come along:** every other file in its folder with the same name before the extension (`photo.txt`, `photo.caption`, `photo.json`, ...) is copied beside its result once the result is written. Pictures the app can open are not copied as companions, nor trainer caches (`.npz`, `.safetensors`). Other files (such as a `tree.txt` listing) are not copied, and folders without results are not made. Names are kept as they are, and an existing file is never replaced; a companion that cannot be copied is noted on the picture's row, and the result stays.
-- **Stop and go on later:** a result that is already in the copy counts as done. Click Upscale again and only the pictures without a result are upscaled; the others show *Done earlier* and are not touched, but companions missing beside them are copied.
-- **Two pictures, one result name:** `photo.jpg` and `photo.png` in one folder would both become `photo.png`. The first in the queue is upscaled; the other is marked *not upscaled* with the first one's name. Results are never numbered in this mode.
-- **Nothing is written in the folder being upscaled:** a run whose copy would land inside a dropped folder, be that folder, or contain it (for example a copy folder chosen inside the set) does not start, and the message says why.
+**In a copy of the folder tree** is made for image sets, such as a training set with captions: the companion files come along, and a stopped run goes on where it left off. See [TRAIN.md](TRAIN.md).
 
 **Save black-and-white sources as greyscale** (off by default): when the source is black and white, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to such pictures; this takes it out, and the files are smaller. Toned prints (sepia, cyanotype) count as black and white, and their tone is dropped on purpose: what decides is whether colours differ at the same brightness, which a single overall tint does not do. It applies to every place results go and to Save as.
 
@@ -119,35 +112,11 @@ Every result stores the settings it was made with, whatever the format, so openi
 
 ### Advanced
 
-![Settings, Advanced](img/settings-advanced.png)
-
-**Training buckets** apply when Resize before is *Auto (training buckets)*:
-
-- **Trainer:** AI Toolkit or Musubi Tuner: whose bucket sizes the pictures are cropped to.
-- **Resolution:** 2048, 1536, 1280, 1024 (the default), 768 or 512: the tier each picture aims for.
-- **When a source is too small:** *Lower tier* (the default) or *x4, then lower tier*.
-- **Minimum tier:** 512 by default, never above the resolution. A source too small even for it is skipped.
-- **Faithful recipe:** *Slightly reduced* (the default) gives the model a little less than the bucket, in whole tiles, at about half the time; *Full size* gives it the whole bucket and reduces the output by half.
-- **Detail and grain:** a slider from *Faster* (0) to *More faithful* (2), default 1: how much fine detail or film grain makes a picture get the faithful recipe instead of the cheap one (see *Which recipe* below).
-
-## Training buckets
-
-*Resize before > Auto (training buckets)* prepares a set for training a LoRA. Each picture goes to the family of aspect ratios nearest its own (9:16, 2:3, 4:5, 1:1, 5:4, 3:2 or 16:9) and is cropped to the bucket the trainer would use for it, so the trainer does not crop or rescale it again. The crop is centred, or a third from the top for portrait buckets.
-
-- **Which tier:** from the resolution set in Settings > Advanced down to the minimum tier, the first whose bucket the crop reaches at x2 (within 3 %), or at x4 when *x4, then lower tier* is chosen. Tiers below the resolution go into the same folders. A source too small for the minimum tier is skipped, not failed: its row says *Skipped: too small for 512*.
-- **Which recipe:** each picture gets one of two. The *cheap* one gives the model half the bucket and takes the model's x2 output as it is: the fastest, and it smooths what lies below the model's input size, which is what removes the dots of a printed screen. The *faithful* one gives the model more of the source (see *Faithful recipe* above), so fine detail and film grain survive. Three numbers, measured on each picture before it goes to the model, decide:
-  - *screen score*: how strongly a regular dot pattern (a printed halftone screen) stands out in the picture's spectrum, on up to 36 patches of 256 x 256 across the whole source. A score of 10 or more means a printed screen: always the cheap recipe.
-  - *top*: the fine detail the cheap recipe would lose, the standard deviation of the crop at bucket size minus the crop at half size enlarged back.
-  - *grain*: the noise in the flattest fifth of the picture, after a slight blur is taken away.
-  - A crop smaller than its bucket always gets the faithful recipe (there is nothing to spare); a picture that needs x4 has no choice. Otherwise the faithful recipe when *top* or *grain* is above the slider's value: top 9.0, 7.0 or 6.0; grain 4.0, 3.0 or 2.5, for 0, 1 and 2. Measuring takes about a tenth of a second per picture.
-- **What the model gets:** the crop is reduced to the recipe's input, never enlarged; after the model, Colour fix, Fidelity and Restore colors, the result is resampled to the bucket exactly. Both reductions take, for each output pixel, the plain average of the source pixels whose centres fall inside it (the box filter of the Pillow library, with which the recipes were tested): softer filters, an exact area average included, lose part of the grain and the finest detail. The same size is copied as it is; an enlargement, at most 3 %, is Mitchell. A transparent source is put on white.
-- **In the window:** Scale is set per picture and greyed out; Sharpen is off (it does not belong in a training set); Creativity is the mode's own (1 by default) and the ordinary one comes back when you leave the mode. The line under the mode names the trainer and resolution. A saved row reads *Saved; 1152 x 768, faithful* or *Saved; 1152 x 768, cheap*, with *at tier 768* when a lower tier was used. The viewer's *before* is the crop.
-- **The report:** with *In a copy of the folder tree*, the copy's top folder gets `_sr-upscale-report.csv` (UTF-8, comma-separated, one header): one line per picture saved, skipped or failed, written as each one finishes. It lists the source and result, the source size, the trainer, resolution and tier, the bucket, the crop box, the scale, the recipe and the model's input size, the tiles, Creativity, whether the picture is black and white, the screen score and its period in pixels, top and grain (for a crop at least as large as its bucket), the slider, and with Restore colors on the share of the colour correction applied and the colour change the model measured; a saved row's note says why it got its recipe (*screened*, *detail*, *grain*, *plain*, *smaller than its bucket*). A resumed run adds lines for the new pictures only. Other output locations write no report.
-- Each result's stored settings include the mode, its settings and what it did with the picture, so opening a result restores the mode.
+Settings for *Resize before > Auto (training buckets)*, which prepares a set for training a LoRA. They and the mode itself are described in [TRAIN.md](TRAIN.md).
 
 ## Batch mode
 
-It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above), and so is a copy of a folder tree found beside its source folder (`pick_upscaled` beside `pick`); the status line says so. For a set to be upscaled into a copy of itself, with captions and other companion files, and to be stopped and continued later, choose *In a copy of the folder tree* in Settings > Output. A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
+It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above), and so is a copy of a folder tree found beside its source folder (`pick_upscaled` beside `pick`); the status line says so. For a set to be upscaled into a copy of itself, with captions and other companion files, and to be stopped and continued later, choose *In a copy of the folder tree* in Settings > Output (see [TRAIN.md](TRAIN.md)). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
 Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is an 8-bit sRGB image without transparency: PNG by default, or JPEG or lossless WebP (Settings > Output).
 

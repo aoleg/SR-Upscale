@@ -52,7 +52,7 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color" "${SRUP_RELEASE_DIR}/res/color"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
-                "${SRUP_RELEASE_DIR}"
+                "${CMAKE_SOURCE_DIR}/TRAIN.md" "${SRUP_RELEASE_DIR}"
         # the README's pictures, at the same relative path as in the repository
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/img" "${SRUP_RELEASE_DIR}/img"
         DEPENDS srupscale srupengine
