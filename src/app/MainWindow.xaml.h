@@ -217,9 +217,9 @@ namespace winrt::SRUpscale::implementation
             srup_app::InputPlan plan;
             srup_app::BwMeasure bw;
             srup_app::PictureMeasures measures;
-            // Restore colors: the colour model's estimate of `input` (ColorRestore.h); made with the job when the mode
-            // is not Never, otherwise when the mode is turned on.
-            srup_app::ColorEstimate color;
+            // Restore colors: every colour model's estimate of `input` (ColorRestore.h); made with the job when the
+            // mode is not Never, otherwise when the mode is turned on.
+            srup_app::ColorEstimates colors;
             bool colorPredicting = false;
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
@@ -236,13 +236,15 @@ namespace winrt::SRUpscale::implementation
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
                            std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
-                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimate const> color);
+                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors);
         // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
         // controls, the estimate of a prepared file made in the background when it is missing, and the operations
         // after the model for one file (its colour transform included).
         void LoadColorModels();
         void UpdateColorUi();
         void EnsureColorEstimate(uint64_t id);
+        // The estimate of `w`'s input by the selected colour model, or nullptr.
+        srup_app::ColorEstimate const* SelectedColor(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
@@ -284,16 +286,20 @@ namespace winrt::SRUpscale::implementation
                              srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;
         void SyncAfter();
-        void ResyncAfter();
+        // keepShown: the old side stays until the new patches cover it; recolor: first the instant answer from
+        // m_afterPlain (PostRecolor), then the exact patches.
+        void ResyncAfter(bool keepShown = false, bool recolor = false);
+        void PostRecolor();
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
+        void ComposeAfter(uint64_t id, std::vector<srup_rect> changed); // several tiles at once
         void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
-        void OnPostOptionsChanged();
+        void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();
         void StopPreview();
         void UpdatePreview();
-        int32_t TilesUnderView(std::vector<int32_t>* wanted);
+        int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t limit = INT32_MAX);
 
         // A dropped upscaled picture (MainWindow.Restore.cpp).
         void OnResultDropped(DroppedResult d);
@@ -410,6 +416,11 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
         std::wstring m_afterSignature;
+        std::wstring m_afterBase; // its part before the operations: same file, same job, same displayed size
+        // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
+        // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
+        std::shared_ptr<srup_app::HostImage> m_afterPlain;
+        std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;

@@ -34,8 +34,10 @@ namespace srup_app
             return job.Blend(o, cancel);
         }
 
-        // `region` of the result with the operations applied, as premultiplied BGRA (alpha 0 where not covered).
-        EngineError ComposeBgra(EngineJob const& job, srup_rect region, PostOptions const& post, std::vector<uint8_t>& bgra, srup_cancel* cancel)
+        // `region` of the result with the operations applied, as premultiplied BGRA (alpha 0 where not covered);
+        // `plain`, when given, the same before Restore colors and Sharpen.
+        EngineError ComposeBgra(EngineJob const& job, srup_rect region, PostOptions const& post, std::vector<uint8_t>& bgra, srup_cancel* cancel,
+                                std::vector<uint8_t>* plain)
         {
             srup_grid const& g = job.Grid();
             size_t const n = size_t(region.width) * region.height;
@@ -69,7 +71,9 @@ namespace srup_app
                     if (!e.Ok()) return e;
                     FillUncovered(bicubic, areaCoverage);
                 }
-                ApplyOperations(post, model, bicubic);
+                FloatImage before;
+                ApplyOperations(post, model, bicubic, plain ? &before : nullptr);
+                if (plain) plain->assign(n * 4, 0);
                 for (int32_t y = 0; y < region.height; ++y)
                 {
                     int32_t const ay = region.y - area.y + y;
@@ -83,18 +87,33 @@ namespace srup_app
                         d[x * 4 + 1] = ToByte(s[x * 3 + 1]);
                         d[x * 4 + 2] = ToByte(s[x * 3]);
                     }
+                    if (!plain) continue;
+                    float const* b = before.Row(ay) + size_t(region.x - area.x) * 3;
+                    uint8_t* p = plain->data() + size_t(y) * region.width * 4;
+                    for (int32_t x = 0; x < region.width; ++x)
+                    {
+                        p[x * 4] = ToByte(b[x * 3 + 2]);
+                        p[x * 4 + 1] = ToByte(b[x * 3 + 1]);
+                        p[x * 4 + 2] = ToByte(b[x * 3]);
+                    }
                 }
             }
+            if (plain && plain->size() != n * 4) *plain = bgra; // no operations: the same pixels
             for (size_t i = 0; i < n; ++i)
             {
                 if (coverage[i]) bgra[i * 4 + 3] = 255;
                 else bgra[i * 4] = bgra[i * 4 + 1] = bgra[i * 4 + 2] = bgra[i * 4 + 3] = 0;
+                if (!plain) continue;
+                uint8_t* p = plain->data() + i * 4;
+                if (coverage[i]) p[3] = 255;
+                else p[0] = p[1] = p[2] = p[3] = 0;
             }
             return {};
         }
     }
 
-    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out, srup_cancel* cancel)
+    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out, srup_cancel* cancel,
+                             bool withPlain)
     {
         srup_grid const& g = job.Grid();
         srup_rect const affected = Clip(Grow(changed, post.IsIdentity() ? 0 : OperationsMargin(post)), g.output_width, g.output_height);
@@ -106,7 +125,7 @@ namespace srup_app
             out.y = uint32_t(affected.y);
             out.w = uint32_t(affected.width);
             out.h = uint32_t(affected.height);
-            return ComposeBgra(job, affected, post, out.bgra, cancel);
+            return ComposeBgra(job, affected, post, out.bgra, cancel, withPlain ? &out.plain : nullptr);
         }
 
         // Shown reduced: each displayed pixel averages the result pixels in its footprint.
@@ -120,39 +139,83 @@ namespace srup_app
         auto srcX = [&](int32_t d) { return std::clamp(int32_t(std::floor(d * fx)), 0, g.output_width); };
         auto srcY = [&](int32_t d) { return std::clamp(int32_t(std::floor(d * fy)), 0, g.output_height); };
         srup_rect const source{srcX(dx0), srcY(dy0), srcX(dx1) - srcX(dx0), srcY(dy1) - srcY(dy0)};
-        std::vector<uint8_t> full;
-        EngineError e = ComposeBgra(job, source, post, full, cancel);
+        std::vector<uint8_t> full, fullPlain;
+        EngineError e = ComposeBgra(job, source, post, full, cancel, withPlain ? &fullPlain : nullptr);
         if (!e.Ok()) return e;
         out.x = uint32_t(dx0);
         out.y = uint32_t(dy0);
         out.w = uint32_t(dx1 - dx0);
         out.h = uint32_t(dy1 - dy0);
-        out.bgra.assign(size_t(out.w) * out.h * 4, 0);
-        for (int32_t dy = dy0; dy < dy1; ++dy)
-        {
-            int32_t const sy0 = srcY(dy) - source.y, sy1 = std::max(sy0 + 1, srcY(dy + 1) - source.y);
-            uint8_t* d = out.bgra.data() + size_t(dy - dy0) * out.w * 4;
-            for (int32_t dx = dx0; dx < dx1; ++dx)
+        auto reduce = [&](std::vector<uint8_t> const& src, std::vector<uint8_t>& reduced) {
+            reduced.assign(size_t(out.w) * out.h * 4, 0);
+            for (int32_t dy = dy0; dy < dy1; ++dy)
             {
-                int32_t const sx0 = srcX(dx) - source.x, sx1 = std::max(sx0 + 1, srcX(dx + 1) - source.x);
-                uint32_t acc[4] = {0, 0, 0, 0}, count = 0;
-                for (int32_t sy = sy0; sy < std::min(sy1, source.height); ++sy)
+                int32_t const sy0 = srcY(dy) - source.y, sy1 = std::max(sy0 + 1, srcY(dy + 1) - source.y);
+                uint8_t* d = reduced.data() + size_t(dy - dy0) * out.w * 4;
+                for (int32_t dx = dx0; dx < dx1; ++dx)
                 {
-                    uint8_t const* s = full.data() + (size_t(sy) * source.width + sx0) * 4;
-                    for (int32_t sx = sx0; sx < std::min(sx1, source.width); ++sx, s += 4)
+                    int32_t const sx0 = srcX(dx) - source.x, sx1 = std::max(sx0 + 1, srcX(dx + 1) - source.x);
+                    uint32_t acc[4] = {0, 0, 0, 0}, count = 0;
+                    for (int32_t sy = sy0; sy < std::min(sy1, source.height); ++sy)
                     {
-                        acc[0] += s[0];
-                        acc[1] += s[1];
-                        acc[2] += s[2];
-                        acc[3] += s[3];
-                        ++count;
+                        uint8_t const* s = src.data() + (size_t(sy) * source.width + sx0) * 4;
+                        for (int32_t sx = sx0; sx < std::min(sx1, source.width); ++sx, s += 4)
+                        {
+                            acc[0] += s[0];
+                            acc[1] += s[1];
+                            acc[2] += s[2];
+                            acc[3] += s[3];
+                            ++count;
+                        }
                     }
+                    if (count)
+                        for (int c = 0; c < 4; ++c) d[(dx - dx0) * 4 + c] = uint8_t((acc[c] + count / 2) / count);
                 }
-                if (count)
-                    for (int c = 0; c < 4; ++c) d[(dx - dx0) * 4 + c] = uint8_t((acc[c] + count / 2) / count);
+            }
+        };
+        reduce(full, out.bgra);
+        if (withPlain) reduce(fullPlain, out.plain);
+        return {};
+    }
+
+    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, AfterPatch& out)
+    {
+        size_t const n = size_t(out.w) * out.h;
+        out.bgra.assign(n * 4, 0);
+        std::vector<float> rgb(n * 3);
+        for (uint32_t y = 0; y < out.h; ++y)
+        {
+            uint8_t const* s = plain + size_t(y) * stride;
+            float* d = rgb.data() + size_t(y) * out.w * 3;
+            for (uint32_t x = 0; x < out.w; ++x)
+            {
+                d[x * 3] = s[x * 4 + 2] / 255.0f;
+                d[x * 3 + 1] = s[x * 4 + 1] / 255.0f;
+                d[x * 3 + 2] = s[x * 4] / 255.0f;
             }
         }
-        return {};
+        if (color.Active())
+        {
+            srup_color_apply_options co{};
+            co.size = sizeof(co);
+            co.weight = float(std::clamp(color.weight, 0.0, 1.0));
+            co.keep_tint = float(std::clamp(color.keepTint, 0.0, 1.0));
+            color.apply(&color.transform, &co, rgb.data(), n);
+        }
+        for (uint32_t y = 0; y < out.h; ++y)
+        {
+            uint8_t const* s = plain + size_t(y) * stride;
+            float const* r = rgb.data() + size_t(y) * out.w * 3;
+            uint8_t* d = out.bgra.data() + size_t(y) * out.w * 4;
+            for (uint32_t x = 0; x < out.w; ++x)
+            {
+                if (!s[x * 4 + 3]) continue; // not covered: transparent
+                d[x * 4] = ToByte(r[x * 3 + 2]);
+                d[x * 4 + 1] = ToByte(r[x * 3 + 1]);
+                d[x * 4 + 2] = ToByte(r[x * 3]);
+                d[x * 4 + 3] = 255;
+            }
+        }
     }
 
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel)

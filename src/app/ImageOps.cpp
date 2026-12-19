@@ -304,9 +304,13 @@ namespace srup_app
         return m;
     }
 
-    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic)
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor)
     {
-        if (post.IsIdentity() || image.w <= 0 || image.h <= 0) return;
+        if (post.IsIdentity() || image.w <= 0 || image.h <= 0)
+        {
+            if (beforeColor) *beforeColor = image;
+            return;
+        }
         bool const haveBicubic = bicubic.w == image.w && bicubic.h == image.h && !bicubic.px.empty();
 
         if (post.colorFix == ColorFix::Wavelet && haveBicubic)
@@ -350,6 +354,8 @@ namespace srup_app
                     image.px[k] = image.px[k] * (1.0f - f) + bicubic.px[k] * f;
             });
         }
+
+        if (beforeColor) *beforeColor = image;
 
         if (post.color.Active())
         {

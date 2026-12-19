@@ -3,10 +3,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 namespace srup_app
 {
@@ -40,6 +42,12 @@ namespace srup_app
             }
             return out + "\"";
         }
+    }
+
+    ColorEstimate const* FindEstimate(ColorEstimates const& estimates, std::string const& id)
+    {
+        auto it = estimates.find(id);
+        return it != estimates.end() && it->second.valid ? &it->second : nullptr;
     }
 
     bool IsMonochrome(srup_color_transform const& t) { return !(t.residual >= kColorMonochromeResidual); }
@@ -152,5 +160,25 @@ namespace srup_app
         out.valid = true;
         out.modelId = e->id;
         return true;
+    }
+
+    void ColorModels::PredictAll(srup_image const* image, int32_t threads, ColorEstimates& estimates) const
+    {
+        std::vector<std::string> todo;
+        for (auto const& e : m_entries)
+            if (!FindEstimate(estimates, e.id)) todo.push_back(e.id);
+        if (todo.empty() || !image) return;
+        std::vector<ColorEstimate> made(todo.size());
+        std::atomic<size_t> next{0};
+        auto work = [&] {
+            for (size_t i; (i = next.fetch_add(1)) < todo.size();) Predict(todo[i], image, made[i]);
+        };
+        size_t const n = std::min(todo.size(), size_t(std::max(1, threads)));
+        std::vector<std::thread> helpers;
+        for (size_t t = 1; t < n; ++t) helpers.emplace_back(work);
+        work();
+        for (auto& t : helpers) t.join();
+        for (size_t i = 0; i < todo.size(); ++i)
+            if (made[i].valid) estimates[todo[i]] = std::move(made[i]);
     }
 }

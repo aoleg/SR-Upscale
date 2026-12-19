@@ -9,6 +9,7 @@
 
 #include <srup.h>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -31,6 +32,11 @@ namespace srup_app
         std::string modelId;            // the model that made it
         srup_color_transform transform{}; // the engine's, filled by srup_color_predict
     };
+
+    // The estimates of one picture, by model id.
+    using ColorEstimates = std::map<std::string, ColorEstimate>;
+    // The estimate by the model `id`, or nullptr.
+    ColorEstimate const* FindEstimate(ColorEstimates const& estimates, std::string const& id);
 
     bool IsMonochrome(srup_color_transform const& t);
 
@@ -75,6 +81,9 @@ namespace srup_app
 
         // The estimate of `image` by the model `id` (as Find picks it). False when there is no model or it failed.
         bool Predict(std::string const& id, srup_image const* image, ColorEstimate& out) const;
+        // Adds to `estimates` those of `image` by every model not in it yet, at most `threads` models at a time, so
+        // that a change of model needs no new estimate. A model that fails is left out.
+        void PredictAll(srup_image const* image, int32_t threads, ColorEstimates& estimates) const;
 
     private:
         EngineApi const* m_api = nullptr;

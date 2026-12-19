@@ -96,6 +96,7 @@ namespace srup_app
         suffix = clean.empty() ? L"upscaled" : clean;
         overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
+        threadCount = std::clamp(threadCount, 1, 64);
         gpus = NormalizeGpuList(gpus);
         if (!std::isfinite(divider)) divider = 0.5;
         divider = std::clamp(divider, 0.0, 1.0);

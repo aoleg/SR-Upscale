@@ -508,7 +508,7 @@ namespace winrt::SRUpscale::implementation
                 o.colorModel = m_colorModels->Entries()[size_t(i)].id;
             UpdateColorUi();
             EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
-            OnPostOptionsChanged();
+            OnPostOptionsChanged(true);
             return;
         }
         else if (combo == ResizeModeCombo())
@@ -526,7 +526,7 @@ namespace winrt::SRUpscale::implementation
         else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
         else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
         UpdateResizeUi();
-        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged();
+        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged(true);
         else OnJobOptionsChanged();
     }
 

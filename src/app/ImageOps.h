@@ -63,8 +63,9 @@ namespace srup_app
     int32_t OperationsMargin(PostOptions const& post);
 
     // Applies the operations to `image` in place. `bicubic` is the original enlarged, same size (needed when
-    // NeedsBicubic(); otherwise ignored). Pixels beyond the image edge repeat the edge.
-    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic);
+    // NeedsBicubic(); otherwise ignored). Pixels beyond the image edge repeat the edge. `beforeColor`, when given,
+    // receives the image as it is before Restore colors and Sharpen (the viewer recolours it at once on a change).
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr);
 
     // Where `covered` is 0, takes the nearest covered pixel of the row, else of the column: keeps the filters from
     // reading undefined pixels next to tiles not computed yet. All zero leaves the image as it is.

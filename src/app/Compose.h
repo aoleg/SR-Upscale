@@ -22,13 +22,19 @@ namespace srup_app
     {
         uint32_t x = 0, y = 0, w = 0, h = 0; // in displayed pixels (the result times the reduction)
         std::vector<uint8_t> bgra;           // w * h * 4
+        std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the
     // result is shown reduced, UI design 5.5). The operations reach `OperationsMargin` pixels around a change, so the
     // patch is that much larger than `changed`.
     EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out,
-                             srup_cancel* cancel = nullptr);
+                             srup_cancel* cancel = nullptr, bool withPlain = false);
+
+    // `out` (its x, y, w and h set by the caller) from a patch's `plain` pixels (w * h BGRA, rows `stride` bytes
+    // apart): Restore colors applied, Sharpen not. The viewer's instant answer to a change of the colour settings,
+    // at the size shown; the exact patches follow.
+    void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, AfterPatch& out);
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.

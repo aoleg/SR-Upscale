@@ -104,7 +104,11 @@ namespace srup_app
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
         double overlap = 0.25;      // 0.05..0.75, step 0.05
-        int32_t tileCap = 16;       // on-demand preview tiles under the viewport, at most
+        int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
+        // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
+        // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
+        // file yet (a later "Advanced" setting).
+        int32_t threadCount = 8;
         // The graphics cards the engine uses: card UUIDs (32 lowercase hex characters each), at most 8, in the order
         // chosen. Empty = the default, CUDA device 0 (Gpus.h resolves it against the cards present).
         std::vector<std::string> gpus;
