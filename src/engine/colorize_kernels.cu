@@ -279,20 +279,22 @@ __global__ void shuffle_blur_kernel(const bf16* __restrict__ conv, int h, int w,
 
 // ---- the queries' linears ---------------------------------------------------------------------------------------
 
-constexpr int kLinM = 16, kLinN = 64, kLinK = 32;
+// Split over K: block (x, y, z) computes the 32 x 64 output tile (y, x) over the z-th slice of K and writes it to
+// part[z]; the reduction adds the slices in order (deterministic), the bias, the residual and the ReLU, or the
+// LayerNorm. The queries are few (100), so the parallelism comes from N and K.
+constexpr int kLinM = 32, kLinN = 64, kLinK = 32;
 
-__global__ void small_linear_kernel(const float* __restrict__ X, const float* __restrict__ X2, int ldx,
-                                    const bf16* __restrict__ Wt, const float* __restrict__ bias,
-                                    const float* __restrict__ R, bool relu, float* __restrict__ Y, int ldy, int M,
-                                    int N, int K) {
+__global__ void __launch_bounds__(256) linear_part_kernel(const float* __restrict__ X, const float* __restrict__ X2,
+                                                          int ldx, const bf16* __restrict__ Wt, int M, int N, int kc,
+                                                          float* __restrict__ part) {
     __shared__ float xs[kLinM][kLinK + 1];
-    __shared__ float ws[kLinK][kLinN];
+    __shared__ __align__(16) float ws[kLinK][kLinN];
     const int t = threadIdx.x;
-    const int r = t / 16, cq = (t % 16) * 4;
-    const int m0 = blockIdx.y * kLinM, n0 = blockIdx.x * kLinN;
-    float acc[4] = {0, 0, 0, 0};
-    for (int k0 = 0; k0 < K; k0 += kLinK) {
-        for (int e = t; e < kLinM * kLinK; e += blockDim.x) {
+    const int r = (t / 16) * 2, cq = (t % 16) * 4;
+    const int m0 = blockIdx.y * kLinM, n0 = blockIdx.x * kLinN, kb = blockIdx.z * kc;
+    float acc[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    for (int k0 = kb; k0 < kb + kc; k0 += kLinK) {
+        for (int e = t; e < kLinM * kLinK; e += 256) {
             const int rr = e / kLinK, kk = e % kLinK;
             const int m = m0 + rr;
             float v = 0;
@@ -302,28 +304,95 @@ __global__ void small_linear_kernel(const float* __restrict__ X, const float* __
             }
             xs[rr][kk] = v;
         }
-        for (int e = t; e < kLinK * kLinN; e += blockDim.x) {
-            const int kk = e / kLinN, nn = e % kLinN;
-            ws[kk][nn] = __bfloat162float(Wt[static_cast<size_t>(k0 + kk) * N + n0 + nn]);
+        for (int e = t; e < kLinK * kLinN / 2; e += 256) {
+            const int kk = e / (kLinN / 2), nn = (e % (kLinN / 2)) * 2;
+            const float2 w2 =
+                __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(Wt + static_cast<size_t>(k0 + kk) * N + n0 + nn));
+            ws[kk][nn] = w2.x;
+            ws[kk][nn + 1] = w2.y;
         }
         __syncthreads();
 #pragma unroll 8
         for (int kk = 0; kk < kLinK; ++kk) {
-            const float xv = xs[r][kk];
-#pragma unroll
-            for (int e = 0; e < 4; ++e) acc[e] = fmaf(xv, ws[kk][cq + e], acc[e]);
+            const float x0 = xs[r][kk], x1 = xs[r + 1][kk];
+            const float4 w = *reinterpret_cast<const float4*>(&ws[kk][cq]);
+            acc[0][0] = fmaf(x0, w.x, acc[0][0]), acc[0][1] = fmaf(x0, w.y, acc[0][1]);
+            acc[0][2] = fmaf(x0, w.z, acc[0][2]), acc[0][3] = fmaf(x0, w.w, acc[0][3]);
+            acc[1][0] = fmaf(x1, w.x, acc[1][0]), acc[1][1] = fmaf(x1, w.y, acc[1][1]);
+            acc[1][2] = fmaf(x1, w.z, acc[1][2]), acc[1][3] = fmaf(x1, w.w, acc[1][3]);
         }
         __syncthreads();
     }
-    const int m = m0 + r;
-    if (m >= M) return;
+    float* P = part + static_cast<size_t>(blockIdx.z) * M * N;
 #pragma unroll
-    for (int e = 0; e < 4; ++e) {
-        const int n = n0 + cq + e;
-        float v = acc[e] + bias[n];
-        if (R) v += R[static_cast<size_t>(m) * ldy + n];
-        if (relu) v = fmaxf(v, 0.0f);
-        Y[static_cast<size_t>(m) * ldy + n] = v;
+    for (int i = 0; i < 2; ++i) {
+        const int m = m0 + r + i;
+        if (m < M)
+            *reinterpret_cast<float4*>(P + static_cast<size_t>(m) * N + n0 + cq) =
+                make_float4(acc[i][0], acc[i][1], acc[i][2], acc[i][3]);
+    }
+}
+
+// Y = sum of the slices + bias (+ R) (then ReLU), float4 at a time; Y may be R.
+__global__ void linear_reduce_kernel(const float* __restrict__ part, int splits, int M, int N,
+                                     const float* __restrict__ bias, const float* R, bool relu, float* Y, int ldy) {
+    const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const int n4 = N / 4;
+    if (i >= static_cast<size_t>(M) * n4) return;
+    const int m = static_cast<int>(i / n4), c = static_cast<int>(i % n4) * 4;
+    float4 v = *reinterpret_cast<const float4*>(bias + c);
+    const size_t stride = static_cast<size_t>(M) * N;
+    const float* p = part + static_cast<size_t>(m) * N + c;
+    for (int z = 0; z < splits; ++z, p += stride) {
+        const float4 q = *reinterpret_cast<const float4*>(p);
+        v.x += q.x, v.y += q.y, v.z += q.z, v.w += q.w;
+    }
+    float* y = Y + static_cast<size_t>(m) * ldy + c;
+    if (R) {
+        const float4 q = *reinterpret_cast<const float4*>(R + static_cast<size_t>(m) * ldy + c);
+        v.x += q.x, v.y += q.y, v.z += q.z, v.w += q.w;
+    }
+    if (relu) v.x = fmaxf(v.x, 0.0f), v.y = fmaxf(v.y, 0.0f), v.z = fmaxf(v.z, 0.0f), v.w = fmaxf(v.w, 0.0f);
+    *reinterpret_cast<float4*>(y) = v;
+}
+
+// Y = LayerNorm(sum of the slices + bias + R) for rows of 256, one warp per row; Y may be R.
+__global__ void linear_reduce_ln_kernel(const float* __restrict__ part, int splits, int M,
+                                        const float* __restrict__ bias, const float* R, const float* __restrict__ g,
+                                        const float* __restrict__ b, float eps, float* Y) {
+    constexpr int N = 256;
+    const int m = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
+    const int lane = threadIdx.x & 31;
+    if (m >= M) return;
+    float v[8];
+    const int c0 = lane * 4, c1 = 128 + lane * 4;
+    {
+        const float4 b0 = *reinterpret_cast<const float4*>(bias + c0), b1 = *reinterpret_cast<const float4*>(bias + c1);
+        const float4 r0 = *reinterpret_cast<const float4*>(R + static_cast<size_t>(m) * N + c0);
+        const float4 r1 = *reinterpret_cast<const float4*>(R + static_cast<size_t>(m) * N + c1);
+        v[0] = b0.x, v[1] = b0.y, v[2] = b0.z, v[3] = b0.w, v[4] = b1.x, v[5] = b1.y, v[6] = b1.z, v[7] = b1.w;
+        const size_t stride = static_cast<size_t>(M) * N;
+        const float* p = part + static_cast<size_t>(m) * N;
+        for (int z = 0; z < splits; ++z, p += stride) {
+            const float4 q0 = *reinterpret_cast<const float4*>(p + c0), q1 = *reinterpret_cast<const float4*>(p + c1);
+            v[0] += q0.x, v[1] += q0.y, v[2] += q0.z, v[3] += q0.w, v[4] += q1.x, v[5] += q1.y, v[6] += q1.z,
+                v[7] += q1.w;
+        }
+        v[0] += r0.x, v[1] += r0.y, v[2] += r0.z, v[3] += r0.w, v[4] += r1.x, v[5] += r1.y, v[6] += r1.z, v[7] += r1.w;
+    }
+    float s = 0;
+#pragma unroll
+    for (int e = 0; e < 8; ++e) s += v[e];
+    const float mean = warp_sum(s) / N;
+    float q = 0;
+#pragma unroll
+    for (int e = 0; e < 8; ++e) q += (v[e] - mean) * (v[e] - mean);
+    const float rstd = rsqrtf(warp_sum(q) / N + eps);
+    float* y = Y + static_cast<size_t>(m) * N;
+#pragma unroll
+    for (int e = 0; e < 8; ++e) {
+        const int c = e < 4 ? c0 + e : c1 + e - 4;
+        y[c] = (v[e] - mean) * rstd * g[c] + b[c];
     }
 }
 
@@ -558,11 +627,45 @@ void cz_shuffle_blur(const bf16* conv, int h, int w, int C, int r, const float* 
     SRUP_CHECK_LAUNCH();
 }
 
-void cz_small_linear(const float* X, const float* X2, int ldx, const bf16* Wt, const float* b, const float* R,
-                     bool relu, float* Y, int ldy, int M, int N, int K, cudaStream_t stream) {
-    SRUP_REQUIRE(N % kLinN == 0 && K % kLinK == 0, "colorize: small linear shape");
-    dim3 grid(N / kLinN, (M + kLinM - 1) / kLinM);
-    small_linear_kernel<<<grid, 256, 0, stream>>>(X, X2, ldx, Wt, b, R, relu, Y, ldy, M, N, K);
+int cz_linear_splits(int M, int N, int K) {
+    const int base = (N / kLinN) * ((M + kLinM - 1) / kLinM);
+    const int steps = K / kLinK;
+    int splits = 1;
+    while (base * splits < 384 && steps % (splits * 2) == 0) splits *= 2;
+    return splits;
+}
+
+namespace {
+int linear_part(const float* X, const float* X2, int ldx, const bf16* Wt, int M, int N, int K, float* part,
+                cudaStream_t stream) {
+    SRUP_REQUIRE(N % kLinN == 0 && K % kLinK == 0, "colorize: linear shape");
+    const int splits = cz_linear_splits(M, N, K);
+    dim3 grid(N / kLinN, (M + kLinM - 1) / kLinM, splits);
+    linear_part_kernel<<<grid, 256, 0, stream>>>(X, X2, ldx, Wt, M, N, K / splits, part);
+    SRUP_CHECK_LAUNCH();
+    return splits;
+}
+}  // namespace
+
+void cz_linear(const float* X, const float* X2, int ldx, const bf16* Wt, const float* b, const float* R, bool relu,
+               float* Y, int ldy, int M, int N, int K, float* part, cudaStream_t stream) {
+    const int splits = linear_part(X, X2, ldx, Wt, M, N, K, part, stream);
+    cz_linear_reduce(part, splits, M, N, b, R, relu, Y, ldy, stream);
+}
+
+void cz_linear_ln(const float* X, int ldx, const bf16* Wt, const float* b, const float* R, const float* g,
+                  const float* beta, float eps, float* Y, int M, int K, float* part, cudaStream_t stream) {
+    const int splits = linear_part(X, nullptr, ldx, Wt, M, 256, K, part, stream);
+    linear_reduce_ln_kernel<<<blocks_for(M, kThreads / 32), kThreads, 0, stream>>>(part, splits, M, b, R, g, beta, eps,
+                                                                                   Y);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_linear_reduce(const float* part, int splits, int M, int N, const float* b, const float* R, bool relu, float* Y,
+                      int ldy, cudaStream_t stream) {
+    SRUP_REQUIRE(N % 4 == 0 && ldy % 4 == 0, "colorize: reduce shape");
+    linear_reduce_kernel<<<blocks_for(static_cast<size_t>(M) * (N / 4)), kThreads, 0, stream>>>(part, splits, M, N, b,
+                                                                                                 R, relu, Y, ldy);
     SRUP_CHECK_LAUNCH();
 }
 

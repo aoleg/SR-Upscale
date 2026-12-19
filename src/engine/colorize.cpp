@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -44,6 +46,20 @@ constexpr int kHidden = 256;
 constexpr int kFfn = 2048;
 constexpr int kLayers = 9;
 constexpr float kBnEps = 1e-5f;
+
+// Test switch: SRUP_COLORIZE_NO_GRAPH=1 runs every prediction eagerly (no CUDA graph).
+std::string env_value(const char* name) {
+    char* v = nullptr;
+    size_t n = 0;
+    if (_dupenv_s(&v, &n, name) != 0 || !v) return {};
+    std::string r(v);
+    std::free(v);
+    return r;
+}
+bool getenv_flag(const char* name) {
+    const std::string v = env_value(name);
+    return !v.empty() && v != "0";
+}
 
 std::string meta_value(const SafeTensors& st, const std::string& key) {
     const auto it = st.metadata().find(key);
@@ -167,13 +183,27 @@ struct Colorizer::Impl {
     // scratch for one input size
     int sh = 0, sw = 0;
     DeviceBuffer rgb8, in8, xn, xs, xs2, tmp, hid, hook3, cat[3], dout[3], shufc, lastc, pos[3], src[3], srcpos[3], kb,
-        vb, part, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
+        vb, part, lpart, epart, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
     size_t scratch = 0;
+    int enc_splits[4] = {1, 1, 1, 1};  // the encoder's second linear split over K (prepare)
+
+    // The network after the input step as one CUDA graph: captured at the second prediction of a size (the first
+    // runs eagerly and loads every kernel), launched from then on; captured again when a buffer moves.
+    cudaGraphExec_t graph = nullptr;
+    bool graph_dirty = true, graph_failed = false, graph_used = false;
+    int eager_runs = 0;
+    void drop_graph() {
+        if (graph) cudaGraphExecDestroy(graph);
+        graph = nullptr;
+        graph_dirty = true;
+        eager_runs = 0;
+    }
 
     DeviceBuffer& take(DeviceBuffer& b, size_t bytes) {
         if (b.bytes() < bytes) {
             scratch += bytes - b.bytes();
             b.alloc(bytes);
+            if (&b != &rgb8) drop_graph();  // the input picture is uploaded outside the graph
         }
         return b;
     }
@@ -181,6 +211,7 @@ struct Colorizer::Impl {
     void load(const SafeTensors& st);
     void prepare(int S_h, int S_w);
     void run(const uint8_t* rgb, int width, int height, float* ab_host, float* timings);
+    void network(const std::function<void(int)>& mark);
     std::map<std::string, std::vector<float>>* dump = nullptr;
     void keep(const char* name, const bf16* d, size_t n) {
         if (!dump) return;
@@ -220,6 +251,7 @@ struct Colorizer::Impl {
     }
     ~Impl() {
         for (cudaEvent_t e : events) cudaEventDestroy(e);
+        if (graph) cudaGraphExecDestroy(graph);
     }
 };
 
@@ -390,6 +422,7 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     take(shufc, shuf);
     take(lastc, P0 * 4096 * b16);
     if (S_h != sh || S_w != sw) {
+        drop_graph();
         for (int l = 0; l < 3; ++l) {
             const int h = S_h / (16 >> l), w = S_w / (16 >> l);
             pos[l] = up16(sine_positions(h, w));
@@ -403,6 +436,31 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     take(kb, P0 * kHidden * b16);
     take(vb, P0 * kHidden * b16);
     take(part, 16 * kQueries * (kHidden + 16) * f32);
+    {
+        const int shapes[4][2] = {{kHidden, kHidden}, {2 * kHidden, kHidden}, {kFfn, kHidden}, {kHidden, kFfn}};
+        size_t lp = 0;
+        for (int i = 0; i < 4; ++i)
+            lp = std::max(lp, static_cast<size_t>(cz_linear_splits(kQueries, shapes[i][0], shapes[i][1])) * kQueries *
+                                  shapes[i][0]);
+        take(lpart, lp * f32);
+    }
+    // The encoder's second linear (N = C, K = 4 C) has few output tiles at 512 in stages 2 and 3 (48 and 24 of
+    // 128 x 128): split it over K into float32 slices, added to the residual afterwards, until about 96 tiles. At
+    // 512 on the RTX 5090 that gives splits 1, 1, 2, 4, the fastest measured (1, 1, 4, 8 and 1, 2, 4, 8 were 0.1 ms
+    // slower, no split 1.5 ms).
+    {
+        size_t ep = 0;
+        for (int i = 0; i < 4; ++i) {
+            const size_t hw = P / (16 << (2 * i));
+            const int C = kDims[i];
+            const size_t tiles = ((hw + 127) / 128) * ((C + 127) / 128);
+            int sp = 1;
+            while (tiles * sp * 2 <= 96 && (4 * C) / (sp * 2) >= 512 && (4 * C) % (sp * 2 * 64) == 0) sp *= 2;
+            enc_splits[i] = sp;
+            if (sp > 1) ep = std::max(ep, sp * hw * C);
+        }
+        take(epart, std::max<size_t>(ep, 1) * f32);
+    }
     take(qo, kQueries * kHidden * f32);
     take(qq, kQueries * 2 * kHidden * f32);
     take(qv, kQueries * kHidden * f32);
@@ -435,7 +493,49 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
     cz_prep_input(rgb8.as<uint8_t>(), width, height, sh, sw, mean, std, in8.as<bf16>(), xn.as<float>(), s);
     tick("input");
     mark(0);
+    const bool eager = fine || dump || timings || graph_failed || getenv_flag("SRUP_COLORIZE_NO_GRAPH");
+    graph_used = false;
+    if (eager || eager_runs < 1) {
+        network(mark);
+        if (!eager) ++eager_runs;
+    } else {
+        if (!graph || graph_dirty) {
+            if (graph) cudaGraphExecDestroy(graph);
+            graph = nullptr;
+            cudaGraph_t g = nullptr;
+            SRUP_CUDA(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
+            bool ok = true;
+            try {
+                network(mark);
+            } catch (...) {
+                ok = false;
+            }
+            ok = cudaStreamEndCapture(s, &g) == cudaSuccess && ok;
+            ok = ok && cudaGraphInstantiate(&graph, g, 0) == cudaSuccess;
+            if (g) cudaGraphDestroy(g);
+            if (!ok) {  // the stream is usable again; run eagerly from now on
+                (void)cudaGetLastError();
+                if (graph) cudaGraphExecDestroy(graph);
+                graph = nullptr;
+                graph_failed = true;
+                network(mark);
+            }
+            graph_dirty = false;
+        }
+        if (graph) {
+            SRUP_CUDA(cudaGraphLaunch(graph, s));
+            graph_used = true;
+        }
+    }
+    SRUP_CUDA(cudaMemcpyAsync(ab_host, ab.get(), 2 * static_cast<size_t>(sh) * sw * sizeof(float),
+                              cudaMemcpyDeviceToHost, s));
+    SRUP_CUDA(cudaStreamSynchronize(s));
+    collect();
+    mark(3);
+}
 
+void Colorizer::Impl::network(const std::function<void(int)>& mark) {
+    const cudaStream_t s = stream;
     // ---- encoder
     int H = sh / 4, W = sw / 4;
     {
@@ -477,11 +577,22 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
             tick(i == 0 ? "enc linear1 s0" : i == 1 ? "enc linear1 s1" : i == 2 ? "enc linear1 s2" : "enc linear1 s3");
             dit_gelu(hid.as<bf16>(), static_cast<size_t>(hw) * 4 * C, s);
             tick("enc gelu");
-            Conv2dArgs c;
-            c.x = hid.as<bf16>(), c.H = H, c.W = W, c.C = 4 * C;
-            c.w = b.w2.as<bf16>(), c.K = C, c.R = 1, c.S = 1, c.pad = 0, c.P = H, c.Q = W;
-            c.y32 = xs.as<float>(), c.bias32 = b.b2.as<float>(), c.res32 = xs.as<float>();
-            conv2d_bf16(c, s);
+            if (enc_splits[i] > 1) {
+                const int sp = enc_splits[i], Ks = 4 * C / sp;
+                GemmDesc d;
+                d.M = hw, d.N = C, d.K = Ks, d.A = hid.as<bf16>(), d.lda = 4 * C, d.B = b.w2.as<bf16>(), d.ldb = 4 * C;
+                d.trans_b = true, d.C = epart.get(), d.ldc = C, d.out = OutType::F32;
+                d.batch = sp, d.stride_a = Ks, d.stride_b = Ks, d.stride_c = static_cast<int64_t>(hw) * C;
+                gemm.run(d, s);
+                cz_linear_reduce(epart.as<float>(), sp, hw, C, b.b2.as<float>(), xs.as<float>(), false, xs.as<float>(),
+                                 C, s);
+            } else {
+                Conv2dArgs c;
+                c.x = hid.as<bf16>(), c.H = H, c.W = W, c.C = 4 * C;
+                c.w = b.w2.as<bf16>(), c.K = C, c.R = 1, c.S = 1, c.pad = 0, c.P = H, c.Q = W;
+                c.y32 = xs.as<float>(), c.bias32 = b.b2.as<float>(), c.res32 = xs.as<float>();
+                conv2d_bf16(c, s);
+            }
             tick(i == 0 ? "enc linear2 s0" : i == 1 ? "enc linear2 s1" : i == 2 ? "enc linear2 s2" : "enc linear2 s3");
         }
         if (i < 3) {
@@ -542,60 +653,51 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
         const DecLayer& L = layers[i];
         const int l = i % 3;
         // cross-attention
-        cz_small_linear(Q, QE, kHidden, L.cq_wt.as<bf16>(), L.cq_b.as<float>(), nullptr, false, qq.as<float>(),
-                        kHidden, kQueries, kHidden, kHidden, s);
+        cz_linear(Q, QE, kHidden, L.cq_wt.as<bf16>(), L.cq_b.as<float>(), nullptr, false, qq.as<float>(), kHidden,
+                  kQueries, kHidden, kHidden, lpart.as<float>(), s);
         tick("cd small linears");
         gemm.linear(srcpos[l].as<bf16>(), L.ck_w.as<bf16>(), L.ck_b.as<bf16>(), kb.as<bf16>(), hwl[l], kHidden,
                     kHidden, s);
         gemm.linear(src[l].as<bf16>(), L.cv_w.as<bf16>(), L.cv_b.as<bf16>(), vb.as<bf16>(), hwl[l], kHidden, kHidden,
                     s);
+        tick("cd memory K V");
         cz_attention(qq.as<float>(), kHidden, kb.as<bf16>(), kHidden, vb.as<bf16>(), kHidden, kQueries, hwl[l],
                      att.as<float>(), part.as<float>(), 16, s);
         tick("cd cross attention");
-        cz_small_linear(att.as<float>(), nullptr, kHidden, L.co_wt.as<bf16>(), L.co_b.as<float>(), Q, false,
-                        tq.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
-        cz_layernorm(tq.as<float>(), kQueries, kHidden, L.c_lng.as<float>(), L.c_lnb.as<float>(), 1e-5f, false, Q,
-                     kHidden, s);
+        cz_linear_ln(att.as<float>(), kHidden, L.co_wt.as<bf16>(), L.co_b.as<float>(), Q, L.c_lng.as<float>(),
+                     L.c_lnb.as<float>(), 1e-5f, Q, kQueries, kHidden, lpart.as<float>(), s);
         tick("cd small linears");
         // self-attention
-        cz_small_linear(Q, QE, kHidden, L.sqk_wt.as<bf16>(), L.sqk_b.as<float>(), nullptr, false, qq.as<float>(),
-                        2 * kHidden, kQueries, 2 * kHidden, kHidden, s);
-        cz_small_linear(Q, nullptr, kHidden, L.sv_wt.as<bf16>(), L.sv_b.as<float>(), nullptr, false, qv.as<float>(),
-                        kHidden, kQueries, kHidden, kHidden, s);
+        cz_linear(Q, QE, kHidden, L.sqk_wt.as<bf16>(), L.sqk_b.as<float>(), nullptr, false, qq.as<float>(),
+                  2 * kHidden, kQueries, 2 * kHidden, kHidden, lpart.as<float>(), s);
+        cz_linear(Q, nullptr, kHidden, L.sv_wt.as<bf16>(), L.sv_b.as<float>(), nullptr, false, qv.as<float>(), kHidden,
+                  kQueries, kHidden, kHidden, lpart.as<float>(), s);
+        tick("cd small linears");
         cz_attention(qq.as<float>(), 2 * kHidden, qq.as<float>() + kHidden, 2 * kHidden, qv.as<float>(), kHidden,
                      kQueries, kQueries, att.as<float>(), part.as<float>(), 1, s);
         tick("cd self attention");
-        cz_small_linear(att.as<float>(), nullptr, kHidden, L.so_wt.as<bf16>(), L.so_b.as<float>(), Q, false,
-                        tq.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
-        cz_layernorm(tq.as<float>(), kQueries, kHidden, L.s_lng.as<float>(), L.s_lnb.as<float>(), 1e-5f, false, Q,
-                     kHidden, s);
+        cz_linear_ln(att.as<float>(), kHidden, L.so_wt.as<bf16>(), L.so_b.as<float>(), Q, L.s_lng.as<float>(),
+                     L.s_lnb.as<float>(), 1e-5f, Q, kQueries, kHidden, lpart.as<float>(), s);
         // feed-forward
-        cz_small_linear(Q, nullptr, kHidden, L.f1_wt.as<bf16>(), L.f1_b.as<float>(), nullptr, true, qh.as<float>(),
-                        kFfn, kQueries, kFfn, kHidden, s);
-        cz_small_linear(qh.as<float>(), nullptr, kFfn, L.f2_wt.as<bf16>(), L.f2_b.as<float>(), Q, false,
-                        tq.as<float>(), kHidden, kQueries, kHidden, kFfn, s);
-        cz_layernorm(tq.as<float>(), kQueries, kHidden, L.f_lng.as<float>(), L.f_lnb.as<float>(), 1e-5f, false, Q,
-                     kHidden, s);
+        cz_linear(Q, nullptr, kHidden, L.f1_wt.as<bf16>(), L.f1_b.as<float>(), nullptr, true, qh.as<float>(), kFfn,
+                  kQueries, kFfn, kHidden, lpart.as<float>(), s);
+        cz_linear_ln(qh.as<float>(), kFfn, L.f2_wt.as<bf16>(), L.f2_b.as<float>(), Q, L.f_lng.as<float>(),
+                     L.f_lnb.as<float>(), 1e-5f, Q, kQueries, kFfn, lpart.as<float>(), s);
         tick("cd small linears");
     }
     cz_layernorm(Q, kQueries, kHidden, dn_g.as<float>(), dn_b.as<float>(), 1e-5f, false, tq.as<float>(), kHidden, s);
-    cz_small_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[0].as<bf16>(), mlp_b[0].as<float>(), nullptr, true,
-                    att.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
-    cz_small_linear(att.as<float>(), nullptr, kHidden, mlp_wt[1].as<bf16>(), mlp_b[1].as<float>(), nullptr, true,
-                    tq.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
-    cz_small_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[2].as<bf16>(), mlp_b[2].as<float>(), nullptr, false,
-                    emb.as<float>(), kHidden, kQueries, kHidden, kHidden, s);
+    cz_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[0].as<bf16>(), mlp_b[0].as<float>(), nullptr, true,
+              att.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
+    cz_linear(att.as<float>(), nullptr, kHidden, mlp_wt[1].as<bf16>(), mlp_b[1].as<float>(), nullptr, true,
+              tq.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
+    cz_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[2].as<bf16>(), mlp_b[2].as<float>(), nullptr, false,
+              emb.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
     keep("color_embed", emb.as<float>(), static_cast<size_t>(kQueries) * kHidden);
     cz_fold_refine(refine_w.as<float>(), emb.as<float>(), kQueries, mm.as<float>(), s);
     tick("cd small linears");
     cz_output_ab(lastc.as<bf16>(), sh / 4, sw / 4, mm.as<float>(), refine_w.as<float>(), kQueries,
                  refine_b.as<float>(), xn.as<float>(), G.as<float>(), ab.as<float>(), s);
     tick("output");
-    SRUP_CUDA(cudaMemcpyAsync(ab_host, ab.get(), 2 * static_cast<size_t>(sh) * sw * sizeof(float),
-                              cudaMemcpyDeviceToHost, s));
-    SRUP_CUDA(cudaStreamSynchronize(s));
-    collect();
-    mark(3);
 }
 
 Colorizer::Colorizer(const std::filesystem::path& path, int device) : impl_(std::make_unique<Impl>()), device_(device) {
@@ -625,6 +727,7 @@ Colorizer::~Colorizer() {
 
 size_t Colorizer::weight_bytes() const { return impl_->weight_bytes; }
 size_t Colorizer::scratch_bytes() const { return impl_->scratch; }
+bool Colorizer::used_graph() const { return impl_->graph_used; }
 
 void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float* ab, float* timings) {
     SRUP_REQUIRE(rgb && ab && width > 0 && height > 0, "colorize: bad picture");

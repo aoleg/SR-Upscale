@@ -51,6 +51,8 @@ public:
     // Device memory the weights hold, and the scratch of the last prediction.
     size_t weight_bytes() const;
     size_t scratch_bytes() const;
+    // whether the last prediction ran as the captured CUDA graph (tests)
+    bool used_graph() const;
 
     struct Impl;
 

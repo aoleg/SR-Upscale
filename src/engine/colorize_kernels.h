@@ -36,9 +36,17 @@ void cz_shuffle_blur(const bf16* conv, int h, int w, int C, int r, const float* 
                      cudaStream_t stream);
 
 // Y[M, N] = (X + X2)[M, K] Wt[K, N] + b[N] (+ R[M, N]) (then ReLU): float32 rows, Wt BF16 [K, N] (a linear layer's
-// weight transposed). X2 and R may be null. For the colour decoder's 100 queries.
-void cz_small_linear(const float* X, const float* X2, int ldx, const bf16* Wt, const float* b, const float* R,
-                     bool relu, float* Y, int ldy, int M, int N, int K, cudaStream_t stream);
+// weight transposed). X2 and R may be null; R may be Y. For the colour decoder's 100 queries: split over K into
+// cz_linear_splits(M, N, K) slices, part holds that many M x N floats. N a multiple of 64, K of 32.
+int cz_linear_splits(int M, int N, int K);
+void cz_linear(const float* X, const float* X2, int ldx, const bf16* Wt, const float* b, const float* R, bool relu,
+               float* Y, int ldy, int M, int N, int K, float* part, cudaStream_t stream);
+// Y[M, 256] = LayerNorm(X Wt + b + R) with g, beta (biased variance), rows contiguous; R may be Y.
+void cz_linear_ln(const float* X, int ldx, const bf16* Wt, const float* b, const float* R, const float* g,
+                  const float* beta, float eps, float* Y, int M, int K, float* part, cudaStream_t stream);
+// Y = sum over z < splits of part[z] ([M, N] contiguous) + b (+ R) (then ReLU), Y and R with row stride ldy.
+void cz_linear_reduce(const float* part, int splits, int M, int N, const float* b, const float* R, bool relu, float* Y,
+                      int ldy, cudaStream_t stream);
 
 // Multi-head attention with 8 heads of 32 (model width 256): O[Lq, 256] = softmax(Q K^T / sqrt(32)) V per head.
 // Q float32 (row stride ldq), K and V BF16 or float32 (row strides ldk, ldv), O float32 [Lq, 256]. The keys are cut

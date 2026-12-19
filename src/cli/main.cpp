@@ -1199,6 +1199,14 @@ int cmd_colorize(const std::vector<std::string>& args) {
         for (const auto& [k, v] : fine) all += v;
         for (const auto& [k, v] : fine) std::printf("  %-22s %7.3f ms\n", k.c_str(), v / reps);
         std::printf("  %-22s %7.3f ms (device time between steps)\n", "total", all / reps);
+        double quiet = 1e30;
+        for (int r = 0; r < reps; ++r) {
+            Stopwatch sw2;
+            cz.predict(src, W, H, S, ab.data());
+            quiet = std::min(quiet, sw2.seconds());
+        }
+        std::printf("no timing: prediction %.2f ms (best of %d), %s\n", quiet * 1e3, reps,
+                    cz.used_graph() ? "as one CUDA graph" : "eager (the graph is off or its capture failed)");
     }
     return 0;
 }
