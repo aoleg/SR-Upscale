@@ -247,6 +247,12 @@ namespace winrt::SRUpscale::implementation
         m_work.erase(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
+        // The row keeps its id but not its picture: the viewer decodes the new source instead of keeping the original.
+        if (id == m_imageId)
+        {
+            m_image = nullptr;
+            m_imageId = 0;
+        }
         MessageBar().IsOpen(false);
         RefreshQueueRows();
         ShowItem(id);

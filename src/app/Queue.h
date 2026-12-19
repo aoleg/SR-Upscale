@@ -80,7 +80,8 @@ namespace srup_app
 
     // Where the result of `item` goes: beside the source, or in the output folder with the scanned subfolders mirrored.
     // "<stem>_<suffix><ext>" (".png", ".jpg" or ".webp", from the output format), then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
-    // file of this run (`reserved`, which receives the returned path).
+    // file of this run (`reserved`, which receives the returned path). A source named like a result ("<X>_<suffix>" or
+    // "<X>_<suffix>_<n>", upscaled again) continues that numbering: the next free "<X>_<suffix>_<n>", not a second suffix.
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
 

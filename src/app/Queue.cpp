@@ -211,13 +211,22 @@ namespace srup_app
         std::wstring dir = (settings.outputLocation == OutputLocation::Folder && !settings.outputFolder.empty())
                                ? Join(settings.outputFolder, item.relativeDir)
                                : std::wstring(ParentOf(item.path));
-        std::wstring const base = std::wstring(StemOf(FileNameOf(item.path))) + L"_" + settings.suffix;
+        // A source that is itself a result ("<X>_<suffix>" or "<X>_<suffix>_<n>", upscaled again on purpose) continues
+        // that numbering, "<X>_<suffix>_<n+1>", instead of taking a second suffix.
+        std::wstring const stem(StemOf(FileNameOf(item.path)));
+        std::wstring base = stem + L"_" + settings.suffix;
+        if (IsEarlierResultName(FileNameOf(item.path), settings.suffix))
+        {
+            std::wstring const tail = L"_" + settings.suffix;
+            bool const plain = stem.size() > tail.size() && Lower(stem.substr(stem.size() - tail.size())) == Lower(tail);
+            base = plain ? stem : stem.substr(0, stem.find_last_of(L'_'));
+        }
         for (int n = 1;; ++n)
         {
             std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) + OutputExtension(settings.outputFormat);
             std::wstring full = Join(dir, name);
             std::wstring key = Lower(full);
-            if (reserved.count(key) == 0 && !(exists && exists(full)))
+            if (reserved.count(key) == 0 && key != Lower(item.path) && !(exists && exists(full)))
             {
                 reserved.insert(std::move(key));
                 return full;
