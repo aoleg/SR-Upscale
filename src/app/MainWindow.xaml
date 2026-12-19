@@ -164,6 +164,45 @@
                                        ValueChanged="OnValueBoxChanged" />
                         </Grid>
 
+                        <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="ColorRestoreLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <ComboBox x:Name="ColorRestoreCombo" x:Uid="ColorRestoreCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="OnComboChanged">
+                                <ComboBoxItem x:Uid="ColorRestoreAuto" />
+                                <ComboBoxItem x:Uid="ColorRestoreAlways" />
+                                <ComboBoxItem x:Uid="ColorRestoreNever" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid x:Name="ColorModelRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="ColorModelLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <ComboBox x:Name="ColorModelCombo" x:Uid="ColorModelCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="OnComboChanged" />
+                        </Grid>
+                        <Grid x:Name="KeepTintRow" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="64" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="KeepTintLabel" VerticalAlignment="Center" />
+                            <Slider x:Name="KeepTintSlider" x:Uid="KeepTintSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                            <NumberBox x:Name="KeepTintValueBox" x:Uid="KeepTintValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                       ValueChanged="OnValueBoxChanged" />
+                        </Grid>
+                        <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
+
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="90" />

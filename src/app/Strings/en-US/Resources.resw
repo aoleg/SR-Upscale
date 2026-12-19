@@ -37,6 +37,15 @@
   <data name="ColorFixLabel.Text" xml:space="preserve"><value>Color fix</value></data>
   <data name="ColorFixNone.Content" xml:space="preserve"><value>None</value></data>
   <data name="ColorFixWavelet.Content" xml:space="preserve"><value>Wavelet</value></data>
+  <data name="ColorModelCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color model</value></data>
+  <data name="ColorModelLabel.Text" xml:space="preserve"><value>Color model</value></data>
+  <data name="ColorRestoreAlways.Content" xml:space="preserve"><value>Always</value></data>
+  <data name="ColorRestoreAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Corrects the faded colors of old prints: Auto where the picture needs it, Always on every color picture, Never. Black-and-white pictures are left as they are.</value></data>
+  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore colors</value></data>
+  <data name="ColorRestoreLabel.Text" xml:space="preserve"><value>Restore colors</value></data>
+  <data name="ColorRestoreNever.Content" xml:space="preserve"><value>Never</value></data>
+  <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model was found in the res\color folder.</value></data>
   <data name="ConditionAlways.Content" xml:space="preserve"><value>Always</value></data>
   <data name="ConditionOnlyIfLarger.Content" xml:space="preserve"><value>Only if larger</value></data>
   <data name="ConditionOnlyIfSmaller.Content" xml:space="preserve"><value>Only if smaller</value></data>
@@ -140,6 +149,10 @@
   <data name="Int8FusedSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fused INT8 kernels</value></data>
   <data name="JpegQualityBox.Header" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="JpegQualityBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>JPEG quality</value></data>
+  <data name="KeepTintLabel.Text" xml:space="preserve"><value>Keep tint</value></data>
+  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 corrects the colors fully, 1 gives the original's tint back; brightness and contrast are corrected either way</value></data>
+  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tint</value></data>
+  <data name="KeepTintValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tint value</value></data>
   <data name="MinimumTierCombo.Header" xml:space="preserve"><value>Minimum tier</value></data>
   <data name="MinimumTierNote.Text" xml:space="preserve"><value>A source too small even for this tier is skipped and listed in the report.</value></data>
   <data name="ModelCombo.PlaceholderText" xml:space="preserve"><value>No model</value></data>

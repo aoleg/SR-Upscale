@@ -73,12 +73,13 @@ namespace winrt::SRUpscale::implementation
         std::string Pair(uint32_t a, uint32_t b) { return "[" + std::to_string(a) + ", " + std::to_string(b) + "]"; }
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
-        std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan)
+        std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& colorJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
                             Number(automatic ? 0.0 : o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
-                            (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"resize\": {\"mode\": \"" +
+                            (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"color_restore\": " +
+                            colorJson + ", \"resize\": {\"mode\": \"" +
                             ResizeKey(o.resize.mode) + "\"";
             if (automatic) return j.substr(0, j.rfind("\"mode\"")) + AutoRecordFields(o.buckets, *plan) + "}}";
             if (o.resize.mode != ResizeMode::None && o.resize.mode != ResizeMode::Auto)
@@ -190,8 +191,10 @@ namespace winrt::SRUpscale::implementation
         }
         js.seed = seed;
         EngineImage source = w.source;
+        // Restore colors: the estimate is made here too, from the picture the engine upscales, when the mode is on.
+        std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
-           EngineImage source, srup_job_settings js, UpscaleOptions options) -> fire_and_forget {
+           EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
@@ -255,14 +258,21 @@ namespace winrt::SRUpscale::implementation
                 }
                 if (input) job = EngineJob::Create(api, input, js, error);
             }
+            std::shared_ptr<ColorEstimate> color;
+            if (colorModels && job)
+            {
+                color = std::make_shared<ColorEstimate>();
+                if (!colorModels->Predict(options.colorModel, input.get(), *color)) color.reset();
+            }
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic);
+                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, color);
             });
-        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options);
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
-                                   int64_t seed, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic)
+                                   int64_t seed, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic,
+                                   std::shared_ptr<ColorEstimate const> color)
     {
         if (m_closing) return;
         auto it = m_work.find(id);
@@ -295,6 +305,7 @@ namespace winrt::SRUpscale::implementation
             w.job = job;
             w.key = key;
             w.seed = seed;
+            w.color = color ? *color : ColorEstimate{}; // belongs to this input
             item->tileCount = job->Grid().tile_count;
             item->tileDone = job->TilesDone();
         }
@@ -932,6 +943,12 @@ namespace winrt::SRUpscale::implementation
             f.bwResidue = w.bw.residue;
             f.blackAndWhite = w.bw.blackAndWhite;
             f.measures = w.measures;
+            if (s.options.colorRestore != ColorRestoreMode::Never && w.color.valid)
+            {
+                f.colorMeasured = true;
+                f.colorWeight = ColorWeight(s.options.colorRestore, w.color);
+                f.colorChange = w.color.transform.change;
+            }
             if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
         }
         std::wstring const report = copyRoot + L"\\" + kReportFileName;
@@ -1135,7 +1152,7 @@ namespace winrt::SRUpscale::implementation
             }
         }
         auto const& o = Ctx().settings.options;
-        PostOptions post = PostOptionsFrom(o);
+        PostOptions post = PostFor(id, true);
         EngineApi const& api = Ctx().engine;
         PixelSize const sourceSize{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
         PixelSize const inputSize{uint32_t(w.job->Grid().width), uint32_t(w.job->Grid().height)};
@@ -1144,7 +1161,10 @@ namespace winrt::SRUpscale::implementation
         bool const automatic = w.automatic && o.resize.mode == ResizeMode::Auto;
         PixelSize const bucket = automatic ? w.plan.result : PixelSize{};
         int8_t const knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
-        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr);
+        ColorModels::Entry const* colorModel = m_colorModels ? m_colorModels->Find(o.colorModel) : nullptr;
+        std::string const colorJson = ColorRecordJson(o.colorRestore, w.color.valid ? w.color.modelId : colorModel ? colorModel->id : o.colorModel,
+                                                      post.color.Active() ? post.color.weight : 0.0, o.keepTint);
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson);
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale;
@@ -1343,6 +1363,71 @@ namespace winrt::SRUpscale::implementation
         WriteResult(m_current, path, format, true);
     }
 
+    // ---- Restore colors ----------------------------------------------------------------------------------------
+
+    // The operations after the model for one file: the settings', plus its colour transform when Restore colors is on.
+    // Without an estimate yet, the transform is left off and one is asked for (the view is composed again when it
+    // comes); `wait` makes it here and now instead (writing, copying: about 30-65 ms on the CPU).
+    PostOptions MainWindow::PostFor(uint64_t id, bool wait)
+    {
+        auto const& o = Ctx().settings.options;
+        PostOptions post = PostOptionsFrom(o);
+        if (o.colorRestore == ColorRestoreMode::Never || !m_colorModels) return post;
+        auto it = m_work.find(id);
+        if (it == m_work.end()) return post;
+        ItemWork& w = it->second;
+        ColorModels::Entry const* model = m_colorModels->Find(o.colorModel);
+        if (!model) return post;
+        if (!w.color.valid || w.color.modelId != model->id)
+        {
+            if (!wait || !w.input)
+            {
+                EnsureColorEstimate(id);
+                return post;
+            }
+            ColorEstimate e;
+            if (m_colorModels->Predict(model->id, w.input.get(), e)) w.color = e;
+            else return post;
+        }
+        post.color.apply = Ctx().engine.srup_color_apply;
+        post.color.transform = w.color.transform;
+        post.color.weight = ColorWeight(o.colorRestore, w.color);
+        post.color.keepTint = o.keepTint;
+        return post;
+    }
+
+    // Makes the colour estimate of a prepared file in the background, when Restore colors is on and the file has
+    // none for the selected model.
+    void MainWindow::EnsureColorEstimate(uint64_t id)
+    {
+        auto const& o = Ctx().settings.options;
+        if (o.colorRestore == ColorRestoreMode::Never || !m_colorModels) return;
+        auto it = m_work.find(id);
+        if (it == m_work.end() || !it->second.input || it->second.colorPredicting) return;
+        ItemWork& w = it->second;
+        ColorModels::Entry const* model = m_colorModels->Find(o.colorModel);
+        if (!model || (w.color.valid && w.color.modelId == model->id)) return;
+        w.colorPredicting = true;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id,
+           std::shared_ptr<ColorModels const> models, std::string modelId, EngineImage input) -> fire_and_forget {
+            co_await resume_background();
+            auto e = std::make_shared<ColorEstimate>();
+            bool const ok = models->Predict(modelId, input.get(), *e);
+            dispatcher.TryEnqueue([weak, id, input, e, ok] {
+                auto self = weak.get();
+                if (!self || self->m_closing) return;
+                auto it = self->m_work.find(id);
+                if (it == self->m_work.end()) return;
+                ItemWork& w = it->second;
+                w.colorPredicting = false;
+                if (w.input != input) return; // prepared again meanwhile: its own estimate comes with it
+                if (ok) w.color = *e;
+                if (id == self->m_current) self->SyncAfter();
+                if (ok) self->EnsureColorEstimate(id); // the model may have been changed meanwhile
+            });
+        }(get_weak(), DispatcherQueue(), id, m_colorModels, model->id, w.input);
+    }
+
     // ---- the viewer's "after" side -----------------------------------------------------------------------------
 
     // Rebuilds the "after" side when what it shows has changed: another file, another job, other operations.
@@ -1360,7 +1445,9 @@ namespace winrt::SRUpscale::implementation
             if (work) signature += work->key + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(work->job.get()));
             else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(o.sharpen) + L"," +
-                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix));
+                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
+                         std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
+            if (work && work->color.valid) signature += L",c" + FromUtf8(work->color.modelId);
         }
         if (signature == m_afterSignature) return;
         m_afterSignature = signature;
@@ -1442,7 +1529,7 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
         SyncAfter(); // a job that has just been made, or a preview's first tile
-        PostOptions post = PostOptionsFrom(Ctx().settings.options);
+        PostOptions post = PostFor(id);
         uint64_t const generation = m_afterGeneration->load();
         double const reduction = m_shownReduction;
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed, post, reduction, generation,

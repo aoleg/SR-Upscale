@@ -87,7 +87,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -186,6 +186,8 @@ namespace winrt::SRUpscale::implementation
         SeedBox().Value(static_cast<double>(o.seed));
         SharpenMethodCombo().SelectedIndex(static_cast<int32_t>(o.sharpenMethod));
         ColorFixCombo().SelectedIndex(static_cast<int32_t>(o.colorFix));
+        // Restore colors: the drop-down lists Auto, Always, Never.
+        ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);
@@ -198,6 +200,50 @@ namespace winrt::SRUpscale::implementation
         UpdateScaleButtons();
         SyncValueControls();
         UpdateResizeUi();
+        UpdateColorUi();
+    }
+
+    // ---- Restore colors ----------------------------------------------------------------------------------------
+
+    // The colour models of res\color\, loaded on the CPU (a millisecond or two each) once the engine is there.
+    void MainWindow::LoadColorModels()
+    {
+        auto models = std::make_shared<ColorModels>();
+        models->Load(Ctx().engine, Ctx().exeDir + L"color\\");
+        m_colorModels = models;
+        UpdateColorUi();
+    }
+
+    // The group's controls: the model list (disabled while it has one entry), Keep tint only while the mode is on,
+    // and the whole group off with a note when there is no colour model.
+    void MainWindow::UpdateColorUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto const& o = Ctx().settings.options;
+        size_t const count = m_colorModels ? m_colorModels->Entries().size() : 0;
+        ColorModelCombo().Items().Clear();
+        int32_t selected = -1;
+        if (count > 0)
+        {
+            ColorModels::Entry const* chosen = m_colorModels->Find(o.colorModel);
+            for (size_t i = 0; i < count; ++i)
+            {
+                auto const& e = m_colorModels->Entries()[i];
+                ColorModelCombo().Items().Append(box_value(to_hstring(e.name)));
+                if (&e == chosen) selected = int32_t(i);
+            }
+        }
+        ColorModelCombo().SelectedIndex(selected);
+        bool const on = o.colorRestore != ColorRestoreMode::Never;
+        // Before the engine has loaded the list is not known yet: the controls stay usable and keep their settings.
+        bool const none = m_colorModels && count == 0;
+        ColorRestoreCombo().IsEnabled(!none);
+        ColorModelCombo().IsEnabled(count > 1 && on);
+        KeepTintSlider().IsEnabled(on && !none);
+        KeepTintValueBox().IsEnabled(on && !none);
+        ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
+        m_loading = was;
     }
 
     // Puts the current option values into both the sliders and the value boxes beside them, without re-entering the handlers.
@@ -219,6 +265,8 @@ namespace winrt::SRUpscale::implementation
         SharpenValueBox().IsEnabled(!automatic);
         SharpenMethodCombo().IsEnabled(!automatic);
         SharpenAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        KeepTintSlider().Value(o.keepTint);
+        KeepTintValueBox().Value(o.keepTint);
         m_loading = was;
     }
 
@@ -260,6 +308,7 @@ namespace winrt::SRUpscale::implementation
             (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
         else OnPostOptionsChanged();
@@ -278,6 +327,7 @@ namespace winrt::SRUpscale::implementation
                 (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+            else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         }
         // Posted, so the box finishes its own update before it is given the corrected value.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {
@@ -295,7 +345,7 @@ namespace winrt::SRUpscale::implementation
     {
         double const pane = OptionsColumn().ActualWidth();
         double need = 0.0;
-        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo()})
+        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo(), ColorRestoreCombo(), ColorModelCombo()})
         {
             double const comboWidth = combo.ActualWidth();
             if (comboWidth <= 0.0) continue;
@@ -450,6 +500,17 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         if (combo == SharpenMethodCombo()) o.sharpenMethod = static_cast<SharpenMethod>(i);
         else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
+        else if (combo == ColorRestoreCombo() || combo == ColorModelCombo())
+        {
+            if (combo == ColorRestoreCombo())
+                o.colorRestore = i == 0 ? ColorRestoreMode::Auto : i == 1 ? ColorRestoreMode::Always : ColorRestoreMode::Never;
+            else if (m_colorModels && size_t(i) < m_colorModels->Entries().size())
+                o.colorModel = m_colorModels->Entries()[size_t(i)].id;
+            UpdateColorUi();
+            EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
+            OnPostOptionsChanged();
+            return;
+        }
         else if (combo == ResizeModeCombo())
         {
             bool const was = o.resize.mode == ResizeMode::Auto;

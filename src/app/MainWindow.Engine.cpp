@@ -59,6 +59,7 @@ namespace winrt::SRUpscale::implementation
             auto dispatcher = DispatcherQueue();
             m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
             m_composer = std::make_unique<SerialWorker>();
+            LoadColorModels();
             OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());
             RescanModels(true); // at startup the selected model loads in the background (UI design 3.2)
             return;

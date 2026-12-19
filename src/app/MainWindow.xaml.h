@@ -1,6 +1,7 @@
 #pragma once
 #include "MainWindow.g.h"
 
+#include "ColorRestore.h"
 #include "Compose.h"
 #include "Buckets.h"
 #include "Divider.h"
@@ -216,6 +217,10 @@ namespace winrt::SRUpscale::implementation
             srup_app::InputPlan plan;
             srup_app::BwMeasure bw;
             srup_app::PictureMeasures measures;
+            // Restore colors: the colour model's estimate of `input` (ColorRestore.h); made with the job when the mode
+            // is not Never, otherwise when the mode is turned on.
+            srup_app::ColorEstimate color;
+            bool colorPredicting = false;
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
         struct AutoPrepared
@@ -231,7 +236,14 @@ namespace winrt::SRUpscale::implementation
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
                            std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
-                           std::shared_ptr<AutoPrepared const> automatic);
+                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimate const> color);
+        // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
+        // controls, the estimate of a prepared file made in the background when it is missing, and the operations
+        // after the model for one file (its colour transform included).
+        void LoadColorModels();
+        void UpdateColorUi();
+        void EnsureColorEstimate(uint64_t id);
+        srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
@@ -336,6 +348,7 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
         std::unique_ptr<srup_app::Engine> m_engine; // set once srupengine.dll has loaded
         std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
+        std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         bool m_closing = false;
         std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();
         srup_app::ModelCatalog m_catalog;
