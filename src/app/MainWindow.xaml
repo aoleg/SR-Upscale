@@ -105,7 +105,7 @@
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Uid="ScaleLabel" VerticalAlignment="Center" />
@@ -116,11 +116,11 @@
                             </StackPanel>
                         </Grid>
                         <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
@@ -135,7 +135,7 @@
 
                         <Grid x:Name="SeedRow" ColumnSpacing="8" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
@@ -148,11 +148,11 @@
                             </Button>
                         </Grid>
                         <TextBlock x:Name="SeedUsedText" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,0,0,0" />
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,0,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
@@ -167,7 +167,7 @@
                         <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Uid="ColorRestoreLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -180,7 +180,7 @@
                         </Grid>
                         <Grid x:Name="ColorModelRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Uid="ColorModelLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -189,7 +189,7 @@
                         </Grid>
                         <Grid x:Name="KeepTintRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
@@ -201,11 +201,11 @@
                                        ValueChanged="OnValueBoxChanged" />
                         </Grid>
                         <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
@@ -219,7 +219,7 @@
                         <!-- Open item (UI design 3.3): the method drop-down sits directly under the Sharpen slider, the owner's lean. -->
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Uid="SharpenMethodLabel" VerticalAlignment="Center" />
@@ -233,11 +233,11 @@
                             </ComboBox>
                         </Grid>
                         <TextBlock x:Name="SharpenAutoNote" x:Uid="SharpenAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="98,-4,0,0" />
+                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Uid="ColorFixLabel" VerticalAlignment="Center" />
