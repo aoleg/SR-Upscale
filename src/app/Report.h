@@ -47,6 +47,11 @@ namespace srup_app
         double bwResidue = 0;
         bool blackAndWhite = false;
         PictureMeasures measures; // task 5's columns, empty when not measured
+        // Restore colors (ColorRestore.h): the weight applied and the change the colour model measured; empty when it
+        // is off or there was no estimate.
+        bool colorMeasured = false;
+        double colorWeight = 0;
+        double colorChange = 0;
     };
     ReportRow MakeReportRow(ReportFacts const& facts);
 

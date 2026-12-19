@@ -14,7 +14,8 @@ namespace srup_app
             "source",       "result",       "status",        "note",         "source_width", "source_height",  "trainer",
             "resolution",   "tier",         "bucket_width",  "bucket_height", "crop_left",   "crop_top",       "crop_width",
             "crop_height",  "scale",        "recipe",        "input_width",  "input_height", "tiles",          "creativity",
-            "black_and_white", "bw_residue", "screen_score", "screen_period", "top",         "grain",          "slider"};
+            "black_and_white", "bw_residue", "screen_score", "screen_period", "top",         "grain",          "slider",
+            "color_weight", "color_change"};
         return columns;
     }
 
@@ -77,6 +78,8 @@ namespace srup_app
             f.measures.detailMeasured ? ReportNumber(f.measures.top) : "",
             f.measures.detailMeasured ? ReportNumber(f.measures.grain) : "",
             f.measures.screenMeasured || f.measures.detailMeasured ? i(f.settings.slider) : "",
+            f.colorMeasured ? ReportNumber(f.colorWeight) : "",
+            f.colorMeasured ? ReportNumber(f.colorChange) : "",
         };
         return row;
     }

@@ -44,6 +44,9 @@ namespace srup_app
         // options.creativity are the picture's (the scale its placement gave, the mode's Creativity), not the ordinary
         // ones, and are not restored as such.
         bool automatic = false;
+        // Restore colors: options.colorRestore, colorModel and keepTint hold the record's; the weight it applied to the
+        // picture (information only, -1 when the record has none: off, or made before colour restoration).
+        double colorWeight = -1;
     };
     // False when a required field is missing (the engine's reader has checked the rest).
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);

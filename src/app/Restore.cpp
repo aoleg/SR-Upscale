@@ -289,6 +289,19 @@ namespace srup_app
                                                       : SharpenMethod::Bilateral;
         std::string const fix = StringOr(root.Path({"options", "color_fix"}), "none");
         o.colorFix = fix == "wavelet" ? ColorFix::Wavelet : fix == "adain" ? ColorFix::AdaIN : ColorFix::None;
+        // Restore colors (ColorRestore.h). A record made before it, or with it off, restores Never.
+        if (JsonValue const* cr = root.Path({"options", "color_restore"}); cr && cr->type == JsonValue::Type::Object)
+        {
+            std::string const mode = StringOr(cr->Find("mode"), "never");
+            o.colorRestore = mode == "auto" ? ColorRestoreMode::Auto : mode == "always" ? ColorRestoreMode::Always : ColorRestoreMode::Never;
+            if (o.colorRestore != ColorRestoreMode::Never)
+            {
+                o.colorModel = StringOr(cr->Find("model"));
+                o.keepTint = NumberOr(cr->Find("keep_tint"), 0.0);
+                if (JsonValue const* w = cr->Find("weight"); w && w->type == JsonValue::Type::Number && std::isfinite(w->number))
+                    r.colorWeight = std::clamp(w->number, 0.0, 1.0);
+            }
+        }
         if (JsonValue const* rs = root.Path({"options", "resize"}))
         {
             std::string const mode = StringOr(rs->Find("mode"), "none");

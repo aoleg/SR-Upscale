@@ -19,6 +19,8 @@ namespace srup_app
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
     enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
+    // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
+    enum class ColorRestoreMode { Never = 0, Auto = 1, Always = 2 };
 
     struct WindowPlacement
     {
@@ -66,6 +68,9 @@ namespace srup_app
         double sharpen = 0.20;   // 0..2, step 0.05
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
+        ColorRestoreMode colorRestore = ColorRestoreMode::Never;
+        std::string colorModel;  // the colour model's id ("faded-prints-1"); empty = the first one found
+        double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         ResizeSettings resize;
         BucketSettings buckets; // with resize.mode Auto
     };

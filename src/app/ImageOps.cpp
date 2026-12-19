@@ -351,6 +351,16 @@ namespace srup_app
             });
         }
 
+        if (post.color.Active())
+        {
+            // Pixel by pixel (its reach is 0, so OperationsMargin is unchanged); the engine uses several threads.
+            srup_color_apply_options co{};
+            co.size = sizeof(co);
+            co.weight = float(std::clamp(post.color.weight, 0.0, 1.0));
+            co.keep_tint = float(std::clamp(post.color.keepTint, 0.0, 1.0));
+            post.color.apply(&post.color.transform, &co, image.px.data(), size_t(image.w) * image.h);
+        }
+
         if (post.sharpen > 0) Sharpen(image, post.sharpenMethod, float(post.sharpen));
     }
 

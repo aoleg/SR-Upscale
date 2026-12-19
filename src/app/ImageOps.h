@@ -1,9 +1,12 @@
 // The application's own image operations (UI design 3.3 and 5.3): the pre-resize before the engine, and after the
-// model Color fix, Fidelity and Sharpen. Plain C++, testable on its own; each call may use several threads.
+// model Color fix, Fidelity, Restore colors and Sharpen. Plain C++, testable on its own; each call may use several threads.
 //
 // Order after the model: Color fix (towards the original's colours), Fidelity (mix with the original enlarged by the
-// engine's per-tile bicubic), Sharpen. Images are interleaved RGB float in [0, 1].
+// engine's per-tile bicubic), Restore colors (the colour model's transform, ColorRestore.h), Sharpen. Images are
+// interleaved RGB float in [0, 1].
 #pragma once
+
+#include <srup.h>
 
 #include <cstdint>
 #include <vector>
@@ -30,6 +33,17 @@ namespace srup_app
         double sourceMean[3]{}, sourceStd[3]{};
     };
 
+    // Restore colors: the picture's colour transform, applied pixel by pixel by the engine (srup_color_apply).
+    using ColorApplyFn = srup_status (*)(const srup_color_transform*, const srup_color_apply_options*, float*, size_t);
+    struct ColorStep
+    {
+        ColorApplyFn apply = nullptr; // the engine's srup_color_apply; nullptr = off
+        srup_color_transform transform{};
+        double weight = 0;            // 0..1, as ColorWeight gives it for the mode
+        double keepTint = 0;          // 0..1
+        bool Active() const { return apply && weight > 0; }
+    };
+
     struct PostOptions
     {
         double fidelity = 0;   // 0..1: 0 the upscaled image only, 1 the original enlarged
@@ -37,8 +51,9 @@ namespace srup_app
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
         ColorStats stats;      // for AdaIN
+        ColorStep color;       // Restore colors; per picture, so PostOptionsFrom leaves it off
 
-        bool IsIdentity() const { return fidelity <= 0 && sharpen <= 0 && colorFix == ColorFix::None; }
+        bool IsIdentity() const { return fidelity <= 0 && sharpen <= 0 && colorFix == ColorFix::None && !color.Active(); }
         bool NeedsBicubic() const { return fidelity > 0 || colorFix == ColorFix::Wavelet; }
     };
 

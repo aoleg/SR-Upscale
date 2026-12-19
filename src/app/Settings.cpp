@@ -58,6 +58,13 @@ namespace srup_app
         if (static_cast<int>(options.sharpenMethod) < 0 || static_cast<int>(options.sharpenMethod) > 4)
             options.sharpenMethod = SharpenMethod::Bilateral;
         if (static_cast<int>(options.colorFix) < 0 || static_cast<int>(options.colorFix) > 2) options.colorFix = ColorFix::None;
+        if (static_cast<int>(options.colorRestore) < 0 || static_cast<int>(options.colorRestore) > 2)
+            options.colorRestore = ColorRestoreMode::Never;
+        options.keepTint = SnapToStep(options.keepTint, 0.0, 1.0, 0.05);
+        // A colour model's id is what the engine reads from its file (at most 63 characters): letters, digits, . _ -
+        if (options.colorModel.size() > 63 ||
+            options.colorModel.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos)
+            options.colorModel.clear();
         auto& r = options.resize;
         if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 6) r.mode = ResizeMode::None;
         auto& bk = options.buckets;
@@ -182,6 +189,7 @@ namespace srup_app
 
         const char* kThemes[] = {"system", "dark", "light"};
         const char* kColorFix[] = {"none", "wavelet", "adain"};
+        const char* kColorRestore[] = {"never", "auto", "always"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
         const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto"};
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
@@ -211,6 +219,9 @@ namespace srup_app
         kd("sharpen", s.options.sharpen);
         kv("sharpen_method", SharpenName(s.options.sharpenMethod));
         kv("color_fix", ColorFixName(s.options.colorFix));
+        kv("color_restore", kColorRestore[static_cast<int>(s.options.colorRestore)]);
+        kv("color_model", s.options.colorModel);
+        kd("keep_tint", s.options.keepTint);
         kv("resize_mode", ResizeName(s.options.resize.mode));
         ki("resize_width", s.options.resize.width);
         ki("resize_height", s.options.resize.height);
@@ -289,6 +300,9 @@ namespace srup_app
             else if (key == "sharpen" && ParseDouble(v, d)) s.options.sharpen = d;
             else if (key == "sharpen_method") ParseEnum(v, s.options.sharpenMethod, kSharpen);
             else if (key == "color_fix") ParseEnum(v, s.options.colorFix, kColorFix);
+            else if (key == "color_restore") ParseEnum(v, s.options.colorRestore, kColorRestore);
+            else if (key == "color_model") s.options.colorModel = value;
+            else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);
             else if (key == "resize_width" && ParseInt(v, i)) s.options.resize.width = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "resize_height" && ParseInt(v, i)) s.options.resize.height = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));

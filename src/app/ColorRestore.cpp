@@ -1,0 +1,156 @@
+#include "ColorRestore.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace srup_app
+{
+    namespace
+    {
+        std::string Number(double v)
+        {
+            char buf[32];
+            auto r = std::to_chars(buf, buf + sizeof(buf), v);
+            return std::string(buf, r.ptr);
+        }
+
+        // A JSON string of an id or a name (UTF-8): quotes, backslashes and control characters escaped.
+        std::string JsonString(std::string const& s)
+        {
+            std::string out = "\"";
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\')
+                {
+                    out += '\\';
+                    out += char(c);
+                }
+                else if (c < 0x20)
+                {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                }
+                else out += char(c);
+            }
+            return out + "\"";
+        }
+    }
+
+    bool IsMonochrome(srup_color_transform const& t) { return !(t.residual >= kColorMonochromeResidual); }
+
+    double ColorWeight(ColorRestoreMode mode, ColorEstimate const& e)
+    {
+        if (mode == ColorRestoreMode::Never || !e.valid || IsMonochrome(e.transform)) return 0.0;
+        if (mode == ColorRestoreMode::Always) return 1.0;
+        float const w = e.transform.auto_weight;
+        return std::isfinite(w) ? std::clamp(double(w), 0.0, 1.0) : 0.0;
+    }
+
+    char const* ColorRestoreKey(ColorRestoreMode mode)
+    {
+        return mode == ColorRestoreMode::Auto ? "auto" : mode == ColorRestoreMode::Always ? "always" : "never";
+    }
+
+    bool ColorRestoreFromKey(std::string_view key, ColorRestoreMode& out)
+    {
+        if (key == "never") out = ColorRestoreMode::Never;
+        else if (key == "auto") out = ColorRestoreMode::Auto;
+        else if (key == "always") out = ColorRestoreMode::Always;
+        else return false;
+        return true;
+    }
+
+    std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint)
+    {
+        std::string j = std::string("{\"mode\": \"") + ColorRestoreKey(mode) + "\"";
+        if (mode != ColorRestoreMode::Never)
+        {
+            // The weight as applied, rounded to 4 decimals: it is information, not a setting.
+            double const w = std::round(std::clamp(weight, 0.0, 1.0) * 10000.0) / 10000.0;
+            j += ", \"model\": " + JsonString(modelId) + ", \"weight\": " + Number(w) + ", \"keep_tint\": " + Number(keepTint);
+        }
+        return j + "}";
+    }
+
+    ColorModels::~ColorModels()
+    {
+        for (auto& e : m_entries)
+            if (e.model && m_api && m_api->srup_color_model_destroy) m_api->srup_color_model_destroy(e.model);
+    }
+
+    size_t ColorModels::Load(EngineApi const& api, std::wstring const& folder)
+    {
+        m_api = &api;
+        if (!api.srup_color_model_load) return 0;
+        std::vector<std::wstring> names;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((folder + L"*.safetensors").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(fd.cFileName);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::sort(names.begin(), names.end(), [](std::wstring const& a, std::wstring const& b) {
+            return CompareStringOrdinal(a.c_str(), int(a.size()), b.c_str(), int(b.size()), TRUE) == CSTR_LESS_THAN;
+        });
+        for (auto const& n : names)
+        {
+            Entry e;
+            e.path = folder + n;
+            if (api.srup_color_model_load(e.path.c_str(), -1, &e.model) != SRUP_OK || !e.model) continue;
+            srup_color_model_info info{};
+            api.srup_color_model_info_init(&info);
+            if (api.srup_color_model_get_info(e.model, &info) != SRUP_OK)
+            {
+                api.srup_color_model_destroy(e.model);
+                continue;
+            }
+            e.id.assign(info.id, strnlen(info.id, sizeof(info.id)));
+            e.name.assign(info.name, strnlen(info.name, sizeof(info.name)));
+            if (e.name.empty()) e.name = e.id;
+            bool const duplicate = std::any_of(m_entries.begin(), m_entries.end(), [&](Entry const& o) { return o.id == e.id; });
+            if (e.id.empty() || duplicate)
+            {
+                api.srup_color_model_destroy(e.model);
+                continue;
+            }
+            e.lock = std::make_unique<std::mutex>();
+            m_entries.push_back(std::move(e));
+        }
+        return m_entries.size();
+    }
+
+    ColorModels::Entry const* ColorModels::Find(std::string const& id) const
+    {
+        if (m_entries.empty()) return nullptr;
+        for (auto const& e : m_entries)
+            if (e.id == id) return &e;
+        return &m_entries.front();
+    }
+
+    bool ColorModels::Predict(std::string const& id, srup_image const* image, ColorEstimate& out) const
+    {
+        out = {};
+        Entry const* e = Find(id);
+        if (!e || !image || !m_api) return false;
+        m_api->srup_color_transform_init(&out.transform);
+        srup_status status;
+        {
+            std::lock_guard<std::mutex> guard(*e->lock);
+            status = m_api->srup_color_predict(e->model, image, &out.transform);
+        }
+        if (status != SRUP_OK) return false;
+        out.valid = true;
+        out.modelId = e->id;
+        return true;
+    }
+}
