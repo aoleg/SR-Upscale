@@ -1089,7 +1089,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateUpscaleUi()
     {
         UpscaleButtonText().Text(m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
-        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButton/AutomationProperties/Name"));
+        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
         bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly; });
         UpscaleButton().IsEnabled(m_running || (m_engine && anyToRun));
         SaveAsButton().IsEnabled(CanSaveCurrent());
