@@ -80,9 +80,19 @@ When the GPU does not have enough free memory for the models or for a run (anoth
 
 Inputs are anything Windows Imaging Component reads (JPEG, PNG, TIFF, BMP, WebP and others with the codecs installed). Colour profiles are converted to sRGB as the reference does: RGB and gray profiles in the engine, CMYK profiles through the Windows colour system. When a profile cannot be applied, or a CMYK file is converted, a `note:` line on stderr says so.
 
+### Colour restoration
+
+```
+srupscale-cli color <input image> <output.png> --model <colour model> [--gpu N|cpu] [--mode auto|always] [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]
+```
+
+Restores the colours of a faded print, without upscaling. The model (`assets/color/faded-prints-1.safetensors`, about 300,000 parameters, copied by the build to `RELEASE/res/color/`) looks at a 256 x 256 copy of the whole picture and returns one transform: three monotone curves in density, a 3 x 3 matrix and an offset. It is applied to every pixel in float, so it changes colour and tone, never detail. `--mode auto` (default) applies the weight the engine derives from what it measured (0 for monochrome pictures and those it would hardly change, 1 for clearly faded ones, a smooth ramp in between); `always` applies weight 1; `--weight` overrides both. `--keep-tint` gives back that share of the original's tint (CIELAB a\*, b\*), lightness corrected anyway. `--gpu` runs the model's convolutions on that CUDA device (default 0) or on the CPU (`cpu`); applying is CPU work either way. `--json` writes the transform and the measures.
+
+The desktop application applies the same transform after Fidelity and before Sharpen (Restore colors: Auto, Always or Never; the colour model; Keep tint), with the model on the CPU, skips monochrome pictures in Always as well, and keeps the mode, the model's id, the weight applied and Keep tint in the parameter record's application options (`options.color_restore`).
+
 ## Engine library
 
-`srupengine.dll` is the engine behind a plain C interface, declared in `include/srup.h`, for applications that drive the upscaler themselves: it identifies model files without loading them, estimates memory, loads and unloads the models with progress and cancellation, runs any subset of a job's tiles in any order (for example a preview around a point first) with a callback per finished tile, blends finished tiles into a partial or final image on the CPU, reads and writes PNGs with the parameter record, and writes JPEG and lossless WebP results (`srup_image_write`). Every call can be cancelled from another thread, and the calls that use Windows Imaging Component work from STA, MTA and non-COM threads alike. The header documents the threading rules, ownership and error codes; `srupscale-cli` uses the same engine, linked statically.
+`srupengine.dll` is the engine behind a plain C interface, declared in `include/srup.h`, for applications that drive the upscaler themselves: it identifies model files without loading them, estimates memory, loads and unloads the models with progress and cancellation, runs any subset of a job's tiles in any order (for example a preview around a point first) with a callback per finished tile, blends finished tiles into a partial or final image on the CPU, reads and writes PNGs with the parameter record, writes JPEG and lossless WebP results (`srup_image_write`), and restores the colours of faded prints (`srup_color_model_load`, `srup_color_predict`, `srup_color_apply`, on a GPU or the CPU). Every call can be cancelled from another thread, and the calls that use Windows Imaging Component work from STA, MTA and non-COM threads alike. The header documents the threading rules, ownership and error codes; `srupscale-cli` uses the same engine, linked statically.
 
 ## Licence
 
