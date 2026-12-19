@@ -1,0 +1,74 @@
+// Automatic colourisation of black-and-white photographs: a learned colouriser (the DDColor large architecture:
+// ConvNeXt-L encoder, U-Net pixel decoder and a multi-scale colour decoder with 100 queries) judges the whole
+// picture once, from its lightness squashed to S x S (512 by default), and predicts the CIELAB a*b* chroma at S x S.
+// The chroma is then resized to any output size and put with the output's own lightness, so detail and tone never
+// change and the same prediction serves the source, the upscaled result or any patch of it. The network runs on a
+// CUDA device in BF16 with float32 accumulation; applying the chroma is plain arithmetic on the CPU.
+//
+// Model file: safetensors, kind "colorize" format 1 (tests/colorize/export.py writes it from a PyTorch state dict;
+// tests/colorize/reference.py is the reference this code is checked against). docs/COLORIZE.md has the design.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace srup {
+
+constexpr int kColorizeInput = 512;     // the network input DDColor was trained and is run at
+constexpr int kColorizeMaxInput = 1024;  // largest input side accepted (memory grows with its square)
+
+class Colorizer {
+public:
+    // Reads the file and uploads the weights to `device` (selected by the caller). Throws on a file that is not a
+    // colouriser of this architecture.
+    Colorizer(const std::filesystem::path& path, int device);
+    ~Colorizer();
+    Colorizer(const Colorizer&) = delete;
+    Colorizer& operator=(const Colorizer&) = delete;
+
+    const std::string& id() const { return id_; }
+    const std::string& name() const { return name_; }
+    const std::string& description() const { return description_; }
+    int device() const { return device_; }
+
+    // The a*b* chroma (planar float32, a* plane then b* plane, size x size each) for an 8-bit RGB picture
+    // (interleaved, stride 3 * width; only its lightness is used). size: a multiple of 32 from 64 to
+    // kColorizeMaxInput. If timings is given it receives the milliseconds of the input preparation, the encoder,
+    // the pixel decoder and the colour decoder (with a device synchronisation after each; slightly slower).
+    void predict(const uint8_t* rgb, int width, int height, int size, float* ab, float* timings = nullptr);
+
+    // For tests: when set, each prediction also stores some intermediate features there (float32, NHWC rows):
+    // enc_norm3 (the encoder's last hooked norm), dec_out0..2 (the U-Net blocks' outputs), color_embed.
+    void set_feature_dump(std::map<std::string, std::vector<float>>* dump) { dump_ = dump; }
+    // For tests: when set, each prediction adds the device time of each step there (milliseconds, by step name).
+    void set_fine_timing(std::map<std::string, double>* fine) { fine_ = fine; }
+
+    // Device memory the weights hold, and the scratch of the last prediction.
+    size_t weight_bytes() const;
+    size_t scratch_bytes() const;
+    // whether the last prediction ran as the captured CUDA graph (tests)
+    bool used_graph() const;
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+    std::map<std::string, std::vector<float>>* dump_ = nullptr;
+    std::map<std::string, double>* fine_ = nullptr;
+    std::string id_, name_, description_;
+    int device_ = 0;
+};
+
+// Puts the chroma (planar a*b*, ab_width x ab_height) on interleaved float RGB (sRGB, 0..1) in place: each pixel
+// keeps its own CIELAB lightness and takes the chroma resized bilinearly (half-pixel centres, edges clamped, as
+// PyTorch's bilinear interpolation without corner alignment) times `strength`. The buffer holds the rectangle at
+// (x0, y0) of a picture full_width x full_height, so patches give the same pixels as the whole. Several CPU threads.
+void colorize_apply(const float* ab, int ab_width, int ab_height, float strength, float* rgb, int width, int height,
+                    int x0, int y0, int full_width, int full_height);
+
+}  // namespace srup

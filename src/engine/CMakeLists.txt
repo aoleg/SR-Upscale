@@ -36,8 +36,11 @@ add_library(srup_engine STATIC
     api_query.cpp
     api_engine.cpp
     api_color.cpp
+    api_colorize.cpp
     color_restore.cpp
     color_restore_kernels.cu
+    colorize.cpp
+    colorize_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp
