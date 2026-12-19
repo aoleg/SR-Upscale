@@ -47,7 +47,7 @@ namespace srup_app
         std::shared_ptr<std::vector<float> const> chroma; // a* then b* planes, chromaSize square each
         int32_t chromaSize = 0;
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
-        double keepTint = 0;          // 0..1 (Keep original tone)
+        double keepTint = 0;          // 0..1 (Keep tone)
         bool Active() const { return weight > 0 && (colorize ? chroma && chromaSize > 0 : apply != nullptr); }
     };
 

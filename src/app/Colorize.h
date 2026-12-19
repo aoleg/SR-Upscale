@@ -5,7 +5,7 @@
 // A colorizer looks at the whole picture the engine upscales (after the pre-resize), squashed to 512 x 512, and
 // predicts its chroma once (2 x 512 x 512 floats, a few milliseconds on the card). The upscaler works on the picture
 // as it is; ApplyOperations (ImageOps.h) puts the chroma on the result in the place of Restore colors, after Fidelity
-// and before Sharpen, so a change of mode or of Keep original tone is reapplied at once with no GPU work, and a change
+// and before Sharpen, so a change of mode or of Keep tone is reapplied at once with no GPU work, and a change
 // of colorizer needs one new prediction and no new upscale. A colorizer and a colour restoration model share the
 // Color model list: one or the other.
 #pragma once
@@ -39,7 +39,7 @@ namespace srup_app
     using ChromaMaps = std::map<std::string, ChromaMap>; // by colorizer id
 
     // The record's "colorize" object, as the command line writes it: {"model": ..., "strength": ...}, the strength
-    // being the share of the predicted colours in the result (the weight, less Keep original tone).
+    // being the share of the predicted colours in the result (the weight, less Keep tone).
     std::string ColorizeRecordJson(std::string const& modelId, double strength);
 
     class Colorizers

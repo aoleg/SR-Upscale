@@ -377,7 +377,7 @@ namespace srup_app
             return;
         }
         // Colorize: the predicted colours on the image's own lightness, then mixed with the original by the weight
-        // and Keep original tone (both scale the share of the new colours: a grey picture's tone is grey).
+        // and Keep tone (both scale the share of the new colours: a grey picture's tone is grey).
         float const share = float(std::clamp(color.weight, 0.0, 1.0) * (1.0 - std::clamp(color.keepTint, 0.0, 1.0)));
         if (share <= 0) return;
         std::vector<float> original;

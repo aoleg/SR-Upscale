@@ -229,39 +229,49 @@ namespace winrt::SRUpscale::implementation
         auto const& o = Ctx().settings.options;
         size_t const count = m_colorModels ? m_colorModels->Entries().size() : 0;
         size_t const colorizers = m_colorizers ? m_colorizers->Entries().size() : 0;
-        ColorModelCombo().Items().Clear();
-        m_colorModelIds.clear();
-        int32_t selected = -1;
-        std::string const colorizer = SelectedColorizer();
-        auto add = [&](hstring const& text, std::string const& id, bool enabled) {
-            ComboBoxItem item;
-            item.Content(box_value(text));
-            item.IsEnabled(enabled);
-            ColorModelCombo().Items().Append(item);
-            m_colorModelIds.push_back(id);
-            return item;
-        };
-        if (count > 0)
+        // The entries: the colour models, then the colorizers after a heading that cannot be chosen (without a
+        // graphics card they are listed but off). The files' descriptions name the model: not shown.
+        struct Row
         {
-            ColorModels::Entry const* chosen = colorizer.empty() ? m_colorModels->Find(o.colorModel) : nullptr;
-            for (auto const& e : m_colorModels->Entries())
-            {
-                if (&e == chosen) selected = int32_t(m_colorModelIds.size());
-                add(to_hstring(e.name), e.id, true);
-            }
-        }
-        // The colorizers after a heading that cannot be chosen; without a graphics card they are listed but off.
+            hstring text;
+            std::string id;
+            bool enabled;
+        };
+        std::vector<Row> rows;
+        if (count > 0)
+            for (auto const& e : m_colorModels->Entries()) rows.push_back({to_hstring(e.name), e.id, true});
         if (colorizers > 0)
         {
             bool const gpu = ColorizeDevice() >= 0;
-            add(gpu ? Str(L"ColorizeHeading") : Str(L"ColorizeHeadingNoGpu"), std::string(), false);
-            for (auto const& e : m_colorizers->Entries())
+            rows.push_back({gpu ? Str(L"ColorizeHeading") : Str(L"ColorizeHeadingNoGpu"), std::string(), false});
+            for (auto const& e : m_colorizers->Entries()) rows.push_back({StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu});
+        }
+        // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
+        // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
+        std::wstring key;
+        for (auto const& r : rows) key += std::wstring(r.text) + (r.enabled ? L"|1|" : L"|0|");
+        if (key != m_colorListKey)
+        {
+            m_colorListKey = key;
+            ColorModelCombo().Items().Clear();
+            m_colorModelIds.clear();
+            for (auto const& r : rows)
             {
-                if (e.id == colorizer) selected = int32_t(m_colorModelIds.size());
-                add(StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu); // the files' descriptions name the model: not shown
+                ComboBoxItem item;
+                item.Content(box_value(r.text));
+                item.IsEnabled(r.enabled);
+                ColorModelCombo().Items().Append(item);
+                m_colorModelIds.push_back(r.id);
             }
         }
-        ColorModelCombo().SelectedIndex(selected);
+        std::string const colorizer = SelectedColorizer();
+        std::string const chosen = !colorizer.empty() ? colorizer
+                                   : count > 0      ? m_colorModels->Find(o.colorModel)->id
+                                                    : std::string();
+        int32_t selected = -1;
+        for (size_t i = 0; i < m_colorModelIds.size(); ++i)
+            if (!chosen.empty() && m_colorModelIds[i] == chosen) selected = int32_t(i);
+        if (ColorModelCombo().SelectedIndex() != selected) ColorModelCombo().SelectedIndex(selected);
         bool const on = o.colorRestore != ColorRestoreMode::Never;
         // Before the engine has loaded the list is not known yet: the controls stay usable and keep their settings.
         bool const none = m_colorModels && count == 0 && colorizers == 0;

@@ -152,10 +152,10 @@
   <data name="Int8FusedSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fused INT8 kernels</value></data>
   <data name="JpegQualityBox.Header" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="JpegQualityBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>JPEG quality</value></data>
-  <data name="KeepTintLabel.Text" xml:space="preserve"><value>Keep original tone</value></data>
+  <data name="KeepTintLabel.Text" xml:space="preserve"><value>Keep tone</value></data>
   <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 gives the new colors fully, 1 gives the original's tone back (a restored picture's brightness and contrast are corrected either way)</value></data>
-  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep original tone</value></data>
-  <data name="KeepTintValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep original tone value</value></data>
+  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tone</value></data>
+  <data name="KeepTintValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tone value</value></data>
   <data name="MinimumTierCombo.Header" xml:space="preserve"><value>Minimum tier</value></data>
   <data name="MinimumTierNote.Text" xml:space="preserve"><value>A source too small even for this tier is skipped and listed in the report.</value></data>
   <data name="ModelCombo.PlaceholderText" xml:space="preserve"><value>No model</value></data>

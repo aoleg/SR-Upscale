@@ -193,7 +193,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="KeepTintLabel" VerticalAlignment="Center" />
+                            <TextBlock x:Uid="KeepTintLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
                             <Slider x:Name="KeepTintSlider" x:Uid="KeepTintSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
                                     SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
                             <NumberBox x:Name="KeepTintValueBox" x:Uid="KeepTintValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
