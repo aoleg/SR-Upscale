@@ -471,6 +471,12 @@ The colour-restoration models in `res\color` are used by Restore colors in the d
 
 The models' weights contain no pictures.
 
+## DDColor (colourisation models)
+
+Source: https://github.com/piddnad/DDColor (commit 2adb63f), "DDColor: Towards Photo-Realistic Image Colorization via Dual Decoders", Xiaoyang Kang, Tao Yang, Wenqi Ouyang, Peiran Ren, Lingzhi Li and Xuansong Xie, ICCV 2023. Copyright the DDColor authors; licensed under the Apache License, Version 2.0 (the text is reproduced in full under comfy-kitchen above).
+
+The colouriser of `srupscale-cli colorize` and of the engine's colourisation interface (`src/engine/colorize.*`) is a new implementation, in C++ and CUDA, of DDColor's network architecture (ConvNeXt-L encoder, U-Net pixel decoder, multi-scale colour decoder); no DDColor source code is included. Its colour models are DDColor's released weights (the "artistic" and the ModelScope weights), changed by converting them to safetensors, folding their spectral normalisations into plain weights and storing the matrices in BF16; models fine-tuned from them by this project carry the same notice. The weights contain no pictures.
+
 ## Desktop application (SR Upscale)
 
 The components below are used by the desktop application (`res\SRUpscale.App.exe`, started through `SRUpscale.exe` at the top of the folder) and, where stated, shipped beside it in the `res` folder.

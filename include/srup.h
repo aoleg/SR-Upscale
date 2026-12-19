@@ -448,6 +448,65 @@ SRUP_API void srup_color_apply_options_init(srup_color_apply_options* o); /* wei
 SRUP_API srup_status srup_color_apply(const srup_color_transform* t, const srup_color_apply_options* o, float* rgb,
                                       size_t pixels);
 
+/* ---- colourisation --------------------------------------------------------------------------------------------- */
+/* For black-and-white photographs: a learned colouriser looks at the whole picture once, its lightness squashed to
+   input_size x input_size (512; whatever the picture's size and shape), and predicts the CIELAB a* and b* chroma at
+   that size. The chroma is then resized bilinearly to the output and put with the output's own lightness, so detail
+   and tone never change, and one prediction serves the source, the upscaled result and any patch of either.
+   Independent of the upscaling engine. The network needs a CUDA device (about 0.45 GiB of weights and 0.4 GiB of
+   scratch at 512); the prediction takes a few milliseconds there. Applying the chroma is plain arithmetic on the CPU,
+   cheap enough to repeat whenever a setting changes. */
+
+typedef struct srup_colorize_model srup_colorize_model;
+
+#define SRUP_COLORIZE_INPUT 512      /* the input size the models are trained for, and the default */
+#define SRUP_COLORIZE_MAX_INPUT 1024 /* largest input size accepted */
+
+/* Loads a colour model (safetensors with metadata srup.kind "colorize", about 450 MiB). device: a CUDA device index
+   (the CPU is not supported: SRUP_E_UNSUPPORTED_SETTING for -1). A model must be destroyed before
+   srup_device_release(device). SRUP_E_UNSUPPORTED_FILE for another kind of file. */
+SRUP_API srup_status srup_colorize_model_load(const wchar_t* path, int32_t device, srup_colorize_model** out);
+SRUP_API void srup_colorize_model_destroy(srup_colorize_model* m);
+
+typedef struct srup_colorize_model_info {
+    uint32_t size;
+    char id[64];           /* "ddcolor-artistic" */
+    char name[64];         /* for menus (UTF-8) */
+    char description[256]; /* one line about the model's colours and origin (UTF-8), may be empty */
+    int32_t device;
+    int32_t input_size;    /* SRUP_COLORIZE_INPUT */
+    uint64_t weight_bytes; /* device memory the weights hold */
+} srup_colorize_model_info;
+SRUP_API void srup_colorize_model_info_init(srup_colorize_model_info* info);
+SRUP_API srup_status srup_colorize_model_get_info(const srup_colorize_model* m, srup_colorize_model_info* out);
+
+typedef struct srup_colorize_options {
+    uint32_t size;
+    int32_t input_size; /* 0 = SRUP_COLORIZE_INPUT; else a multiple of 32 from 64 to SRUP_COLORIZE_MAX_INPUT */
+} srup_colorize_options;
+SRUP_API void srup_colorize_options_init(srup_colorize_options* o); /* input_size 0 */
+
+/* Predicts the chroma of the picture (only its lightness is used, so a colour picture is coloured anew). ab receives
+   2 * S * S floats (S = the input size): the a* plane, then the b* plane, rows of S, CIELAB units (about -100..100);
+   ab_count is the buffer's length in floats. Thread-safe for different models; one call at a time per model. */
+SRUP_API srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
+                                           const srup_colorize_options* o, float* ab, size_t ab_count);
+
+typedef struct srup_colorize_apply_options {
+    uint32_t size;
+    float strength;     /* chroma scale: 1 = the model's colours, 0 = grey, above 1 more saturated (up to 2) */
+    /* The buffer is the rectangle at (x, y) of a picture full_width x full_height (0 = the buffer's own size), so
+       patches and tiles get the same pixels as the whole picture. */
+    int32_t x, y, full_width, full_height;
+} srup_colorize_apply_options;
+SRUP_API void srup_colorize_apply_options_init(srup_colorize_apply_options* o); /* strength 1, the whole picture */
+/* Colours interleaved float RGB (sRGB, 0..1; values outside are clamped) in place: each pixel keeps its CIELAB
+   lightness and takes the chroma ab (ab_width x ab_height planes, as srup_colorize_predict writes them) resized
+   bilinearly to full_width x full_height (pixel centres aligned, edges clamped). Uses several CPU threads; no GPU. */
+SRUP_API srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_height,
+                                         const srup_colorize_apply_options* o, float* rgb, int32_t width,
+                                         int32_t height);
+
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 
 typedef struct srup_record srup_record;

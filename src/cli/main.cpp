@@ -14,6 +14,7 @@
 #include <charconv>
 #include <map>
 
+#include "colorize.h"
 #include "common.h"
 #include "job.h"
 #include "srup.h"
@@ -969,6 +970,145 @@ int cmd_color(const std::vector<std::string>& args) {
     return 0;
 }
 
+// Writes an 8-bit PNG of interleaved float RGB (rounded to nearest).
+void write_rgb_png(const std::string& path, const std::vector<float>& f, int W, int H) {
+    std::vector<uint8_t> rgb(f.size());
+    for (size_t i = 0; i < f.size(); ++i)
+        rgb[i] = static_cast<uint8_t>(std::min(std::max(f[i] * 255.0f + 0.5f, 0.0f), 255.0f));
+    const std::wstring out_path = upath(path).wstring();
+    srup_png_write_options po;
+    srup_png_write_options_init(&po);
+    po.path = out_path.c_str();
+    po.width = W;
+    po.height = H;
+    po.format = SRUP_FORMAT_RGB8;
+    po.pixels = rgb.data();
+    po.stride = static_cast<size_t>(W) * 3;
+    po.flags = SRUP_WRITE_OVERWRITE;
+    api_check(srup_png_write(&po), "write");
+}
+
+// colorize --ab-in: puts a saved chroma (tensor "ab" or "ab512", 2 x h x w, from --dump or the reference) on the
+// picture, with no model and no GPU: the chroma of the source put on an upscaled result, for instance.
+int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
+    SafeTensors st(upath(o.get("ab-in")));
+    const std::string key = st.has("ab") ? "ab" : "ab512";
+    const TensorInfo& ti = st.info(key);
+    SRUP_REQUIRE(ti.shape.size() == 3 && ti.shape[0] == 2, "--ab-in: " + key + " must be 2 x h x w");
+    const int aw = static_cast<int>(ti.shape[2]), ah = static_cast<int>(ti.shape[1]);
+    const std::vector<float> ab = st.read_f32(key);
+    const int W = srup_image_width(img), H = srup_image_height(img);
+    const uint8_t* src = srup_image_rgb8(img);
+    std::vector<float> f(static_cast<size_t>(W) * H * 3);
+    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
+    srup_colorize_apply_options ao;
+    srup_colorize_apply_options_init(&ao);
+    ao.strength = std::stof(o.get("strength", "1"));
+    Stopwatch sw;
+    api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
+    const double t_apply = sw.seconds();
+    write_rgb_png(o.positional[1], f, W, H);
+    if (o.has("dump")) {
+        SafeTensorsWriter w;
+        w.add_f32("ab", {2, ah, aw}, ab);
+        w.add_f32("out", {H, W, 3}, f);
+        w.write(upath(o.get("dump")));
+    }
+    std::printf("saved chroma %d x %d put on %d x %d in %.1f ms\n", aw, ah, W, H, t_apply * 1e3);
+    return 0;
+}
+
+// Colourisation of one black-and-white picture (no upscaling): the model's chroma at the input size, put on the
+// picture's own lightness, saved as an 8-bit PNG (rounded to nearest). --dump writes the chroma (ab, 2 x S x S) and
+// the colourised picture in float (out, H x W x 3) for the comparison with the reference; --reps times the
+// prediction; --profile adds the time of each part (with a synchronisation after each).
+int cmd_colorize(const std::vector<std::string>& args) {
+    const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "dump", "reps", "dump-features", "ab-in"});
+    if (o.positional.size() != 2) throw UsageError("colorize needs <in> <out.png>");
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    const int device = std::stoi(o.get("gpu", "0"));
+    const int S = std::stoi(o.get("input-size", "512"));
+    const int reps = std::max(1, std::stoi(o.get("reps", "1")));
+
+    srup_image* img = nullptr;
+    api_check(srup_image_load(upath(o.positional[0]).wstring().c_str(), &img), "load the picture");
+    std::unique_ptr<srup_image, void (*)(srup_image*)> img_owner(img, srup_image_destroy);
+    const int W = srup_image_width(img), H = srup_image_height(img);
+    Stopwatch sw;
+    if (o.has("ab-in")) return colorize_with_saved_chroma(o, img);
+    srup_colorize_model* m = nullptr;
+    api_check(srup_colorize_model_load(upath(o.need("model")).wstring().c_str(), device, &m), "load the colour model");
+    std::unique_ptr<srup_colorize_model, void (*)(srup_colorize_model*)> m_owner(m, srup_colorize_model_destroy);
+    const double t_load = sw.seconds();
+    srup_colorize_model_info info;
+    srup_colorize_model_info_init(&info);
+    api_check(srup_colorize_model_get_info(m, &info), "model info");
+
+    srup_colorize_options co;
+    srup_colorize_options_init(&co);
+    co.input_size = S;
+    std::vector<float> ab(2 * static_cast<size_t>(S) * S);
+    sw = Stopwatch();
+    api_check(srup_colorize_predict(m, img, &co, ab.data(), ab.size()), "predict");
+    const double t_first = sw.seconds();
+    double best = 1e30, total = 0;
+    for (int r = 0; r < reps; ++r) {
+        sw = Stopwatch();
+        api_check(srup_colorize_predict(m, img, &co, ab.data(), ab.size()), "predict");
+        const double t = sw.seconds();
+        best = std::min(best, t);
+        total += t;
+    }
+
+    srup_colorize_apply_options ao;
+    srup_colorize_apply_options_init(&ao);
+    ao.strength = std::stof(o.get("strength", "1"));
+    const uint8_t* src = srup_image_rgb8(img);
+    std::vector<float> f(static_cast<size_t>(W) * H * 3);
+    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
+    sw = Stopwatch();
+    api_check(srup_colorize_apply(ab.data(), S, S, &ao, f.data(), W, H), "apply");
+    const double t_apply = sw.seconds();
+    write_rgb_png(o.positional[1], f, W, H);
+    if (o.has("dump")) {
+        SafeTensorsWriter w;
+        w.add_f32("ab", {2, S, S}, ab);
+        w.add_f32("out", {H, W, 3}, f);
+        w.write(upath(o.get("dump")));
+    }
+    std::printf("model %s (%s) on GPU %d, input %d x %d, strength %.2f; weights %.0f MiB\n", info.name, info.id, device,
+                S, S, ao.strength, static_cast<double>(info.weight_bytes) / 1048576.0);
+    std::printf("time: load %.1f ms, first prediction %.1f ms, prediction %.2f ms (best of %d; mean %.2f), apply %.1f ms "
+                "(%dx%d)\n",
+                t_load * 1e3, t_first * 1e3, best * 1e3, reps, total / reps * 1e3, t_apply * 1e3, W, H);
+    if (o.has("profile") || o.has("dump-features")) {
+        m_owner.reset();
+        SRUP_CUDA(cudaSetDevice(device));
+        Colorizer cz(upath(o.need("model")), device);
+        if (o.has("dump-features")) {
+            std::map<std::string, std::vector<float>> feats;
+            cz.set_feature_dump(&feats);
+            cz.predict(src, W, H, S, ab.data());
+            cz.set_feature_dump(nullptr);
+            SafeTensorsWriter w;
+            for (const auto& [k, v] : feats) w.add_f32(k, {static_cast<int64_t>(v.size())}, v);
+            w.write(upath(o.get("dump-features")));
+        }
+        if (!o.has("profile")) return 0;
+        float t[4] = {}, sum[4] = {};
+        cz.predict(src, W, H, S, ab.data(), t);
+        for (int r = 0; r < reps; ++r) {
+            cz.predict(src, W, H, S, ab.data(), t);
+            for (int k = 0; k < 4; ++k) sum[k] += t[k];
+        }
+        std::printf("profile (mean of %d, synchronised): input %.2f ms, encoder %.2f ms, pixel decoder %.2f ms, colour "
+                    "decoder and output %.2f ms; scratch %.0f MiB\n",
+                    reps, sum[0] / reps, sum[1] / reps, sum[2] / reps, sum[3] / reps,
+                    static_cast<double>(cz.scratch_bytes()) / 1048576.0);
+    }
+    return 0;
+}
+
 void usage() {
     std::printf("SR Upscale %s\n", srup_engine_version());
     std::printf(
@@ -988,6 +1128,11 @@ void usage() {
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"
         "                    restores the colours of a faded print (no upscaling)\n"
+        "  srupscale-cli colorize <in> <out.png> --model <colour model.safetensors> [--gpu <index>] [--input-size 512]\n"
+        "                    [--strength 1] [--dump <ab.safetensors>] [--reps N] [--profile] [--dump-features <f.safetensors>]\n"
+        "                    colours a black-and-white picture (no upscaling)\n"
+        "  srupscale-cli colorize <in> <out.png> --ab-in <ab.safetensors> [--strength 1] [--dump <f.safetensors>]\n"
+        "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
@@ -1020,6 +1165,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "predict") return cmd_predict(args);
         if (cmd == "upscale") return cmd_upscale(args);
         if (cmd == "color") return cmd_color(args);
+        if (cmd == "colorize") return cmd_colorize(args);
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
