@@ -84,10 +84,14 @@
   <data name="DownloadModelsButtonText.Text" xml:space="preserve"><value>Download models</value></data>
   <data name="DownloadModelsCommand" xml:space="preserve"><value>Download models...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
+  <data name="DownloadNameColorizeArtistic" xml:space="preserve"><value>Artistic colorizer</value></data>
+  <data name="DownloadNameColorizeNatural" xml:space="preserve"><value>Natural colorizer</value></data>
+  <data name="DownloadNameColorizeOldPhotos" xml:space="preserve"><value>Old photos colorizer</value></data>
   <data name="DownloadNameFlash" xml:space="preserve"><value>Flash model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
   <data name="DownloadNoteBf16" xml:space="preserve"><value>The full model at full precision. Suggested for cards with 16 GB or more.</value></data>
+  <data name="DownloadNoteColorize" xml:space="preserve"><value>For Restore colors: gives black-and-white photographs colours, on the graphics card. Listed under Color model once downloaded.</value></data>
   <data name="DownloadNoteFlash" xml:space="preserve"><value>A lighter, faster model for quick jobs and video. For stills the full model keeps more detail.</value></data>
   <data name="DownloadNoteInt8" xml:space="preserve"><value>The full model, made smaller. Suggested for cards with less than 16 GB.</value></data>
   <data name="DownloadNoteNeeds" xml:space="preserve"><value>The {0} ({1}) is downloaded with it.</value></data>
@@ -214,6 +218,7 @@
   <data name="ModelsFolderReset.Content" xml:space="preserve"><value>Default</value></data>
   <data name="ModelsFolderReset.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Use the models folder beside the program</value></data>
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
+  <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
   <data name="MsgCopyFailed" xml:space="preserve"><value>The result could not be copied: {0}</value></data>
   <data name="MsgDeviceLost" xml:space="preserve"><value>The graphics card stopped responding, and the model was unloaded. Press Upscale to load it again.</value></data>

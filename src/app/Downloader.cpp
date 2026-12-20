@@ -39,6 +39,20 @@ namespace srup_app
              L"vae/diffusion_pytorch_model.safetensors",
              L"Kandinsky-ImageSR-2.0-VAE.safetensors", 167666902ull,
              "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3", 0, nullptr, false},
+            // The colorizers of Restore colors (the owner's repository, Apache-2.0; sizes and hashes checked against the
+            // local files on 2026-12-20). deviceBytes: Colorize.h's 0.45 GiB of weights and 0.3 GiB of working memory.
+            {"ddcolor-modelscope", L"DownloadNameColorizeNatural", L"DownloadNoteColorize", DownloadKind::Colorizer,
+             L"https://huggingface.co/aoleg/colorize/resolve/92e17917a55aade00d5c5289e956a5154da9da98/ddcolor-modelscope.safetensors",
+             L"ddcolor-modelscope.safetensors", 456624156ull, "4ba898f4158de6ba941f60a5c78e8b4fc5752032b2f66191b1fa0de8cceadb96", 768ull << 20,
+             nullptr, false},
+            {"ddcolor-artistic", L"DownloadNameColorizeArtistic", L"DownloadNoteColorize", DownloadKind::Colorizer,
+             L"https://huggingface.co/aoleg/colorize/resolve/92e17917a55aade00d5c5289e956a5154da9da98/ddcolor-artistic.safetensors",
+             L"ddcolor-artistic.safetensors", 456624156ull, "bd0256cc8afb7e2d753081b77370c965d9fc4cbb731e825eb519a97bbfae9011", 768ull << 20,
+             nullptr, false},
+            {"old-photos-1", L"DownloadNameColorizeOldPhotos", L"DownloadNoteColorize", DownloadKind::Colorizer,
+             L"https://huggingface.co/aoleg/colorize/resolve/92e17917a55aade00d5c5289e956a5154da9da98/old-photos-1.safetensors",
+             L"old-photos-1.safetensors", 456624348ull, "12a4f063d92399f84066b7e5d3d40adec2fffcde02fd7058ac208c7eedd82ad6", 768ull << 20,
+             nullptr, false},
         };
         return files;
     }

@@ -114,6 +114,7 @@ namespace srup_app
             if (e.name.empty()) e.name = e.id;
             bool const duplicate = std::any_of(m_entries.begin(), m_entries.end(), [&](Entry const& o) { return o.id == e.id; });
             if (e.id.empty() || e.id.size() > 63 || duplicate) continue;
+            std::lock_guard<std::mutex> guard(m_lock); // a prediction holds an entry's path
             m_entries.push_back(std::move(e));
         }
         return m_entries.size();
@@ -131,9 +132,9 @@ namespace srup_app
         srup_status ignored;
         srup_status& st = status ? *status : ignored;
         st = SRUP_E_INVALID_ARGUMENT;
+        std::lock_guard<std::mutex> guard(m_lock);
         Entry const* e = Find(id);
         if (!e || !image || !m_api || !m_api->srup_colorize_model_load || device < 0) return nullptr;
-        std::lock_guard<std::mutex> guard(m_lock);
         if (m_model && (m_loadedId != id || m_device != device))
         {
             m_api->srup_colorize_model_destroy(m_model);

@@ -195,6 +195,7 @@ namespace winrt::SRUpscale::implementation
         void ChooseModelsFolder();
         void ChooseVaeFolder();
         std::wstring VaeTarget() const;
+        std::wstring ColorizeFolder() const;
         void OnDownloadChanged(srup_app::Downloader::Status const& s, bool removed);
         void ReportDownloadFailure(srup_app::Downloader::Status const& s);
         void UpdateDownloadUi();

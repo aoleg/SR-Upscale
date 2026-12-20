@@ -214,7 +214,7 @@ namespace winrt::SRUpscale::implementation
         // The colorizers of res\colorize\, listed from their files; each loads on the card at its first use, and is
         // freed whenever the upscaler's cards are released (before the upscaler loads, on Eject, on closing).
         auto colorizers = std::make_shared<Colorizers>();
-        colorizers->Scan(Ctx().engine, Ctx().exeDir + L"colorize\\");
+        colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
         m_colorizers = colorizers;
         if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
         UpdateColorUi();

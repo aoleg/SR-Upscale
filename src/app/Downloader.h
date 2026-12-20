@@ -20,11 +20,13 @@ namespace srup_app
 {
     // The files the application offers for download (UI design 7): one catalogue, so a new file is one more entry and
     // no more buttons or commands. The URLs name the upstream commit, so the files cannot change under the hashes.
-    enum class DownloadKind { Upscaler, Vae };
+    // Upscalers and the VAE go to the models and VAE folders; colorizers to the application's own colorize\ folder,
+    // where Colorizers::Scan lists them (owner, 2026-12-20: never the models folder).
+    enum class DownloadKind { Upscaler, Vae, Colorizer };
 
     struct DownloadFile
     {
-        char const* id;          // stable name: "int8", "flash-int8", "bf16", "vae"
+        char const* id;          // stable name: "int8", "flash-int8", "bf16", "vae"; a colorizer's is its metadata id
         wchar_t const* nameKey;  // resource key of the display name ("INT8 model")
         wchar_t const* noteKey;  // resource key of the line under the choice, with {0} the graphics memory; may be null
         DownloadKind kind;
@@ -37,7 +39,8 @@ namespace srup_app
         bool firstRun;           // offered in the first-run banner's menu
     };
 
-    // In the order the lists show them: the suggested upscaler first, the VAE last (it comes with the first upscaler).
+    // In the order the lists show them: the suggested upscaler first, the VAE after the upscalers (it comes with the
+    // first one), then the colorizers.
     // A download's key (Downloader::Request::key) is its index here.
     std::vector<DownloadFile> const& DownloadFiles();
     DownloadFile const* FindDownload(std::string_view id);
