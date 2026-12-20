@@ -598,6 +598,8 @@ namespace winrt::SRUpscale::implementation
             else if (paused) RunStatusText().Text(StrF(L"RunStatusVideoPaused", {name, done, total}));
             else if (p.framesPerSecond > 0 && p.framesTotal > p.framesDone)
                 RunStatusText().Text(StrF(L"RunStatusVideo", {name, done, total, Rate(p.framesPerSecond), Duration(VideoSecondsLeft(p))}));
+            // Every frame made: the encoder's last frames and the file's end are written.
+            else if (p.framesTotal > 0 && p.framesDone >= p.framesTotal) RunStatusText().Text(StrF(L"RunStatusSaving", {name}));
             else RunStatusText().Text(StrF(L"RunStatusVideoStart", {name}));
             RefreshRow(id);
             UpdateVideoUi();
