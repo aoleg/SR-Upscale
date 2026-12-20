@@ -205,7 +205,8 @@ SRUP_API srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, i
 typedef struct srup_memory_estimate {
     uint32_t size;
     uint64_t device_weights; /* transformer + VAE as held on the GPU */
-    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces */
+    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces: for the grid's tile size, or for the
+                                largest fitted tile (1152 x 1152) without a grid */
     uint64_t device_runtime; /* CUDA context and kernels (measured constant, approximate) */
     uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
     uint64_t host_job; /* the job's input copy and full tile cache for this grid (0 without a grid) */

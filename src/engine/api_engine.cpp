@@ -175,8 +175,9 @@ std::string device_label(const EngineSlot& s) {
     }
 }
 
-constexpr size_t kTileElems = static_cast<size_t>(3) * kTileOut * kTileOut;
-constexpr size_t kLatElems = static_cast<size_t>(16) * (kTileOut / 8) * (kTileOut / 8);
+// per-tile buffers, sized for the largest tile of any plan
+constexpr size_t kTileElems = static_cast<size_t>(3) * kMaxTileOut * kMaxTileOut;
+constexpr size_t kLatElems = static_cast<size_t>(16) * (kMaxTileOut / 8) * (kMaxTileOut / 8);
 
 // Marks an object busy for one call; SRUP_E_BUSY if it already is.
 class BusyFlag {
@@ -307,27 +308,29 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     const Grid& g = job.grid();
     const int r = idx / g.cols(), c = idx % g.cols();
     cudaStream_t s = nullptr;
+    const int TW = g.tile_w, TH = g.tile_h;
+    const size_t tile_elems = 3 * g.tile_pixels(), lat_elems = static_cast<size_t>(16) * (TW / 8) * (TH / 8);
     Stopwatch sw;
-    bicubic_tile(job.padded().data(), g.Hp, g.Wp, g.tops[r], g.lefts[c], g.lq, kTileOut, e.h_tile.data());
-    SRUP_CUDA(cudaMemcpyAsync(e.d_tile.get(), e.h_tile.data(), kTileElems * 4, cudaMemcpyHostToDevice, s));
+    bicubic_tile(job.padded().data(), g.Hp, g.Wp, g.tops[r], g.lefts[c], g.lq_w, g.lq_h, TW, TH, e.h_tile.data());
+    SRUP_CUDA(cudaMemcpyAsync(e.d_tile.get(), e.h_tile.data(), tile_elems * 4, cudaMemcpyHostToDevice, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.bicubic_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->vae()->encode(e.d_tile.as<float>(), kTileOut, kTileOut, e.d_mode.as<bf16>(), e.d_lq.as<float>(), s);
+    e.up->vae()->encode(e.d_tile.as<float>(), TH, TW, e.d_mode.as<bf16>(), e.d_lq.as<float>(), s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.encode_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->transformer()->predict(e.d_lq.as<float>(), t, e.d_pred.as<float>(), s);
-    dit_correct(e.d_lq.as<float>(), e.d_pred.as<float>(), t, e.d_corr.as<float>(), kLatElems, s);
+    e.up->transformer()->predict(e.d_lq.as<float>(), TH / 8, TW / 8, t, e.d_pred.as<float>(), s);
+    dit_correct(e.d_lq.as<float>(), e.d_pred.as<float>(), t, e.d_corr.as<float>(), lat_elems, s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.predict_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->vae()->decode(e.d_corr.as<float>(), kTileOut / 8, kTileOut / 8, nullptr, s, e.d_out.as<bf16>());
-    auto out = std::make_unique<uint16_t[]>(kTileElems);
-    SRUP_CUDA(cudaMemcpyAsync(out.get(), e.d_out.get(), kTileElems * 2, cudaMemcpyDeviceToHost, s));
+    e.up->vae()->decode(e.d_corr.as<float>(), TH / 8, TW / 8, nullptr, s, e.d_out.as<bf16>());
+    auto out = std::make_unique<uint16_t[]>(tile_elems);
+    SRUP_CUDA(cudaMemcpyAsync(out.get(), e.d_out.get(), tile_elems * 2, cudaMemcpyDeviceToHost, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.decode_ms = 1e3 * sw.seconds();
     return out;
@@ -506,7 +509,8 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t want = scratch_device_bytes(fused, s.attention, g.tile_w, g.tile_h) +
+                                  (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);
@@ -1035,7 +1039,9 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         SpillGuard spill_guard;
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
-            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const Grid& jg = J.grid();
+            const uint64_t want = scratch_device_bytes(fused, s.attention, jg.tile_w, jg.tile_h) +
+                                  (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);

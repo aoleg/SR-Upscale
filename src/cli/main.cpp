@@ -29,6 +29,7 @@
 #include "model_info.h"
 #include "safetensors.h"
 #include "vae.h"
+#include "wavelet.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
@@ -347,9 +348,12 @@ int cmd_predict(const std::vector<std::string>& args) {
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
     DeviceBuffer lq = load_f32(in, o.get("key", "lq"), &shape);
-    SRUP_REQUIRE(shape.size() == 4 && shape[1] == 16 && shape[2] == Transformer::kLatent &&
-                     shape[3] == Transformer::kLatent,
-                 "predict: input latent must be [1, 16, 128, 128]");
+    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] > 0 && shape[3] > 0 &&
+                     shape[2] % 2 == 0 && shape[3] % 2 == 0 && shape[2] <= Transformer::kMaxLatent &&
+                     shape[3] <= Transformer::kMaxLatent,
+                 "predict: input latent must be [1, 16, h, w], h and w even and at most " +
+                     std::to_string(Transformer::kMaxLatent));
+    const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
     float t = 0.f;
     if (o.has("t")) {
         t = std::stof(o.get("t"));
@@ -367,7 +371,7 @@ int cmd_predict(const std::vector<std::string>& args) {
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
-    const size_t n = static_cast<size_t>(16) * Transformer::kLatent * Transformer::kLatent;
+    const size_t n = static_cast<size_t>(16) * lh * lw;
     DeviceBuffer pred(n * 4), corr(n * 4);
     const int reps = std::stoi(o.get("reps", "1"));
     double best = 1e9;
@@ -375,7 +379,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         if (r == 1) tr.set_debug_dump(nullptr, {});
         SRUP_CUDA(cudaDeviceSynchronize());
         Stopwatch sw;
-        tr.predict(lq.as<float>(), t, pred.as<float>(), nullptr);
+        tr.predict(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
         best = std::min(best, sw.seconds());
     }
@@ -393,7 +397,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         for (int r = 0; r < std::max(reps, 3); ++r) {
             SRUP_CUDA(cudaDeviceSynchronize());
             Stopwatch sw;
-            tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+            tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
             SRUP_CUDA(cudaStreamSynchronize(cs));
             eager = std::min(eager, sw.seconds());
         }
@@ -401,7 +405,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         cudaGraph_t graph = nullptr;
         cudaGraphExec_t exec = nullptr;
         SRUP_CUDA(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal));
-        tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+        tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
         SRUP_CUDA(cudaStreamEndCapture(cs, &graph));
         SRUP_CUDA(cudaGraphInstantiate(&exec, graph, 0));
         const double cap_ms = cap_sw.seconds() * 1e3;
@@ -427,17 +431,17 @@ int cmd_predict(const std::vector<std::string>& args) {
         SRUP_CUDA(cudaStreamDestroy(cs));
     }
     SafeTensorsWriter w;
-    const std::vector<int64_t> lshape = {1, 16, Transformer::kLatent, Transformer::kLatent};
+    const std::vector<int64_t> lshape = {1, 16, lh, lw};
     w.add_f32("prediction", lshape, download_f32(pred.as<float>(), n));
     w.add_f32("corrected", lshape, download_f32(corr.as<float>(), n));
     if (o.has("vae")) {
         tr.release_scratch();
         Vae vae(upath(o.get("vae")));
-        const int H = 8 * Transformer::kLatent;
-        DeviceBuffer rgb(static_cast<size_t>(3) * H * H * 4);
-        vae.decode(corr.as<float>(), Transformer::kLatent, Transformer::kLatent, rgb.as<float>(), nullptr);
+        const int H = 8 * lh, W = 8 * lw;
+        DeviceBuffer rgb(static_cast<size_t>(3) * H * W * 4);
+        vae.decode(corr.as<float>(), lh, lw, rgb.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
-        w.add_f32("decoded", {1, 3, H, H}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * H));
+        w.add_f32("decoded", {1, 3, H, W}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * W));
     }
     w.write(upath(o.need("out")));
     if (o.has("dump")) dbg.write(upath(o.get("dump")));
@@ -992,6 +996,51 @@ int cmd_window_table(const std::vector<std::string>& args) {
     return 0;
 }
 
+// wavelet: Flash's wavelet step on the CPU (test aid). With --in, --scale and --blend: the whole-picture bicubic of
+// the input and the step applied to the tensor `blend` (float [1, 3, H*scale, W*scale]) of --blend, written to --out
+// as `bicubic` and `result`. With --size N: the time of the bicubic (N/4 to N, x4) and the step on an N x N picture.
+int cmd_wavelet(const std::vector<std::string>& args) {
+    Opts o = parse_opts("wavelet", args, {}, {"in", "scale", "blend", "out", "size", "reps"});
+    if (o.has("size")) {
+        const int N = std::stoi(o.get("size")), n = N / 4, reps = std::stoi(o.get("reps", "3"));
+        std::vector<float> img(static_cast<size_t>(3) * n * n), sr(static_cast<size_t>(3) * N * N), ref(sr.size());
+        uint32_t s = 12345;
+        auto rnd = [&] { return (s = s * 1664525u + 1013904223u) / 4294967296.0f; };
+        for (float& v : img) v = rnd();
+        double tb = 1e9, tw = 1e9;
+        for (int r = 0; r < reps; ++r) {
+            for (float& v : sr) v = rnd();
+            Stopwatch sw;
+            bicubic_region(img.data(), n, n, n, n, 4, 0, 0, N, N, ref.data());
+            tb = std::min(tb, sw.seconds());
+            Stopwatch sw2;
+            wavelet_correct(sr.data(), ref.data(), N, N);
+            tw = std::min(tw, sw2.seconds());
+        }
+        std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms, together %.0f ms (best of %d)\n", N, N, tb * 1e3,
+                    tw * 1e3, (tb + tw) * 1e3, reps);
+        return 0;
+    }
+    RgbImage in = load_image_srgb(upath(o.need("in")));
+    const int scale = std::stoi(o.need("scale"));
+    const int H = in.height, W = in.width, OH = H * scale, OW = W * scale;
+    std::vector<float> planar = to_planar_f32(in);
+    SafeTensors st(upath(o.need("blend")));
+    SRUP_REQUIRE(st.info("blend").numel() == static_cast<int64_t>(3) * OH * OW, "wavelet: blend is not 3 x H*scale x W*scale");
+    std::vector<float> sr = st.read_f32("blend"), ref(static_cast<size_t>(3) * OH * OW);
+    Stopwatch sw;
+    bicubic_region(planar.data(), H, W, H, W, scale, 0, 0, OW, OH, ref.data());
+    const double tb = sw.seconds();
+    SafeTensorsWriter w;
+    w.add_f32("bicubic", {1, 3, OH, OW}, ref);
+    Stopwatch sw2;
+    wavelet_correct(sr.data(), ref.data(), OW, OH);
+    std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms\n", OW, OH, tb * 1e3, sw2.seconds() * 1e3);
+    w.add_f32("result", {1, 3, OH, OW}, sr);
+    w.write(upath(o.need("out")));
+    return 0;
+}
+
 // bicubic-tile: the pipeline's bicubic tile (row, col) of an image, for comparison with the reference dump
 int cmd_bicubic_tile(const std::vector<std::string>& args) {
     Opts o = parse_opts("bicubic-tile", args, {}, {"in", "scale", "overlap", "row", "col", "out"});
@@ -1349,6 +1398,7 @@ void usage() {
         "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
+        "  srupscale-cli wavelet --in <image> --scale <s> --blend <file.safetensors> --out <file.safetensors> | --size <N>\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
@@ -1397,6 +1447,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
+        if (cmd == "wavelet") return cmd_wavelet(args);
         usage();
         return 2;
     } catch (const UsageError& e) {

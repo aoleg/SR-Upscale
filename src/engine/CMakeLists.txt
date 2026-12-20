@@ -23,6 +23,7 @@ add_library(srup_engine STATIC
     vae.cpp
     dit.cpp
     dit_kernels.cu
+    flash_kernels.cu
     image_io.cpp
     image_write.cpp
     upscaler.cpp
@@ -32,6 +33,7 @@ add_library(srup_engine STATIC
     int8_attention.cpp
     hash.cpp
     tiling.cpp
+    wavelet.cpp
     api_memory.cpp
     api_query.cpp
     api_engine.cpp

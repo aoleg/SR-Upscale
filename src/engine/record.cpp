@@ -35,7 +35,7 @@ namespace {
 constexpr const char* kRecordKeyword = "SR-Upscale-Record";
 constexpr const char* kRecordTitle = "SR Upscale parameters";
 constexpr const char* kSoftwareName = "SR Upscale";
-// 1.1: "upscale.tiling" (a record without it is from the 1024 grid)
+// 1.1: "upscale.tiling" (a record without it is from the 1024 grid) and "model.variant"
 constexpr int kMajor = 1, kMinor = 1;
 constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
 
@@ -622,7 +622,11 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
              ", \"overlap\": " + num(s.overlap) + ", \"tiling\": " + q(tiling_name(g)) + "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
-             (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"precision\": \"" +
+             (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +
+             (b.transformer.variant == SRUP_VARIANT_FLASH ? "Flash"
+              : b.transformer.variant == SRUP_VARIANT_4B  ? "4B"
+                                                          : "other") +
+             "\", \"precision\": \"" +
              precision_name(b.transformer.precision) + "\", \"bytes\": " + std::to_string(b.transformer.file_bytes) +
              ", \"fingerprint\": " + q(b.transformer.fingerprint) + "},\n";
         j += "  \"vae\": {\"name\": " + q(b.vae_name) + ", \"kind\": \"vae\", \"layout\": \"" +
