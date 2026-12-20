@@ -21,6 +21,11 @@
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
+  <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4 when it is finished</value></data>
+  <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>
+  <data name="AfterInterruptedNote.Text" xml:space="preserve"><value>A video whose upscale was paused by closing the program, or stopped by a crash, is kept as a fragmented MP4. It plays in most players; some televisions and editors need a standard MP4. The rewrite copies the file once, without encoding it again. MKV files need no rewrite.</value></data>
+  <data name="AfterInterruptedRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>After a video that was interrupted</value></data>
+  <data name="AfterInterruptedRadios.Header" xml:space="preserve"><value>After a video that was interrupted</value></data>
   <data name="AfterLabelText.Text" xml:space="preserve"><value>After</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
@@ -441,6 +446,50 @@
   <data name="VaeRowMissing" xml:space="preserve"><value>VAE: not found</value></data>
   <data name="VaeRowMissingCaption" xml:space="preserve"><value>Every model needs it.</value></data>
   <data name="VaeRowTitle" xml:space="preserve"><value>VAE, {0}</value></data>
+  <data name="VideoBitDepth10.Content" xml:space="preserve"><value>10-bit</value></data>
+  <data name="VideoBitDepth8.Content" xml:space="preserve"><value>8-bit</value></data>
+  <data name="VideoBitDepthCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Bit depth</value></data>
+  <data name="VideoBitDepthCombo.Header" xml:space="preserve"><value>Bit depth</value></data>
+  <data name="VideoCodecCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video codec</value></data>
+  <data name="VideoCodecCombo.Header" xml:space="preserve"><value>Codec</value></data>
+  <data name="VideoCodecH264.Content" xml:space="preserve"><value>H.264</value></data>
+  <data name="VideoCodecH265.Content" xml:space="preserve"><value>H.265 (HEVC)</value></data>
+  <data name="VideoCodecNameH264" xml:space="preserve"><value>H.264, 8-bit</value></data>
+  <data name="VideoCodecNameH265" xml:space="preserve"><value>H.265, {0}-bit</value></data>
+  <data name="VideoCodecNoteH264" xml:space="preserve"><value>H.264 plays almost everywhere. It is always 8-bit; 10-bit comes with H.265.</value></data>
+  <data name="VideoCodecNoteH265" xml:space="preserve"><value>H.265 gives smaller files at the same quality, and 10-bit avoids banding in skies and shadows. Older players and televisions may not play it. It is made by the NVIDIA encoder.</value></data>
+  <data name="VideoCodecNoteNoH265" xml:space="preserve"><value>H.265 needs the NVIDIA encoder, which did not start on this computer.</value></data>
+  <data name="VideoCodecNoteNoTenBit" xml:space="preserve"><value>H.265 gives smaller files at the same quality. This NVIDIA encoder makes 8-bit H.265 only.</value></data>
+  <data name="VideoEncoderAuto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="VideoEncoderCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video encoder</value></data>
+  <data name="VideoEncoderCombo.Header" xml:space="preserve"><value>Encoder</value></data>
+  <data name="VideoEncoderNoteAuto" xml:space="preserve"><value>Automatic uses the NVIDIA encoder, or the Windows H.264 encoder on the processor when the NVIDIA one cannot be used.</value></data>
+  <data name="VideoEncoderNoteMissing" xml:space="preserve"><value>The encoder chosen earlier ({0}) did not start on this computer.</value></data>
+  <data name="VideoEncoderNoteNone" xml:space="preserve"><value>No video encoder started on this computer, so videos cannot be upscaled.</value></data>
+  <data name="VideoEncoderNoteWindowsH265" xml:space="preserve"><value>The Windows encoder makes H.264 only, so it cannot be chosen with H.265.</value></data>
+  <data name="VideoEncoderNvidia" xml:space="preserve"><value>NVIDIA</value></data>
+  <data name="VideoEncoderWindows" xml:space="preserve"><value>Windows (CPU)</value></data>
+  <data name="VideoFormatAuto.Content" xml:space="preserve"><value>Automatic</value></data>
+  <data name="VideoFormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video file format</value></data>
+  <data name="VideoFormatCombo.Header" xml:space="preserve"><value>File format</value></data>
+  <data name="VideoFormatMkv.Content" xml:space="preserve"><value>MKV</value></data>
+  <data name="VideoFormatMp4.Content" xml:space="preserve"><value>MP4</value></data>
+  <data name="VideoFormatNoteAuto" xml:space="preserve"><value>MP4, or MKV when the source has sound or subtitles that MP4 cannot hold.</value></data>
+  <data name="VideoFormatNoteMkv" xml:space="preserve"><value>MKV holds any sound and subtitles; some players and editors do not open it.</value></data>
+  <data name="VideoFormatNoteMp4" xml:space="preserve"><value>MP4 plays almost everywhere.</value></data>
+  <data name="VideoIntro.Text" xml:space="preserve"><value>How upscaled videos are written. The output size (HD, Full HD, 2x or 4x) is chosen for each video in the main window.</value></data>
+  <data name="VideoQualityBalanced.Content" xml:space="preserve"><value>Balanced</value></data>
+  <data name="VideoQualityCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video quality</value></data>
+  <data name="VideoQualityCombo.Header" xml:space="preserve"><value>Quality</value></data>
+  <data name="VideoQualityHigh.Content" xml:space="preserve"><value>High</value></data>
+  <data name="VideoQualityHighest.Content" xml:space="preserve"><value>Highest</value></data>
+  <data name="VideoQualityNoteBalanced" xml:space="preserve"><value>Smaller files; the finest added detail may soften slightly.</value></data>
+  <data name="VideoQualityNoteHigh" xml:space="preserve"><value>Keeps the detail the upscale added. The suggested level.</value></data>
+  <data name="VideoQualityNoteHighest" xml:space="preserve"><value>For further editing: very close to the frames as upscaled, with much larger files.</value></data>
+  <data name="VideoQualityNoteSmall" xml:space="preserve"><value>The smallest files. Some of the detail the upscale added is softened.</value></data>
+  <data name="VideoQualitySmall.Content" xml:space="preserve"><value>Small files</value></data>
+  <data name="VideoSection.Text" xml:space="preserve"><value>Video</value></data>
+  <data name="VideoWrittenAs" xml:space="preserve"><value>Videos are written as {0} by the {1} encoder.</value></data>
   <data name="ViewerLoading" xml:space="preserve"><value>Reading {0}...</value></data>
   <data name="ViewerPanel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Image viewer</value></data>
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>

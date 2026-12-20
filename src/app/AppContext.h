@@ -4,6 +4,7 @@
 #include "EngineApi.h"
 #include "Settings.h"
 #include "Version.h"
+#include "VideoOptions.h"
 
 #include <string>
 
@@ -25,6 +26,7 @@ namespace srup_app
         bool settingsWritable = true;
         HWND mainHwnd = nullptr;   // the main window, owner of the file dialogs
         EngineApi engine;          // the engine's functions; set on the UI thread once srupengine.dll has loaded, then fixed
+        EncoderSupport videoEncoders; // the video encoders that started, probed once at start (VideoOptions.h)
 
         void Load();
         bool Save();

@@ -39,6 +39,7 @@ namespace srup_app
         }
         settingsPath = homeDir + kSettingsFileName;
         settings = LoadSettings(settingsPath);
+        videoEncoders = ProbeVideoEncoders();
     }
 
     bool AppContext::Save()

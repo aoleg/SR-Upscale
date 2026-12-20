@@ -125,6 +125,7 @@
     <ClInclude Include="SettingsDialog.xaml.h"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClInclude>
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="Settings.h" />
+    <ClInclude Include="VideoOptions.h" />
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Queue.h" />
     <ClInclude Include="Grey.h" />
@@ -189,6 +190,7 @@
     <ClCompile Include="AppContext.cpp" />
     <ClCompile Include="Pickers.cpp" />
     <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="VideoOptions.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

@@ -75,6 +75,30 @@ namespace srup_app
         BucketSettings buckets; // with resize.mode Auto
     };
 
+    // Settings > Video (video plan, section 5, work package V5). How an upscaled video is encoded; the output mode (HD,
+    // Full HD, 2x, 4x) belongs to each job, not here. VideoOptions.h resolves these choices against the encoders that work.
+    enum class VideoCodec { H264 = 0, H265 = 1 };
+    enum class VideoContainer { Automatic = 0, Mp4 = 1, Mkv = 2 }; // Automatic: MP4, or MKV when the source needs it
+    enum class VideoEncoder { Automatic = 0, Nvidia = 1, Windows = 2 }; // Windows: Media Foundation's H.264 on the CPU
+    // Named quality levels, smallest file first; the encoder settings behind each are calibrated by the video module.
+    enum class VideoQuality { Small = 0, Balanced = 1, High = 2, Highest = 3 };
+    // After a run that was interrupted (paused by closing the app, or a crash): offer the rewrite as a standard MP4 when
+    // the job is finished, or leave the fragmented file as it is.
+    enum class AfterInterrupted { Ask = 0, Leave = 1 };
+
+    struct VideoSettings
+    {
+        VideoCodec codec = VideoCodec::H264;
+        // The bit depth used with H.265: 8 or 10. H.264 is always 8-bit (VideoOptions.h: EffectiveBitDepth), so this keeps
+        // the user's H.265 choice while H.264 is selected.
+        int32_t h265BitDepth = 10;
+        VideoContainer container = VideoContainer::Automatic;
+        VideoEncoder encoder = VideoEncoder::Automatic;
+        VideoQuality quality = VideoQuality::High; // the level matching CRF 18 of the clip test
+        AfterInterrupted afterInterrupted = AfterInterrupted::Ask;
+        bool operator==(VideoSettings const&) const = default;
+    };
+
     struct Settings
     {
         // Main window
@@ -98,6 +122,9 @@ namespace srup_app
         int32_t jpegQuality = 95;               // 1..100, JPEG only
         std::wstring treeCopyFolder;            // where a copy of a folder tree goes; empty = beside the source folder
         bool saveGreyAsGreyscale = false;       // a black-and-white source gives a one-channel result (Grey.h)
+
+        // Settings dialog: video
+        VideoSettings video;
 
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel

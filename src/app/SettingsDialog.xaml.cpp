@@ -41,6 +41,7 @@ namespace winrt::SRUpscale::implementation
         hstring tag = item ? unbox_value<hstring>(item.Tag()) : L"models";
         ModelsPanel().Visibility(tag == L"models" ? Visibility::Visible : Visibility::Collapsed);
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
+        VideoPanel().Visibility(tag == L"video" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
         AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
@@ -58,6 +59,9 @@ namespace winrt::SRUpscale::implementation
         FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
         JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
         JpegQualityBox().Value(s.jpegQuality);
+        VideoFormatCombo().SelectedIndex(static_cast<int32_t>(s.video.container));
+        VideoQualityCombo().SelectedIndex(static_cast<int32_t>(s.video.quality));
+        AfterInterruptedRadios().SelectedIndex(static_cast<int32_t>(s.video.afterInterrupted));
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
@@ -75,6 +79,7 @@ namespace winrt::SRUpscale::implementation
         DetailSlider().Value(b.slider);
         m_loading = false;
         UpdateOutputUi();
+        UpdateVideoUi();
         UpdateMinimumTiers();
     }
 
@@ -392,6 +397,112 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
+    }
+
+    // ---- video -------------------------------------------------------------------------------------------------
+
+    // The controls from the settings and the encoders that started: H.265 and 10-bit only where the NVIDIA encoder makes
+    // them, the Windows encoder not with H.265, an encoder chosen earlier that did not start shown as Automatic (the
+    // setting itself is kept, so it applies again on a computer where it starts), and a line saying what a job gets.
+    void SettingsDialog::UpdateVideoUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto& v = Ctx().settings.video;
+        EncoderSupport const& enc = Ctx().videoEncoders;
+        bool const h265 = v.codec == VideoCodec::H265;
+        VideoCodecH265Item().IsEnabled(CanOfferH265(enc));
+        VideoCodecCombo().SelectedIndex(h265 ? 1 : 0);
+        VideoBitDepth10Item().IsEnabled(CanOfferTenBit(enc));
+        VideoBitDepthCombo().SelectedIndex(EffectiveBitDepth(v) == 10 ? 1 : 0);
+        VideoBitDepthCombo().IsEnabled(h265 && CanOfferTenBit(enc));
+        VideoCodecNote().Text(Str(!CanOfferH265(enc) ? L"VideoCodecNoteNoH265"
+                                  : !h265        ? L"VideoCodecNoteH264"
+                                  : CanOfferTenBit(enc) ? L"VideoCodecNoteH265"
+                                                        : L"VideoCodecNoteNoTenBit"));
+        VideoFormatNote().Text(Str(v.container == VideoContainer::Mp4   ? L"VideoFormatNoteMp4"
+                                   : v.container == VideoContainer::Mkv ? L"VideoFormatNoteMkv"
+                                                                        : L"VideoFormatNoteAuto"));
+        VideoQualityNote().Text(Str(v.quality == VideoQuality::Small      ? L"VideoQualityNoteSmall"
+                                    : v.quality == VideoQuality::Balanced ? L"VideoQualityNoteBalanced"
+                                    : v.quality == VideoQuality::Highest  ? L"VideoQualityNoteHighest"
+                                                                          : L"VideoQualityNoteHigh"));
+
+        auto encoderName = [](VideoEncoder e) {
+            return Str(e == VideoEncoder::Nvidia ? L"VideoEncoderNvidia" : e == VideoEncoder::Windows ? L"VideoEncoderWindows" : L"VideoEncoderAuto");
+        };
+        // The list is made once: the encoders are probed at start, and replacing a combo box's items inside its own
+        // selection change brings WinUI down. Later updates only enable, disable and select.
+        if (m_videoEncoders.empty())
+        {
+            m_videoEncoders = {VideoEncoder::Automatic};
+            for (VideoEncoder e : ListedEncoders(enc)) m_videoEncoders.push_back(e);
+            for (VideoEncoder e : m_videoEncoders)
+            {
+                ComboBoxItem item;
+                item.Content(box_value(encoderName(e)));
+                VideoEncoderCombo().Items().Append(item);
+            }
+        }
+        int32_t selected = 0;
+        for (size_t i = 0; i < m_videoEncoders.size(); ++i)
+        {
+            // An encoder that cannot make the codec at all (Windows with H.265) is listed but cannot be chosen.
+            VideoEncoderCombo().Items().GetAt(static_cast<uint32_t>(i)).as<ComboBoxItem>().IsEnabled(
+                m_videoEncoders[i] == VideoEncoder::Automatic || EncoderCan(enc, m_videoEncoders[i], v.codec, 8));
+            if (m_videoEncoders[i] == v.encoder) selected = static_cast<int32_t>(i);
+        }
+        VideoEncoderCombo().SelectedIndex(selected);
+
+        // What a job gets now, with a source MP4 can hold.
+        ResolvedVideo const r = ResolveVideo(v, enc, {});
+        std::wstring note;
+        if (!r.ok) note = Str(L"VideoEncoderNoteNone");
+        else
+        {
+            if (v.encoder != VideoEncoder::Automatic && selected == 0)
+                note = std::wstring(StrF(L"VideoEncoderNoteMissing", {std::wstring(encoderName(v.encoder))})) + L" ";
+            else if (v.encoder == VideoEncoder::Automatic) note = std::wstring(Str(L"VideoEncoderNoteAuto")) + L" ";
+            if (h265 && enc.windowsH264) note += std::wstring(Str(L"VideoEncoderNoteWindowsH265")) + L" ";
+            std::wstring const codec = r.codec == VideoCodec::H265 ? std::wstring(StrF(L"VideoCodecNameH265", {std::to_wstring(r.bitDepth)}))
+                                                                   : std::wstring(Str(L"VideoCodecNameH264"));
+            note += StrF(L"VideoWrittenAs", {codec, std::wstring(encoderName(r.encoder))});
+        }
+        VideoEncoderNote().Text(note);
+        m_loading = was;
+    }
+
+    void SettingsDialog::OnVideoChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& v = Ctx().settings.video;
+        auto combo = sender.as<ComboBox>();
+        int32_t const i = combo.SelectedIndex();
+        if (i < 0) return;
+        if (combo == VideoCodecCombo())
+        {
+            v.codec = i == 1 ? VideoCodec::H265 : VideoCodec::H264;
+            // H.265 needs the NVIDIA encoder: a chosen Windows encoder goes back to Automatic (as Settings::Normalize does).
+            if (v.codec == VideoCodec::H265 && v.encoder == VideoEncoder::Windows) v.encoder = VideoEncoder::Automatic;
+        }
+        else if (combo == VideoBitDepthCombo())
+        {
+            // Only enabled with H.265, where it is the stored choice.
+            if (v.codec == VideoCodec::H265) v.h265BitDepth = i == 1 ? 10 : 8;
+        }
+        else if (combo == VideoFormatCombo() && i <= 2) v.container = static_cast<VideoContainer>(i);
+        else if (combo == VideoQualityCombo() && i <= 3) v.quality = static_cast<VideoQuality>(i);
+        else if (combo == VideoEncoderCombo() && static_cast<size_t>(i) < m_videoEncoders.size()) v.encoder = m_videoEncoders[i];
+        // The rebuild of the encoder list happens after this event, not inside it.
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            if (auto self = weak.get()) self->UpdateVideoUi();
+        });
+    }
+
+    void SettingsDialog::OnAfterInterruptedChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.video.afterInterrupted = AfterInterruptedRadios().SelectedIndex() == 1 ? AfterInterrupted::Leave : AfterInterrupted::Ask;
     }
 
     // ---- advanced: training buckets ------------------------------------------------------------------------------

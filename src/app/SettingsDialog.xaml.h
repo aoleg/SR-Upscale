@@ -3,6 +3,7 @@
 
 #include "Gpus.h"
 #include "ModelsHost.h"
+#include "VideoOptions.h"
 
 namespace winrt::SRUpscale::implementation
 {
@@ -26,6 +27,8 @@ namespace winrt::SRUpscale::implementation
         void OnJpegQualityChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         Windows::Foundation::IAsyncAction OnBrowseTreeCopyFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnTreeCopyBesideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnVideoChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnAfterInterruptedChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnGreyToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnBucketsChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnDetailSliderChanged(Windows::Foundation::IInspectable const&,
@@ -41,6 +44,7 @@ namespace winrt::SRUpscale::implementation
         void RefreshModels();
         void UpdateDownloadRows();
         void UpdateOutputUi();
+        void UpdateVideoUi();
         void BuildGpuList();
         void UpdateMinimumTiers();
         void LoadAbout();
@@ -55,6 +59,7 @@ namespace winrt::SRUpscale::implementation
             Microsoft::UI::Xaml::Controls::ProgressBar bar{nullptr};
         };
         std::vector<OfficialRow> m_officialRows;
+        std::vector<srup_app::VideoEncoder> m_videoEncoders;           // the encoder list's entries, Automatic first
         std::vector<srup_app::GpuInfo> m_gpus;                         // the CUDA devices, as the engine lists them
         std::vector<Microsoft::UI::Xaml::Controls::CheckBox> m_gpuBoxes; // one per entry of m_gpus
         bool m_loading = true; // true until the stored values are in the controls: XAML loading fires change events (a slider coerced to its minimum)

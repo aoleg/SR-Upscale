@@ -19,6 +19,7 @@
         <SelectorBar x:Name="SectionBar" x:Uid="SettingsSections" SelectionChanged="OnSectionChanged">
             <SelectorBarItem x:Name="ModelsSectionItem" x:Uid="ModelsSection" Tag="models" IsSelected="True" />
             <SelectorBarItem x:Name="OutputSectionItem" x:Uid="OutputSection" Tag="output" />
+            <SelectorBarItem x:Name="VideoSectionItem" x:Uid="VideoSection" Tag="video" />
             <SelectorBarItem x:Name="EngineSectionItem" x:Uid="EngineSection" Tag="engine" />
             <SelectorBarItem x:Name="AdvancedSectionItem" x:Uid="AdvancedSection" Tag="advanced" />
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
@@ -99,6 +100,48 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <ToggleSwitch x:Name="GreySwitch" x:Uid="GreySwitch" Toggled="OnGreyToggled" />
                 <TextBlock x:Uid="GreyNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Video: how an upscaled video is encoded. The output mode (HD, Full HD, 2x, 4x) is chosen per job in the main
+             window. The encoder list holds only the encoders that worked at start (SettingsDialog::UpdateVideoUi). -->
+        <ScrollViewer x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
+                <TextBlock x:Uid="VideoIntro" TextWrapping="Wrap" />
+                <ComboBox x:Name="VideoCodecCombo" x:Uid="VideoCodecCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoCodecH264" />
+                    <ComboBoxItem x:Name="VideoCodecH265Item" x:Uid="VideoCodecH265" />
+                </ComboBox>
+                <ComboBox x:Name="VideoBitDepthCombo" x:Uid="VideoBitDepthCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoBitDepth8" />
+                    <ComboBoxItem x:Name="VideoBitDepth10Item" x:Uid="VideoBitDepth10" />
+                </ComboBox>
+                <TextBlock x:Name="VideoCodecNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="VideoFormatCombo" x:Uid="VideoFormatCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoFormatAuto" />
+                    <ComboBoxItem x:Uid="VideoFormatMp4" />
+                    <ComboBoxItem x:Uid="VideoFormatMkv" />
+                </ComboBox>
+                <TextBlock x:Name="VideoFormatNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="VideoEncoderCombo" x:Uid="VideoEncoderCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged" />
+                <TextBlock x:Name="VideoEncoderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="VideoQualityCombo" x:Uid="VideoQualityCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoQualitySmall" />
+                    <ComboBoxItem x:Uid="VideoQualityBalanced" />
+                    <ComboBoxItem x:Uid="VideoQualityHigh" />
+                    <ComboBoxItem x:Uid="VideoQualityHighest" />
+                </ComboBox>
+                <TextBlock x:Name="VideoQualityNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <RadioButtons x:Name="AfterInterruptedRadios" x:Uid="AfterInterruptedRadios" SelectionChanged="OnAfterInterruptedChanged">
+                    <RadioButton x:Uid="AfterInterruptedAsk" />
+                    <RadioButton x:Uid="AfterInterruptedLeave" />
+                </RadioButtons>
+                <TextBlock x:Uid="AfterInterruptedNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
