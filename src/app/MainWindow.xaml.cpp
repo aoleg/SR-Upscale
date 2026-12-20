@@ -656,6 +656,12 @@ namespace winrt::SRUpscale::implementation
 
     Windows::Foundation::IAsyncAction MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&)
     {
+        OpenSettings(false);
+        co_return;
+    }
+
+    winrt::fire_and_forget MainWindow::OpenSettings(bool downloads)
+    {
         if (m_settingsOpen) co_return;
         m_settingsOpen = true;
         auto strong = get_strong();
@@ -663,7 +669,9 @@ namespace winrt::SRUpscale::implementation
         try
         {
             SRUpscale::SettingsDialog dialog;
-            get_self<implementation::SettingsDialog>(dialog)->SetHost(this);
+            auto impl = get_self<implementation::SettingsDialog>(dialog);
+            impl->SetHost(this);
+            if (downloads) impl->ShowDownloads();
             dialog.XamlRoot(Content().XamlRoot());
             dialog.RequestedTheme(RootGrid().RequestedTheme());
             auto result = co_await dialog.ShowAsync();

@@ -24,12 +24,15 @@
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
         </SelectorBar>
 
-        <!-- Models: the two folders, then every file found and the official files offered for download -->
+        <!-- Models: the two folders, every file found, then one download line (a choice of the files not yet here and
+             one Download button, however many files the catalogue holds) and the downloads under way -->
         <Grid x:Name="ModelsPanel" Grid.Row="1" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid ColumnSpacing="8">
@@ -54,9 +57,28 @@
             </Grid>
             <ListView x:Name="ModelList" x:Uid="ModelList" Grid.Row="2" SelectionMode="None" BorderThickness="1"
                       BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="4" />
-            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="RescanButton" x:Uid="RescanButton" Click="OnRescan" />
-            </StackPanel>
+            <Grid Grid.Row="3" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Uid="DownloadLabel" VerticalAlignment="Center" />
+                <ComboBox x:Name="DownloadCombo" x:Uid="DownloadCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectionChanged="OnDownloadChoiceChanged" />
+                <Button x:Name="DownloadButton" x:Uid="DownloadButton" Grid.Column="2" Style="{StaticResource AccentButtonStyle}"
+                        Click="OnDownloadClick" />
+            </Grid>
+            <TextBlock x:Name="DownloadNote" Grid.Row="4" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                       Margin="0,-4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Grid Grid.Row="5" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="DownloadRows" Spacing="4" />
+                <Button x:Name="RescanButton" x:Uid="RescanButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnRescan" />
+            </Grid>
         </Grid>
 
         <!-- Output -->

@@ -59,6 +59,8 @@ namespace winrt::SRUpscale::implementation
         void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
+        winrt::fire_and_forget OpenSettings(bool downloads);
 
         // Keyboard accelerators
         void OnAcceleratorOpen(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
@@ -139,11 +141,11 @@ namespace winrt::SRUpscale::implementation
         // srup_app::ModelsHost: the Settings dialog's view of the models and downloads (MainWindow.Models.cpp).
         srup_app::ModelCatalog const& Catalog() const override { return m_catalog; }
         bool CatalogPending() const override { return m_scanPending; }
-        bool Installed(srup_app::OfficialId id) const override;
-        std::optional<srup_app::Downloader::Status> DownloadState(srup_app::OfficialId id) const override;
-        void StartDownload(srup_app::OfficialId id) override;
-        void PauseDownload(srup_app::OfficialId id) override;
-        void CancelDownload(srup_app::OfficialId id) override;
+        bool Installed(srup_app::DownloadFile const& f) const override;
+        std::optional<srup_app::Downloader::Status> DownloadState(srup_app::DownloadFile const& f) const override;
+        void StartDownload(srup_app::DownloadFile const& f) override;
+        void PauseDownload(srup_app::DownloadFile const& f) override;
+        void CancelDownload(srup_app::DownloadFile const& f) override;
         void ChangeModelsFolder(std::wstring const& folder) override;
         void ChangeVaeFolder(std::wstring const& folder) override;
         void RescanModelsNow() override { RescanModels(false, true); }
@@ -197,7 +199,8 @@ namespace winrt::SRUpscale::implementation
         void UpdateDownloadUi();
         void UpdateBannerActions(bool noModel, bool folderMissing);
         void NotifyModelsListener(bool catalogChanged);
-        std::vector<std::pair<winrt::hstring, std::function<void()>>> ModelActions(bool folder, bool downloads);
+        // The upscalers offered for download now: not installed and not under way, in catalogue order.
+        std::vector<srup_app::DownloadFile const*> OfferedUpscalers(bool firstRunOnly) const;
 
         // Upscaling (MainWindow.Run.cpp).
         struct ItemWork

@@ -68,14 +68,27 @@
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>New random seed</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>New random seed</value></data>
   <data name="DividerName" xml:space="preserve"><value>Before and after divider</value></data>
-  <data name="DownloadBf16Command" xml:space="preserve"><value>Download BF16 model ({0})...</value></data>
-  <data name="DownloadButton" xml:space="preserve"><value>Download ({0})</value></data>
+  <data name="DownloadButton.Content" xml:space="preserve"><value>Download</value></data>
   <data name="DownloadCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="DownloadChoice" xml:space="preserve"><value>{0}, {1}, needs about {2} of graphics memory</value></data>
+  <data name="DownloadChoicePlain" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="DownloadCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File to download</value></data>
+  <data name="DownloadCombo.PlaceholderText" xml:space="preserve"><value>Choose a file</value></data>
+  <data name="DownloadComboNone" xml:space="preserve"><value>Every file offered for download is here</value></data>
+  <data name="DownloadComboPlaceholder" xml:space="preserve"><value>Choose a file</value></data>
   <data name="DownloadConnecting" xml:space="preserve"><value>{0}: connecting…</value></data>
-  <data name="DownloadInt8Command" xml:space="preserve"><value>Download INT8 model ({0})...</value></data>
+  <data name="DownloadLabel.Text" xml:space="preserve"><value>Download</value></data>
+  <data name="DownloadModelButton" xml:space="preserve"><value>Download a model</value></data>
+  <data name="DownloadModelsCommand" xml:space="preserve"><value>Download models...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
+  <data name="DownloadNameFlash" xml:space="preserve"><value>Flash model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
+  <data name="DownloadNoteBf16" xml:space="preserve"><value>The full model at full precision. Suggested for cards with 16 GB or more.</value></data>
+  <data name="DownloadNoteFlash" xml:space="preserve"><value>A lighter, faster model for quick jobs and video. For stills the full model keeps more detail.</value></data>
+  <data name="DownloadNoteInt8" xml:space="preserve"><value>The full model, made smaller. Suggested for cards with less than 16 GB.</value></data>
+  <data name="DownloadNoteNeeds" xml:space="preserve"><value>The {0} ({1}) is downloaded with it.</value></data>
+  <data name="DownloadNoteVae" xml:space="preserve"><value>Every model needs it; it comes with the first model downloaded.</value></data>
   <data name="DownloadPause" xml:space="preserve"><value>Pause</value></data>
   <data name="DownloadPaused" xml:space="preserve"><value>{0}: paused at {1} of {2}</value></data>
   <data name="DownloadProgress" xml:space="preserve"><value>{0}: {1} of {2}, {3}/s, about {4} left</value></data>
@@ -241,10 +254,6 @@
   <data name="NoVaeMessage" xml:space="preserve"><value>The model needs its VAE file. Choose the folder it is in, or download it, with the links under the model box.</value></data>
   <data name="NoticesHeader.Text" xml:space="preserve"><value>Third-party notices</value></data>
   <data name="NoticesMissing" xml:space="preserve"><value>THIRD_PARTY_NOTICES.md is missing from the program folder.</value></data>
-  <data name="OfficialBf16Caption" xml:space="preserve"><value>Needs about {0} of graphics memory.</value></data>
-  <data name="OfficialBf16Title" xml:space="preserve"><value>BF16 model, official</value></data>
-  <data name="OfficialInt8Caption" xml:space="preserve"><value>Needs about {0} of graphics memory. Suggested for cards with less than 16 GB.</value></data>
-  <data name="OfficialInt8Title" xml:space="preserve"><value>INT8 model, official</value></data>
   <data name="OpenButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open images</value></data>
   <data name="OpenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Open images (Ctrl+O)</value></data>
   <data name="OpenButtonText.Text" xml:space="preserve"><value>Open</value></data>

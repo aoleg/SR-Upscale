@@ -12,32 +12,47 @@ namespace fs = std::filesystem;
 
 namespace srup_app
 {
-    // Hashes from the upstream commits named in the URLs (checked against the files downloaded on 2026-12-16).
-    // deviceBytes: the engine's srup_estimate_memory for the official file with the official VAE, FlashAttention-2 and
-    // the fused INT8 path, rounded to MiB, without a grid (9792 and 6259 MiB).
-    std::vector<OfficialFile> const& OfficialFiles()
+    // Hashes from the upstream commits named in the URLs (the 4B files and the VAE checked against the files downloaded
+    // on 2026-12-16, Flash's against the file read for docs/FLASH-ASSESSMENT.md). deviceBytes: the engine's
+    // srup_estimate_memory for the file with the official VAE, FlashAttention-2 and the fused INT8 path, rounded to
+    // MiB, without a grid (9792 and 6259 MiB); for Flash the plan's figure (about 4.1 GiB) until the engine knows it.
+    std::vector<DownloadFile> const& DownloadFiles()
     {
-        static std::vector<OfficialFile> const files = {
-            {OfficialId::Int8,
+        static std::vector<DownloadFile> const files = {
+            {"int8", L"DownloadNameInt8", L"DownloadNoteInt8", DownloadKind::Upscaler,
              L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-INT8-ConvRot/resolve/6765eaa767918e1745f2c3f3138d00782a05fd65/"
              L"Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors",
              L"Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors", 4002479920ull,
-             "0235bdb16fa3c6c1169975b247f70f52127ceecae76b58399955a2172ddaf084", 6259ull << 20},
-            {OfficialId::Bf16,
+             "0235bdb16fa3c6c1169975b247f70f52127ceecae76b58399955a2172ddaf084", 6259ull << 20, "vae", true},
+            {"flash-int8", L"DownloadNameFlash", L"DownloadNoteFlash", DownloadKind::Upscaler,
+             L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot/resolve/b20680de1a5f756a0fa0c4f25683c656460263e2/"
+             L"Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors",
+             L"Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors", 2077009336ull,
+             "8f40eb1821cf3391f54a688fa955c701d06cd577b27ac5b191636b6bd85f38d9", 4198ull << 20, "vae", true},
+            {"bf16", L"DownloadNameBf16", L"DownloadNoteBf16", DownloadKind::Upscaler,
              L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0/resolve/124c46dec91d01085e2f13cb791bb8ca04ff5722/"
              L"transformer/diffusion_pytorch_model.safetensors",
              L"Kandinsky-ImageSR-2.0-BF16.safetensors", 7929931224ull,
-             "ec04f8d456b197bb0281d0ea7bb263f096d4ba3899233fa5c2ff8aceea8796af", 9792ull << 20},
-            {OfficialId::Vae,
+             "ec04f8d456b197bb0281d0ea7bb263f096d4ba3899233fa5c2ff8aceea8796af", 9792ull << 20, "vae", true},
+            {"vae", L"DownloadNameVae", L"DownloadNoteVae", DownloadKind::Vae,
              L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0/resolve/124c46dec91d01085e2f13cb791bb8ca04ff5722/"
              L"vae/diffusion_pytorch_model.safetensors",
              L"Kandinsky-ImageSR-2.0-VAE.safetensors", 167666902ull,
-             "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3", 0},
+             "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3", 0, nullptr, false},
         };
         return files;
     }
 
-    OfficialFile const& Official(OfficialId id) { return OfficialFiles()[static_cast<size_t>(id)]; }
+    DownloadFile const* FindDownload(std::string_view id)
+    {
+        for (auto const& f : DownloadFiles())
+            if (id == f.id) return &f;
+        return nullptr;
+    }
+
+    DownloadFile const& DownloadAt(int key) { return DownloadFiles().at(static_cast<size_t>(key)); }
+
+    int DownloadKey(DownloadFile const& f) { return static_cast<int>(&f - DownloadFiles().data()); }
 
     namespace
     {
