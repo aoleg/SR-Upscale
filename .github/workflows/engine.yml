@@ -1,0 +1,137 @@
+# Engine build check: compiles the engine and srupscale-cli for the release GPU architectures and runs every unit test
+# (srup_unit_cpu and srup_unit_api; neither uses a GPU), on pull requests and pushes to main that change the engine,
+# the command-line program, the public header, the tests or the build. The CMake preset is ci: the release preset's
+# architectures and flags with SRUP_TESTS=ON and no RELEASE folder.
+#
+# Kernel cache: the same CUDA version, flags and architectures as the release workflow, so both workflows share entries
+# (cmake/KernelCache.cmake keys do not depend on the build folder). A pull request restores the newest cache of its own
+# runs or of main; only a run on main saves one, which a later tag build or pull request then finds.
+name: Engine
+
+on:
+  pull_request:
+    paths:
+      - 'src/engine/**'
+      - 'src/cli/**'
+      - 'include/**'
+      - 'tests/unit/**'
+      - 'third_party/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'build.cmd'
+      - '.gitmodules'
+      - '.github/scripts/install-cuda.ps1'
+      - '.github/workflows/engine.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/engine/**'
+      - 'src/cli/**'
+      - 'include/**'
+      - 'tests/unit/**'
+      - 'third_party/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'build.cmd'
+      - '.gitmodules'
+      - '.github/scripts/install-cuda.ps1'
+      - '.github/workflows/engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  # A newer push to a pull request replaces its running check; runs on main finish, so that they save the cache.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Ninja would run 6 jobs on the 4 vCPUs; nvcc needs several GB of memory for each CUTLASS and FlashAttention kernel.
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  # Keep these two equal to release.yml's, so that the kernel cache is shared.
+  CUDA_VERSION: 13.5.1
+  CUDA_MANIFEST_SHA256: 81f1329f2a63653bbc90ca8c4bdbb818490faa2f44073e48085fb72fe8bff443
+
+jobs:
+  engine:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # cutlass, flash-attention, comfy-kitchen and libwebp at their pinned commits; not recursive (see release.yml)
+          submodules: true
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install the CUDA Toolkit
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "cuda-$env:CUDA_VERSION"
+          ./.github/scripts/install-cuda.ps1 -Version $env:CUDA_VERSION -ManifestSha256 $env:CUDA_MANIFEST_SHA256 -Destination $dest
+          "CUDA_PATH=$dest" >> $env:GITHUB_ENV
+          "CUDACXX=$dest\bin\nvcc.exe" >> $env:GITHUB_ENV
+          "$dest\bin" >> $env:GITHUB_PATH
+
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\srup-kernel-cache
+          key: srup-kernels-cuda${{ env.CUDA_VERSION }}-${{ github.run_id }}
+          restore-keys: srup-kernels-cuda${{ env.CUDA_VERSION }}-
+
+      - name: Use the kernel cache
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'srup-kernel-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $before = (Get-ChildItem -Directory $dir -Name | Sort-Object) -join ','
+          Write-Host "Kernel cache entries restored: $before"
+          "SRUP_KERNEL_CACHE_DIR=$dir" >> $env:GITHUB_ENV
+          "KERNEL_CACHE_BEFORE=$before" >> $env:GITHUB_ENV
+
+      - name: Build the engine, the command-line program and the unit tests
+        shell: cmd
+        run: .\build.cmd ci
+
+      - name: Run the unit tests
+        shell: pwsh
+        run: |
+          # The test programs are in build\ci\tests\unit; they run from there, as ctest runs them.
+          Set-Location build/ci/tests/unit
+          $failed = 0
+          foreach ($t in 'srup_unit_cpu', 'srup_unit_api') {
+            $exe = ".\$t.exe"
+            if (-not (Test-Path $exe)) { throw "$t.exe was not built" }
+            Write-Host "::group::$t"
+            & $exe
+            $rc = $LASTEXITCODE
+            Write-Host '::endgroup::'
+            if ($rc -ne 0) { Write-Host "::error::$t failed (exit code $rc)"; $failed++ }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Prune the kernel cache
+        id: kernel-cache
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        run: |
+          $dir = $env:SRUP_KERNEL_CACHE_DIR
+          $list = 'build/ci/kernel-cache-entries.txt'
+          if (-not (Test-Path $list)) { Write-Host 'The kernel cache was off in this build'; 'changed=0' >> $env:GITHUB_OUTPUT; exit 0 }
+          $used = Get-Content $list | Where-Object { $_ }
+          Get-ChildItem -Directory $dir | Where-Object { $_.Name -notin $used } | Remove-Item -Recurse -Force
+          $after = (Get-ChildItem -Directory $dir -Name | Sort-Object) -join ','
+          Write-Host "Kernel cache entries now: $after"
+          "changed=$([int]($after -ne $env:KERNEL_CACHE_BEFORE))" >> $env:GITHUB_OUTPUT
+
+      - name: Save the kernel cache
+        if: ${{ steps.kernel-cache.outputs.changed == '1' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\srup-kernel-cache
+          key: srup-kernels-cuda${{ env.CUDA_VERSION }}-${{ github.run_id }}
