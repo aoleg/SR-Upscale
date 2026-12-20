@@ -14,8 +14,16 @@ bool is_name_char(char c) {
            c == '.' || static_cast<unsigned char>(c) >= 0x80;
 }
 
-// The prefixes bound to the record's namespace anywhere in the packet (xmlns:p="uri" or xmlns:p='uri').
-std::vector<std::string> prefixes_of(const std::string& x) {
+// More prefixes bound to the record's namespace, or more of its properties and Descriptions to remove, than any writer
+// makes: each costs a pass over the packet, so a packet made of thousands of them took minutes. Such a packet is read
+// as damaged, and dropped when a source's metadata is copied.
+constexpr size_t kMaxRecordPrefixes = 16;
+constexpr int kMaxRecordEdits = 64;
+
+// The prefixes bound to the record's namespace anywhere in the packet (xmlns:p="uri" or xmlns:p='uri'); *too_many
+// set (and the list cut short) when there are more than kMaxRecordPrefixes.
+std::vector<std::string> prefixes_of(const std::string& x, bool* too_many) {
+    *too_many = false;
     std::vector<std::string> out;
     const std::string_view ns(kRecordXmpNamespace);
     for (size_t p = 0; (p = x.find("xmlns:", p)) != std::string::npos; p += 6) {
@@ -34,7 +42,10 @@ std::vector<std::string> prefixes_of(const std::string& x) {
         if (std::string_view(x).substr(q + 1, end - q - 1) == ns) {
             bool seen = false;
             for (const auto& o : out) seen = seen || o == name;
-            if (!seen) out.push_back(name);
+            if (!seen) {
+                if (out.size() == kMaxRecordPrefixes) return *too_many = true, out;
+                out.push_back(name);
+            }
         }
     }
     return out;
@@ -217,12 +228,16 @@ std::string description(const std::string& rdf, const std::string& json, const s
 }  // namespace
 
 std::string xmp_without_record(const std::string& xmp) {
-    const std::vector<std::string> prefixes = prefixes_of(xmp);
+    bool too_many = false;
+    const std::vector<std::string> prefixes = prefixes_of(xmp, &too_many);
+    if (too_many) return {};
     if (prefixes.empty()) return xmp;
     std::string x = xmp;
+    int edits = 0;
     for (const auto& p : prefixes)
         for (const char* name : {"Record", "Software"})
             for (Found f = find_property(x, p, name); f.found; f = find_property(x, p, name, f.begin)) {
+                if (++edits > kMaxRecordEdits) return {};
                 if (x[f.begin] == '<') erase_with_indent(x, f.begin, f.end);
                 else x.erase(f.begin, f.end - f.begin);
             }
@@ -240,6 +255,7 @@ std::string xmp_without_record(const std::string& xmp) {
         if (gt == std::string::npos) break;
         const std::string tag = x.substr(s - 1, gt - s + 2);
         bool only_ours = tag.find(ns) != std::string::npos || tag.find(std::string("'") + kRecordXmpNamespace + "'") != std::string::npos;
+        if (only_ours && ++edits > kMaxRecordEdits) return {};
         // its attributes: only xmlns:..., rdf:about and about
         for (size_t a = s + rdf.size() + 12; only_ours && a < gt;) {
             while (a < gt && is_space(x[a])) ++a;
@@ -321,12 +337,15 @@ bool xml_can_carry(const std::string& s) {
 XmpRecord xmp_find_record(const std::string& xmp, std::string* json, std::string* software, std::string* why) {
     json->clear();
     software->clear();
-    for (const auto& p : prefixes_of(xmp)) {
+    bool too_many = false;
+    const std::vector<std::string> prefixes = prefixes_of(xmp, &too_many);
+    if (too_many) return *why = "the record's namespace is bound to too many prefixes", XmpRecord::Damaged;
+    for (const auto& p : prefixes) {
         const Found r = find_property(xmp, p, "Record");
         if (!r.found) continue;
         if (!r.closed) return *why = "srup:Record is not closed", XmpRecord::Damaged;
         if (!unescape(r.raw, json, why)) return XmpRecord::Damaged;
-        for (const auto& q : prefixes_of(xmp)) {
+        for (const auto& q : prefixes) {
             const Found s = find_property(xmp, q, "Software");
             std::string ignored;
             if (s.found && s.closed && unescape(s.raw, software, &ignored)) break;

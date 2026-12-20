@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "int8_attention.h"
+#include "linear_backend.h"
 #include "w8a8.h"
 
 namespace srup {
@@ -19,7 +20,8 @@ constexpr uint64_t kVaeDevice = 168 * kMiB;
 constexpr uint64_t kVaeArena = 1056 * kMiB;
 // measured: GroupNorm partial sums and coefficients
 constexpr uint64_t kGnScratch = 8 * kMiB;
-constexpr uint64_t kGemmWorkspace = 64 * kMiB;  // one per Gemm (the VAE's and the transformer's), allocated at load
+// the stream-K kernels' workspace, allocated at load: the VAE's; the transformer's only with the stream-K test kernels
+constexpr uint64_t kGemmWorkspace = 64 * kMiB;
 // measured (RTX 5090, driver 621): process VRAM by DXGI minus the engine's own peak, over a load and a run: the CUDA
 // context, kernel images and cuBLASLt. 585.6-589.9 MiB for BF16 weights (both INT8 paths' dequant included);
 // 797.5-799.2 MiB with the fused INT8 kernels (146 MiB more at load, 62 MiB more at the first run: comfy-kitchen's
@@ -51,7 +53,7 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
     blk += 3 * D * 2 + D * 2 + 2 * kHeadDim * 2;  // biases, query and key norms
     blk += T * D * 4;                              // cross-attention bias table
     blk += T * 6 * D * 2;                          // modulation table
-    return b + blk * t.blocks + kGemmWorkspace;
+    return b + blk * t.blocks + (linear_backend() == LinearBackend::CutlassStreamK ? kGemmWorkspace : 0);
 }
 
 uint64_t vae_device_bytes() { return kVaeDevice + kGemmWorkspace; }

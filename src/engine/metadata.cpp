@@ -178,17 +178,33 @@ private:
 
 // ---- XMP ----
 
-// name="v", name='v' and <name>v</name> set to value
+// name="v", name='v' and <name>v</name> set to value. One pass that copies the packet with the values replaced: a
+// packet made of many matches (an XMP can be megabytes) is linear, not quadratic, in its size.
 void xmp_set(std::string& x, const std::string& name, const std::string& value) {
+    std::string out;
+    size_t copied = 0;  // x[0, copied) is in out
+    bool no_gt = false, no_close = false;  // no '>' (no end tag) after an earlier match: none after a later one either
+    const std::string close_tag = "</" + name + ">";
     for (size_t p = 0; (p = x.find(name, p)) != std::string::npos; p += name.size()) {
+        if (p < copied) continue;  // inside a value already replaced
         const char after = p + name.size() < x.size() ? x[p + name.size()] : '\0';
         if (p > 0 && x[p - 1] == '<') {  // element
             if (after != '>' && after != ' ' && after != '\t' && after != '\r' && after != '\n') continue;
+            if (no_gt || no_close) continue;
             const size_t gt = x.find('>', p);
-            if (gt == std::string::npos || x[gt - 1] == '/') continue;  // empty element
-            const size_t close = x.find("</" + name + ">", gt);
-            if (close == std::string::npos) continue;
-            x.replace(gt + 1, close - gt - 1, value);
+            if (gt == std::string::npos) {
+                no_gt = true;
+                continue;
+            }
+            if (x[gt - 1] == '/') continue;  // empty element
+            const size_t close = x.find(close_tag, gt);
+            if (close == std::string::npos) {
+                no_close = true;
+                continue;
+            }
+            out.append(x, copied, gt + 1 - copied);
+            out += value;
+            copied = close;
             continue;
         }
         size_t q = p + name.size();
@@ -199,8 +215,13 @@ void xmp_set(std::string& x, const std::string& name, const std::string& value) 
         if (q >= x.size() || (x[q] != '"' && x[q] != '\'')) continue;
         const size_t end = x.find(x[q], q + 1);
         if (end == std::string::npos) continue;
-        x.replace(q + 1, end - q - 1, value);
+        out.append(x, copied, q + 1 - copied);
+        out += value;
+        copied = end;
     }
+    if (copied == 0) return;  // nothing set
+    out.append(x, copied, std::string::npos);
+    x = std::move(out);
 }
 
 // ---- containers ----
