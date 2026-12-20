@@ -245,6 +245,17 @@ int cmd_video(const std::vector<std::string>& args) {
     g_job = nullptr;
     JobProgress p = job->Progress();
     if (!a.quiet) print_progress(p, true);
+    if (!a.quiet && p.times.frames > 0) {
+        const double n = static_cast<double>(p.times.frames);
+        std::printf("seconds per frame over %lld frames: read %.3f, frame function %.3f, write %.3f", static_cast<long long>(p.times.frames),
+                    p.times.read / n, p.times.process / n, p.times.write / n);
+        if (f0 && f0->Times().frames > 0) {
+            const F0Times t = f0->Times();
+            const double m = static_cast<double>(t.frames);
+            std::printf(" (frame function: resample %.3f, model %.3f, blend %.3f)", t.resample / m, t.model / m, t.blend / m);
+        }
+        std::printf("\n");
+    }
     if (s.code == Code::Stopped) {
         std::printf("stopped; the job continues with: srupscale-cli video \"%s\" \"%s\" --mode %s --resume\n", a.in.c_str(),
                     a.out.c_str(), ModeName(spec.mode));

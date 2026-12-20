@@ -20,11 +20,20 @@ namespace srup_video
     {
         int32_t creativity = 4; // 0..8
         double overlap = 0.25;
-        // The Creativity presets at x1, x2 and x4 and the values baked into the transformer file. The scale-1 route
-        // (HD, Full HD, anamorphic sources) needs them; without them (baked empty) only exact 2x and 4x run.
+        // The Creativity presets at x1, x2 and x4 and the values baked into the transformer file (srup_get_timesteps).
+        // The scale-1 route (HD, Full HD, anamorphic sources) needs them; without them only exact 2x and 4x run.
         TimestepTable timesteps;
         // What else shapes the pixels and the job's identity should name (for example "INT8 path fused").
         std::string engineNote;
+    };
+
+    // Seconds spent, summed over the frames made since Begin.
+    struct F0Times
+    {
+        int64_t frames = 0;
+        double resample = 0; // the CPU resample to the engine's input size (scale-1 route), and back if needed
+        double model = 0;    // the picture job: the copy into the engine, encoder, transformer and decoder per tile
+        double blend = 0;    // the tiles blended into the frame
     };
 
     class F0Processor final : public FrameProcessor
@@ -40,6 +49,7 @@ namespace srup_video
         std::string Describe() const { return describe_; }
         // Seconds the last frame took (resample, job, run, blend).
         double LastFrameSeconds() const { return lastSeconds_; }
+        F0Times Times() const { return times_; }
 
     private:
         srup_engine* engine_;
@@ -48,5 +58,6 @@ namespace srup_video
         srup_job_settings js_{};
         std::string describe_;
         double lastSeconds_ = 0;
+        F0Times times_;
     };
 }

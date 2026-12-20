@@ -677,8 +677,7 @@ namespace srup_video
                 {
                     proc_.End();
                     ended_ = true;
-                    return Status::Error(Code::CannotResume, "The frame function differs from the one the job was started with (models or settings); "
-                                                             "the result would not match. Start the job again.");
+                    return Status::Error(Code::CannotResume, IdentityDifference(desc_.processorIdentity, identity));
                 }
             }
             if (alreadyComplete_) return Complete();
@@ -698,6 +697,8 @@ namespace srup_video
                 }
                 Frame src;
                 Status s;
+                using Clock = std::chrono::steady_clock;
+                auto const t0 = Clock::now();
                 if (!pending_.Empty())
                 {
                     src = std::move(pending_);
@@ -710,6 +711,7 @@ namespace srup_video
                     if (!s) return Fail(s);
                 }
                 if (writer_->AlreadyWritten(src.pts)) continue;
+                auto const t1 = Clock::now();
                 Frame made;
                 s = proc_.Process(src, made, cancel_);
                 if (s.code == Code::Cancelled && stop_)
@@ -721,12 +723,37 @@ namespace srup_video
                 made.pts = src.pts;
                 made.duration = src.duration;
                 made.timeBase = src.timeBase;
+                auto const t2 = Clock::now();
                 s = writer_->WriteVideo(made);
                 if (!s) return Fail(s);
+                auto const t3 = Clock::now();
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    JobTimes& t = progress_.times;
+                    ++t.frames;
+                    t.read += std::chrono::duration<double>(t1 - t0).count();
+                    t.process += std::chrono::duration<double>(t2 - t1).count();
+                    t.write += std::chrono::duration<double>(t3 - t2).count();
+                }
                 Account(src, true);
                 if (onFrame) onFrame(src, made, Progress());
             }
         }
+    }
+
+    // The headline of an identity is its text up to the first ": " (F0: "F0 with the Flash model (INT8 ConvRot)").
+    std::string IdentityDifference(std::string const& started, std::string const& now)
+    {
+        auto headline = [](std::string const& s) {
+            size_t c = s.find(": ");
+            return c == std::string::npos ? s : s.substr(0, c);
+        };
+        std::string const a = headline(started), b = headline(now);
+        if (a != b)
+            return "This job was started with " + a + "; now it is " + b + ". The frames would not match: load what the job was started with, "
+                   "or start the job again.";
+        return "This job was started with other settings or model files (" + started + "; now: " + now +
+               "). The frames would not match: use the same, or start the job again.";
     }
 
     Status Job::Create(JobSpec const& spec, FrameProcessor& processor, std::unique_ptr<Job>& out)

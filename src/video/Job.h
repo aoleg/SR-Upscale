@@ -81,6 +81,15 @@ namespace srup_video
         bool resumedBefore = false; // the output already holds a join: it will end plain fragmented
     };
 
+    // Where the time of this session went, summed over the frames made (wall clock on the running thread).
+    struct JobTimes
+    {
+        int64_t frames = 0;
+        double read = 0;    // the reader: demux, decode, conversion to the processor's format (copied packets included)
+        double process = 0; // the frame function
+        double write = 0;   // the writer: handing the frame to the encoder, muxing, the piece's write and flush
+    };
+
     struct JobProgress
     {
         int64_t framesDone = 0;       // frames written into whole pieces of the file and those in hand
@@ -96,6 +105,7 @@ namespace srup_video
         bool finished = false;
         WriterIoStats io;
         std::string encoderName;
+        JobTimes times;
     };
 
     // Called on the running thread after each frame is made, with the source frame and the made frame (for a live
@@ -131,6 +141,8 @@ namespace srup_video
 
     // The job file of an output path: output + L".srjob".
     std::wstring JobFileFor(std::wstring const& output);
+    // The message of a resume refused because the frame function's identity differs (exposed for tests).
+    std::string IdentityDifference(std::string const& started, std::string const& now);
     // The working name: "<dir>\<stem>.partial<ext>".
     std::wstring PartialPathFor(std::wstring const& output);
 

@@ -636,7 +636,9 @@ namespace srup_video
             {
                 AVPacketSideData* sd = av_packet_side_data_new(&vst_->codecpar->coded_side_data, &vst_->codecpar->nb_coded_side_data,
                                                                AV_PKT_DATA_DISPLAYMATRIX, 9 * sizeof(int32_t), 0);
-                if (sd) av_display_rotation_set(reinterpret_cast<int32_t*>(sd->data), -double(opt_.rotation));
+                // av_display_rotation_get of this matrix gives -rotation, the counter-clockwise angle the reader turns
+                // back into a clockwise turn (Reader.cpp RotationOf).
+                if (sd) av_display_rotation_set(reinterpret_cast<int32_t*>(sd->data), double(opt_.rotation));
             }
             if (src.fmt && opt_.source && opt_.source->videoStream >= 0)
             {

@@ -50,8 +50,8 @@ namespace srup_video
         {
             if (settings_.timesteps.baked.empty() || settings_.timesteps.x1.size() != 9 || settings_.timesteps.x2.size() != 9 ||
                 settings_.timesteps.x4.size() != 9)
-                return Status::Error(Code::Unsupported, "This output size needs the model's timesteps, which are not known here; "
-                                                        "exact 2x and 4x work.");
+                return Status::Error(Code::Unsupported, "This output size needs the model's timesteps (srup_get_timesteps); "
+                                                        "exact 2x and 4x work without them.");
             js_.scale = 1;
             float const raw = TimestepForRatio(plan.ratio, settings_.creativity, settings_.timesteps);
             js_.timestep = SnapToBaked(raw, settings_.timesteps.baked);
@@ -59,16 +59,24 @@ namespace srup_video
                           plan.resampleWidth, plan.resampleHeight, js_.timestep, plan.ratio, js_.creativity, raw);
         }
         char rest[64];
-        std::snprintf(rest, sizeof rest, ", overlap %.3f", js_.overlap);
-        identity = std::string("F0 (one picture job per frame): transformer ") + t.fingerprint + ", vae " + v.fingerprint + "; " +
+        std::snprintf(rest, sizeof rest, ", %s tiles, overlap %.3f", js_.tiling == SRUP_TILING_FITTED ? "fitted" : "grid1024",
+                      js_.overlap);
+        std::string const model = std::string(t.variant == SRUP_VARIANT_FLASH ? "the Flash model"
+                                              : t.variant == SRUP_VARIANT_4B  ? "the 4B model"
+                                                                              : "a transformer of another shape") +
+                                  " (" + (t.precision == SRUP_PRECISION_BF16 ? "BF16" : "INT8 ConvRot") + ")";
+        // The headline (up to ": ") names the model: a resume with another one says which the job was started with.
+        identity = "F0 with " + model + ": transformer " + t.fingerprint + ", vae " + v.fingerprint + "; one picture job per frame, " +
                    what + rest + (settings_.engineNote.empty() ? "" : ", " + settings_.engineNote);
-        describe_ = std::string(t.precision == SRUP_PRECISION_BF16 ? "BF16" : "INT8 ConvRot") + " transformer; " + what;
+        describe_ = model + "; " + what;
+        times_ = {};
         return Status::Success();
     }
 
     Status F0Processor::Process(Frame const& in, Frame& out, std::atomic<bool> const& cancel)
     {
-        auto const t0 = std::chrono::steady_clock::now();
+        using Clock = std::chrono::steady_clock;
+        auto const t0 = Clock::now();
         Frame const* src = &in;
         Frame resampled;
         if (plan_.resample)
@@ -77,6 +85,7 @@ namespace srup_video
             if (!s) return s;
             src = &resampled;
         }
+        auto const t1 = Clock::now();
         srup_image* img = nullptr;
         srup_status s = srup_image_from_pixels(src->width, src->height, SRUP_FORMAT_RGB8, src->data[0], static_cast<size_t>(src->stride[0]), &img);
         if (s != SRUP_OK) return EngineError(s, "frame");
@@ -103,6 +112,7 @@ namespace srup_video
         s = srup_engine_run(engine_, job, &ro, nullptr);
         if (s != SRUP_OK) return EngineError(s, "run");
         if (srup_job_tiles_done(job) < g.tile_count) return Status::Error(Code::Cancelled, "");
+        auto const t2 = Clock::now();
 
         Frame made;
         made.Allocate(g.output_width, g.output_height, PixelFormat::Rgb24);
@@ -115,6 +125,7 @@ namespace srup_video
         bo.stride = static_cast<size_t>(made.stride[0]);
         s = srup_job_blend(job, &bo, nullptr);
         if (s != SRUP_OK) return EngineError(s, "blend");
+        auto const t3 = Clock::now();
         if (made.width != plan_.width || made.height != plan_.height) // not expected: the plan gives the engine's size
         {
             Frame fitted;
@@ -124,7 +135,13 @@ namespace srup_video
         }
         made.color = in.color;
         out = std::move(made);
-        lastSeconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        auto const t4 = Clock::now();
+        auto sec = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double>(b - a).count(); };
+        lastSeconds_ = sec(t0, t4);
+        ++times_.frames;
+        times_.resample += sec(t0, t1) + sec(t3, t4);
+        times_.model += sec(t1, t2);
+        times_.blend += sec(t2, t3);
         return Status::Success();
     }
 }
