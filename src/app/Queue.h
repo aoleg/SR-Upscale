@@ -25,12 +25,28 @@ namespace srup_app
         Failed,    // error holds the reason; the queue goes on
         Cancelled, // stopped by Cancel; finished tiles are kept for the next run
         Skipped,   // Auto (training buckets): too small for the minimum tier; error holds the reason
+        Paused,    // a video job paused (in memory) or unfinished on disk (video.jobFile): Continue goes on from there
     };
 
     enum class ItemKind
     {
         Picture,
-        Video, // shown in the player (MainWindow.Player.cpp)
+        Video, // shown in the player (MainWindow.Player.cpp), made by a video job (MainWindow.Video.cpp)
+    };
+
+    // What the queue knows of a video item (video plan, work package A1).
+    struct VideoItem
+    {
+        VideoMode mode = VideoMode::FullHd; // the job's mode; follows the options pane until the job exists
+        bool probed = false;      // the source has been read (Probe): the sizes below are known
+        int32_t outWidth = 0;     // the output size of `mode`
+        int32_t outHeight = 0;
+        double frameRate = 0;
+        int64_t framesDone = 0;
+        int64_t framesTotal = 0;
+        double framesPerSecond = 0; // measured while running; before a run, the estimate (0: none)
+        std::wstring jobFile;     // the job's file once it exists (a job that was started)
+        bool interrupted = false; // resumed at least once: an MP4 output ends fragmented
     };
 
     struct QueueItem
@@ -49,6 +65,7 @@ namespace srup_app
         bool viewOnly = false;
         bool doneEarlier = false; // copy of the folder tree: its result was already there at the start of the run (TreeCopy.h)
         std::wstring detail;     // Auto (training buckets): the bucket and the recipe of the saved result
+        VideoItem video;         // kind Video only
         bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
     };
 
@@ -62,6 +79,13 @@ namespace srup_app
     // Lower-case extensions with the dot (".jpg"); Windows decides which types it can decode.
     using ExtensionSet = std::set<std::wstring>;
     bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions);
+    // The extensions the video reader is meant for (src/video/Reader.h: HasVideoExtension), case ignored. Whether a
+    // file is a video the reader can open is decided by reading it (VideoBackend::Probe).
+    bool HasVideoExtension(std::wstring_view path);
+    // A video job's output while it is being made: "<stem>.partial<ext>" (the video module's PartialPathFor).
+    bool IsPartialVideoName(std::wstring_view path);
+    // "*.mp4;*.mkv;..." for an Open dialog's filter.
+    std::wstring VideoExtensionPattern();
 
     // What a drop, a paste or an Open of several items amounts to.
     struct AddPlan
@@ -80,7 +104,8 @@ namespace srup_app
 
     // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
     // results skipped, tree copies beside their sources left out; files given together are skipped by the same rule;
-    // a single file given alone is always queued (a single result is handled by its record, section 6.2).
+    // a single file given alone is always queued (a single result is handled by its record, section 6.2). Videos (by
+    // extension) are queued as kind Video; a video output still being made (IsPartialVideoName) is left out of a scan.
     // `cancelled` is polled during long scans.
     AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
                     RecordProbe const& hasRecord, std::function<bool()> const& cancelled = {});
@@ -89,8 +114,10 @@ namespace srup_app
     // "<stem>_<suffix><ext>" (".png", ".jpg" or ".webp", from the output format), then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
     // file of this run (`reserved`, which receives the returned path). A source named like a result ("<X>_<suffix>" or
     // "<X>_<suffix>_<n>", upscaled again) continues that numbering: the next free "<X>_<suffix>_<n>", not a second suffix.
+    // `extension` replaces the picture format's (".mp4" or ".mkv" for a video).
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
-                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
+                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
+                               std::wstring const& extension = {});
 
     class Queue
     {
@@ -99,8 +126,8 @@ namespace srup_app
         std::vector<QueueItem> const& Skipped() const { return m_skipped; }
         QueueItem* Find(uint64_t id);
 
-        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4). Files already in
-        // the queue are not added twice. Returns the ids added.
+        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4). Videos whose job
+        // runs or is paused stay. Files already in the queue are not added twice. Returns the ids added.
         std::vector<uint64_t> Add(AddPlan&& plan, bool running);
         // "Include them": the skipped files join the queue as waiting files.
         std::vector<uint64_t> IncludeSkipped();

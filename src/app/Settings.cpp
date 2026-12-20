@@ -102,6 +102,7 @@ namespace srup_app
         if (static_cast<int>(vd.quality) < 0 || static_cast<int>(vd.quality) > 3) vd.quality = VideoQuality::High;
         if (vd.afterInterrupted != AfterInterrupted::Ask && vd.afterInterrupted != AfterInterrupted::Leave)
             vd.afterInterrupted = AfterInterrupted::Ask;
+        if (static_cast<int>(vd.mode) < 0 || static_cast<int>(vd.mode) > 3) vd.mode = VideoMode::FullHd;
         // H.265 needs the NVIDIA encoder: the Windows encoder makes H.264 only. The codec, the more visible choice, wins
         // over a contradicting encoder (a file edited by hand).
         if (vd.codec == VideoCodec::H265 && vd.encoder == VideoEncoder::Windows) vd.encoder = VideoEncoder::Automatic;
@@ -215,6 +216,7 @@ namespace srup_app
         const char* kVideoEncoder[] = {"auto", "nvidia", "windows"};
         const char* kVideoQuality[] = {"small", "balanced", "high", "highest"};
         const char* kAfterInterrupted[] = {"ask", "leave"};
+        const char* kVideoMode[] = {"hd", "fullhd", "2x", "4x"}; // the video module's names (ModeName)
     }
 
     std::string SerializeSettings(Settings const& s)
@@ -272,6 +274,7 @@ namespace srup_app
         kv("video_encoder", kVideoEncoder[std::clamp(static_cast<int>(s.video.encoder), 0, 2)]);
         kv("video_quality", kVideoQuality[std::clamp(static_cast<int>(s.video.quality), 0, 3)]);
         kv("video_after_interrupted", kAfterInterrupted[std::clamp(static_cast<int>(s.video.afterInterrupted), 0, 1)]);
+        kv("video_mode", kVideoMode[std::clamp(static_cast<int>(s.video.mode), 0, 3)]);
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
@@ -360,6 +363,7 @@ namespace srup_app
             else if (key == "video_encoder") ParseEnum(v, s.video.encoder, kVideoEncoder);
             else if (key == "video_quality") ParseEnum(v, s.video.quality, kVideoQuality);
             else if (key == "video_after_interrupted") ParseEnum(v, s.video.afterInterrupted, kAfterInterrupted);
+            else if (key == "video_mode") ParseEnum(v, s.video.mode, kVideoMode);
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);

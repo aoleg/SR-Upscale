@@ -1,0 +1,151 @@
+// What the queue needs of a video job (video plan, work package A1): read a source's facts, plan the output size of a
+// mode, create or resume a job, run it with Pause, Continue and Stop, read its progress, list the unfinished jobs at
+// start, give one up, and rewrite a finished fragmented MP4. Plain C++ with no WinRT or FFmpeg header.
+//
+// Shaped after the video module's Job.h: a job is a job file "<out>.srjob" plus the output being made,
+// "<stem>.partial<ext>", renamed to "<out>" at the end; nothing else is kept on disk. Pause keeps everything in
+// memory; Stop writes what is in hand as whole pieces and leaves the job resumable from its job file, as a crash does
+// with the last whole piece. The adapter to the module (a later step) wraps srup_video::Job on a thread of its own;
+// FakeVideo.h is the test implementation.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "FrameSource.h"
+#include "Settings.h"
+#include "VideoOptions.h"
+
+namespace srup_app
+{
+    // The facts about a source the app uses (the module's SourceInfo, in part).
+    struct VideoFacts
+    {
+        std::wstring path;
+        int32_t width = 0;  // stored size
+        int32_t height = 0;
+        double displayAspect = 0; // 0: width / height
+        double frameRate = 0;
+        bool variableFrameRate = false;
+        double durationSeconds = 0;
+        int64_t frameCount = 0; // estimate
+        bool hasAudio = false;
+        SourceStreams streams;  // what an MP4 cannot hold (VideoOptions.h: ResolveVideo)
+    };
+
+    struct VideoJobSpec
+    {
+        std::wstring source;
+        std::wstring output; // final path, with the container's extension
+        VideoMode mode = VideoMode::FullHd;
+        ResolvedVideo encode;
+        bool copyAudio = true;
+        bool overwrite = false;
+    };
+
+    // What a job file says, and how far its output has got (for the queue at start).
+    struct VideoJobInfo
+    {
+        std::wstring jobFile;
+        std::wstring partialPath;
+        VideoJobSpec spec;
+        VideoFacts source;
+        int32_t outWidth = 0;
+        int32_t outHeight = 0;
+        int64_t framesDone = 0;     // whole pieces' frames in the output
+        bool resumedBefore = false; // the output already holds a join: it ends fragmented
+    };
+
+    enum class VideoJobState
+    {
+        Ready,    // created or resumed, not started
+        Running,
+        Paused,   // in memory: Start continues with nothing lost
+        Stopped,  // written as whole pieces and closed: resumable from the job file only (this object is done)
+        Finished, // the output has its final name, the job file is gone
+        Failed,   // Error() says why; the output keeps its last whole piece and the job is resumable
+    };
+
+    struct VideoJobProgress
+    {
+        int64_t framesDone = 0;  // made, written or in hand
+        int64_t framesTotal = 0; // estimate until the source's end is reached
+        double secondsDone = 0;
+        double secondsTotal = 0;
+        double framesPerSecond = 0; // over the last frames of this session (0 at first)
+        std::wstring outputPath;    // the .partial file, the final name once Finished
+        bool interrupted = false;   // resumed at least once
+        bool finished = false;
+    };
+
+    // The seconds still to go at the measured speed; negative when there is no speed yet.
+    double VideoSecondsLeft(VideoJobProgress const& p);
+
+    class VideoJob
+    {
+    public:
+        virtual ~VideoJob() = default;
+        // Makes frames on the job's own thread: begins, or continues after Pause. Returns at once.
+        virtual void Start() = 0;
+        // Pauses after the frame in hand; everything stays in memory.
+        virtual void Pause() = 0;
+        // Writes what is in hand as whole pieces and closes the output (State becomes Stopped): the job goes on later
+        // from its job file (VideoBackend::Resume). Returns at once; Wait for it.
+        virtual void Stop() = 0;
+        // Waits up to `seconds` for the job's thread to be idle (Paused, Stopped, Finished, Failed). True when it is.
+        virtual bool Wait(double seconds) = 0;
+
+        virtual VideoJobState State() const = 0;
+        virtual VideoJobProgress Progress() const = 0;
+        virtual VideoJobInfo const& Info() const = 0;
+        virtual std::string Error() const = 0; // UTF-8, when Failed
+
+        // The output as far as it may be read now (for the player's "after" side); grows while the job runs.
+        virtual std::shared_ptr<FrameSource> OpenOutput() = 0;
+    };
+
+    class VideoBackend
+    {
+    public:
+        virtual ~VideoBackend() = default;
+
+        // Jobs need the model loaded (the real frame function); the fake does not.
+        virtual bool NeedsModel() const = 0;
+
+        // Reads a file's facts. False (and `error`, UTF-8) when it is not a video the reader opens.
+        virtual bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) = 0;
+        // The output size of `mode` for a source (the module's PlanOutput). False when the mode cannot make it.
+        virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) = 0;
+        // Frames per second expected for such a job before it runs (0: no estimate).
+        virtual double EstimatedFramesPerSecond(VideoFacts const& source, int32_t outWidth, int32_t outHeight) = 0;
+
+        // The source's frames, for the player.
+        virtual std::shared_ptr<FrameSource> OpenSource(std::wstring const& path, std::string& error) = 0;
+        // A finished output, for the player.
+        virtual std::shared_ptr<FrameSource> OpenFinished(std::wstring const& path, std::string& error) = 0;
+        // The output of an unfinished job that is not running (as far as InspectJob found it whole).
+        virtual std::shared_ptr<FrameSource> OpenUnfinished(VideoJobInfo const& job, std::string& error) = 0;
+
+        virtual std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error) = 0;
+        virtual std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error) = 0;
+        // Reads a job file and looks at its output without changing either.
+        virtual bool Inspect(std::wstring const& jobFile, VideoJobInfo& out, std::string& error) = 0;
+        // The unfinished jobs' files, oldest first.
+        virtual std::vector<std::wstring> ListUnfinished() = 0;
+        // Gives up an unfinished job: its job file goes, and its output too when `deleteOutput`.
+        virtual bool Discard(std::wstring const& jobFile, bool deleteOutput, std::string& error) = 0;
+        // Rewrites a fragmented MP4 as an ordinary one (packets copied, no re-encoding). `progress` gets 0..1 and may
+        // return false to cancel.
+        virtual bool RewriteAsStandardMp4(std::wstring const& path, std::function<bool(double)> const& progress, std::string& error) = 0;
+    };
+
+    // "<out>.srjob" and "<dir>\<stem>.partial<ext>", as the video module names them.
+    std::wstring VideoJobFileFor(std::wstring const& output);
+    std::wstring VideoPartialPathFor(std::wstring const& output);
+    // "hd", "fullhd", "2x", "4x" and back (the module's ModeName).
+    char const* VideoModeName(VideoMode mode);
+    bool ParseVideoMode(std::string const& name, VideoMode& out);
+}

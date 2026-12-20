@@ -22,6 +22,7 @@ namespace winrt::SRUpscale::implementation
         // destructor cancels what runs, unloads the model and waits (the engine's cancel latency, tens of ms).
         Closed([this](auto const&, auto const&) {
             m_closing = true;
+            StopVideosForClose(); // a video job writes what it has in hand and stays to be continued
             SetTaskbarIdentity(false);
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
             m_composer.reset();

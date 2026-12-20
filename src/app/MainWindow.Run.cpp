@@ -394,19 +394,33 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnUpscaleClick(IInspectable const&, RoutedEventArgs const&)
     {
         if (m_running) CancelRun();
+        else if (m_videoRunning) StopVideo(); // what is in hand is written; Continue goes on from there
         else StartRun();
     }
 
     void MainWindow::OnAcceleratorCancel(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (!m_running) return;
+        if (!m_running && !m_videoRunning) return;
         e.Handled(true);
-        CancelRun();
+        if (m_running) CancelRun();
+        else StopVideo();
     }
 
     // Every waiting file (UI design 3.4); with none waiting, the file shown again (a new, numbered result).
     void MainWindow::StartRun()
     {
+        if (m_videoRunning) return;
+        // Videos run after the pictures (MainWindow.Video.cpp); with no picture waiting, at once.
+        bool const picturesWaiting = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& item) {
+            return !item.viewOnly && item.kind == ItemKind::Picture &&
+                   (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed ||
+                    item.state == ItemState::Decoded || item.state == ItemState::Skipped);
+        });
+        if (!picturesWaiting && AnyVideoToRun())
+        {
+            StartVideoRun();
+            return;
+        }
         if (!m_engine)
         {
             ShowMessage(m_engineProblem.empty() ? Str(L"MsgNoEngineYet") : m_engineProblem, InfoBarSeverity::Error);
@@ -911,6 +925,11 @@ namespace winrt::SRUpscale::implementation
             }
         }
         m_runIds.clear();
+        if (!cancelled && AnyVideoToRun())
+        {
+            StartVideoRun(); // the videos after the pictures
+            return;
+        }
         RequestPreview();
     }
 
@@ -1078,7 +1097,7 @@ namespace winrt::SRUpscale::implementation
     // Before a run, what it will cost for the file shown: "16 tiles, about 6 s" (UI design 3.4).
     void MainWindow::UpdateRunEstimate()
     {
-        if (m_running) return;
+        if (m_running || m_videoRunning) return;
         // A note from the last scan (tree copies left out) comes first.
         auto show = [this](std::wstring const& text) {
             RunStatusText().Text(m_scanNote.empty() ? text : text.empty() ? m_scanNote : m_scanNote + L" " + text);
@@ -1086,6 +1105,11 @@ namespace winrt::SRUpscale::implementation
         if (CurrentViewOnly())
         {
             show(L""); // a result shown on its own is not upscaled
+            return;
+        }
+        if (QueueItem const* item = m_queue.Find(m_current); item && item->kind == ItemKind::Video)
+        {
+            show(std::wstring(VideoStateText(*item))); // its size and the time expected, as on its row
             return;
         }
         auto known = m_sizeById.find(m_current);
@@ -1127,10 +1151,11 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::UpdateUpscaleUi()
     {
-        UpscaleButtonText().Text(m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
-        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
+        hstring const label = m_running ? Str(L"CancelButtonText") : m_videoRunning ? Str(L"VideoStopButtonText") : Str(L"UpscaleButtonText/Text");
+        UpscaleButtonText().Text(label);
+        Automation::AutomationProperties::SetName(UpscaleButton(), label);
         bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly && q.kind == ItemKind::Picture; });
-        UpscaleButton().IsEnabled(m_running || (m_engine && anyToRun));
+        UpscaleButton().IsEnabled(m_running || m_videoRunning || (m_engine && anyToRun) || AnyVideoToRun());
         SaveAsButton().IsEnabled(CanSaveCurrent());
     }
 
@@ -1138,7 +1163,11 @@ namespace winrt::SRUpscale::implementation
     {
         QueueItem* item = m_queue.Find(id);
         if (!item) return;
-        if (auto row = m_rowById.find(id); row != m_rowById.end()) row->second.StateText(StateText(*item));
+        if (auto row = m_rowById.find(id); row != m_rowById.end())
+        {
+            row->second.StateText(StateText(*item));
+            row->second.Resumable(item->kind == ItemKind::Video && item->state == ItemState::Paused);
+        }
         UpdateQueueSummary();
     }
 
@@ -1867,7 +1896,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdatePreview()
     {
         // No preview during a run (UI design 4), after an Eject (3.2), or without a decoded file.
-        if (m_running || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
+        if (m_running || m_videoRunning || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
         {
             if (!m_running) StopPreview();
             return;

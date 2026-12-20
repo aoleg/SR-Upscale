@@ -103,8 +103,11 @@ namespace srup_app
                 for (auto const& name : files)
                 {
                     std::wstring full = Join(dir, name);
-                    if (!HasImageExtension(name, extensions)) continue; // other files in a folder are simply not images
+                    bool const video = HasVideoExtension(name);
+                    if (!video && !HasImageExtension(name, extensions)) continue; // other files in a folder are simply not images
+                    if (video && IsPartialVideoName(name)) continue;               // a video job's output in the making
                     QueueItem item;
+                    if (video) item.kind = ItemKind::Video;
                     item.path = full;
                     item.root = root;
                     item.relativeDir = rel;
@@ -169,6 +172,34 @@ namespace srup_app
         return extensions.count(Lower(name.substr(dot))) != 0;
     }
 
+    namespace
+    {
+        wchar_t const* const kVideo[] = {L".mp4", L".mkv", L".avi", L".mov", L".m2ts", L".ts", L".mpg", L".mpeg",
+                                         L".vob", L".wmv", L".webm", L".m4v", L".flv", L".dv", L".3gp"};
+    }
+
+    std::wstring VideoExtensionPattern()
+    {
+        std::wstring pattern;
+        for (wchar_t const* e : kVideo) pattern += (pattern.empty() ? L"*" : L";*") + std::wstring(e);
+        return pattern;
+    }
+
+    bool HasVideoExtension(std::wstring_view path)
+    {
+        std::wstring_view name = FileNameOf(path);
+        size_t dot = name.find_last_of(L'.');
+        if (dot == std::wstring_view::npos || dot == 0) return false;
+        std::wstring const ext = Lower(name.substr(dot));
+        return std::any_of(std::begin(kVideo), std::end(kVideo), [&](wchar_t const* e) { return ext == e; });
+    }
+
+    bool IsPartialVideoName(std::wstring_view path)
+    {
+        std::wstring const stem = Lower(StemOf(FileNameOf(path)));
+        return stem.size() > 8 && stem.compare(stem.size() - 8, 8, L".partial") == 0;
+    }
+
     AddPlan PlanAdd(std::vector<std::wstring> const& paths, ExtensionSet const& extensions, std::wstring const& suffix,
                     RecordProbe const& hasRecord, std::function<bool()> const& cancelled)
     {
@@ -192,13 +223,15 @@ namespace srup_app
                 plan.missing.push_back(path);
                 continue;
             }
-            if (!HasImageExtension(path, extensions))
+            bool const video = HasVideoExtension(path);
+            if (!video && !HasImageExtension(path, extensions))
             {
                 plan.notImages.push_back(path);
                 continue;
             }
             QueueItem item;
             item.path = path;
+            if (video) item.kind = ItemKind::Video;
             if (together && (IsEarlierResultName(path, suffix) || (hasRecord && hasRecord(path)))) plan.skipped.push_back(std::move(item));
             else plan.files.push_back(std::move(item));
         }
@@ -206,7 +239,8 @@ namespace srup_app
     }
 
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
-                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved)
+                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
+                               std::wstring const& extension)
     {
         std::wstring dir = (settings.outputLocation == OutputLocation::Folder && !settings.outputFolder.empty())
                                ? Join(settings.outputFolder, item.relativeDir)
@@ -223,7 +257,8 @@ namespace srup_app
         }
         for (int n = 1;; ++n)
         {
-            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) + OutputExtension(settings.outputFormat);
+            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) +
+                                (extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension);
             std::wstring full = Join(dir, name);
             std::wstring key = Lower(full);
             if (reserved.count(key) == 0 && key != Lower(item.path) && !(exists && exists(full)))
@@ -274,7 +309,12 @@ namespace srup_app
         if (plan.files.empty() && plan.skipped.empty()) return {};
         if (!running)
         {
-            m_items.clear();
+            // A video whose job runs or is paused is not dropped with the rest: its job is still there.
+            m_items.erase(std::remove_if(m_items.begin(), m_items.end(),
+                                         [](QueueItem const& q) {
+                                             return !(q.kind == ItemKind::Video && (q.state == ItemState::Running || q.state == ItemState::Paused));
+                                         }),
+                          m_items.end());
             m_skipped.clear();
         }
         for (auto& s : plan.skipped)
@@ -298,6 +338,7 @@ namespace srup_app
         auto it = std::find_if(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return q.id == id; });
         if (it == m_items.end()) return false;
         if (it->state == ItemState::Decoding || it->state == ItemState::Running || it->state == ItemState::Saving) return false;
+        if (it->kind == ItemKind::Video && it->state == ItemState::Paused) return false; // its job: Discard, or Continue
         m_items.erase(it);
         return true;
     }

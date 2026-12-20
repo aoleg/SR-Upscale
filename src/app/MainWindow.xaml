@@ -118,6 +118,19 @@
                         <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                    Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
+                        <!-- A video's output size (MainWindow.Video.cpp): shown while a video is the current item. -->
+                        <Grid x:Name="VideoModeRow" ColumnSpacing="8" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="108" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Uid="VideoModeLabel" VerticalAlignment="Center" />
+                            <ComboBox x:Name="VideoModeCombo" x:Uid="VideoModeCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectionChanged="OnVideoModeChanged" />
+                        </Grid>
+                        <TextBlock x:Name="VideoModeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="108" />
@@ -317,10 +330,20 @@
 
                 <StackPanel Grid.Row="1" Padding="16,8,16,12" Spacing="6"
                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-                    <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
-                            Height="36" Click="OnUpscaleClick" AccessKey="U">
-                        <TextBlock x:Name="UpscaleButtonText" x:Uid="UpscaleButtonText" />
-                    </Button>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                                Height="36" Click="OnUpscaleClick" AccessKey="U">
+                            <TextBlock x:Name="UpscaleButtonText" x:Uid="UpscaleButtonText" />
+                        </Button>
+                        <!-- Pause and Continue of the video being made (MainWindow.Video.cpp) -->
+                        <Button x:Name="PauseVideoButton" Grid.Column="1" Height="36" MinWidth="96" Click="OnPauseVideoClick" Visibility="Collapsed">
+                            <TextBlock x:Name="PauseVideoText" />
+                        </Button>
+                    </Grid>
                     <ProgressBar x:Name="RunProgress" x:Uid="RunProgress" Minimum="0" Maximum="1" Value="0" />
                     <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -487,6 +510,12 @@
                                 <MenuFlyoutItem x:Uid="QueueClearItem" Click="OnQueueClearClick">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueContinueItem" Click="OnQueueContinueClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueDiscardItem" Click="OnQueueDiscardClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE894;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                             </MenuFlyout>
                         </ListView.Resources>
                         <ListView.ItemTemplate>
@@ -495,12 +524,18 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                         <Run Text="{x:Bind Name}" /><Run Text="   " /><Run Text="{x:Bind Folder}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </TextBlock>
                                     <TextBlock Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <!-- An unfinished video job (MainWindow.Video.cpp) -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Visibility="{x:Bind Resumable, Mode=OneWay}">
+                                        <HyperlinkButton x:Uid="RowContinueButton" Padding="6,2,6,2" Click="OnRowContinueClick" />
+                                        <HyperlinkButton x:Uid="RowDiscardButton" Padding="6,2,6,2" Click="OnRowDiscardClick" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

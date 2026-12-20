@@ -73,6 +73,7 @@ namespace winrt::SRUpscale::implementation
     // window; anything else is ignored.
     void MainWindow::OpenCommandLineFiles()
     {
+        SetupVideo(); // the video jobs left unfinished come first, as paused items
         int count = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count);
         if (!argv) return;

@@ -20,6 +20,7 @@
 #include "Sizes.h"
 #include "TestSources.h"
 #include "TreeCopy.h"
+#include "VideoJob.h"
 #include "VideoPlayer.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
@@ -108,6 +109,12 @@ namespace winrt::SRUpscale::implementation
                                     Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnTimelineKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnTimelineSizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+        void OnPauseVideoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnVideoModeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnRowContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRowDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnIncludeSkippedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnQueueKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
@@ -405,6 +412,29 @@ namespace winrt::SRUpscale::implementation
         void OpenPlayerTest();
         std::wstring PlayerTime(double seconds) const;
 
+        // Video items in the queue (MainWindow.Video.cpp): read with the video backend when added, made one at a time
+        // by a video job after the pictures; Pause keeps the job in memory, Stop (also on closing) leaves it to be
+        // continued, and unfinished jobs come back as paused items at start.
+        void SetupVideo();
+        void StopVideosForClose();
+        void ProbeVideos();
+        void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error);
+        void PlanVideoItem(srup_app::QueueItem& item);
+        void RefreshVideoSources(uint64_t id, bool reopen);
+        winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
+        bool AnyVideoToRun() const;
+        void StartVideoRun(uint64_t prefer = 0);
+        void RunNextVideo(uint64_t prefer);
+        void OnVideoTimer();
+        void FinishVideoRun(winrt::hstring const& status);
+        void StopVideo();
+        void ContinueVideo(uint64_t id);
+        void DiscardVideo(uint64_t id);
+        static uint64_t RowIdOf(Windows::Foundation::IInspectable const& sender);
+        void OfferRewrite(std::wstring const& path);
+        void RewriteVideo(std::wstring const& path);
+        void UpdateVideoUi();
+
         HWND m_hwnd{nullptr};
         HICON m_iconSmall{nullptr};
         HICON m_iconBig{nullptr};
@@ -529,6 +559,16 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_playerTimer{nullptr};
         bool m_playPending = false;                 // play once the seek in progress has landed
         double m_processedShown = -1;               // the processed end the timeline shows
+        std::shared_ptr<srup_app::VideoBackend> m_videoBackend;          // the fake one until the video module is connected
+        std::unordered_map<uint64_t, srup_app::VideoFacts> m_videoFacts; // what was read of each video item
+        std::set<uint64_t> m_videoProbing;          // video items being read
+        std::unique_ptr<srup_app::VideoJob> m_videoJob; // the job running or paused in memory (one at a time)
+        uint64_t m_videoItem = 0;                   // its item
+        bool m_videoRunning = false;                // a video run: the videos one after another
+        bool m_videoStopping = false;               // Stop asked, the job writing what it has in hand
+        std::set<uint64_t> m_videoTried;            // the videos this run has started (a failed one is not retried)
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_videoTimer{nullptr};
+        bool m_settingVideoMode = false;
         srup_app::ViewState m_view;
         std::shared_ptr<srup_app::ImagePyramid const> m_image; // the decoded current file
         uint64_t m_imageId = 0;

@@ -76,7 +76,9 @@ namespace srup_app
     };
 
     // Settings > Video (video plan, section 5, work package V5). How an upscaled video is encoded; the output mode (HD,
-    // Full HD, 2x, 4x) belongs to each job, not here. VideoOptions.h resolves these choices against the encoders that work.
+    // Full HD, 2x, 4x) belongs to each job: `mode` here is only the one a new video starts with, the last one chosen in
+    // the options pane. VideoOptions.h resolves these choices against the encoders that work.
+    enum class VideoMode { Hd = 0, FullHd = 1, X2 = 2, X4 = 3 }; // as the video module's OutputMode
     enum class VideoCodec { H264 = 0, H265 = 1 };
     enum class VideoContainer { Automatic = 0, Mp4 = 1, Mkv = 2 }; // Automatic: MP4, or MKV when the source needs it
     enum class VideoEncoder { Automatic = 0, Nvidia = 1, Windows = 2 }; // Windows: Media Foundation's H.264 on the CPU
@@ -96,6 +98,7 @@ namespace srup_app
         VideoEncoder encoder = VideoEncoder::Automatic;
         VideoQuality quality = VideoQuality::High; // the level matching CRF 18 of the clip test
         AfterInterrupted afterInterrupted = AfterInterrupted::Ask;
+        VideoMode mode = VideoMode::FullHd;
         bool operator==(VideoSettings const&) const = default;
     };
 
