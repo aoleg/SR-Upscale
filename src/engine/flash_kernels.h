@@ -24,9 +24,16 @@ void flash_bridge_add(float* x, const bf16* y, const bf16* bias, int rows, int D
 // window x window keys of the neighbourhood centred on it, shifted inwards at the edges. q, k, v: BF16 rows of
 // heads x 128 with the given row strides (token t at t * ld); out: BF16 [h * w, heads * 128] with row stride
 // ld_out. Scores, softmax and the weighted sum in float32 (the masked SDPA of the reference), then BF16.
-// window: odd, at most 31 and at most h and w. The naive kernel: one thread block per (query, head).
+// window: odd, at most 31 and at most h and w. The naive kernel: one thread block per (query, head), the weighted
+// sum in float32 (the correctness baseline).
 void na2d_naive_bf16(const bf16* q, const bf16* k, const bf16* v, int64_t ld, bf16* out, int64_t ld_out, int h,
                      int w, int heads, int window, float scale, cudaStream_t stream);
+
+// The same on tensor cores: per 8 x 8 patch of queries and head, the keys of the patch's neighbourhoods in chunks of
+// 64; float32 scores and sums, BF16 probabilities into the product with V (as the reference's SDPA kernel). Rows
+// 16-byte aligned (ld a multiple of 8).
+void na2d_fast_bf16(const bf16* q, const bf16* k, const bf16* v, int64_t ld, bf16* out, int64_t ld_out, int h,
+                    int w, int heads, int window, float scale, cudaStream_t stream);
 
 // The window fast.neighborhood uses for an h x w grid: min(31, h, w), made odd.
 inline int na2d_window(int h, int w) {

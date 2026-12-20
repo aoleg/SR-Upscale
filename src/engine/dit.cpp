@@ -415,7 +415,7 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
         o_xq = take(static_cast<size_t>(L) * std::max(D, F));
         o_xs = take(static_cast<size_t>(L) * 4);
     }
-    // Flash runs its own neighbourhood attention, whatever the attention setting
+    // Flash runs its own neighbourhood attention (naive or the tensor-core kernel), with no scratch of its own
     const AttentionKind att_kind = flash ? AttentionKind::Mea : attention_;
     if (flash) {
         o_x32 = take(LD * 4);
@@ -537,8 +537,9 @@ void Transformer::flash_blocks(int th, int tw, int idx, cudaStream_t stream) {
         dit_qk_norm_rope(qkv, L, B.heads, 3 * I, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
                          FLT_EPSILON, stream);
         if (tp) tap("b0_qkv", qkv, DType::BF16, {1, L, 3 * I}, 3 * LI * 2, stream);
-        na2d_naive_bf16(qkv, qkv + I, qkv + 2 * I, 3 * static_cast<int64_t>(I), att, I, th, tw, B.heads, win,
-                        att_scale, stream);
+        // the tensor-core kernel, or with --attention naive the float32 baseline
+        (attention_ == AttentionKind::Naive ? na2d_naive_bf16 : na2d_fast_bf16)(
+            qkv, qkv + I, qkv + 2 * I, 3 * static_cast<int64_t>(I), att, I, th, tw, B.heads, win, att_scale, stream);
         if (tp) tap("b0_attn_core", att, DType::BF16, {1, L, I}, LI * 2, stream);
         linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, L, D, I, stream);
         if (tp) tap("b0_attn_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
