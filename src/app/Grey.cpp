@@ -53,11 +53,14 @@ namespace srup_app
         // each brightness band, then the mean length of what is left.
         double bandCb[32] = {}, bandCr[32] = {};
         uint64_t bandCount[32] = {};
+        double meanCb = 0.0, meanCr = 0.0;
         ForEachBlock(rgb, width, height, stride, [&](double y, double cb, double cr) {
             int const band = BandOf(y);
             bandCb[band] += cb;
             bandCr[band] += cr;
             ++bandCount[band];
+            meanCb += cb;
+            meanCr += cr;
         });
         uint64_t n = 0;
         for (int i = 0; i < 32; ++i)
@@ -67,12 +70,22 @@ namespace srup_app
                 bandCr[i] /= double(bandCount[i]);
                 n += bandCount[i];
             }
-        double sum = 0.0;
+        if (n == 0) return m;
+        // The tone's direction: the mean tint (any direction for a neutral picture; it is then near 0 both ways).
+        meanCb /= double(n);
+        meanCr /= double(n);
+        double const tint = std::hypot(meanCb, meanCr);
+        double const ub = tint > 1e-6 ? meanCb / tint : 1.0, ur = tint > 1e-6 ? meanCr / tint : 0.0;
+        double sum = 0.0, across = 0.0, farSide = 0.0;
         ForEachBlock(rgb, width, height, stride, [&](double y, double cb, double cr) {
             int const band = BandOf(y);
             sum += std::hypot(cb - bandCb[band], cr - bandCr[band]);
+            across += std::fabs(ub * cr - ur * cb);
+            farSide += std::max(0.0, -(ub * cb + ur * cr));
         });
-        m.residue = sum / double(n);
+        m.bandResidue = sum / double(n);
+        m.toneResidue = (across + kBwFarSideWeight * farSide) / double(n);
+        m.residue = std::min(m.bandResidue, m.toneResidue);
         m.blackAndWhite = m.residue <= kBwResidueMax;
         return m;
     }

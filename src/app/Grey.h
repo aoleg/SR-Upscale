@@ -14,14 +14,26 @@ namespace srup_app
     // are put in 32 brightness bands (band = min(31, floor(Y / 8))) and each band's mean Cb and Cr is its tint; the
     // measure is the mean, over the pixels, of the length of (Cb, Cr) minus its band's tint. A neutral grey picture
     // and a toned print (sepia, cyanotype: the tint follows the brightness) measure near 0; a colour photograph has
-    // colours that differ at the same brightness and measures several units. Black-and-white at or below
-    // kBwResidueMax.
+    // colours that differ at the same brightness and measures several units.
+    //
+    // A toned print whose tone is uneven (patchy toning, stains, faded edges) has more or less of its tone at the same
+    // brightness, and the band measure counts that as colour: a strong sepia measured up to 4.9. So a second measure
+    // looks at the colour's direction instead: the picture's mean tint is the tone's direction; per pixel, the length
+    // of its colour across that direction plus kBwFarSideWeight times how far it lies on the far side of grey (a toned
+    // print has more or less of one tone, never the opposite hue; a colour photograph has colours both ways). The
+    // residue is the smaller of the two. On PastVu scans (2026-12-20, 248 toned and 5,752 neutral black-and-white, 4,395
+    // colour): toned prints at 2.0 or less 86% -> 95%, at 2.6 or more 7.3% -> 2.4%; neutral ones unchanged; colour
+    // photographs at 2.0 or less 0.2% -> 0.8%, mostly faded prints, but also a vivid photograph of mostly one hue (blue
+    // sea and sky with a small red lighthouse: 3.14 -> 1.48). Black-and-white at or below kBwResidueMax.
     inline constexpr double kBwResidueMax = 2.0;
     inline constexpr int32_t kBwReduceTo = 384;
+    inline constexpr double kBwFarSideWeight = 4.0;
 
     struct BwMeasure
     {
-        double residue = 0.0;       // the measure above
+        double residue = 0.0;       // min(bandResidue, toneResidue)
+        double bandResidue = 0.0;   // colour left after each brightness band's tint
+        double toneResidue = 0.0;   // colour across the mean tint plus kBwFarSideWeight x colour on its far side
         bool blackAndWhite = false; // residue <= kBwResidueMax
     };
 
