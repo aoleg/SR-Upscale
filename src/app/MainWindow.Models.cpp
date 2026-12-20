@@ -13,27 +13,16 @@ using namespace srup_app;
 
 namespace srup_app
 {
-    std::wstring DownloadName(OfficialId id)
+    std::wstring DownloadName(DownloadFile const& f) { return std::wstring(Str(f.nameKey)); }
+
+    // "INT8 model, 4.0 GB, about 6.6 GB of graphics memory": the three things to choose by (UI design 7).
+    std::wstring DownloadChoiceText(DownloadFile const& f)
     {
-        switch (id)
-        {
-        case OfficialId::Int8: return std::wstring(Str(L"DownloadNameInt8"));
-        case OfficialId::Bf16: return std::wstring(Str(L"DownloadNameBf16"));
-        default: return std::wstring(Str(L"DownloadNameVae"));
-        }
+        if (!f.deviceBytes) return std::wstring(StrF(L"DownloadChoicePlain", {DownloadName(f), FormatBytes(f.bytes)}));
+        return std::wstring(StrF(L"DownloadChoice", {DownloadName(f), FormatBytes(f.bytes), FormatBytes(f.deviceBytes)}));
     }
 
-    // "Download INT8 model (4.0 GB)...": the trailing dots say that something follows (UI design 7).
-    std::wstring DownloadCommandText(OfficialId id)
-    {
-        std::wstring const size = FormatBytes(Official(id).bytes);
-        switch (id)
-        {
-        case OfficialId::Int8: return std::wstring(StrF(L"DownloadInt8Command", {size}));
-        case OfficialId::Bf16: return std::wstring(StrF(L"DownloadBf16Command", {size}));
-        default: return std::wstring(StrF(L"DownloadVaeCommand", {size}));
-        }
-    }
+    std::wstring DownloadNoteText(DownloadFile const& f) { return f.noteKey ? std::wstring(Str(f.noteKey)) : std::wstring(); }
 
     namespace
     {
@@ -48,7 +37,7 @@ namespace srup_app
 
     std::wstring DownloadStatusText(Downloader::Status const& s)
     {
-        std::wstring const name = DownloadName(static_cast<OfficialId>(s.key));
+        std::wstring const name = DownloadName(DownloadAt(s.key));
         std::wstring const done = FormatBytes(s.done), total = FormatBytes(s.total);
         switch (s.state)
         {
@@ -73,8 +62,7 @@ namespace winrt::SRUpscale::implementation
     namespace
     {
         constexpr wchar_t kCommandFolder[] = L"command:folder";
-        constexpr wchar_t kCommandInt8[] = L"command:int8";
-        constexpr wchar_t kCommandBf16[] = L"command:bf16";
+        constexpr wchar_t kCommandDownloads[] = L"command:downloads";
 
         std::wstring FileNameOf(std::wstring const& path)
         {
@@ -126,8 +114,9 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the drop-down -----------------------------------------------------------------------------------------
 
-    // The checkpoints, then under a separator the commands: "Choose folder..." and a download entry per official
-    // model not yet in the list. Selects the last used model, or the first one; never a command (UI design 7).
+    // The checkpoints, then under a separator the commands: "Choose folder..." and, while an upscaler of the catalogue
+    // is not in the list, "Download models...", which opens Settings at Models: one command however many files the
+    // catalogue holds. Selects the last used model, or the first one; never a command (UI design 7).
     bool MainWindow::RebuildModelCombo()
     {
         auto& s = Ctx().settings;
@@ -141,9 +130,7 @@ namespace winrt::SRUpscale::implementation
                     names[i] = DescribeModel(m_catalog.transformers[i].info) + L" (" + FileNameOf(m_catalog.transformers[i].path) + L")";
                     break;
                 }
-        std::vector<OfficialId> downloads;
-        for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
-            if (!Installed(id)) downloads.push_back(id);
+        bool const downloads = !OfferedUpscalers(false).empty();
 
         hstring placeholder = m_catalog.folderMissing ? StrF(m_catalog.createError.empty() ? L"ModelComboFolderMissing" : L"ModelStatusCannotCreate",
                                                              {m_catalog.modelsFolder})
@@ -152,7 +139,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<std::wstring> signature;
         signature.push_back(std::wstring(placeholder));
         for (size_t i = 0; i < names.size(); ++i) signature.push_back(m_catalog.transformers[i].path + L"|" + names[i]);
-        for (OfficialId id : downloads) signature.push_back(L"download " + std::to_wstring(int(id)));
+        if (downloads) signature.push_back(L"downloads");
         if (signature == m_comboSignature) return false;
         m_comboSignature = signature;
 
@@ -193,8 +180,7 @@ namespace winrt::SRUpscale::implementation
             items.Append(separator);
         }
         items.Append(CommandItem(std::wstring(Str(L"ChooseFolderCommand")), L"", kCommandFolder));
-        for (OfficialId id : downloads)
-            items.Append(CommandItem(DownloadCommandText(id), L"", id == OfficialId::Int8 ? kCommandInt8 : kCommandBf16));
+        if (downloads) items.Append(CommandItem(std::wstring(Str(L"DownloadModelsCommand")), L"", kCommandDownloads));
 
         ModelCombo().SelectedIndex(selected);
         m_comboIndex = selected;
@@ -221,8 +207,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RunModelCommand(std::wstring const& tag)
     {
         if (tag == kCommandFolder) ChooseModelsFolder();
-        else if (tag == kCommandInt8) StartDownload(OfficialId::Int8);
-        else if (tag == kCommandBf16) StartDownload(OfficialId::Bf16);
+        else if (tag == kCommandDownloads) OpenSettings(true);
     }
 
     // ---- folders -----------------------------------------------------------------------------------------------
@@ -272,6 +257,9 @@ namespace winrt::SRUpscale::implementation
         RescanModels(!m_running);
     }
 
+    // Where a downloaded colorizer goes: res\colorize, where LoadColorModels lists them (no trailing backslash).
+    std::wstring MainWindow::ColorizeFolder() const { return Ctx().exeDir + L"colorize"; }
+
     // Where a downloaded VAE goes: the VAE folder when one is settled or chosen, else the models folder (UI design 7).
     std::wstring MainWindow::VaeTarget() const
     {
@@ -283,24 +271,37 @@ namespace winrt::SRUpscale::implementation
 
     // ---- downloads ---------------------------------------------------------------------------------------------
 
-    bool MainWindow::Installed(OfficialId id) const
+    // The VAE: any VAE will do. An upscaler: a file the engine identified as that one (model, generation, precision).
+    bool MainWindow::Installed(DownloadFile const& f) const
     {
-        if (id == OfficialId::Vae) return !m_catalog.vae.path.empty();
-        srup_precision const precision = id == OfficialId::Int8 ? SRUP_PRECISION_INT8_CONVROT : SRUP_PRECISION_BF16;
+        if (f.kind == DownloadKind::Vae) return !m_catalog.vae.path.empty();
+        if (f.kind == DownloadKind::Colorizer) return m_colorizers && m_colorizers->Find(f.id);
+        std::string_view const id = f.id;
+        srup_variant const variant = id == "flash-int8" ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B;
+        srup_precision const precision = id == "bf16" ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
         for (auto const& m : m_catalog.transformers)
-            if (m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
+            if (m.info.variant == variant && m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
         return false;
     }
 
-    std::optional<Downloader::Status> MainWindow::DownloadState(OfficialId id) const
+    std::optional<Downloader::Status> MainWindow::DownloadState(DownloadFile const& f) const
     {
         if (!m_downloader) return std::nullopt;
-        return m_downloader->Find(static_cast<int>(id));
+        return m_downloader->Find(DownloadKey(f));
     }
 
-    // A model is saved into the models folder, the VAE into the VAE folder; a model also fetches the VAE when none is
-    // found, first, since it is small and every model needs it (UI design 7).
-    void MainWindow::StartDownload(OfficialId id)
+    std::vector<DownloadFile const*> MainWindow::OfferedUpscalers(bool firstRunOnly) const
+    {
+        std::vector<DownloadFile const*> out;
+        for (auto const& f : DownloadFiles())
+            if (f.kind == DownloadKind::Upscaler && (!firstRunOnly || f.firstRun) && !Installed(f) && !DownloadState(f)) out.push_back(&f);
+        return out;
+    }
+
+    // A model is saved into the models folder, the VAE into the VAE folder, a colorizer into the application's own
+    // colorize\ folder (made if missing); a model also fetches the file it needs (the VAE) when none is found, first,
+    // since it is small (UI design 7).
+    void MainWindow::StartDownload(DownloadFile const& f)
     {
         if (!m_downloader)
         {
@@ -309,45 +310,55 @@ namespace winrt::SRUpscale::implementation
                 UserAgent(), [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue([fn = std::move(fn)] { fn(); }); },
                 [this](Downloader::Status const& s, bool removed) { OnDownloadChanged(s, removed); });
         }
-        auto request = [](OfficialId f, std::wstring const& folder) {
-            OfficialFile const& o = Official(f);
+        auto request = [this](DownloadFile const& o) {
             Downloader::Request r;
-            r.key = static_cast<int>(f);
+            r.key = DownloadKey(o);
             r.url = o.url;
-            r.folder = folder;
+            r.folder = o.kind == DownloadKind::Vae ? VaeTarget() : o.kind == DownloadKind::Colorizer ? ColorizeFolder() : Ctx().ModelsFolder();
             r.fileName = o.fileName;
             r.bytes = o.bytes;
             r.sha256 = o.sha256;
-            r.createFolder = Ctx().IsDefaultModelsFolder(folder); // the same rule as the scan (RescanModels)
+            // The same rule as the scan (RescanModels); the colorize folder is the application's own.
+            r.createFolder = o.kind == DownloadKind::Colorizer || Ctx().IsDefaultModelsFolder(r.folder);
             return r;
         };
-        if (id != OfficialId::Vae && !Installed(OfficialId::Vae))
+        if (DownloadFile const* need = f.needs ? FindDownload(f.needs) : nullptr; need && !Installed(*need))
         {
-            auto vae = DownloadState(OfficialId::Vae);
-            if (!vae || vae->state != Downloader::State::Done) m_downloader->Start(request(OfficialId::Vae, VaeTarget()));
+            auto st = DownloadState(*need);
+            if (!st || st->state != Downloader::State::Done) m_downloader->Start(request(*need));
         }
-        m_downloader->Start(request(id, id == OfficialId::Vae ? VaeTarget() : Ctx().ModelsFolder()));
+        m_downloader->Start(request(f));
     }
 
-    void MainWindow::PauseDownload(OfficialId id)
+    void MainWindow::PauseDownload(DownloadFile const& f)
     {
-        if (m_downloader) m_downloader->Pause(static_cast<int>(id));
+        if (m_downloader) m_downloader->Pause(DownloadKey(f));
     }
 
-    void MainWindow::CancelDownload(OfficialId id)
+    void MainWindow::CancelDownload(DownloadFile const& f)
     {
-        if (m_downloader) m_downloader->Cancel(static_cast<int>(id));
+        if (m_downloader) m_downloader->Cancel(DownloadKey(f));
     }
 
     void MainWindow::OnDownloadChanged(Downloader::Status const& s, bool removed)
     {
         if (m_closing) return;
-        OfficialId const id = static_cast<OfficialId>(s.key);
+        DownloadFile const& f = DownloadAt(s.key);
         bool const progressOnly = !removed && (s.state == Downloader::State::Downloading || s.state == Downloader::State::Verifying);
         if (!removed && s.state == Downloader::State::Done)
         {
             m_downloader->Forget(s.key); // its row goes; the file is now in the list
-            ShowMessage(StrF(L"MsgDownloadDone", {DownloadName(id)}), InfoBarSeverity::Success);
+            if (f.kind == DownloadKind::Colorizer)
+            {
+                // Listed under Color model at once; it loads on the card at its first use.
+                ShowMessage(StrF(L"MsgColorizerDownloaded", {DownloadName(f)}), InfoBarSeverity::Success);
+                if (m_colorizers) m_colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
+                UpdateColorUi();
+                UpdateDownloadUi();
+                NotifyModelsListener(true);
+                return;
+            }
+            ShowMessage(StrF(L"MsgDownloadDone", {DownloadName(f)}), InfoBarSeverity::Success);
             RescanModels(!m_running, true); // a first model is selected and loads, as at startup
             return;
         }
@@ -359,10 +370,10 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::ReportDownloadFailure(Downloader::Status const& s)
     {
-        OfficialId const id = static_cast<OfficialId>(s.key);
-        std::wstring const name = DownloadName(id);
+        DownloadFile const& f = DownloadAt(s.key);
+        std::wstring const name = DownloadName(f);
         std::vector<std::pair<hstring, std::function<void()>>> actions;
-        auto retry = [this, id] { StartDownload(id); };
+        auto retry = [this, &f] { StartDownload(f); };
         hstring text;
         switch (s.failure)
         {
@@ -386,12 +397,12 @@ namespace winrt::SRUpscale::implementation
         default:
             // The target cannot be written to: the application's own models folder instead (UI design 7).
             text = StrF(L"MsgDownloadCannotWrite", {name, s.folder, s.detail});
-            if (!SameFolder(s.folder, Ctx().DefaultModelsFolder()))
-                actions.push_back({Str(L"UseAppModelsFolder"), [this, id] {
-                                       if (id == OfficialId::Vae) ChangeVaeFolder(Ctx().DefaultModelsFolder());
+            if (f.kind != DownloadKind::Colorizer && !SameFolder(s.folder, Ctx().DefaultModelsFolder()))
+                actions.push_back({Str(L"UseAppModelsFolder"), [this, &f] {
+                                       if (f.kind == DownloadKind::Vae) ChangeVaeFolder(Ctx().DefaultModelsFolder());
                                        else ChangeModelsFolder(L"");
-                                       if (m_downloader) m_downloader->Forget(static_cast<int>(id));
-                                       StartDownload(id);
+                                       if (m_downloader) m_downloader->Forget(DownloadKey(f));
+                                       StartDownload(f);
                                    }});
             else actions.push_back({Str(L"DownloadRetry"), retry});
             break;
@@ -422,8 +433,8 @@ namespace winrt::SRUpscale::implementation
         bool vaeComing = false;
         for (auto const& s : all)
         {
-            OfficialId const id = static_cast<OfficialId>(s.key);
-            if (id == OfficialId::Vae) vaeComing = true;
+            DownloadFile const& f = DownloadAt(s.key);
+            if (f.kind == DownloadKind::Vae) vaeComing = true;
             auto found = m_downloadRows.find(s.key);
             if (found == m_downloadRows.end())
             {
@@ -438,12 +449,12 @@ namespace winrt::SRUpscale::implementation
                 StackPanel links;
                 links.Orientation(Orientation::Horizontal);
                 links.Spacing(12);
-                row.pause = LinkButton(std::wstring(Str(L"DownloadPause")), [this, id] {
-                    auto st = DownloadState(id);
-                    if (st && (st->state == Downloader::State::Paused || st->state == Downloader::State::Failed)) StartDownload(id);
-                    else PauseDownload(id);
+                row.pause = LinkButton(std::wstring(Str(L"DownloadPause")), [this, &f] {
+                    auto st = DownloadState(f);
+                    if (st && (st->state == Downloader::State::Paused || st->state == Downloader::State::Failed)) StartDownload(f);
+                    else PauseDownload(f);
                 });
-                row.cancel = LinkButton(std::wstring(Str(L"DownloadCancel")), [this, id] { CancelDownload(id); });
+                row.cancel = LinkButton(std::wstring(Str(L"DownloadCancel")), [this, &f] { CancelDownload(f); });
                 links.Children().Append(row.pause);
                 links.Children().Append(row.cancel);
                 row.panel.Children().Append(row.text);
@@ -469,34 +480,30 @@ namespace winrt::SRUpscale::implementation
         if (noVae && VaeActions().Children().Size() == 0)
         {
             VaeActions().Children().Append(LinkButton(std::wstring(Str(L"ChooseVaeFolderCommand")), [this] { ChooseVaeFolder(); }));
-            VaeActions().Children().Append(LinkButton(DownloadCommandText(OfficialId::Vae), [this] { StartDownload(OfficialId::Vae); }));
+            if (DownloadFile const* vae = FindDownload("vae"))
+                VaeActions().Children().Append(LinkButton(std::wstring(StrF(L"DownloadVaeCommand", {FormatBytes(vae->bytes)})),
+                                                          [this, vae] { StartDownload(*vae); }));
         }
         VaeActions().Visibility(noVae ? Visibility::Visible : Visibility::Collapsed);
     }
 
-    // The banner's buttons are the drop-down's commands (UI design 7): choose the folder, download a model.
-    std::vector<std::pair<hstring, std::function<void()>>> MainWindow::ModelActions(bool folder, bool downloads)
-    {
-        std::vector<std::pair<hstring, std::function<void()>>> actions;
-        if (folder) actions.push_back({Str(L"ChooseFolderCommand"), [this] { ChooseModelsFolder(); }});
-        if (downloads)
-            for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
-                if (!Installed(id) && !DownloadState(id)) actions.push_back({hstring(DownloadCommandText(id)), [this, id] { StartDownload(id); }});
-        return actions;
-    }
-
+    // The banner's buttons are the drop-down's commands (UI design 7): "Choose folder..." and one drop-down button
+    // "Download a model" whose menu lists the upscalers of the catalogue, the suggested one first, each with its size
+    // and graphics memory: one button however many files are offered. A model's download fetches the VAE too.
     void MainWindow::UpdateBannerActions(bool noModel, bool folderMissing)
     {
         std::vector<std::pair<hstring, std::function<void()>>> actions;
-        if (noModel || folderMissing) actions = ModelActions(true, noModel);
+        if (noModel || folderMissing) actions.push_back({Str(L"ChooseFolderCommand"), [this] { ChooseModelsFolder(); }});
+        std::vector<DownloadFile const*> const offered = noModel ? OfferedUpscalers(true) : std::vector<DownloadFile const*>{};
         // Not when it is the application's own folder that cannot be made: only another folder helps then.
         if (folderMissing && m_catalog.createError.empty())
             actions.push_back({Str(L"UseAppModelsFolder"), [this] { ChangeModelsFolder(L""); }});
         std::wstring signature;
         for (auto const& a : actions) signature += std::wstring(a.first) + L"\n";
+        for (DownloadFile const* f : offered) signature += L"download:" + FromUtf8(f->id) + L"\n";
         if (signature == m_bannerActions) return;
         m_bannerActions = signature;
-        if (actions.empty())
+        if (actions.empty() && offered.empty())
         {
             ModelBanner().Content(nullptr);
             return;
@@ -505,13 +512,31 @@ namespace winrt::SRUpscale::implementation
         panel.Orientation(Orientation::Horizontal);
         panel.Spacing(8);
         panel.Margin(ThicknessHelper::FromLengths(0, 0, 0, 8));
-        for (auto& [label, action] : actions)
-        {
+        auto button = [&panel](hstring const& label, std::function<void()> action) {
             Button b;
             b.Content(box_value(label));
             b.Click([action = std::move(action)](auto const&, auto const&) { action(); });
             panel.Children().Append(b);
+        };
+        if (!actions.empty()) button(actions.front().first, actions.front().second);
+        if (!offered.empty())
+        {
+            MenuFlyout menu;
+            menu.Placement(Microsoft::UI::Xaml::Controls::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
+            for (DownloadFile const* f : offered)
+            {
+                MenuFlyoutItem item;
+                item.Text(hstring(DownloadChoiceText(*f)));
+                if (std::wstring const note = DownloadNoteText(*f); !note.empty()) ToolTipService::SetToolTip(item, box_value(note));
+                item.Click([this, f](auto const&, auto const&) { StartDownload(*f); });
+                menu.Items().Append(item);
+            }
+            DropDownButton download;
+            download.Content(box_value(Str(L"DownloadModelButton")));
+            download.Flyout(menu);
+            panel.Children().Append(download);
         }
+        for (size_t i = 1; i < actions.size(); ++i) button(actions[i].first, actions[i].second);
         ModelBanner().Content(panel);
     }
 

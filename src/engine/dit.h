@@ -1,4 +1,5 @@
-// The ImageSR diffusion transformer (50 blocks, width 2560) on the GPU, BF16 weights and activations.
+// The ImageSR diffusion transformer on the GPU: the 4B model (50 blocks, width 2560, BF16 weights and activations)
+// and Flash (47 blocks of their own widths, float32 residual stream, bridge, neighbourhood attention).
 #pragma once
 
 #include <filesystem>
@@ -30,8 +31,10 @@ Int8Path parse_int8_path(const std::string& name);
 
 class Transformer {
 public:
-    static constexpr int kLatent = 128;  // latent tile edge
+    static constexpr int kLatent = 128;  // latent edge of a 1024 px tile
     static constexpr int kTokens = (kLatent / 2) * (kLatent / 2);
+    static constexpr int kMaxLatent = 144;  // the largest latent edge (1152 px tiles)
+    static constexpr int kMaxTokens = (kMaxLatent / 2) * (kMaxLatent / 2);
 
     explicit Transformer(const std::filesystem::path& file, Int8Path int8 = Int8Path::Fused);
     // Two-phase form: open() loads into an empty transformer; if it throws, the object keeps what was loaded so far,
@@ -45,8 +48,12 @@ public:
     // Index of t in the file's baked timesteps; throws if t is not baked.
     int timestep_index(float t) const;
 
-    // lq: device fp32 planar [16, 128, 128] (scaled latent); pred: fp32 planar [16, 128, 128].
-    void predict(const float* lq, float t, float* pred, cudaStream_t stream);
+    // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w even, at most
+    // kMaxLatent.
+    void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream);
+    void predict(const float* lq, float t, float* pred, cudaStream_t stream) {
+        predict(lq, kLatent, kLatent, t, pred, stream);
+    }
 
     // Test aid: when set, predict() stores intermediate tensors under the reference's dump names.
     void set_debug_dump(SafeTensorsWriter* w, std::vector<int> blocks) {
@@ -61,9 +68,10 @@ public:
 private:
     CancelPoints cancel_points_{2};
     struct Block {
-        DeviceBuffer qkv_w, qkv_b;  // [3D, D], [3D]
-        DeviceBuffer o_w, o_b;      // [D, D], [D]
-        DeviceBuffer ff_in, ff_out; // [F, D], [D, F]
+        int heads = 0, ff = 0;      // this block's attention heads and feed-forward width (I = heads x 128)
+        DeviceBuffer qkv_w, qkv_b;  // [3I, D], [3I]
+        DeviceBuffer o_w, o_b;      // [D, I], [D]
+        DeviceBuffer ff_in, ff_out; // [ff, D], [D, ff]
         // W8A8: the same four weights in INT8 ([N, K], rotated) with one fp32 scale per output row
         DeviceBuffer qkv_q, o_q, ffi_q, ffo_q;
         DeviceBuffer qkv_s, o_s, ffi_s, ffo_s;
@@ -73,10 +81,15 @@ private:
     };
     void load(const SafeTensors& st, Int8Path int8);
     void linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
-                const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream);
-    // A per-tile BF16 linear (kTokens rows) on the library linear_backend() names.
-    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream);
-    void attention(const bf16* qkv, bf16* out, cudaStream_t stream);
+                const bf16* bias, bf16* Y, int L, int N, int K, cudaStream_t stream);
+    // A per-tile BF16 linear (L token rows) on the library linear_backend() names.
+    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int L, int N, int K,
+                     cudaStream_t stream);
+    void attention(const bf16* qkv, bf16* out, int L, cudaStream_t stream);
+    // Flash's blocks on the float32 residual x32_ (tokens th x tw, timestep row idx).
+    void flash_blocks(int th, int tw, int idx, cudaStream_t stream);
+    // The RoPE table for an h x w token grid (rebuilt when the grid changes).
+    void rope_for(int th, int tw, cudaStream_t stream);
     void tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,
              cudaStream_t stream);
     bool tap_block(int b) const;
@@ -89,7 +102,9 @@ private:
     DeviceBuffer emb_w_, emb_b_;   // [D, 64], [D]
     DeviceBuffer out_w_, out_b_;   // [64, D], [64]
     DeviceBuffer out_mod_;         // BF16 [T, 2D]: shift, scale
-    DeviceBuffer rope_;            // float2 [kTokens, 64]
+    DeviceBuffer bridge_w_, bridge_b_;  // Flash: BF16 [D, D] and [D], added before block kFlashBridgeBlock
+    DeviceBuffer rope_;            // float2 [tokens, 64] of the last grid, room for kMaxTokens
+    int rope_h_ = 0, rope_w_ = 0;
     std::vector<Block> blocks_;
 
     // scratch: one lease of the arena per predict(), laid out in a fixed order
@@ -98,6 +113,7 @@ private:
          *tok_out_ = nullptr;
     int8_t* xq_ = nullptr;
     float *xs_ = nullptr, *scores_ = nullptr, *v32_ = nullptr, *o32_ = nullptr, *lse_ = nullptr;
+    float* x32_ = nullptr;  // Flash: the float32 residual stream [L, D]
     void* att8_ = nullptr;
     Gemm gemm_;
     // default attention (owner's decision, 2026-12-16): FlashAttention-2 when it is built, else the reference's kernel

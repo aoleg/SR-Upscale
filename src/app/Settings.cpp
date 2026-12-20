@@ -208,6 +208,7 @@ namespace srup_app
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
+        const char* kTiling[] = {"fitted", "grid1024"};
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
         const char* kOutputFormat[] = {"png", "jpeg", "webp"};
@@ -279,6 +280,7 @@ namespace srup_app
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
         kd("overlap", s.overlap);
+        kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
         ki("tile_cap", s.tileCap);
         kv("gpus", JoinGpuList(s.gpus));
         if (s.window.valid)
@@ -368,6 +370,7 @@ namespace srup_app
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
+            else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "gpus") s.gpus = SplitGpuList(v);
             else if (key == "window")

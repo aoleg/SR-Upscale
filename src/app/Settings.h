@@ -21,6 +21,9 @@ namespace srup_app
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
     // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
     enum class ColorRestoreMode { Never = 0, Auto = 1, Always = 2 };
+    // How a picture is cut into tiles (srup_tiling): fitted to the picture (896 to 1152 px a side, the default), or the
+    // 1024 grid of earlier versions, to reproduce their results.
+    enum class Tiling { Fitted = 0, Grid1024 = 1 };
 
     struct WindowPlacement
     {
@@ -134,6 +137,7 @@ namespace srup_app
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
         double overlap = 0.25;      // 0.05..0.75, step 0.05
+        Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
         // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
@@ -150,7 +154,7 @@ namespace srup_app
         std::wstring lastSaveFolder;
         double divider = 0.5; // before | after divider, fraction of the viewer width
         double optionsPaneWidth = 0.0; // width of the options pane in effective pixels; 0 = the default (fits its contents)
-        std::map<std::wstring, double> secondsPerTile; // key: model fingerprint + "|x" + scale
+        std::map<std::wstring, double> secondsPerTile; // per 1024 x 1024 tile; key: model fingerprint + "|x" + scale
 
         // Clamps every value into its documented range; called after loading.
         void Normalize();

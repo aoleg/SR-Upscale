@@ -33,6 +33,16 @@ namespace winrt::SRUpscale::implementation
 {
     namespace
     {
+        srup_tiling JobTiling(Tiling t) { return t == Tiling::Grid1024 ? SRUP_TILING_GRID1024 : SRUP_TILING_FITTED; }
+
+        // A tile's cost against a 1024 x 1024 tile, by its area: the measured seconds per tile are kept per 1024 x 1024
+        // tile (what every earlier version measured), since fitted tiles are 896 to 1152 pixels a side.
+        double TileAreaFactor(srup_grid const& g)
+        {
+            if (g.tile_width <= 0 || g.tile_height <= 0) return 1.0;
+            return double(g.tile_width) * double(g.tile_height) / (1024.0 * 1024.0);
+        }
+
         std::wstring FileNameOf(std::wstring const& path)
         {
             size_t slash = path.find_last_of(L"\\/");
@@ -106,13 +116,20 @@ namespace winrt::SRUpscale::implementation
             return std::to_wstring(s / 3600) + L" h " + std::to_wstring((s % 3600) / 60) + L" min";
         }
 
-        int32_t TileCountFor(PixelSize input, int32_t scale, double overlap)
+        // The engine's tile plan for the settings' overlap and tiling (Settings, Advanced).
+        bool GridFor(PixelSize input, int32_t scale, srup_grid& g)
+        {
+            auto const& s = Ctx().settings;
+            g = {};
+            g.size = sizeof(g);
+            if (!Ctx().engine.srup_grid_compute_ex || input.w == 0) return false;
+            return Ctx().engine.srup_grid_compute_ex(int32_t(input.w), int32_t(input.h), scale, s.overlap, JobTiling(s.tiling), &g) == SRUP_OK;
+        }
+
+        int32_t TileCountFor(PixelSize input, int32_t scale)
         {
             srup_grid g{};
-            g.size = sizeof(g);
-            if (!Ctx().engine.srup_grid_compute || input.w == 0) return 0;
-            if (Ctx().engine.srup_grid_compute(int32_t(input.w), int32_t(input.h), scale, overlap, &g) != SRUP_OK) return 0;
-            return g.tile_count;
+            return GridFor(input, scale, g) ? g.tile_count : 0;
         }
     }
 
@@ -128,7 +145,7 @@ namespace winrt::SRUpscale::implementation
         // Auto: the scale comes from each picture's placement and the mode has its own Creativity.
         std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.scale)) + L"|" +
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
-                         std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
+                         std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(s.tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode));
         if (automatic)
         {
@@ -201,6 +218,7 @@ namespace winrt::SRUpscale::implementation
         bool const automatic = s.options.resize.mode == ResizeMode::Auto;
         js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
         js.overlap = s.overlap;
+        js.tiling = JobTiling(s.tiling);
         js.attention = JobAttention();
         int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
         if (seed < 0)
@@ -800,7 +818,8 @@ namespace winrt::SRUpscale::implementation
             // clock starts when every card has delivered one.
             if (m_lastTileAt != std::chrono::steady_clock::time_point{})
             {
-                double const s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
+                double s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
+                if (auto w = m_work.find(id); w != m_work.end() && w->second.job) s /= TileAreaFactor(w->second.job->Grid());
                 auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
                 spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
             }
@@ -940,7 +959,7 @@ namespace winrt::SRUpscale::implementation
         auto const& s = Ctx().settings;
         InputPlan const plan = PlanInput(source, s.options);
         if (plan.skipped || plan.input.w == 0) return 0;
-        return TileCountFor(plan.input, plan.scale, s.overlap);
+        return TileCountFor(plan.input, plan.scale);
     }
 
     bool MainWindow::CurrentGrid(srup_grid& grid) const
@@ -952,11 +971,10 @@ namespace winrt::SRUpscale::implementation
             return true;
         }
         auto known = m_sizeById.find(m_current);
-        if (known == m_sizeById.end() || known->second.w == 0 || !Ctx().engine.srup_grid_compute) return false;
-        auto const& s = Ctx().settings;
-        InputPlan const plan = PlanInput(known->second, s.options);
+        if (known == m_sizeById.end() || known->second.w == 0) return false;
+        InputPlan const plan = PlanInput(known->second, Ctx().settings.options);
         if (plan.skipped || plan.input.w == 0) return false;
-        return Ctx().engine.srup_grid_compute(int32_t(plan.input.w), int32_t(plan.input.h), plan.scale, s.overlap, &grid) == SRUP_OK;
+        return GridFor(plan.input, plan.scale, grid);
     }
 
     // "1152 x 768, faithful" or "832 x 1024 at tier 768, cheap": the tier is named when it is not the one set.
@@ -1063,13 +1081,17 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_running) return;
         int64_t total = 0, done = 0;
+        double leftWork = 0; // tiles left, each weighed by its area against a 1024 x 1024 tile
         for (uint64_t id : m_runIds)
         {
             QueueItem const* item = m_queue.Find(id);
             if (!item) continue;
             total += item->tileCount;
             bool const finished = item->state == ItemState::Saved || item->state == ItemState::Saving || item->state == ItemState::Finished;
-            done += finished ? item->tileCount : item->tileDone;
+            int64_t const itemDone = finished ? item->tileCount : item->tileDone;
+            done += itemDone;
+            auto w = m_work.find(id);
+            leftWork += double(item->tileCount - itemDone) * (w != m_work.end() && w->second.job ? TileAreaFactor(w->second.job->Grid()) : 1.0);
         }
         double const fraction = total > 0 ? double(done) / double(total) : 0.0;
         RunProgress().Value(fraction);
@@ -1089,7 +1111,7 @@ namespace winrt::SRUpscale::implementation
         double const spt = SecondsPerTile();
         std::wstring const name = FileNameOf(running->path), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
         if (spt > 0 && total > done)
-            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * double(total - done))}));
+            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * leftWork)}));
         else
             RunStatusText().Text(StrF(L"RunStatusTile", {name, n, m}));
     }
@@ -1135,7 +1157,7 @@ namespace winrt::SRUpscale::implementation
         double const spt = SecondsPerTile();
         std::wstring const count = tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
-                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left)}))
+                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid))}))
                                       : count;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;

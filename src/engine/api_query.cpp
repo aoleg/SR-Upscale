@@ -115,7 +115,34 @@ std::string fingerprint(const SafeTensors& st) {
     return "sha256:" + h.hex();
 }
 
+Tiling to_tiling(srup_tiling t) {
+    switch (t) {
+        case SRUP_TILING_FITTED: return Tiling::Fitted;
+        case SRUP_TILING_GRID1024: return Tiling::Grid1024;
+    }
+    throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
+}
+
+// The engine's grid of a caller's srup_grid (recomputed from its inputs).
+Grid grid_of(const srup_grid* grid) {
+    const srup_grid gi = read_struct(grid, srup_grid{});
+    return make_grid(gi.width, gi.height, gi.scale, gi.overlap, to_tiling(gi.tiling));
+}
+
 }  // namespace
+
+srup_grid grid_struct(const Grid& g) {
+    srup_grid r{};
+    r.size = sizeof r;
+    r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
+    r.tile = std::max(g.tile_w, g.tile_h), r.input_tile = r.tile / g.scale, r.stride = g.stride;
+    r.padded_width = g.Wp, r.padded_height = g.Hp;
+    r.output_width = g.outW, r.output_height = g.outH;
+    r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
+    r.tile_width = g.tile_w, r.tile_height = g.tile_h;
+    r.tiling = g.tiling == Tiling::Fitted ? SRUP_TILING_FITTED : SRUP_TILING_GRID1024;
+    return r;
+}
 
 }  // namespace srup
 
@@ -215,6 +242,10 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
                 copy_str(r.reason, sizeof r.reason, "unusable transformer: " + why);
             } else {
                 r.kind = SRUP_FILE_TRANSFORMER;
+                r.variant = t.flash ? SRUP_VARIANT_FLASH
+                            : t.blocks == 50 && t.model_dim == 2560 && t.heads == 20 && t.ff_dim == 10240
+                                ? SRUP_VARIANT_4B
+                                : SRUP_VARIANT_OTHER;
                 r.generation = t.generation == 'A' ? SRUP_GEN_A : SRUP_GEN_B;
                 r.precision = t.precision == Precision::BF16 ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
                 for (int s : t.scales) r.scales |= s == 1 ? SRUP_SCALE_X1 : s == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4;
@@ -240,17 +271,14 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
 }
 
 srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out) {
+    return srup_grid_compute_ex(width, height, scale, overlap, SRUP_TILING_FITTED, out);
+}
+
+srup_status srup_grid_compute_ex(int32_t width, int32_t height, int32_t scale, double overlap, srup_tiling tiling,
+                                 srup_grid* out) {
     return api_guard([&] {
         if (!size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null");
-        const Grid g = make_grid(width, height, scale, overlap);
-        srup_grid r{};
-        r.size = sizeof r;
-        r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
-        r.tile = kTileOut, r.input_tile = g.lq, r.stride = g.stride;
-        r.padded_width = g.Wp, r.padded_height = g.Hp;
-        r.output_width = g.outW, r.output_height = g.outH;
-        r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
-        write_struct(out, r);
+        write_struct(out, grid_struct(make_grid(width, height, scale, overlap, to_tiling(tiling))));
         return SRUP_OK;
     });
 }
@@ -258,8 +286,7 @@ srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, doub
 srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out) {
     return api_guard([&] {
         if (!size_ok(grid) || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "grid or out is null");
-        const srup_grid gi = read_struct(grid, srup_grid{});
-        const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
+        const Grid g = grid_of(grid);
         if (index < 0 || index >= g.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
         srup_tile_info r{};
         r.size = sizeof r;
@@ -278,8 +305,7 @@ srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_see
 srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, int32_t y, int32_t* indices, int32_t count) {
     return api_guard([&] {
         if (!size_ok(grid) || !indices) throw ApiError(SRUP_E_INVALID_ARGUMENT, "grid or indices is null");
-        const srup_grid gi = read_struct(grid, srup_grid{});
-        const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
+        const Grid g = grid_of(grid);
         if (count != g.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "count must equal the grid's tile count");
         std::vector<std::pair<double, int>> d(g.count());
         for (int i = 0; i < g.count(); ++i) {
@@ -308,13 +334,13 @@ srup_status srup_estimate_memory(const srup_file_info* transformer, const srup_f
         r.size = sizeof r;
         r.device_weights = (fused || !int8_file ? t.device_bytes : t.device_bytes_dequant) + v.device_bytes;
         r.device_scratch = scratch_device_bytes(fused, attention);
+        if (grid && grid->size >= sizeof(uint32_t)) {
+            const Grid g = grid_of(grid);
+            r.host_job = job_host_bytes(g);
+            r.device_scratch = scratch_device_bytes(fused, attention, g.tile_w, g.tile_h);
+        }
         r.device_runtime = runtime_device_bytes(fused && have_w8a8());
         r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();
-        if (grid && grid->size >= sizeof(uint32_t)) {
-            const srup_grid gi = read_struct(grid, srup_grid{});
-            const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
-            r.host_job = job_host_bytes(g);
-        }
         write_struct(out, r);
         return SRUP_OK;
     });

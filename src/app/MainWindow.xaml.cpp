@@ -214,7 +214,7 @@ namespace winrt::SRUpscale::implementation
         // The colorizers of res\colorize\, listed from their files; each loads on the card at its first use, and is
         // freed whenever the upscaler's cards are released (before the upscaler loads, on Eject, on closing).
         auto colorizers = std::make_shared<Colorizers>();
-        colorizers->Scan(Ctx().engine, Ctx().exeDir + L"colorize\\");
+        colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
         m_colorizers = colorizers;
         if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
         UpdateColorUi();
@@ -656,6 +656,12 @@ namespace winrt::SRUpscale::implementation
 
     Windows::Foundation::IAsyncAction MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&)
     {
+        OpenSettings(false);
+        co_return;
+    }
+
+    winrt::fire_and_forget MainWindow::OpenSettings(bool downloads)
+    {
         if (m_settingsOpen) co_return;
         m_settingsOpen = true;
         auto strong = get_strong();
@@ -663,7 +669,9 @@ namespace winrt::SRUpscale::implementation
         try
         {
             SRUpscale::SettingsDialog dialog;
-            get_self<implementation::SettingsDialog>(dialog)->SetHost(this);
+            auto impl = get_self<implementation::SettingsDialog>(dialog);
+            impl->SetHost(this);
+            if (downloads) impl->ShowDownloads();
             dialog.XamlRoot(Content().XamlRoot());
             dialog.RequestedTheme(RootGrid().RequestedTheme());
             auto result = co_await dialog.ShowAsync();

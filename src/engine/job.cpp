@@ -11,6 +11,7 @@
 #include "parallel.h"
 #include "upscale_kernels.h"
 #include "upscaler.h"
+#include "wavelet.h"
 
 // The blend must give the GPU blend's bytes on every machine: plain IEEE float32 operations in a fixed order, no
 // contraction into fused multiply-add (and the engine is built without /arch, so x64's SSE2 baseline is used and no
@@ -36,12 +37,29 @@ struct WindowTable {
     }
 };
 
-// hann(i, T, first_half_one, second_half_one) of the blend kernel, from the table
-inline float window(int i, bool first_one, bool second_one) {
-    static const WindowTable t;
-    if (i < kTileOut / 2 && first_one) return 1.0f;
-    if (i >= kTileOut / 2 && second_one) return 1.0f;
-    return t.v[i];
+// hann(i, T) of the blend kernel for any T: for T = 1024 the GPU kernel's values (the table); otherwise the same
+// float32 steps, with the cosine in double rounded to float (the GPU's cosf is within 2 ulp of it).
+std::vector<float> window_values(int T) {
+    std::vector<float> v(T);
+    if (T == kTileOut) {
+        static const WindowTable t;
+        std::copy(t.v, t.v + kTileOut, v.begin());
+        return v;
+    }
+    for (int i = 0; i < T; ++i) {
+        const float a = (static_cast<float>(i) * 6.283185307179586f) / static_cast<float>(T);
+        const float c = static_cast<float>(std::cos(static_cast<double>(a)));
+        v[i] = 0.5f - 0.5f * c;
+    }
+    return v;
+}
+
+// hann(i, T, first_half_one, second_half_one) of the blend kernel, from a table of hann(i, T)
+inline float window(const std::vector<float>& t, int i, bool first_one, bool second_one) {
+    const int T = static_cast<int>(t.size());
+    if (i < T / 2 && first_one) return 1.0f;
+    if (i >= T / 2 && second_one) return 1.0f;
+    return t[i];
 }
 
 // the pipeline's pixel value of a stored tile element: (clamp(v) + 1) * 0.5 in float32 (v already clamped)
@@ -93,6 +111,20 @@ const float* window_table() {
     return t.v;
 }
 
+int window_formula_mismatches(int T) {
+    std::vector<float> gpu(T);
+    blend_window_table(gpu.data(), T);
+    std::vector<float> host(T);
+    for (int i = 0; i < T; ++i) {
+        const float a = (static_cast<float>(i) * 6.283185307179586f) / static_cast<float>(T);
+        host[i] = 0.5f - 0.5f * static_cast<float>(std::cos(static_cast<double>(a)));
+    }
+    int bad = 0;
+    for (int i = 0; i < T; ++i)
+        if (std::memcmp(&gpu[i], &host[i], 4) != 0) ++bad;
+    return bad;
+}
+
 int window_table_mismatches() {
     std::vector<float> gpu(kTileOut);
     blend_window_table(gpu.data(), kTileOut);
@@ -103,14 +135,15 @@ int window_table_mismatches() {
 }
 
 Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s) {
-    grid_ = make_grid(W, H, s.scale, s.overlap);
+    grid_ = make_grid(W, H, s.scale, s.overlap, s.tiling == SRUP_TILING_GRID1024 ? Tiling::Grid1024 : Tiling::Fitted);
+    win_x_ = window_values(grid_.tile_w);
+    win_y_ = grid_.tile_h == grid_.tile_w ? win_x_ : window_values(grid_.tile_h);
     // planar float32 v / 255 (as the reference's NumPy conversion), replicate-padded to at least one tile
     std::vector<float> planar(static_cast<size_t>(3) * W * H);
     const size_t n = static_cast<size_t>(W) * H;
     for (size_t i = 0; i < n; ++i)
         for (int c = 0; c < 3; ++c) planar[c * n + i] = static_cast<float>(rgb[i * 3 + c]) / 255.0f;
-    int Hp = 0, Wp = 0;
-    padded_ = pad_to_min_tile(std::move(planar), H, W, grid_.lq, Hp, Wp);
+    padded_ = pad_replicate(std::move(planar), H, W, grid_.Hp, grid_.Wp);
     tiles_.resize(grid_.count());
 }
 
@@ -134,14 +167,15 @@ void Job::store(int i, std::unique_ptr<uint16_t[]> t) {
 void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const {
     if (i < 0 || i >= grid_.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
     const size_t px = format_bytes(fmt);
-    if (!dst || stride < px * kTileOut) throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
+    const int tw = grid_.tile_w, th = grid_.tile_h;
+    if (!dst || stride < px * tw) throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
     const uint16_t* t = tile(i);
     if (!t) throw ApiError(SRUP_E_TILES_MISSING, "tile " + std::to_string(i) + " is not computed");
-    const size_t n = static_cast<size_t>(kTileOut) * kTileOut;
-    parallel_for(kTileOut, [&](int y) {
+    const size_t n = grid_.tile_pixels();
+    parallel_for(th, [&](int y) {
         uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<size_t>(y) * stride;
-        for (int x = 0; x < kTileOut; ++x) {
-            const size_t o = static_cast<size_t>(y) * kTileOut + x;
+        for (int x = 0; x < tw; ++x) {
+            const size_t o = static_cast<size_t>(y) * tw + x;
             put_pixel(fmt, row, x, tile_value(t[o]), tile_value(t[n + o]), tile_value(t[2 * n + o]));
         }
     });
@@ -165,16 +199,79 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown layer");
     const bool partial = o.mode == SRUP_BLEND_PARTIAL;
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
+    bool flash = false;
+    {
+        std::lock_guard lk(binding_mutex);
+        flash = binding.bound && binding.transformer.variant == SRUP_VARIANT_FLASH;
+    }
+    if (flash && !partial && !bicubic) {
+        blend_wavelet(o, r, cancel);
+        return;
+    }
+    blend_rows(r, partial, bicubic, cancel, [&](int y, const float* v, const uint8_t* any) {
+        uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
+        uint8_t* cov = o.coverage ? o.coverage + static_cast<size_t>(y - r.y) * o.coverage_stride : nullptr;
+        for (int j = 0; j < r.w; ++j) {
+            if (!any[j]) {
+                if (cov) cov[j] = 0;
+                continue;
+            }
+            put_pixel(o.format, row, j, v[3 * j], v[3 * j + 1], v[3 * j + 2]);
+            if (cov) cov[j] = 1;
+        }
+    });
+}
 
+// Flash's final blend: in bands of output rows, the blend of the band grown by the wavelet step's reach (31 px,
+// less at the picture's edges), the whole-picture bicubic enlargement of the same rectangle, the wavelet step, and
+// the band's own pixels written. Float until put_pixel.
+void Job::blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const {
+    const Grid& g = grid_;
+    constexpr int kBand = 512;
+    const int x0 = std::max(0, r.x - kWaveletReach), x1 = std::min(g.outW, r.x + r.w + kWaveletReach);
+    const int w = x1 - x0;
+    std::vector<float> sr, ref;
+    for (int by = r.y; by < r.y + r.h; by += kBand) {
+        check_cancel(cancel);
+        const int by1 = std::min(r.y + r.h, by + kBand);
+        const int y0 = std::max(0, by - kWaveletReach), y1 = std::min(g.outH, by1 + kWaveletReach);
+        const int h = y1 - y0;
+        const size_t plane = static_cast<size_t>(h) * w;
+        sr.assign(3 * plane, 0.0f);
+        ref.resize(3 * plane);
+        blend_rows(Rect{x0, y0, w, h}, false, false, cancel, [&](int y, const float* v, const uint8_t*) {
+            const size_t off = static_cast<size_t>(y - y0) * w;
+            for (int j = 0; j < w; ++j)
+                for (int c = 0; c < 3; ++c) sr[c * plane + off + j] = v[3 * j + c];
+        });
+        check_cancel(cancel);
+        bicubic_region(padded_.data(), g.Hp, g.Wp, g.H, g.W, g.scale, x0, y0, w, h, ref.data());
+        wavelet_correct(sr.data(), ref.data(), w, h);
+        parallel_for(by1 - by, [&](int k) {
+            const int y = by + k;
+            uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
+            uint8_t* cov = o.coverage ? o.coverage + static_cast<size_t>(y - r.y) * o.coverage_stride : nullptr;
+            const size_t off = static_cast<size_t>(y - y0) * w + (r.x - x0);
+            for (int j = 0; j < r.w; ++j) {
+                put_pixel(o.format, row, j, sr[off + j], sr[plane + off + j], sr[2 * plane + off + j]);
+                if (cov) cov[j] = 1;
+            }
+        });
+    }
+}
+
+void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const {
+    const Grid& g = grid_;
+    const int TW = g.tile_w, TH = g.tile_h;
     // tiles covering the region along each axis (output coordinates)
-    auto covering = [](const std::vector<int>& pos, int scale, int a, int b) {
+    auto covering = [](const std::vector<int>& pos, int scale, int T, int a, int b) {
         std::vector<int> v;
         for (int i = 0; i < static_cast<int>(pos.size()); ++i)
-            if (pos[i] * scale < b && pos[i] * scale + kTileOut > a) v.push_back(i);
+            if (pos[i] * scale < b && pos[i] * scale + T > a) v.push_back(i);
         return v;
     };
-    const std::vector<int> rows = covering(g.tops, g.scale, r.y, r.y + r.h);
-    const std::vector<int> cols = covering(g.lefts, g.scale, r.x, r.x + r.w);
+    const std::vector<int> rows = covering(g.tops, g.scale, TH, r.y, r.y + r.h);
+    const std::vector<int> cols = covering(g.lefts, g.scale, TW, r.x, r.x + r.w);
 
     // which covering tiles are present; the final blend needs all of them
     std::vector<const uint16_t*> stored(g.count(), nullptr);
@@ -197,19 +294,19 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     // one band's tile rows at a time.
     std::vector<int> cuts{r.y, r.y + r.h};
     for (int ri : rows)
-        for (int e : {g.tops[ri] * g.scale, g.tops[ri] * g.scale + kTileOut})
+        for (int e : {g.tops[ri] * g.scale, g.tops[ri] * g.scale + TH})
             if (e > r.y && e < r.y + r.h) cuts.push_back(e);
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
 
-    std::map<int, std::vector<float>> bic;  // bicubic tiles of the current band (planar float32 [3, T, T])
-    const size_t n = static_cast<size_t>(kTileOut) * kTileOut;
+    std::map<int, std::vector<float>> bic;  // bicubic tiles of the current band (planar float32 [3, TH, TW])
+    const size_t n = g.tile_pixels();
     for (size_t b = 0; b + 1 < cuts.size(); ++b) {
         check_cancel(cancel);
         const int y0 = cuts[b], y1 = cuts[b + 1];
         std::vector<int> brows;
         for (int ri : rows)
-            if (g.tops[ri] * g.scale < y1 && g.tops[ri] * g.scale + kTileOut > y0) brows.push_back(ri);
+            if (g.tops[ri] * g.scale < y1 && g.tops[ri] * g.scale + TH > y0) brows.push_back(ri);
         if (bicubic) {
             std::map<int, std::vector<float>> next;
             for (int ri : brows)
@@ -222,7 +319,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
                         continue;
                     }
                     std::vector<float> t(3 * n);
-                    bicubic_tile(padded_.data(), g.Hp, g.Wp, g.tops[ri], g.lefts[ci], g.lq, kTileOut, t.data());
+                    bicubic_tile(padded_.data(), g.Hp, g.Wp, g.tops[ri], g.lefts[ci], g.lq_w, g.lq_h, TW, TH, t.data());
                     next[idx] = std::move(t);
                     check_cancel(cancel);
                 }
@@ -236,21 +333,21 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
             std::vector<uint8_t> any(w, 0), complete(w, 1);
             for (int ri : brows) {
                 const int ty = y - g.tops[ri] * g.scale;
-                const float hy = window(ty, ri == 0, ri + 1 == g.rows());
+                const float hy = window(win_y_, ty, ri == 0, ri + 1 == g.rows());
                 for (int ci : cols) {
                     const int idx = ri * g.cols() + ci;
                     const int left = g.lefts[ci] * g.scale;
-                    const int xa = std::max(r.x, left), xb = std::min(r.x + r.w, left + kTileOut);
+                    const int xa = std::max(r.x, left), xb = std::min(r.x + r.w, left + TW);
                     if (!present(idx)) {
                         for (int x = xa; x < xb; ++x) complete[x - r.x] = 0;
                         continue;
                     }
-                    const size_t row_off = static_cast<size_t>(ty) * kTileOut;
+                    const size_t row_off = static_cast<size_t>(ty) * TW;
                     const uint16_t* st = bicubic ? nullptr : stored[idx];
                     const float* bt = bicubic ? bic[idx].data() : nullptr;
                     for (int x = xa; x < xb; ++x) {
                         const int tx = x - left;
-                        const float hx = window(tx, ci == 0, ci + 1 == g.cols());
+                        const float hx = window(win_x_, tx, ci == 0, ci + 1 == g.cols());
                         const float wgt = hy * hx;
                         const size_t e = row_off + tx;
                         float v[3];
@@ -268,24 +365,18 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
                     }
                 }
             }
-            uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
-            uint8_t* cov = o.coverage ? o.coverage + static_cast<size_t>(y - r.y) * o.coverage_stride : nullptr;
+            // the blended row, in place of the sums (interleaved RGB; `any` marks the pixels a present tile covers)
             for (int j = 0; j < w; ++j) {
-                if (!any[j]) {
-                    if (cov) cov[j] = 0;
-                    continue;
-                }
-                float out[3];
+                if (!any[j]) continue;
                 if (partial && ws[j] == 0.0f && !complete[j]) {
                     // a tile's first row or column next to a missing neighbour: the tile's own value
-                    out[0] = first[3 * j], out[1] = first[3 * j + 1], out[2] = first[3 * j + 2];
+                    for (int c = 0; c < 3; ++c) acc[3 * j + c] = first[3 * j + c];
                 } else {
                     const float d = std::max(ws[j], 1e-6f);
-                    for (int c = 0; c < 3; ++c) out[c] = acc[3 * j + c] / d;
+                    for (int c = 0; c < 3; ++c) acc[3 * j + c] = acc[3 * j + c] / d;
                 }
-                put_pixel(o.format, row, j, out[0], out[1], out[2]);
-                if (cov) cov[j] = 1;
             }
+            sink(y, acc.data(), any.data());
         });
         check_cancel(cancel);
     }

@@ -9,7 +9,7 @@ namespace srup {
 
 namespace {
 constexpr uint64_t kMiB = 1ull << 20;
-constexpr int kTokens = 4096;   // 64 x 64 patches of a 128 x 128 latent
+constexpr int kMaxTile = kMaxTileOut;
 constexpr int kPatch = 64;      // 2 x 2 x 16
 constexpr int kHeadDim = 128;
 // measured (engine allocations, RTX 5090, both VAE files): VAE weights with the 4x4 upsample kernels and float32
@@ -26,17 +26,27 @@ constexpr uint64_t kGemmWorkspace = 64 * kMiB;  // one per Gemm (the VAE's and t
 // INT8 kernel images and their local-memory reservation). About 10 MiB margin each; GPUs with fewer SMs need less.
 // Measured while the GEMMs were on cuBLASLt; with CUTLASS the estimate stays 6-11 MiB above the measured peak in all
 // six memcheck configurations (RTX 5090, 2026-12-17), so the constants are unchanged.
-constexpr uint64_t kRuntime = 600 * kMiB;
-constexpr uint64_t kRuntimeFused = 812 * kMiB;
+// Since Flash (2026-12-20): the weights estimate counts each weight matrix in whole pages (below), and the 4B
+// model's page rounding, which these measurements contained, comes off: 100 MiB with BF16 weights, 250 MiB with
+// the fused INT8 ones. The 4B totals are unchanged.
+constexpr uint64_t kRuntime = (600 - 100) * kMiB;
+constexpr uint64_t kRuntimeFused = (812 - 250) * kMiB;
 // The parts of kRuntime that come after the CUDA context (428 MiB measured with the context alone): at the load,
 // cuBLASLt and the kernel images, 157 MiB (BF16 kernels) or 303 MiB (with the fused INT8 kernels); at the first run
-// beyond the engine's allocations, 4.5 or 66.5 MiB.
-constexpr uint64_t kLoadExtra = 160 * kMiB, kLoadExtraFused = 306 * kMiB;
+// beyond the engine's allocations, 4.5 or 66.5 MiB. The load figures contained the 4B model's page rounding (100
+// and 250 MiB; most of the difference between them), now counted with the weights.
+constexpr uint64_t kLoadExtra = (160 - 100) * kMiB, kLoadExtraFused = (306 - 250) * kMiB;
 constexpr uint64_t kRunExtra = 8 * kMiB, kRunExtraFused = 70 * kMiB;
 // Safety margin of the dedicated-memory checks: the free figure moves by up to about 150 MiB from one reading to
 // the next under memory pressure, and the estimates are within +10 MiB.
 constexpr uint64_t kDeviceMargin = 256 * kMiB;
 uint64_t align256(uint64_t b) { return (b + 255) / 256 * 256; }
+// The device memory a weight matrix takes: on Windows (WDDM) the CUDA allocator gives an allocation above 2 MiB
+// whole 2 MiB pages. Flash's blocks of varying width round differently from the 4B model's: measured with
+// apihost memcheck, process VRAM outside the engine's own byte count was 82 MiB above the 4B's with BF16
+// weights and 70 MiB below with fused INT8 weights, against 81 and 76 MiB from this rule.
+constexpr uint64_t kPage = 2 * kMiB;
+uint64_t paged(uint64_t b) { return b > kPage ? (b + kPage - 1) / kPage * kPage : b; }
 }  // namespace
 
 uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
@@ -44,21 +54,32 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
     const bool w8a8 = fused && t.precision == Precision::Int8ConvRot && have_w8a8() && t.convrot_group == 256;
     uint64_t b = D * kPatch * 2 + D * 2 + kPatch * D * 2 + kPatch * 2;  // embedding and output linears
     b += T * 2 * D * 2;                                                 // output modulation table
-    b += static_cast<uint64_t>(kTokens) * 64 * 8;                       // RoPE table (float2)
-    uint64_t blk = 0;
-    if (w8a8) blk += (3 * D * D + 3 * D * 4) + (D * D + D * 4) + (F * D + F * 4) + (D * F + D * 4);
-    else blk += (3 * D * D + D * D + F * D + D * F) * 2;
-    blk += 3 * D * 2 + D * 2 + 2 * kHeadDim * 2;  // biases, query and key norms
-    blk += T * D * 4;                              // cross-attention bias table
-    blk += T * 6 * D * 2;                          // modulation table
-    return b + blk * t.blocks + kGemmWorkspace;
+    b += static_cast<uint64_t>(kMaxTile / 16) * (kMaxTile / 16) * 64 * 8;  // RoPE table (float2)
+    if (t.flash) b += D * D * 2 + D * 2;  // bridge
+    uint64_t all = 0;
+    for (int i = 0; i < t.blocks; ++i) {
+        // each block's own widths (equal in every block of the 4B model): attention I = heads x 128, feed-forward
+        const uint64_t I = static_cast<uint64_t>(t.block_heads.empty() ? t.heads : t.block_heads[i]) * kHeadDim;
+        const uint64_t Fb = t.block_ff.empty() ? F : static_cast<uint64_t>(t.block_ff[i]);
+        uint64_t blk = 0;
+        // the four weight matrices, each its own allocation (with W8A8, their scales too)
+        const uint64_t e = w8a8 ? 1 : 2;
+        blk += paged(3 * I * D * e) + paged(D * I * e) + paged(Fb * D * e) + paged(D * Fb * e);
+        if (w8a8) blk += 3 * I * 4 + D * 4 + Fb * 4 + D * 4;
+        blk += 3 * I * 2 + D * 2 + 2 * kHeadDim * 2;  // biases, query and key norms
+        blk += T * D * 4;                              // cross-attention bias table
+        blk += T * 6 * D * 2;                          // modulation table
+        all += blk;
+    }
+    return b + all + kGemmWorkspace;
 }
 
 uint64_t vae_device_bytes() { return kVaeDevice + kGemmWorkspace; }
 
-uint64_t scratch_device_bytes(bool fused, srup_attention attention) {
-    // the transformer's lease of the arena, laid out as in Transformer::predict
-    const uint64_t L = kTokens, D = 2560, F = 10240, heads = 20;
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, int tile_w, int tile_h) {
+    // the transformer's lease of the arena, laid out as in Transformer::predict, for the 4B model (Flash's, with its
+    // float32 residual, is about 15% larger, and both stay well below the VAE's at every tile size)
+    const uint64_t L = static_cast<uint64_t>(tile_w / 16) * (tile_h / 16), D = 2560, F = 10240, heads = 20;
     uint64_t tr = align256(L * kPatch * 2) * 2 + align256(L * D * 2) * 3 + align256(3 * L * D * 2) +
                   align256(L * F * 2);
     if (fused) tr += align256(L * std::max(D, F)) + align256(L * 4);
@@ -68,10 +89,15 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention) {
         case SRUP_ATTENTION_MEA: break;
         default: tr += align256(heads * L * 4); break;  // flash2: log-sum-exp
     }
-    const uint64_t arena = std::max(kVaeArena, tr);
-    // per tile: bicubic input (float32 RGB), mode (BF16), scaled latent, prediction, corrected latent (float32),
-    // decoded tile (BF16 RGB)
-    const uint64_t tile = 3ull * 1024 * 1024 * 4 + 16ull * 128 * 128 * (2 + 4 + 4 + 4) + 3ull * 1024 * 1024 * 2;
+    // the VAE's activations grow with the tile's area
+    const uint64_t vae = tile_w == kTileOut && tile_h == kTileOut
+                             ? kVaeArena
+                             : align256(kVaeArena * static_cast<uint64_t>(tile_w) * tile_h / (1024ull * 1024));
+    const uint64_t arena = std::max(vae, tr);
+    // per tile, allocated for the largest tile: bicubic input (float32 RGB), mode (BF16), scaled latent,
+    // prediction, corrected latent (float32), decoded tile (BF16 RGB)
+    const uint64_t P = static_cast<uint64_t>(kMaxTileOut) * kMaxTileOut;
+    const uint64_t tile = 3 * P * 4 + 16 * (P / 64) * (2 + 4 + 4 + 4) + 3 * P * 2;
     return arena + tile + kGnScratch;
 }
 
@@ -82,7 +108,7 @@ uint64_t device_margin_bytes() { return kDeviceMargin; }
 
 uint64_t job_host_bytes(const Grid& g) {
     const uint64_t input = 3ull * g.Wp * g.Hp * 4;
-    const uint64_t tiles = static_cast<uint64_t>(g.count()) * 3 * kTileOut * kTileOut * 2;
+    const uint64_t tiles = static_cast<uint64_t>(g.count()) * 3 * g.tile_pixels() * 2;
     return input + tiles;
 }
 

@@ -12,27 +12,40 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 namespace srup_app
 {
-    // The files the application offers for download: the official set only (UI design 7). The URLs name the upstream
-    // commit, so the files cannot change under the hashes.
-    enum class OfficialId { Int8 = 0, Bf16 = 1, Vae = 2 };
+    // The files the application offers for download (UI design 7): one catalogue, so a new file is one more entry and
+    // no more buttons or commands. The URLs name the upstream commit, so the files cannot change under the hashes.
+    // Upscalers and the VAE go to the models and VAE folders; colorizers to the application's own colorize\ folder,
+    // where Colorizers::Scan lists them (owner, 2026-12-20: never the models folder).
+    enum class DownloadKind { Upscaler, Vae, Colorizer };
 
-    struct OfficialFile
+    struct DownloadFile
     {
-        OfficialId id;
+        char const* id;          // stable name: "int8", "flash-int8", "bf16", "vae"; a colorizer's is its metadata id
+        wchar_t const* nameKey;  // resource key of the display name ("INT8 model")
+        wchar_t const* noteKey;  // resource key of the line under the choice, with {0} the graphics memory; may be null
+        DownloadKind kind;
         wchar_t const* url;
-        wchar_t const* fileName; // saved under this name: upstream, two of the three are "diffusion_pytorch_model.safetensors"
+        wchar_t const* fileName; // saved under this name: upstream, two of the files are "diffusion_pytorch_model.safetensors"
         uint64_t bytes;
         char const* sha256;      // 64 lower-case hex digits
         uint64_t deviceBytes;    // graphics memory the engine's estimate gives for it with the other default choices (0: a VAE)
+        char const* needs;       // id of the file it cannot run without (the VAE), or null
+        bool firstRun;           // offered in the first-run banner's menu
     };
 
-    std::vector<OfficialFile> const& OfficialFiles();
-    OfficialFile const& Official(OfficialId id);
+    // In the order the lists show them: the suggested upscaler first, the VAE after the upscalers (it comes with the
+    // first one), then the colorizers.
+    // A download's key (Downloader::Request::key) is its index here.
+    std::vector<DownloadFile> const& DownloadFiles();
+    DownloadFile const* FindDownload(std::string_view id);
+    DownloadFile const& DownloadAt(int key);
+    int DownloadKey(DownloadFile const& f);
 
     class Downloader
     {

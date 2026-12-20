@@ -278,6 +278,8 @@ namespace srup_app
             r.hasOverlap = true;
             r.overlap = ov->number;
         }
+        r.tilingName = StringOr(root.Path({"upscale", "tiling"}));
+        r.tiling = r.tilingName.rfind("fitted", 0) == 0 ? Tiling::Fitted : Tiling::Grid1024;
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
         o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);

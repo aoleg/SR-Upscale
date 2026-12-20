@@ -16,11 +16,15 @@ enum class VaeLayout { BFL, Diffusers };
 struct TransformerInfo {
     char generation = '?';  // 'A' = art0123 repack (modulation linears), 'B' = official (modulation tables)
     Precision precision = Precision::BF16;
+    // Kandinsky ImageSR 2.0 Flash: per-block widths, a fused qkv linear, the bridge before block kFlashBridgeBlock,
+    // a float32 residual and 31 x 31 neighbourhood attention
+    bool flash = false;
     int blocks = 0;
     int model_dim = 0;
-    int ff_dim = 0;
+    int ff_dim = 0;   // the widest block's
     int time_dim = 0;
-    int heads = 0;
+    int heads = 0;    // the widest block's
+    std::vector<int> block_heads, block_ff;  // per block (equal in every block of the 4B model)
     int head_dim = 0;
     int in_channels = 0;  // latent channels
     int convrot_group = 0;
@@ -41,6 +45,9 @@ struct ModelInfo {
     VaeInfo vae;
     std::string reason;  // why a file was not recognised
 };
+
+constexpr int kFlashBridgeBlock = 35;  // the bridge is added to the residual before this block
+constexpr int kFlashWindow = 31;       // neighbourhood attention window (tokens per side)
 
 // Creativity presets (0..8) per upscale factor, as in the reference pipeline.
 const std::vector<float>& creativity_timesteps(int scale);

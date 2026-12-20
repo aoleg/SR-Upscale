@@ -15,8 +15,9 @@ namespace srup {
 uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused);
 // Device bytes of the VAE's weights (the same for both key layouts), with its GEMM workspace.
 uint64_t vae_device_bytes();
-// Shared arena, per-tile buffers and GroupNorm scratch.
-uint64_t scratch_device_bytes(bool fused, srup_attention attention);
+// Shared arena, per-tile buffers and GroupNorm scratch, for tiles of tile_w x tile_h output pixels.
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, int tile_w = kMaxTileOut,
+                              int tile_h = kMaxTileOut);
 // CUDA context and loaded kernels (measured); fused: the INT8 kernels are used.
 uint64_t runtime_device_bytes(bool fused);
 // What a load and a first run allocate outside the engine's allocator, once the context exists (measured).

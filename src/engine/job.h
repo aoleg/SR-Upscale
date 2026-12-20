@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -37,7 +38,7 @@ public:
 
     bool has(int i) const;
     int done() const { return done_.load(); }
-    // The tile's stored pixels (BF16 planar [3, 1024, 1024], clamp(v, -1, 1)), or null. Stable once stored.
+    // The tile's stored pixels (BF16 planar [3, tile_h, tile_w], clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, std::unique_ptr<uint16_t[]> t);
 
@@ -53,9 +54,17 @@ public:
     mutable std::mutex binding_mutex;
 
 private:
+    // The blend of the present tiles over r, one output row at a time: sink(y, rgb, any) with rgb interleaved
+    // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
+    using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
+    void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const;
+    // The final blend of a Flash job's model layer: the blend, then the wavelet step (wavelet.h).
+    void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
+
     Grid grid_;
     srup_job_settings set_{};
     std::vector<float> padded_;
+    std::vector<float> win_x_, win_y_;  // hann(i, tile_w), hann(i, tile_h) of the blend
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;
     std::atomic<int> done_{0};
@@ -65,6 +74,8 @@ private:
 const float* window_table();
 // Checks window_table() against the GPU kernel (test aid); returns the number of differing entries.
 int window_table_mismatches();
+// The host formula for hann(i, T) against the GPU kernel at length T (test aid): the number of differing entries.
+int window_formula_mismatches(int T);
 
 // Writes float32 pixel values in an output format (truncating conversion for 8-bit formats, as the reference).
 uint8_t to_u8(float v);

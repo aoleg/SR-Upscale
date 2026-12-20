@@ -31,6 +31,10 @@ srup_status api_status_from_current_exception();
 // True for CUDA errors after which the context is unusable.
 bool is_sticky_cuda_error(cudaError_t e);
 
+// The C struct of an engine grid.
+struct Grid;
+srup_grid grid_struct(const Grid& g);
+
 // Runs f (returning srup_status) with every exception mapped to a status.
 template <typename F>
 srup_status api_guard(F&& f) noexcept {

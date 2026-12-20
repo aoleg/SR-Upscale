@@ -34,6 +34,10 @@ namespace srup_app
         UpscaleOptions options;                  // every field the record holds; the rest keep their defaults
         bool hasOverlap = false;
         double overlap = 0.25;
+        // The tile plan: "upscale.tiling" ("fitted-896-1152", "grid1024"); a record without it (before record 1.1)
+        // was made with the 1024 grid. tilingName: as recorded, "" when absent.
+        Tiling tiling = Tiling::Grid1024;
+        std::string tilingName;
         std::string sourceName, sourceSha256;    // the original
         std::string modelName, modelFingerprint; // the checkpoint that made it
         std::string modelPrecision;              // "bf16", "int8-convrot"
