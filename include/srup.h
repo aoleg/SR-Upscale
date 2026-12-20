@@ -476,6 +476,7 @@ typedef struct srup_colorize_model_info {
     int32_t device;
     int32_t input_size;    /* SRUP_COLORIZE_INPUT */
     uint64_t weight_bytes; /* device memory the weights hold */
+    int32_t local_pass;    /* 1: trained for the hinted local pass (the file's metadata local_pass = "1") */
 } srup_colorize_model_info;
 SRUP_API void srup_colorize_model_info_init(srup_colorize_model_info* info);
 SRUP_API srup_status srup_colorize_model_get_info(const srup_colorize_model* m, srup_colorize_model_info* out);
@@ -489,13 +490,27 @@ typedef struct srup_colorize_options {
        0 = the lightness as it is; SRUP_COLORIZE_TONE (half way) is the default. The chroma still goes on the
        picture's own lightness: the output's tone never changes. */
     float tone;
+    /* The hinted local pass: after the whole-picture prediction, 3 x 3 overlapping tiles of half the picture's width
+       and height are coloured again, each given the whole picture's colours for its area as a hint, and blended:
+       objects get consistent colours, small ones their own. Ten network runs instead of one, and the chroma comes
+       at the picture's own size (srup_colorize_chroma_size). Only for models trained for it (info.local_pass).
+       -1 = when the model was trained for it and the picture is at least 16 pixels each way (the default),
+       0 = never, 1 = always (SRUP_E_UNSUPPORTED_SETTING for a model not trained for it). */
+    int32_t local;
 } srup_colorize_options;
 #define SRUP_COLORIZE_TONE 0.5f
-SRUP_API void srup_colorize_options_init(srup_colorize_options* o); /* input_size 0, tone SRUP_COLORIZE_TONE */
+/* input_size 0, tone SRUP_COLORIZE_TONE, local -1 */
+SRUP_API void srup_colorize_options_init(srup_colorize_options* o);
+
+/* The size of the chroma srup_colorize_predict gives for this picture and these options: the input size squared, or
+   with the local pass the picture's own width and height. */
+SRUP_API srup_status srup_colorize_chroma_size(const srup_colorize_model* m, const srup_image* img,
+                                               const srup_colorize_options* o, int32_t* width, int32_t* height);
 
 /* Predicts the chroma of the picture (only its lightness is used, so a colour picture is coloured anew). ab receives
-   2 * S * S floats (S = the input size): the a* plane, then the b* plane, rows of S, CIELAB units (about -100..100);
-   ab_count is the buffer's length in floats. Thread-safe for different models; one call at a time per model. */
+   2 * w * h floats (w x h from srup_colorize_chroma_size: S x S, S the input size, or the picture's size with the
+   local pass): the a* plane, then the b* plane, rows of w, CIELAB units (about -100..100); ab_count is the buffer's
+   length in floats. Thread-safe for different models; one call at a time per model. */
 SRUP_API srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
                                            const srup_colorize_options* o, float* ab, size_t ab_count);
 

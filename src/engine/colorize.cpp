@@ -190,7 +190,7 @@ struct Colorizer::Impl {
     // The network after the input step as one CUDA graph: captured at the second prediction of a size (the first
     // runs eagerly and loads every kernel), launched from then on; captured again when a buffer moves.
     cudaGraphExec_t graph = nullptr;
-    bool graph_dirty = true, graph_failed = false, graph_used = false;
+    bool graph_dirty = true, graph_failed = false, graph_used = false, timing_marks = false;
     int eager_runs = 0;
     void drop_graph() {
         if (graph) cudaGraphExecDestroy(graph);
@@ -199,18 +199,24 @@ struct Colorizer::Impl {
         eager_runs = 0;
     }
 
-    DeviceBuffer& take(DeviceBuffer& b, size_t bytes) {
+    // graph_buffer: the captured network reads or writes it (a new allocation needs a new capture); the input
+    // picture and the local pass's full-size planes are used outside the graph.
+    DeviceBuffer& take(DeviceBuffer& b, size_t bytes, bool graph_buffer = true) {
         if (b.bytes() < bytes) {
             scratch += bytes - b.bytes();
             b.alloc(bytes);
-            if (&b != &rgb8) drop_graph();  // the input picture is uploaded outside the graph
+            if (graph_buffer) drop_graph();
         }
         return b;
     }
+    // the local pass (picture size): L* (tone-mapped in place), the windowed sums, the global chroma, the result
+    DeviceBuffer full_l, acc, wsum, abg, lut, ab_full;
 
     void load(const SafeTensors& st);
     void prepare(int S_h, int S_w);
     void run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings);
+    void run_local(const uint8_t* rgb, int width, int height, float tone, float* ab_host);
+    void net_pass(const std::function<void(int)>& mark);
     void network(const std::function<void(int)>& mark);
     std::map<std::string, std::vector<float>>* dump = nullptr;
     void keep(const char* name, const bf16* d, size_t n) {
@@ -404,7 +410,7 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     const size_t b16 = sizeof(bf16), f32 = sizeof(float);
     const size_t P = static_cast<size_t>(S_h) * S_w;
     const size_t P0 = P / 16;  // stage 0 pixels
-    take(rgb8, 1);
+    take(rgb8, 1, false);
     take(in8, P * 8 * b16);
     take(lum, P * f32);
     take(lum_q, P * f32);
@@ -491,7 +497,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone,
         t_last = now;
     };
     const size_t bytes = static_cast<size_t>(width) * height * 3;
-    take(rgb8, bytes);
+    take(rgb8, bytes, false);
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, bytes, cudaMemcpyHostToDevice, s));
     tick("start");
     CzInputScratch sc;
@@ -501,7 +507,18 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone,
     keep("input_L", lum.as<float>(), static_cast<size_t>(sh) * sw);
     tick("input");
     mark(0);
-    const bool eager = fine || dump || timings || graph_failed || getenv_flag("SRUP_COLORIZE_NO_GRAPH");
+    net_pass(mark);
+    SRUP_CUDA(cudaMemcpyAsync(ab_host, ab.get(), 2 * static_cast<size_t>(sh) * sw * sizeof(float),
+                              cudaMemcpyDeviceToHost, s));
+    SRUP_CUDA(cudaStreamSynchronize(s));
+    collect();
+    mark(3);
+}
+
+// The network on the prepared input (in8, xn) to ab: eagerly, or as the captured CUDA graph.
+void Colorizer::Impl::net_pass(const std::function<void(int)>& mark) {
+    const cudaStream_t s = stream;
+    const bool eager = fine || dump || graph_failed || getenv_flag("SRUP_COLORIZE_NO_GRAPH") || timing_marks;
     graph_used = false;
     if (eager || eager_runs < 1) {
         network(mark);
@@ -535,11 +552,70 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone,
             graph_used = true;
         }
     }
-    SRUP_CUDA(cudaMemcpyAsync(ab_host, ab.get(), 2 * static_cast<size_t>(sh) * sw * sizeof(float),
-                              cudaMemcpyDeviceToHost, s));
+}
+
+// The hinted local pass (colorize-finetune/check5.py run_methods, 'local'), for models trained for it: the picture's
+// full-resolution L* tone-mapped (check5.tone_map: the mapping from the 512 squash, a 1024-point lookup); the global
+// pass on its area squash; then 3 x 3 tiles of half the width and height, each squashed to S x S with the global
+// chroma's crop as its a*b* (the hint), the network's a*b* resized back and blended with a sine window. The result is
+// width x height (planar a*, b*).
+void Colorizer::Impl::run_local(const uint8_t* rgb, int width, int height, float tone, float* ab_host) {
+    const cudaStream_t s = stream;
+    const size_t n = static_cast<size_t>(width) * height;
+    const size_t f32 = sizeof(float);
+    take(rgb8, n * 3, false);
+    take(full_l, n * f32, false);
+    take(acc, 2 * n * f32, false);
+    take(wsum, n * f32, false);
+    take(ab_full, 2 * n * f32, false);
+    take(abg, 2 * static_cast<size_t>(sh) * sw * f32, false);
+    take(lut, 1024 * f32, false);
+    SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, n * 3, cudaMemcpyHostToDevice, s));
+    tick("start");
+    const int P = sh * sw;
+    float* const Lsq = lum.as<float>();
+    cz_full_lum(rgb8.as<uint8_t>(), width, height, full_l.as<float>(), s);
+    if (tone > 0.0f) {
+        CzInputScratch sc;
+        sc.L = Lsq, sc.q = lum_q.as<float>(), sc.q_sorted = lum_sorted.as<float>();
+        sc.temp = sort_temp.get(), sc.temp_bytes = sort_temp.bytes();
+        cz_area_pool(full_l.as<float>(), width, 0, 0, height, width, sh, sw, Lsq, sc.q, s);
+        cz_tone_lut(sc.q, P, tone, sc, lut.as<float>(), s);
+        cz_tone_apply(full_l.as<float>(), n, lut.as<float>(), s);
+    }
+    const auto none = [](int) {};
+    // global
+    cz_area_pool(full_l.as<float>(), width, 0, 0, height, width, sh, sw, Lsq, nullptr, s);
+    keep("input_L", Lsq, static_cast<size_t>(P));
+    cz_prep_hinted(Lsq, sh, sw, nullptr, 0, 0, nullptr, mean, std, in8.as<bf16>(), xn.as<float>(), s);
+    tick("input");
+    net_pass(none);
+    keep("ab_global", ab.as<float>(), 2 * static_cast<size_t>(P));
+    SRUP_CUDA(cudaMemcpyAsync(abg.get(), ab.get(), 2 * static_cast<size_t>(P) * f32, cudaMemcpyDeviceToDevice, s));
+    // tiles
+    SRUP_CUDA(cudaMemsetAsync(acc.get(), 0, 2 * n * f32, s));
+    SRUP_CUDA(cudaMemsetAsync(wsum.get(), 0, n * f32, s));
+    const int th = height / 2, tw = width / 2;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            // Python's round() of (i (H - th)) / 2: halves go to the even neighbour
+            const auto rnd = [](int num) { return (num / 2) + ((num % 2) && ((num / 2) % 2) ? 1 : 0); };
+            const int y = rnd(i * (height - th)), x = rnd(j * (width - tw));
+            const float box[4] = {static_cast<float>(static_cast<double>(y) / height),
+                                  static_cast<float>(static_cast<double>(x) / width),
+                                  static_cast<float>(static_cast<double>(y + th) / height),
+                                  static_cast<float>(static_cast<double>(x + tw) / width)};
+            cz_area_pool(full_l.as<float>(), width, y, x, th, tw, sh, sw, Lsq, nullptr, s);
+            cz_prep_hinted(Lsq, sh, sw, abg.as<float>(), sw, sh, box, mean, std, in8.as<bf16>(), xn.as<float>(), s);
+            net_pass(none);
+            cz_local_accumulate(ab.as<float>(), sh, sw, y, x, th, tw, width, height, acc.as<float>(), wsum.as<float>(),
+                                s);
+        }
+    cz_local_finish(acc.as<float>(), wsum.as<float>(), n, ab_full.as<float>(), s);
+    tick("local pass");
+    SRUP_CUDA(cudaMemcpyAsync(ab_host, ab_full.get(), 2 * n * f32, cudaMemcpyDeviceToHost, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
     collect();
-    mark(3);
 }
 
 void Colorizer::Impl::network(const std::function<void(int)>& mark) {
@@ -719,6 +795,7 @@ Colorizer::Colorizer(const std::filesystem::path& path, int device) : impl_(std:
     id_ = meta_value(st, "id");
     name_ = meta_value(st, "name");
     description_ = meta_value(st, "description");
+    local_pass_ = meta_value(st, "local_pass") == "1";
     if (name_.empty()) name_ = id_;
     const size_t before = mem_stats().current;
     impl_->load(st);
@@ -737,7 +814,15 @@ size_t Colorizer::weight_bytes() const { return impl_->weight_bytes; }
 size_t Colorizer::scratch_bytes() const { return impl_->scratch; }
 bool Colorizer::used_graph() const { return impl_->graph_used; }
 
-void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float tone, float* ab, float* timings) {
+bool Colorizer::local_pass() const { return local_pass_; }
+
+void Colorizer::chroma_size(int width, int height, int size, bool local, int* out_width, int* out_height) {
+    *out_width = local ? width : size;
+    *out_height = local ? height : size;
+}
+
+void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float tone, bool local, float* ab,
+                        float* timings) {
     SRUP_REQUIRE(rgb && ab && width > 0 && height > 0, "colorize: bad picture");
     SRUP_REQUIRE(size >= 64 && size <= kColorizeMaxInput && size % 32 == 0,
                  "colorize: the input size must be a multiple of 32 from 64 to " + std::to_string(kColorizeMaxInput));
@@ -745,6 +830,16 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
     impl_->prepare(size, size);
     impl_->dump = dump_;
     impl_->fine = fine_;
+    if (local) {
+        SRUP_REQUIRE(local_pass_, "colorize: this colour model was not trained for the local pass");
+        SRUP_REQUIRE(width >= kColorizeLocalMin && height >= kColorizeLocalMin,
+                     "colorize: the local pass needs a picture of at least " + std::to_string(kColorizeLocalMin) +
+                         " pixels each way");
+        impl_->timing_marks = false;
+        impl_->run_local(rgb, width, height, tone, ab);
+        return;
+    }
+    impl_->timing_marks = timings != nullptr;
     impl_->run(rgb, width, height, tone, ab, timings);
 }
 

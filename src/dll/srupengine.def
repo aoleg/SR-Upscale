@@ -63,6 +63,7 @@ EXPORTS
     srup_colorize_model_get_info
     srup_colorize_options_init
     srup_colorize_predict
+    srup_colorize_chroma_size
     srup_colorize_apply_options_init
     srup_colorize_apply
     srup_record_extra_init
