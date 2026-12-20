@@ -1,7 +1,7 @@
 // Automatic colourisation (colorize.h): the network on the device, the chroma's application on the CPU.
 //
 // Order of work for an S x S input (S = 512: encoder stages at 128, 64, 32 and 16 pixels square):
-//   input: pooled, grey, normalised (cz_prep_input)
+//   input: pooled, L*, tone-matched half way (optional), grey, normalised (cz_prep_input)
 //   encoder (ConvNeXt-L): stem 4 x 4 convolution, LayerNorm; per stage its blocks (depthwise 7 x 7 + LayerNorm,
 //     linear 4x + GELU, linear back with the layer scale folded in, residual in float32), the hooked LayerNorm of
 //     the stage's output, then the next stage's LayerNorm and 2 x 2 convolution
@@ -183,7 +183,7 @@ struct Colorizer::Impl {
     // scratch for one input size
     int sh = 0, sw = 0;
     DeviceBuffer rgb8, in8, xn, xs, xs2, tmp, hid, hook3, cat[3], dout[3], shufc, lastc, pos[3], src[3], srcpos[3], kb,
-        vb, part, lpart, epart, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
+        vb, part, lpart, epart, lum, lum_q, lum_sorted, sort_temp, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
     size_t scratch = 0;
     int enc_splits[4] = {1, 1, 1, 1};  // the encoder's second linear split over K (prepare)
 
@@ -210,7 +210,7 @@ struct Colorizer::Impl {
 
     void load(const SafeTensors& st);
     void prepare(int S_h, int S_w);
-    void run(const uint8_t* rgb, int width, int height, float* ab_host, float* timings);
+    void run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings);
     void network(const std::function<void(int)>& mark);
     std::map<std::string, std::vector<float>>* dump = nullptr;
     void keep(const char* name, const bf16* d, size_t n) {
@@ -406,6 +406,10 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     const size_t P0 = P / 16;  // stage 0 pixels
     take(rgb8, 1);
     take(in8, P * 8 * b16);
+    take(lum, P * f32);
+    take(lum_q, P * f32);
+    take(lum_sorted, P * f32);
+    take(sort_temp, cz_tone_temp_bytes(static_cast<int>(P)));
     take(xn, P * 3 * f32);
     take(xs, P0 * kDims[0] * f32);
     take(xs2, P0 * kDims[0] * f32);
@@ -475,7 +479,7 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     sw = S_w;
 }
 
-void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_host, float* timings) {
+void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings) {
     const cudaStream_t s = stream;
     using clock = std::chrono::steady_clock;
     auto t_last = clock::now();
@@ -490,7 +494,11 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float* ab_h
     take(rgb8, bytes);
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, bytes, cudaMemcpyHostToDevice, s));
     tick("start");
-    cz_prep_input(rgb8.as<uint8_t>(), width, height, sh, sw, mean, std, in8.as<bf16>(), xn.as<float>(), s);
+    CzInputScratch sc;
+    sc.L = lum.as<float>(), sc.q = lum_q.as<float>(), sc.q_sorted = lum_sorted.as<float>();
+    sc.temp = sort_temp.get(), sc.temp_bytes = sort_temp.bytes();
+    cz_prep_input(rgb8.as<uint8_t>(), width, height, sh, sw, mean, std, tone, sc, in8.as<bf16>(), xn.as<float>(), s);
+    keep("input_L", lum.as<float>(), static_cast<size_t>(sh) * sw);
     tick("input");
     mark(0);
     const bool eager = fine || dump || timings || graph_failed || getenv_flag("SRUP_COLORIZE_NO_GRAPH");
@@ -729,14 +737,15 @@ size_t Colorizer::weight_bytes() const { return impl_->weight_bytes; }
 size_t Colorizer::scratch_bytes() const { return impl_->scratch; }
 bool Colorizer::used_graph() const { return impl_->graph_used; }
 
-void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float* ab, float* timings) {
+void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float tone, float* ab, float* timings) {
     SRUP_REQUIRE(rgb && ab && width > 0 && height > 0, "colorize: bad picture");
     SRUP_REQUIRE(size >= 64 && size <= kColorizeMaxInput && size % 32 == 0,
                  "colorize: the input size must be a multiple of 32 from 64 to " + std::to_string(kColorizeMaxInput));
+    SRUP_REQUIRE(tone >= 0.0f && tone <= 1.0f, "colorize: the tone matching is 0 to 1");
     impl_->prepare(size, size);
     impl_->dump = dump_;
     impl_->fine = fine_;
-    impl_->run(rgb, width, height, ab, timings);
+    impl_->run(rgb, width, height, tone, ab, timings);
 }
 
 // ---- applying the chroma (CPU) --------------------------------------------------------------------------------------

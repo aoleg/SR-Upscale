@@ -20,7 +20,8 @@
 namespace srup {
 
 constexpr int kColorizeInput = 512;     // the network input DDColor was trained and is run at
-constexpr int kColorizeMaxInput = 1024;  // largest input side accepted (memory grows with its square)
+constexpr int kColorizeMaxInput = 1024;
+constexpr float kColorizeTone = 0.5f;  // largest input side accepted (memory grows with its square)
 
 class Colorizer {
 public:
@@ -40,10 +41,13 @@ public:
     // (interleaved, stride 3 * width; only its lightness is used). size: a multiple of 32 from 64 to
     // kColorizeMaxInput. If timings is given it receives the milliseconds of the input preparation, the encoder,
     // the pixel decoder and the colour decoder (with a device synchronisation after each; slightly slower).
-    void predict(const uint8_t* rgb, int width, int height, int size, float* ab, float* timings = nullptr);
+    // tone (0..1): how far the input's lightness moves towards the target tone distribution before the network sees
+    // it (0: as it is; kColorizeTone, half way, is the default); the chroma still goes on the picture's own L*.
+    void predict(const uint8_t* rgb, int width, int height, int size, float tone, float* ab, float* timings = nullptr);
 
     // For tests: when set, each prediction also stores some intermediate features there (float32, NHWC rows):
-    // enc_norm3 (the encoder's last hooked norm), dec_out0..2 (the U-Net blocks' outputs), color_embed.
+    // input_L (the input's L*, S x S, after the tone matching), enc_norm3 (the encoder's last hooked norm), dec_out0..2
+    // (the U-Net blocks' outputs), color_embed.
     void set_feature_dump(std::map<std::string, std::vector<float>>* dump) { dump_ = dump; }
     // For tests: when set, each prediction adds the device time of each step there (milliseconds, by step name).
     void set_fine_timing(std::map<std::string, double>* fine) { fine_ = fine; }

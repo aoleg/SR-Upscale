@@ -2,6 +2,8 @@
 #include "colorize_kernels.h"
 
 #include <cmath>
+
+#include <cub/device/device_radix_sort.cuh>
 #include <stdexcept>
 #include <string>
 
@@ -33,9 +35,10 @@ __device__ __forceinline__ float lin_srgb(float l) {
     return l > 0.0031308f ? 1.055f * powf(fmaxf(l, 1e-12f), 1.0f / 2.4f) - 0.055f : 12.92f * l;
 }
 
-__global__ void prep_input_kernel(const uint8_t* __restrict__ rgb, int W, int H, int Sh, int Sw, LabConst lc,
-                                  float m0, float m1, float m2, float s0, float s1, float s2, bf16* __restrict__ x8,
-                                  float* __restrict__ xn) {
+// The input's lightness: the area average of the 8-bit picture at Sh x Sw, its CIELAB L* (0..100), and q = L* x 2.55
+// clamped to 0..255 (the tone matching's value).
+__global__ void prep_lum_kernel(const uint8_t* __restrict__ rgb, int W, int H, int Sh, int Sw, float* __restrict__ Lout,
+                                float* __restrict__ qout) {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= Sh * Sw) return;
     const int i = idx / Sw, j = idx % Sw;
@@ -64,6 +67,86 @@ __global__ void prep_input_kernel(const uint8_t* __restrict__ rgb, int W, int H,
     const float Y = 0.212671f * srgb_lin(r) + 0.715160f * srgb_lin(g) + 0.072169f * srgb_lin(b);
     const float fy = Y > 0.008856f ? cbrtf(fmaxf(Y, 1e-12f)) : 7.787f * Y + 16.0f / 116.0f;
     const float L = 116.0f * fy - 16.0f;
+    Lout[idx] = L;
+    if (qout) qout[idx] = fminf(fmaxf(L * 2.55f, 0.0f), 255.0f);
+}
+
+// Half-way tone matching of the input (C2 of the colourisation analysis; analysis/film_probe.py match()): each
+// value's rank r in the picture's own distribution (the fraction of the S x S values <= q, ties included), the target
+// distribution's value at r (np.interp(r, target_cdf, 0..255) / 2.55), and L moved by `amount` towards it. The target
+// is the pooled L* x 2.55 distribution (256 bins) of 1210 colour test photographs greyed by the mean of channels and
+// squashed to 512 (analysis/tone_target.json, target_cdf).
+__constant__ float kToneCdf[256] = {
+    0.002242f, 0.004368f, 0.006445f, 0.008798f, 0.011266f, 0.014071f, 0.017373f, 0.0208f,
+    0.024238f, 0.027605f, 0.030925f, 0.034162f, 0.037396f, 0.040626f, 0.043836f, 0.047004f,
+    0.050136f, 0.053203f, 0.056237f, 0.059179f, 0.062102f, 0.06506f, 0.068045f, 0.071087f,
+    0.074202f, 0.077343f, 0.08056f, 0.083835f, 0.08713f, 0.090495f, 0.093906f, 0.097362f,
+    0.100871f, 0.104433f, 0.108067f, 0.111696f, 0.115326f, 0.118975f, 0.122644f, 0.126335f,
+    0.130042f, 0.133788f, 0.137527f, 0.141315f, 0.145146f, 0.149007f, 0.152914f, 0.156871f,
+    0.160823f, 0.164807f, 0.168792f, 0.172804f, 0.176831f, 0.180861f, 0.184876f, 0.188896f,
+    0.192918f, 0.196974f, 0.201021f, 0.205082f, 0.209158f, 0.213218f, 0.217326f, 0.22142f,
+    0.225494f, 0.229559f, 0.233647f, 0.237726f, 0.241818f, 0.24592f, 0.250025f, 0.254139f,
+    0.258275f, 0.262408f, 0.266553f, 0.270727f, 0.27491f, 0.279118f, 0.283326f, 0.287567f,
+    0.291785f, 0.29604f, 0.300288f, 0.304543f, 0.308847f, 0.31314f, 0.31745f, 0.321778f,
+    0.326096f, 0.330441f, 0.334792f, 0.339144f, 0.343498f, 0.347868f, 0.352236f, 0.356583f,
+    0.360942f, 0.365298f, 0.369663f, 0.374017f, 0.378359f, 0.382711f, 0.387068f, 0.3914f,
+    0.395762f, 0.400124f, 0.404491f, 0.408847f, 0.413211f, 0.417569f, 0.421925f, 0.426261f,
+    0.430618f, 0.434973f, 0.439338f, 0.4437f, 0.448043f, 0.452405f, 0.456753f, 0.461109f,
+    0.465456f, 0.469812f, 0.474129f, 0.47847f, 0.482786f, 0.487106f, 0.491422f, 0.495723f,
+    0.500012f, 0.504302f, 0.508566f, 0.51281f, 0.517052f, 0.521283f, 0.52552f, 0.529748f,
+    0.533966f, 0.538168f, 0.542368f, 0.546569f, 0.550774f, 0.554983f, 0.559204f, 0.563425f,
+    0.56765f, 0.571886f, 0.576128f, 0.580374f, 0.584625f, 0.588892f, 0.593155f, 0.59744f,
+    0.601717f, 0.60599f, 0.610265f, 0.614634f, 0.618926f, 0.62322f, 0.62749f, 0.631778f,
+    0.636069f, 0.640373f, 0.644698f, 0.649054f, 0.653407f, 0.657793f, 0.662182f, 0.66658f,
+    0.670961f, 0.675342f, 0.679721f, 0.684112f, 0.688481f, 0.692848f, 0.697233f, 0.701605f,
+    0.705999f, 0.710406f, 0.714844f, 0.719253f, 0.723633f, 0.727984f, 0.732293f, 0.736596f,
+    0.740831f, 0.745049f, 0.749255f, 0.753428f, 0.757583f, 0.761767f, 0.765892f, 0.770038f,
+    0.774177f, 0.778365f, 0.782553f, 0.786736f, 0.790967f, 0.79521f, 0.799505f, 0.803841f,
+    0.80824f, 0.812633f, 0.817081f, 0.82149f, 0.82592f, 0.830331f, 0.834758f, 0.839165f,
+    0.84356f, 0.847925f, 0.852309f, 0.856577f, 0.860855f, 0.86516f, 0.86943f, 0.873681f,
+    0.877868f, 0.881987f, 0.886056f, 0.89011f, 0.894108f, 0.898021f, 0.901858f, 0.90563f,
+    0.909289f, 0.912907f, 0.916491f, 0.920142f, 0.923694f, 0.927196f, 0.930686f, 0.934085f,
+    0.937464f, 0.940787f, 0.944086f, 0.94741f, 0.950599f, 0.953699f, 0.956729f, 0.959652f,
+    0.96249f, 0.965252f, 0.967982f, 0.970642f, 0.973279f, 0.975855f, 0.978409f, 0.980899f,
+    0.983356f, 0.985843f, 0.988143f, 0.990578f, 0.992649f, 0.995116f, 0.997522f, 1.0f,
+};
+
+__global__ void tone_match_kernel(float* __restrict__ L, const float* __restrict__ q, const float* __restrict__ sorted,
+                                  int n, float amount) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    const float v = q[idx];
+    int lo = 0, hi = n;  // the number of sorted values <= v
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (sorted[mid] <= v) lo = mid + 1;
+        else hi = mid;
+    }
+    const float r = static_cast<float>(lo) / static_cast<float>(n);
+    float m;
+    if (r <= kToneCdf[0]) {
+        m = 0.0f;
+    } else if (r >= kToneCdf[255]) {
+        m = 255.0f;
+    } else {
+        int a = 0, b = 255;  // kToneCdf[a] <= r < kToneCdf[b]
+        while (b - a > 1) {
+            const int mid = (a + b) >> 1;
+            if (kToneCdf[mid] <= r) a = mid;
+            else b = mid;
+        }
+        m = static_cast<float>(a) + (r - kToneCdf[a]) / (kToneCdf[b] - kToneCdf[a]);
+    }
+    const float l = L[idx];
+    L[idx] = l + amount * (m / 2.55f - l);
+}
+
+// The network's input from L*: grey RGB (a = b = 0), normalised with mean and std.
+__global__ void prep_from_lum_kernel(const float* __restrict__ Lin, int n, LabConst lc, float m0, float m1, float m2,
+                                     float s0, float s1, float s2, bf16* __restrict__ x8, float* __restrict__ xn) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    const float L = Lin[idx];
     // back to RGB with a = b = 0
     const float f = (L + 16.0f) / 116.0f;
     const float t = f > 0.206893f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f;
@@ -588,11 +671,29 @@ __global__ void f32_to_bf16_kernel(const float* __restrict__ x, bf16* __restrict
 
 }  // namespace
 
+size_t cz_tone_temp_bytes(int n) {
+    size_t bytes = 0;
+    SRUP_CUDA(cub::DeviceRadixSort::SortKeys(nullptr, bytes, static_cast<const float*>(nullptr),
+                                             static_cast<float*>(nullptr), n));
+    return bytes;
+}
+
 void cz_prep_input(const uint8_t* rgb, int width, int height, int S_h, int S_w, const float* mean, const float* std,
-                   bf16* x8, float* xn, cudaStream_t stream) {
+                   float tone, const CzInputScratch& sc, bf16* x8, float* xn, cudaStream_t stream) {
     static const LabConst lc = lab_const();
-    prep_input_kernel<<<blocks_for(static_cast<size_t>(S_h) * S_w), kThreads, 0, stream>>>(
-        rgb, width, height, S_h, S_w, lc, mean[0], mean[1], mean[2], std[0], std[1], std[2], x8, xn);
+    const int n = S_h * S_w;
+    const bool match = tone > 0.0f;
+    prep_lum_kernel<<<blocks_for(n), kThreads, 0, stream>>>(rgb, width, height, S_h, S_w, sc.L, match ? sc.q : nullptr);
+    SRUP_CHECK_LAUNCH();
+    if (match) {
+        size_t bytes = sc.temp_bytes;
+        SRUP_CUDA(cub::DeviceRadixSort::SortKeys(sc.temp, bytes, static_cast<const float*>(sc.q), sc.q_sorted, n, 0,
+                                                 static_cast<int>(sizeof(float) * 8), stream));
+        tone_match_kernel<<<blocks_for(n), kThreads, 0, stream>>>(sc.L, sc.q, sc.q_sorted, n, fminf(tone, 1.0f));
+        SRUP_CHECK_LAUNCH();
+    }
+    prep_from_lum_kernel<<<blocks_for(n), kThreads, 0, stream>>>(sc.L, n, lc, mean[0], mean[1], mean[2], std[0],
+                                                                 std[1], std[2], x8, xn);
     SRUP_CHECK_LAUNCH();
 }
 

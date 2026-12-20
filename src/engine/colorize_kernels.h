@@ -7,12 +7,25 @@
 
 namespace srup {
 
+// Scratch of the input step, S_h * S_w floats each (q and q_sorted only for the tone matching) and the sort's
+// temporary storage (cz_tone_temp_bytes).
+struct CzInputScratch {
+    float* L = nullptr;
+    float* q = nullptr;
+    float* q_sorted = nullptr;
+    void* temp = nullptr;
+    size_t temp_bytes = 0;
+};
+size_t cz_tone_temp_bytes(int n);
+
 // The network input from an 8-bit RGB picture (device, interleaved): adaptive average pooling to S_h x S_w (PyTorch's
-// windows [floor(i n / s), ceil((i + 1) n / s))), CIELAB L of the pooled colour, the grey RGB of that L (a = b = 0),
-// normalised with mean and std. x8: BF16 [S_h * S_w, 8] (channels 3-7 zero), the stem's input; xn: float32
-// [S_h * S_w, 3], the refinement's input.
+// windows [floor(i n / s), ceil((i + 1) n / s))), CIELAB L* of the pooled colour; with tone > 0 that L* moved by tone
+// (at most 1) towards the target tone distribution (half way at 0.5: the rank of each value in the picture's own
+// distribution mapped through the target's inverse CDF); then the grey RGB of that L* (a = b = 0), normalised with
+// mean and std. x8: BF16 [S_h * S_w, 8] (channels 3-7 zero), the stem's input; xn: float32 [S_h * S_w, 3], the
+// refinement's input. sc.L holds the (matched) L* afterwards.
 void cz_prep_input(const uint8_t* rgb, int width, int height, int S_h, int S_w, const float* mean, const float* std,
-                   bf16* x8, float* xn, cudaStream_t stream);
+                   float tone, const CzInputScratch& sc, bf16* x8, float* xn, cudaStream_t stream);
 
 // Row LayerNorm (biased variance) of float32 rows [rows, C]: y = (x - mean) / sqrt(var + eps) * g + b, optionally
 // ReLU, written as float32 or BF16 with row stride ldy. C a multiple of 4, at most 2048.
