@@ -72,6 +72,57 @@ namespace srup_video
     };
     Status ProbeEncoders(EncoderAvailability& out);
 
+    // ---- What frame sizes the encoders take --------------------------------------------------------------------
+
+    // The largest frame an encoder takes. On this machine (RTX 5090, 2026-12-21): NVENC H.264 at most 4096 x 4096,
+    // NVENC H.265 8192 x 8192 (8 and 10 bits alike); the Windows H.264 encoder frames of up to 139,264 macroblocks of
+    // 16 x 16 pixels (the H.264 level 6.2 frame size: 8192 x 4352 or 4352 x 8192), with no limit of its own on a side.
+    struct FrameSizeLimit
+    {
+        int32_t maxWidth = 0;       // 0: none of its own
+        int32_t maxHeight = 0;
+        int64_t maxMacroblocks = 0; // 16 x 16 blocks per frame, each side rounded up; 0: none of its own
+        bool asked = false;         // read from the encoder on this machine; false: the table of known limits
+
+        bool Fits(int32_t width, int32_t height) const;
+        std::string Text() const; // "4096 x 4096", "139,264 macroblocks of 16 x 16 (such as 8192 x 4352)"
+    };
+
+    // The table: what each encoder is known to take, without asking (no file, no GPU). Auto means NVIDIA.
+    FrameSizeLimit KnownFrameSizeLimit(Codec codec, Encoder encoder);
+    // Asks the encoder for its limit: NVENC reports its largest width and height (a short encoder session on the
+    // graphics card, about 0.1 s, the first time for each codec and bit depth in a process; later calls return the
+    // remembered answer). The Windows encoder cannot be asked; its answer is the table (measured as above).
+    // Code::EncoderMissing when NVENC cannot be opened at all; `out` then holds the table.
+    Status QueryFrameSizeLimit(Codec codec, int32_t bitDepth, Encoder encoder, FrameSizeLimit& out);
+
+    struct SizePolicy
+    {
+        // H.264 that the encoder cannot hold at this size becomes H.265 (8-bit) on the NVIDIA encoder, when that can
+        // hold it. The owner has not decided yet: off. This is the one place where that choice is made.
+        bool h265WhenH264TooLarge = false;
+        bool askEncoders = true;          // false: the table only (no GPU), for showing a limit before a job
+        std::string smallerSize = "a smaller size"; // the size way out in the message, such as "2x or Full HD"
+    };
+
+    struct SizedEncoding
+    {
+        EncodeSettings encode;       // what the writer is to use: as asked unless a flag below says otherwise
+        bool h265ForSize = false;    // H.265 because H.264 cannot hold this size (only with h265WhenH264TooLarge)
+        bool windowsForSize = false; // Auto: the Windows encoder, because NVIDIA's H.264 cannot hold this size
+        FrameSizeLimit limit;        // of the encoder that will be used (refused: of the one asked for)
+    };
+
+    // Checks a frame size against the encoder the settings name, and decides the way out:
+    //  - fits: the settings as asked;
+    //  - H.264 on Auto that NVIDIA's encoder cannot hold: H.265 if the policy says so, else the Windows encoder when
+    //    it can hold it (Auto's usual fallback);
+    //  - H.264 on NVIDIA: H.265 if the policy says so;
+    //  - else Code::FrameSizeUnsupported, with a message naming the size, the encoder's limit and the ways out (H.265
+    //    in Settings > Video when it can hold the size, the Windows encoder when it can, a smaller size).
+    // With the Windows encoder or H.265 asked, nothing is switched: those are the user's explicit choices.
+    Status ResolveEncodingForSize(EncodeSettings const& asked, int32_t width, int32_t height, SizePolicy const& policy, SizedEncoding& out);
+
     // MP4 unless a stream that would be copied (audio, subtitles) cannot be held by MP4; Mp4 and Mkv are kept as asked.
     Container ResolveContainer(Container asked, SourceInfo const& source);
     // ".mp4" or ".mkv"

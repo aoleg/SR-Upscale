@@ -366,6 +366,7 @@ namespace srup_video
             put("output_size", std::to_string(p.width) + "x" + std::to_string(p.height));
             put("encoder_name", desc_.encoderName);
             put("identity", desc_.processorIdentity);
+            put("encoding_for_size", desc_.h265ForSize ? "h265" : desc_.windowsForSize ? "windows" : "");
             return WriteWholeFile(desc_.jobFile, o.str());
         }
 
@@ -416,6 +417,17 @@ namespace srup_video
             fingerprint_ = Fingerprint(spec.source);
             s = PlanOutput(info, spec.mode, desc_.plan);
             if (!s) return s;
+            if (spec.encoderNameOverride.empty())
+            {
+                // The encoder's frame-size limit, before any frame is made (and before the frame function begins).
+                SizedEncoding sized;
+                s = CheckOutputSize(desc_.plan, desc_.spec.encode, spec.sizePolicy, sized);
+                if (!s) return s;
+                sized.encode.container = desc_.spec.encode.container;
+                desc_.spec.encode = sized.encode;
+                desc_.h265ForSize = sized.h265ForSize;
+                desc_.windowsForSize = sized.windowsForSize;
+            }
             s = proc_.Begin(info, desc_.plan, desc_.processorIdentity);
             if (!s) return s;
             begun_ = true;
@@ -462,6 +474,8 @@ namespace srup_video
             d.encoderName = Get(r, "encoder_name");
             d.spec.encoderNameOverride = d.encoderName;
             d.processorIdentity = Get(r, "identity");
+            d.h265ForSize = Get(r, "encoding_for_size") == "h265";
+            d.windowsForSize = Get(r, "encoding_for_size") == "windows";
             d.source.path = d.spec.source;
             d.source.timeBase = ToRational(Get(r, "source_time_base"));
             d.source.frameRate = ToRational(Get(r, "source_frame_rate"));
@@ -781,6 +795,15 @@ namespace srup_video
     }
 
     std::wstring JobFileFor(std::wstring const& output) { return output + L".srjob"; }
+
+    Status CheckOutputSize(OutputPlan const& plan, EncodeSettings const& asked, SizePolicy policy, SizedEncoding& out)
+    {
+        if (policy.smallerSize == SizePolicy{}.smallerSize)
+            policy.smallerSize = plan.mode == OutputMode::X4  ? "a smaller size (2x or Full HD)"
+                                 : plan.mode == OutputMode::X2 ? "a smaller size (Full HD or HD)"
+                                                               : "a smaller size";
+        return ResolveEncodingForSize(asked, plan.width, plan.height, policy, out);
+    }
 
     std::wstring PartialPathFor(std::wstring const& output)
     {

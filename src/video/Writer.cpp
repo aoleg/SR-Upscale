@@ -23,6 +23,9 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <map>
 #include <deque>
 #include <mutex>
 #include <set>
@@ -593,6 +596,13 @@ namespace srup_video
                 }
                 why += (why.empty() ? "" : "; ") + w;
             }
+            if (!enc_ && opt_.encoderNameOverride.empty())
+            {
+                // A size the encoder cannot take: say so, with the ways out (FFmpeg's reason is only in its log).
+                SizedEncoding sized;
+                Status st = ResolveEncodingForSize(opt_.encode, opt_.width, opt_.height, SizePolicy{}, sized);
+                if (st.code == Code::FrameSizeUnsupported) return st;
+            }
             if (!enc_)
             {
                 std::string m;
@@ -1060,5 +1070,197 @@ namespace srup_video
         out.nvidiaH265Main10 = out.nvidiaH265 && tryOpen("hevc_nvenc", Codec::H265, 10);
         out.windowsH264 = tryOpen("h264_mf", Codec::H264, 8);
         return Status::Success();
+    }
+
+    // ---- frame-size limits ----------------------------------------------------------------------------------------
+
+    namespace
+    {
+        int64_t Macroblocks(int32_t w, int32_t h) { return int64_t((w + 15) / 16) * ((h + 15) / 16); }
+
+        std::string Thousands(int64_t v)
+        {
+            std::string s = std::to_string(v);
+            for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ",");
+            return s;
+        }
+
+        std::string SizeText(int32_t w, int32_t h) { return std::to_string(w) + " x " + std::to_string(h); }
+
+        std::string EncoderText(Codec c, Encoder e)
+        {
+            std::string const codec = c == Codec::H265 ? "H.265" : "H.264";
+            return (e == Encoder::Windows ? "the Windows " : "the NVIDIA ") + codec + " encoder";
+        }
+
+        // FFmpeg's log, caught while an encoder is opened to learn its limits (NVENC says "Width 4800 exceeds 4096").
+        std::mutex g_limitMutex;
+        std::string* g_caught = nullptr;
+        void CatchLog(void*, int, char const* fmt, va_list vl)
+        {
+            if (!g_caught) return;
+            char line[512];
+            std::vsnprintf(line, sizeof line, fmt, vl);
+            *g_caught += line;
+        }
+
+        // The number after "<what> <n> exceeds " in the caught log; 0 when the message is not there.
+        int32_t Exceeds(std::string const& log, char const* what)
+        {
+            size_t p = log.find(what);
+            if (p == std::string::npos) return 0;
+            p = log.find("exceeds ", p);
+            if (p == std::string::npos) return 0;
+            return std::atoi(log.c_str() + p + 8);
+        }
+
+        // Opens NVENC at w x h; true when it opened. `log` gets what FFmpeg logged meanwhile.
+        bool OpenNvencAt(Codec codec, int32_t bitDepth, int32_t w, int32_t h, std::string& log, std::string& why)
+        {
+            EncoderSetup es;
+            es.width = w;
+            es.height = h;
+            es.timeBase = {1, 25};
+            es.frameRate = {25, 1};
+            es.color = {1, 1, 1, false};
+            es.encode.codec = codec;
+            es.encode.bitDepth = bitDepth;
+            log.clear();
+            g_caught = &log;
+            av_log_set_callback(CatchLog);
+            AVCodecContext* c = OpenEncoder(codec == Codec::H265 ? "hevc_nvenc" : "h264_nvenc", es, why);
+            av_log_set_callback(av_log_default_callback);
+            g_caught = nullptr;
+            if (!c) return false;
+            avcodec_free_context(&c);
+            return true;
+        }
+    }
+
+    bool FrameSizeLimit::Fits(int32_t width, int32_t height) const
+    {
+        if (maxWidth > 0 && width > maxWidth) return false;
+        if (maxHeight > 0 && height > maxHeight) return false;
+        if (maxMacroblocks > 0 && Macroblocks(width, height) > maxMacroblocks) return false;
+        return true;
+    }
+
+    std::string FrameSizeLimit::Text() const
+    {
+        if (maxMacroblocks > 0 && maxWidth == 0 && maxHeight == 0)
+            return Thousands(maxMacroblocks) + " macroblocks of 16 x 16 (such as 8192 x 4352)";
+        std::string t = maxWidth > 0 || maxHeight > 0 ? SizeText(maxWidth, maxHeight) : "any size";
+        if (maxMacroblocks > 0) t += ", at most " + Thousands(maxMacroblocks) + " macroblocks of 16 x 16";
+        return t;
+    }
+
+    FrameSizeLimit KnownFrameSizeLimit(Codec codec, Encoder encoder)
+    {
+        FrameSizeLimit l;
+        if (encoder == Encoder::Windows) l.maxMacroblocks = 139264; // H.264 level 6.2 (MaxFS)
+        else if (codec == Codec::H265) l.maxWidth = l.maxHeight = 8192;
+        else l.maxWidth = l.maxHeight = 4096;
+        return l;
+    }
+
+    Status QueryFrameSizeLimit(Codec codec, int32_t bitDepth, Encoder encoder, FrameSizeLimit& out)
+    {
+        out = KnownFrameSizeLimit(codec, encoder);
+        if (encoder == Encoder::Windows) return Status::Success();
+        int32_t const depth = codec == Codec::H265 && bitDepth == 10 ? 10 : 8;
+        Status s = LoadFFmpeg();
+        if (!s) return s;
+        std::lock_guard<std::mutex> lock(g_limitMutex);
+        static std::map<int, std::pair<Status, FrameSizeLimit>> remembered;
+        int const key = (codec == Codec::H265 ? 100 : 0) + depth;
+        if (auto it = remembered.find(key); it != remembered.end())
+        {
+            out = it->second.second;
+            return it->second.first;
+        }
+        // A frame wider (then taller) than any card takes: FFmpeg's NVENC wrapper checks the card's limits before it
+        // starts a session and logs the one that is exceeded. 16384 is beyond every NVENC limit known.
+        std::string log, why;
+        FrameSizeLimit l;
+        l.asked = true;
+        bool opened = OpenNvencAt(codec, depth, 16384, 256, log, why);
+        l.maxWidth = opened ? 16384 : Exceeds(log, "Width");
+        if (l.maxWidth > 0)
+        {
+            opened = OpenNvencAt(codec, depth, 256, 16384, log, why);
+            l.maxHeight = opened ? 16384 : Exceeds(log, "Height");
+        }
+        Status r = Status::Success();
+        if (l.maxWidth > 0 && l.maxHeight > 0)
+            out = l;
+        else
+            r = Status::Error(Code::EncoderMissing, "The NVIDIA encoder cannot be opened on this computer (" + why + ").");
+        remembered[key] = {r, out};
+        return r;
+    }
+
+    Status ResolveEncodingForSize(EncodeSettings const& asked, int32_t width, int32_t height, SizePolicy const& policy, SizedEncoding& out)
+    {
+        out = {};
+        out.encode = asked;
+        // limit and availability of one encoder: asked on this machine, or from the table
+        auto limitOf = [&](Codec c, Encoder e, bool& available) {
+            FrameSizeLimit l = KnownFrameSizeLimit(c, e);
+            available = true;
+            if (policy.askEncoders && e != Encoder::Windows)
+                available = QueryFrameSizeLimit(c, c == Codec::H265 ? asked.bitDepth : 8, e, l).Ok();
+            return l;
+        };
+        bool nvAvailable = true, nv265Available = true, mfAvailable = true;
+        Encoder used = asked.encoder == Encoder::Windows ? Encoder::Windows : Encoder::Nvidia;
+        FrameSizeLimit own = limitOf(asked.codec, used, used == Encoder::Windows ? mfAvailable : nvAvailable);
+        // NVENC missing on Auto: the writer falls back to Windows as before, so Windows' limit is the one that counts.
+        if (asked.encoder == Encoder::Auto && asked.codec == Codec::H264 && !nvAvailable)
+        {
+            used = Encoder::Windows;
+            own = KnownFrameSizeLimit(Codec::H264, Encoder::Windows);
+        }
+        out.limit = own;
+        if (own.Fits(width, height)) return Status::Success();
+
+        FrameSizeLimit const h265 = limitOf(Codec::H265, Encoder::Nvidia, nv265Available);
+        bool const h265Fits = nv265Available && h265.Fits(width, height);
+        FrameSizeLimit const mf = KnownFrameSizeLimit(Codec::H264, Encoder::Windows);
+        bool const mfFits = mf.Fits(width, height);
+        if (asked.codec == Codec::H264 && asked.encoder != Encoder::Windows)
+        {
+            if (policy.h265WhenH264TooLarge && h265Fits)
+            {
+                out.encode.codec = Codec::H265;
+                out.encode.bitDepth = 8;
+                out.encode.encoder = Encoder::Nvidia;
+                out.h265ForSize = true;
+                out.limit = h265;
+                return Status::Success();
+            }
+            if (asked.encoder == Encoder::Auto && used == Encoder::Nvidia && mfFits)
+            {
+                out.encode.encoder = Encoder::Windows;
+                out.windowsForSize = true;
+                out.limit = mf;
+                return Status::Success();
+            }
+        }
+
+        // Refused: the size, the limit, the ways out.
+        std::string m = "The output would be " + SizeText(width, height) + ", larger than " + EncoderText(asked.codec, used) + " takes (" +
+                        own.Text() + "). ";
+        std::vector<std::string> ways;
+        if (asked.codec == Codec::H264 && h265Fits)
+            ways.push_back("H.265 in Settings > Video (" + std::string(h265.asked ? "here it takes up to " : "it takes up to ") +
+                           SizeText(h265.maxWidth, h265.maxHeight) + ")");
+        if (used == Encoder::Nvidia && asked.codec == Codec::H264 && mfFits)
+            ways.push_back("the Windows encoder in Settings > Video (slower, larger files)");
+        ways.push_back(policy.smallerSize);
+        m += "Choose ";
+        for (size_t i = 0; i < ways.size(); ++i)
+            m += (i == 0 ? "" : i + 1 == ways.size() ? ", or " : ", ") + ways[i];
+        m += ".";
+        return Status::Error(Code::FrameSizeUnsupported, m);
     }
 }

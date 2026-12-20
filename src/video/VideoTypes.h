@@ -28,6 +28,7 @@ namespace srup_video
         Unsupported,    // a source or a setting this version refuses (the message says which and why)
         FfmpegMissing,  // the FFmpeg DLLs could not be loaded (FFmpegRuntime.h)
         EncoderMissing, // the asked-for encoder cannot be opened on this machine
+        FrameSizeUnsupported, // the encoder cannot take frames of the output's size (the message says its limit and the ways out)
         Io,             // a read or write failed
         DiskFull,       // a write failed for lack of space; the job keeps its last whole piece and is resumable
         Decode,

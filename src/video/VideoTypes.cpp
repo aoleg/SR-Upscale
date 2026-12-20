@@ -99,6 +99,7 @@ namespace srup_video
         case Code::Unsupported: return "unsupported";
         case Code::FfmpegMissing: return "FFmpeg missing";
         case Code::EncoderMissing: return "encoder missing";
+        case Code::FrameSizeUnsupported: return "frame size not supported by the encoder";
         case Code::Io: return "read or write failed";
         case Code::DiskFull: return "disk full";
         case Code::Decode: return "decode error";

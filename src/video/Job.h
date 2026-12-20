@@ -62,6 +62,9 @@ namespace srup_video
         std::wstring unfinishedListFolder; // where the list of unfinished jobs is kept; empty = no list
         bool overwrite = false; // replace an existing output file at the end (else creation fails if it exists)
         std::string encoderNameOverride; // test aid (WriterOptions::encoderNameOverride); stored in the job file
+        // What to do when the encoder cannot take the output's size (ResolveEncodingForSize); not checked with an
+        // encoderNameOverride. The settings as resolved are stored in the job file.
+        SizePolicy sizePolicy;
     };
 
     // What a job file says, plus how far the output has got: for the queue to show a paused job at start.
@@ -74,6 +77,8 @@ namespace srup_video
         OutputPlan plan;
         std::string processorIdentity;
         std::string encoderName;  // FFmpeg's name of the encoder the job was started with
+        bool h265ForSize = false;    // the encoding was changed at creation because of the size (SizedEncoding)
+        bool windowsForSize = false;
         // From the partial output, without changing it (InspectJob): the last whole piece's end
         int64_t lastPts = kNoTimestamp; // last video timestamp in a whole piece, in source.timeBase
         double secondsDone = 0.0;
@@ -140,6 +145,11 @@ namespace srup_video
     };
 
     // The job file of an output path: output + L".srjob".
+    // A plan against the encoder the settings name: ResolveEncodingForSize at the plan's size, the smaller sizes to
+    // offer named after the plan's mode (4x: "2x or Full HD"; 2x: "Full HD or HD"). For the app when a size is chosen
+    // (with policy.askEncoders false to stay off the GPU) and for Job::Create.
+    Status CheckOutputSize(OutputPlan const& plan, EncodeSettings const& asked, SizePolicy policy, SizedEncoding& out);
+
     std::wstring JobFileFor(std::wstring const& output);
     // The message of a resume refused because the frame function's identity differs (exposed for tests).
     std::string IdentityDifference(std::string const& started, std::string const& now);
