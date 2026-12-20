@@ -10,6 +10,7 @@
 #include "AppContext.h"
 #include "FakeVideo.h"
 #include "ModuleVideo.h"
+#include "PaneGroups.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -232,6 +233,7 @@ namespace winrt::SRUpscale::implementation
         FrameFunctionModel const m = ModelOfFrameFunction(frameFunction);
         v.modelFingerprint = m.fingerprint;
         v.modelHeadline = m.headline;
+        v.jobCreativity = m.creativity;
     }
 
     // The model as the Model list names it when its file is there, else as the job file does; empty without a model.
@@ -426,7 +428,7 @@ namespace winrt::SRUpscale::implementation
                     spec.output = OutputPathFor(*item, s, taken, reserved, encode.container == VideoContainer::Mkv ? L".mkv" : L".mp4");
                     spec.mode = item->video.mode;
                     spec.encode = encode;
-                    spec.creativity = s.options.creativity;
+                    spec.creativity = VideoCreativity();
                     spec.overlap = s.overlap;
                 }
             }
@@ -826,7 +828,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the options pane --------------------------------------------------------------------------------------------
 
-    // The video size list while a video is the current item, and the Pause button while a job exists.
+    // The Videos group: the size list (with a video current, its pixel sizes; without one, the plain names), Quality,
+    // how the file is written, and for a job already started what it keeps. Also the Pause button while a job exists.
     void MainWindow::UpdateVideoUi()
     {
         bool const jobShown = m_videoJob != nullptr;
@@ -845,14 +848,9 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(m_current);
         bool const video = item && item->kind == ItemKind::Video && item->video.probed;
-        VideoModeRow().Visibility(video ? Visibility::Visible : Visibility::Collapsed);
-        if (!video)
-        {
-            VideoModeNote().Visibility(Visibility::Collapsed);
-            return;
-        }
-        bool const fixed = !item->video.jobFile.empty() || item->state == ItemState::Running;
-        auto f = m_videoFacts.find(item->id);
+        bool const fixed = video && (!item->video.jobFile.empty() || item->state == ItemState::Running);
+        auto f = video ? m_videoFacts.find(item->id) : m_videoFacts.end();
+        VideoMode const mode = video ? item->video.mode : Ctx().settings.video.mode;
         m_settingVideoMode = true;
         auto items = VideoModeCombo().Items();
         if (items.Size() != std::size(kModes))
@@ -862,28 +860,176 @@ namespace winrt::SRUpscale::implementation
         }
         for (uint32_t i = 0; i < std::size(kModes); ++i)
         {
-            std::wstring const mode(Str(ModeKey(kModes[i])));
+            std::wstring const name(Str(ModeKey(kModes[i])));
             int32_t w = 0, h = 0;
             hstring text;
-            if (f != m_videoFacts.end() && m_videoBackend->PlanSize(f->second, kModes[i], w, h))
-                text = StrF(L"VideoModeItem", {mode, std::to_wstring(w), std::to_wstring(h)});
-            else text = StrF(L"VideoModeUnavailable", {mode});
+            if (!video) text = hstring(name);
+            else if (f != m_videoFacts.end() && m_videoBackend->PlanSize(f->second, kModes[i], w, h))
+                text = StrF(L"VideoModeItem", {name, std::to_wstring(w), std::to_wstring(h)});
+            else text = StrF(L"VideoModeUnavailable", {name});
             if (unbox_value<hstring>(items.GetAt(i)) != text) items.SetAt(i, box_value(text));
         }
-        int32_t const index = int32_t(std::find(std::begin(kModes), std::end(kModes), item->video.mode) - std::begin(kModes));
+        int32_t const index = int32_t(std::find(std::begin(kModes), std::end(kModes), mode) - std::begin(kModes));
         if (VideoModeCombo().SelectedIndex() != index) VideoModeCombo().SelectedIndex(index);
         VideoModeCombo().IsEnabled(!fixed);
+        auto const& v = Ctx().settings.video;
+        if (VideoQualityCombo().SelectedIndex() != int32_t(v.quality)) VideoQualityCombo().SelectedIndex(int32_t(v.quality));
         m_settingVideoMode = false;
-        VideoModeNote().Text(fixed ? Str(L"VideoModeKept") : hstring());
+        hstring const qualityNote = Str(v.quality == VideoQuality::Small      ? L"VideoQualityNoteSmall"
+                                        : v.quality == VideoQuality::Balanced ? L"VideoQualityNoteBalanced"
+                                        : v.quality == VideoQuality::Highest  ? L"VideoQualityNoteHighest"
+                                                                              : L"VideoQualityNoteHigh");
+        if (unbox_value_or<hstring>(ToolTipService::GetToolTip(VideoQualityCombo()), L"") != qualityNote)
+            ToolTipService::SetToolTip(VideoQualityCombo(), box_value(qualityNote));
+
+        // "H.264, 8-bit, MP4, NVIDIA encoder": what a job started now gets (the container for this video's streams).
+        ResolvedVideo const r = ResolveVideo(v, Ctx().videoEncoders, f != m_videoFacts.end() ? f->second.streams : SourceStreams{});
+        if (!r.ok) VideoEncodingText().Text(Str(L"VideoEncodingNone"));
+        else
+        {
+            std::wstring const codec = r.codec == VideoCodec::H265 ? std::wstring(StrF(L"VideoCodecNameH265", {std::to_wstring(r.bitDepth)}))
+                                                                   : std::wstring(Str(L"VideoCodecNameH264"));
+            std::wstring const container(Str(v.container == VideoContainer::Automatic && f == m_videoFacts.end() ? L"VideoContainerAutomatic"
+                                             : r.container == VideoContainer::Mkv                               ? L"VideoContainerMkv"
+                                                                                                                : L"VideoContainerMp4"));
+            std::wstring const encoder(Str(r.encoder == VideoEncoder::Windows ? L"VideoEncoderWindows" : L"VideoEncoderNvidia"));
+            VideoEncodingText().Text(StrF(L"VideoEncodingLine", {codec, container, encoder}));
+        }
+
+        // A started job keeps its size, Creativity and model.
+        hstring kept;
+        if (fixed)
+        {
+            std::wstring const model = VideoModelName(item->video);
+            kept = item->video.jobCreativity >= 0 && !model.empty()
+                       ? StrF(L"VideoJobKeeps", {std::to_wstring(item->video.jobCreativity), model})
+                       : Str(L"VideoModeKept");
+        }
+        VideoModeNote().Text(kept);
         VideoModeNote().Visibility(fixed ? Visibility::Visible : Visibility::Collapsed);
+        UpdatePaneSummaries();
+    }
+
+    int32_t MainWindow::VideoCreativity() const { return Ctx().settings.options.creativity; }
+
+    void MainWindow::OnVideoQualityChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_settingVideoMode || m_loading) return;
+        int32_t const i = VideoQualityCombo().SelectedIndex();
+        if (i < 0 || i > 3) return;
+        Ctx().settings.video.quality = static_cast<VideoQuality>(i); // for jobs started from now on
+        UpdateVideoUi();
+    }
+
+    void MainWindow::OnVideoEncodingClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(false, true); }
+
+    // ---- the groups ------------------------------------------------------------------------------------------------
+
+    namespace
+    {
+        // The header a group's template makes (PaneGroupStyle in MainWindow.xaml).
+        Control GroupHeader(DependencyObject const& root)
+        {
+            int32_t const n = Media::VisualTreeHelper::GetChildrenCount(root);
+            for (int32_t i = 0; i < n; ++i)
+            {
+                auto child = Media::VisualTreeHelper::GetChild(root, i);
+                if (auto fe = child.try_as<FrameworkElement>(); fe && fe.Name() == L"ExpanderHeader") return fe.as<Control>();
+                if (auto found = GroupHeader(child)) return found;
+            }
+            return nullptr;
+        }
+
+        bool Inside(DependencyObject element, DependencyObject const& ancestor)
+        {
+            for (; element; element = Media::VisualTreeHelper::GetParent(element))
+                if (element == ancestor) return true;
+            return false;
+        }
+    }
+
+    // On a change of the queue's kinds (pictures, videos, both, none) the groups open and close by the rule; between
+    // such changes they stay as the user left them.
+    void MainWindow::ApplyPaneGroupRule()
+    {
+        bool pictures = false, videos = false;
+        for (auto const& q : m_queue.Items()) (q.kind == ItemKind::Video ? videos : pictures) = true;
+        QueueKinds const now = KindsOf(pictures, videos);
+        QueueKinds const before = static_cast<QueueKinds>(m_queueKinds);
+        m_queueKinds = int(now);
+        auto const open = GroupsForQueue(before, now);
+        if (!open) return;
+        auto set = [&](Expander const& group, bool expanded) {
+            if (group.IsExpanded() == expanded) return;
+            // At start (unfinished jobs listed before the window shows) there is no XamlRoot and no focus to move.
+            DependencyObject focused{nullptr};
+            if (!expanded)
+                if (auto root = Content() ? Content().XamlRoot() : nullptr)
+                    focused = Input::FocusManager::GetFocusedElement(root).try_as<DependencyObject>();
+            bool const hadFocus = focused && Inside(focused, group);
+            group.IsExpanded(expanded);
+            if (hadFocus)
+                if (auto header = GroupHeader(group)) header.Focus(FocusState::Programmatic); // not lost with the rows it hid
+        };
+        set(VideosGroup(), open->videos);
+        set(StillsGroup(), open->stills);
+    }
+
+    void MainWindow::OnPaneGroupExpanding(Expander const&, ExpanderExpandingEventArgs const&)
+    {
+        if (m_loading) return;
+        // Expanding comes before IsExpanded is read back by the summaries: post the update.
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            if (auto self = weak.get()) self->UpdatePaneSummaries();
+        });
+    }
+
+    void MainWindow::OnPaneGroupCollapsed(Expander const&, ExpanderCollapsedEventArgs const&)
+    {
+        if (!m_loading) UpdatePaneSummaries();
+    }
+
+    // A closed group's header says what it applies ("Full HD, High"; "2x"); an open one shows its rows instead.
+    void MainWindow::UpdatePaneSummaries()
+    {
+        auto& s = Ctx().settings;
+        s.videosOpen = VideosGroup().IsExpanded();
+        s.stillsOpen = StillsGroup().IsExpanded();
+        QueueItem const* item = m_queue.Find(m_current);
+        VideoMode const mode = item && item->kind == ItemKind::Video ? item->video.mode : s.video.mode;
+        static wchar_t const* const kQuality[] = {L"VideoQualitySmall/Content", L"VideoQualityBalanced/Content", L"VideoQualityHigh/Content",
+                                                  L"VideoQualityHighest/Content"};
+        VideosSummaryText().Text(s.videosOpen ? hstring()
+                                              : StrF(L"VideosSummary", {std::wstring(Str(ModeKey(mode))),
+                                                                        std::wstring(Str(kQuality[std::clamp(int(s.video.quality), 0, 3)]))}));
+        auto const& o = s.options;
+        StillsSummaryText().Text(s.stillsOpen ? hstring()
+                                 : o.resize.mode == ResizeMode::Auto ? Str(L"StillsSummaryAuto")
+                                                                     : StrF(L"StillsSummaryScale", {std::to_wstring(o.scale)}));
     }
 
     void MainWindow::OnVideoModeChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (m_settingVideoMode) return;
         int32_t const index = VideoModeCombo().SelectedIndex();
+        if (index < 0 || index >= int32_t(std::size(kModes))) return;
         QueueItem* item = m_queue.Find(m_current);
-        if (!item || item->kind != ItemKind::Video || index < 0 || index >= int32_t(std::size(kModes))) return;
+        if (!item || item->kind != ItemKind::Video)
+        {
+            // No video current: the size for videos not started yet, those in the queue and those to come.
+            Ctx().settings.video.mode = kModes[index];
+            for (auto const& q : m_queue.Items())
+                if (q.kind == ItemKind::Video && q.video.jobFile.empty() && q.state != ItemState::Running && q.state != ItemState::Saved)
+                    if (QueueItem* v = m_queue.Find(q.id))
+                    {
+                        v->video.mode = kModes[index];
+                        PlanVideoItem(*v);
+                        RefreshRow(v->id);
+                    }
+            UpdateRunEstimate();
+            UpdateVideoUi();
+            return;
+        }
         if (!item->video.jobFile.empty() || item->state == ItemState::Running)
         {
             UpdateVideoUi(); // a job keeps the size it was started with

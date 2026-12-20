@@ -254,6 +254,7 @@ namespace winrt::SRUpscale::implementation
             rows.push_back(row);
         }
         m_rowById = std::move(byId);
+        ApplyPaneGroupRule();
         m_selectingRow = true;
         m_rows.ReplaceAll(rows);
         for (uint32_t i = 0; i < m_rows.Size(); ++i)
@@ -280,6 +281,7 @@ namespace winrt::SRUpscale::implementation
                                           [](QueueItem const& q) { return q.kind == ItemKind::Video && !q.video.jobFile.empty(); });
         QueuePanel().Visibility(n > 1 || skipped > 0 || videoJob ? Visibility::Visible : Visibility::Collapsed);
         EmptyHint().Visibility(n == 0 ? Visibility::Visible : Visibility::Collapsed);
+        ApplyPaneGroupRule(); // the Stills and Videos groups follow the kinds of item in the queue
     }
 
     uint64_t MainWindow::SelectedItemId()

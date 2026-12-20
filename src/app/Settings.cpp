@@ -248,6 +248,8 @@ namespace srup_app
         kv("resize_fit", FitName(s.options.resize.fit));
         kv("resize_condition", ConditionName(s.options.resize.condition));
         kb("resize_expanded", s.resizeExpanded);
+        kb("stills_open", s.stillsOpen);
+        kb("videos_open", s.videosOpen);
         kv("bucket_trainer", kTrainer[std::clamp(static_cast<int>(s.options.buckets.trainer), 0, 1)]);
         ki("bucket_resolution", s.options.buckets.resolution);
         kv("bucket_too_small", kTooSmall[std::clamp(static_cast<int>(s.options.buckets.tooSmall), 0, 1)]);
@@ -337,6 +339,8 @@ namespace srup_app
             else if (key == "resize_fit") ParseEnum(v, s.options.resize.fit, kFit);
             else if (key == "resize_condition") ParseEnum(v, s.options.resize.condition, kCondition);
             else if (key == "resize_expanded") b(s.resizeExpanded);
+            else if (key == "stills_open") b(s.stillsOpen);
+            else if (key == "videos_open") b(s.videosOpen);
             else if (key == "bucket_trainer") ParseEnum(v, s.options.buckets.trainer, kTrainer);
             else if (key == "bucket_resolution" && ParseInt(v, i)) s.options.buckets.resolution = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "bucket_too_small") ParseEnum(v, s.options.buckets.tooSmall, kTooSmall);

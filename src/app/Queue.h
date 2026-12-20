@@ -48,6 +48,7 @@ namespace srup_app
         std::wstring jobFile;     // the job's file once it exists (a job that was started)
         std::string modelFingerprint; // the transformer the job was started with (empty: none, or no job yet)
         std::string modelHeadline;    // and how the job file names it (MainWindow::VideoModelName)
+        int32_t jobCreativity = -1;   // the Creativity the job was started with (-1: no job, or not known)
         bool interrupted = false; // resumed at least once: an MP4 output ends fragmented
     };
 

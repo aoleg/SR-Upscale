@@ -155,6 +155,7 @@
     <ClInclude Include="EngineBridge.h" />
     <ClInclude Include="VideoOptions.h" />
     <ClInclude Include="VideoPlayer.h" />
+    <ClInclude Include="PaneGroups.h" />
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Queue.h" />
     <ClInclude Include="Grey.h" />

@@ -63,7 +63,7 @@ namespace winrt::SRUpscale::implementation
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
-        winrt::fire_and_forget OpenSettings(bool downloads);
+        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false);
         void OnDownloadModelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&) { OpenSettings(true); }
 
         // Keyboard accelerators
@@ -114,6 +114,10 @@ namespace winrt::SRUpscale::implementation
         void OnTimelineSizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
         void OnPauseVideoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnVideoModeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnVideoQualityChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnVideoEncodingClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPaneGroupExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
+        void OnPaneGroupCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
         void OnRowContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnRowDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -571,6 +575,12 @@ namespace winrt::SRUpscale::implementation
         std::string ChosenModelKey() const;
         double EstimateVideo(srup_app::QueueItem const& item, srup_app::VideoFacts const& facts, int32_t w, int32_t h) const;
         void ReestimateVideos();
+        // The options pane's groups (PaneGroups.h): the rule on a change of the queue's kinds, and the headers' summaries.
+        void ApplyPaneGroupRule();
+        void UpdatePaneSummaries();
+        int m_queueKinds = 0; // srup_app::QueueKinds of the queue when the rule last looked
+        // The Creativity a new video job takes (one place, so that a pin for videos is one line: video plan 12.8).
+        int32_t VideoCreativity() const;
         // The rewrites of finished MP4s running (RewriteVideo): closing the window cancels them.
         struct RewriteState
         {

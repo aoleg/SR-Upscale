@@ -240,7 +240,7 @@ namespace winrt::SRUpscale::implementation
         if (item->kind == ItemKind::Video && m_videoBackend && id == m_playerItem && m_stillPts != kNoPts && m_imageId == id && m_image &&
             !m_image->levels.empty())
             if (auto f = m_videoFacts.find(id); f != m_videoFacts.end())
-                still = std::make_shared<StillRequest>(StillRequest{m_videoBackend, f->second, item->video.mode, s.options.creativity, m_loadedModel, m_image});
+                still = std::make_shared<StillRequest>(StillRequest{m_videoBackend, f->second, item->video.mode, VideoCreativity(), m_loadedModel, m_image});
         // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
         // every model's, so that a change of model needs no new one.
         std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;

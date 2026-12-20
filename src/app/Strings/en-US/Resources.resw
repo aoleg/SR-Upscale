@@ -450,6 +450,10 @@
   <data name="SkippedTooSmall" xml:space="preserve"><value>Skipped: too small for {0}</value></data>
   <data name="StatusCopiesLeftOut" xml:space="preserve"><value>Left out {0} copies made beside their source folders.</value></data>
   <data name="StatusCopyLeftOut" xml:space="preserve"><value>Left out {0}: a copy made beside its source folder.</value></data>
+  <data name="StillsGroup.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Stills</value></data>
+  <data name="StillsGroupLabel.Text" xml:space="preserve"><value>Stills</value></data>
+  <data name="StillsSummaryAuto" xml:space="preserve"><value>Auto</value></data>
+  <data name="StillsSummaryScale" xml:space="preserve"><value>{0}x</value></data>
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
   <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>
@@ -495,7 +499,6 @@
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Upscale</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>
   <data name="UpscaleButtonText.Text" xml:space="preserve"><value>Upscale</value></data>
-  <data name="UpscaleHeader.Text" xml:space="preserve"><value>Upscale</value></data>
   <data name="UseAppModelsFolder" xml:space="preserve"><value>Use the program's models folder</value></data>
   <data name="UseAsSourceButton" xml:space="preserve"><value>Use as source</value></data>
   <data name="VaeFolderAuto.Content" xml:space="preserve"><value>Find automatically</value></data>
@@ -523,6 +526,9 @@
   <data name="VideoCodecNoteNoH265" xml:space="preserve"><value>H.265 needs the NVIDIA encoder, which did not start on this computer.</value></data>
   <data name="VideoCodecNoteNoTenBit" xml:space="preserve"><value>H.265 gives smaller files at the same quality. This NVIDIA encoder makes 8-bit H.265 only.</value></data>
   <data name="VideoAfterPictures" xml:space="preserve"><value>Pictures are being upscaled. The video can continue when they are done.</value></data>
+  <data name="VideoContainerAutomatic" xml:space="preserve"><value>MP4 or MKV</value></data>
+  <data name="VideoContainerMkv" xml:space="preserve"><value>MKV</value></data>
+  <data name="VideoContainerMp4" xml:space="preserve"><value>MP4</value></data>
   <data name="VideoDiscardAsk" xml:space="preserve"><value>Discard the unfinished video {0}? The part made so far is deleted.</value></data>
   <data name="VideoDiscardNo" xml:space="preserve"><value>Keep</value></data>
   <data name="VideoDiscardYes" xml:space="preserve"><value>Discard</value></data>
@@ -536,6 +542,10 @@
   <data name="VideoEncoderNoteWindowsH265" xml:space="preserve"><value>The Windows encoder makes H.264 only, so it cannot be chosen with H.265.</value></data>
   <data name="VideoEncoderNvidia" xml:space="preserve"><value>NVIDIA</value></data>
   <data name="VideoEncoderWindows" xml:space="preserve"><value>Windows (CPU)</value></data>
+  <data name="VideoEncodingLine" xml:space="preserve"><value>{0}, {1}, {2} encoder</value></data>
+  <data name="VideoEncodingLink.Content" xml:space="preserve"><value>Change</value></data>
+  <data name="VideoEncodingLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Change how videos are written</value></data>
+  <data name="VideoEncodingNone" xml:space="preserve"><value>No video encoder works on this computer.</value></data>
   <data name="VideoFormatAuto.Content" xml:space="preserve"><value>Automatic</value></data>
   <data name="VideoFormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video file format</value></data>
   <data name="VideoFormatCombo.Header" xml:space="preserve"><value>File format</value></data>
@@ -544,7 +554,8 @@
   <data name="VideoFormatNoteAuto" xml:space="preserve"><value>MP4, or MKV when the source has sound or subtitles that MP4 cannot hold.</value></data>
   <data name="VideoFormatNoteMkv" xml:space="preserve"><value>MKV holds any sound and subtitles; some players and editors do not open it.</value></data>
   <data name="VideoFormatNoteMp4" xml:space="preserve"><value>MP4 plays almost everywhere.</value></data>
-  <data name="VideoIntro.Text" xml:space="preserve"><value>How upscaled videos are written. The output size (HD, Full HD, 2x or 4x) is chosen for each video in the main window.</value></data>
+  <data name="VideoIntro.Text" xml:space="preserve"><value>How upscaled videos are written. The size (HD, Full HD, 2x or 4x) and the quality are chosen in the main window, in the Videos group.</value></data>
+  <data name="VideoJobKeeps" xml:space="preserve"><value>Its job keeps the size, the Creativity ({0}) and the model ({1}) it was started with. Discard the job to choose again.</value></data>
   <data name="VideoMode2x" xml:space="preserve"><value>2x</value></data>
   <data name="VideoMode4x" xml:space="preserve"><value>4x</value></data>
   <data name="VideoModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video size</value></data>
@@ -563,14 +574,14 @@
   <data name="VideoOtherModel" xml:space="preserve"><value>This video was started with another model. Choose that model, then continue the video.</value></data>
   <data name="VideoOtherRunning" xml:space="preserve"><value>Another video is being made. This one can continue when it is done.</value></data>
   <data name="VideoQualityBalanced.Content" xml:space="preserve"><value>Balanced</value></data>
-  <data name="VideoQualityCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video quality</value></data>
-  <data name="VideoQualityCombo.Header" xml:space="preserve"><value>Quality</value></data>
   <data name="VideoQualityHigh.Content" xml:space="preserve"><value>High</value></data>
   <data name="VideoQualityHighest.Content" xml:space="preserve"><value>Highest</value></data>
+  <data name="VideoQualityLabel.Text" xml:space="preserve"><value>Quality</value></data>
   <data name="VideoQualityNoteBalanced" xml:space="preserve"><value>Smaller files; the finest added detail may soften slightly.</value></data>
   <data name="VideoQualityNoteHigh" xml:space="preserve"><value>Keeps the detail the upscale added. The suggested level.</value></data>
   <data name="VideoQualityNoteHighest" xml:space="preserve"><value>For further editing: very close to the frames as upscaled, with much larger files.</value></data>
   <data name="VideoQualityNoteSmall" xml:space="preserve"><value>The smallest files. Some of the detail the upscale added is softened.</value></data>
+  <data name="VideoQualityPaneCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video quality</value></data>
   <data name="VideoQualitySmall.Content" xml:space="preserve"><value>Small files</value></data>
   <data name="VideoRewriteAsk" xml:space="preserve"><value>{0} was made in more than one session, so it is a fragmented MP4. Most players play it; some TVs and editors may not. Rewrite it as a standard MP4? It is copied once, not encoded again.</value></data>
   <data name="VideoRewriteFailed" xml:space="preserve"><value>{0} could not be rewritten: {1}</value></data>
@@ -582,6 +593,9 @@
   <data name="VideoStopButtonText" xml:space="preserve"><value>Stop</value></data>
   <data name="VideoUnreadableJob" xml:space="preserve"><value>An unfinished video job could not be read ({0}): {1}</value></data>
   <data name="VideoWrittenAs" xml:space="preserve"><value>Videos are written as {0} by the {1} encoder.</value></data>
+  <data name="VideosGroup.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Videos</value></data>
+  <data name="VideosGroupLabel.Text" xml:space="preserve"><value>Videos</value></data>
+  <data name="VideosSummary" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="ViewerLoading" xml:space="preserve"><value>Reading {0}...</value></data>
   <data name="ViewerPanel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Image viewer</value></data>
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>

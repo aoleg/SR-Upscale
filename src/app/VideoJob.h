@@ -71,6 +71,7 @@ namespace srup_app
     {
         std::string fingerprint; // the transformer file's, as srup_file_info::fingerprint gives it
         std::string headline;
+        int32_t creativity = -1; // "Creativity N" in the identity; -1 when it does not say
         bool Known() const { return !fingerprint.empty(); }
     };
     FrameFunctionModel ModelOfFrameFunction(std::string const& identity);

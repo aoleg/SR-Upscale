@@ -151,14 +151,6 @@
                 <ComboBox x:Name="VideoEncoderCombo" x:Uid="VideoEncoderCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged" />
                 <TextBlock x:Name="VideoEncoderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <ComboBox x:Name="VideoQualityCombo" x:Uid="VideoQualityCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
-                    <ComboBoxItem x:Uid="VideoQualitySmall" />
-                    <ComboBoxItem x:Uid="VideoQualityBalanced" />
-                    <ComboBoxItem x:Uid="VideoQualityHigh" />
-                    <ComboBoxItem x:Uid="VideoQualityHighest" />
-                </ComboBox>
-                <TextBlock x:Name="VideoQualityNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <RadioButtons x:Name="AfterInterruptedRadios" x:Uid="AfterInterruptedRadios" SelectionChanged="OnAfterInterruptedChanged">
                     <RadioButton x:Uid="AfterInterruptedAsk" />
                     <RadioButton x:Uid="AfterInterruptedLeave" />

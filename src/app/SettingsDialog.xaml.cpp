@@ -61,7 +61,6 @@ namespace winrt::SRUpscale::implementation
         JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
         JpegQualityBox().Value(s.jpegQuality);
         VideoFormatCombo().SelectedIndex(static_cast<int32_t>(s.video.container));
-        VideoQualityCombo().SelectedIndex(static_cast<int32_t>(s.video.quality));
         AfterInterruptedRadios().SelectedIndex(static_cast<int32_t>(s.video.afterInterrupted));
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
@@ -260,6 +259,20 @@ namespace winrt::SRUpscale::implementation
     void SettingsDialog::OnDownloadClick(IInspectable const&, RoutedEventArgs const&)
     {
         if (DownloadFile const* f = ChosenDownload(); f && m_host) m_host->StartDownload(*f);
+    }
+
+    void SettingsDialog::ShowVideo()
+    {
+        // The bar takes its section from the items' IsSelected as it loads (Models is marked so in the XAML).
+        ModelsSectionItem().IsSelected(false);
+        VideoSectionItem().IsSelected(true);
+        SectionBar().SelectedItem(VideoSectionItem());
+        Opened([weak = get_weak()](auto const&, auto const&) {
+            auto self = weak.get();
+            if (!self) return;
+            self->SectionBar().SelectedItem(self->VideoSectionItem());
+            self->VideoCodecCombo().Focus(FocusState::Programmatic);
+        });
     }
 
     void SettingsDialog::ShowDownloads()
@@ -513,10 +526,6 @@ namespace winrt::SRUpscale::implementation
         VideoFormatNote().Text(Str(v.container == VideoContainer::Mp4   ? L"VideoFormatNoteMp4"
                                    : v.container == VideoContainer::Mkv ? L"VideoFormatNoteMkv"
                                                                         : L"VideoFormatNoteAuto"));
-        VideoQualityNote().Text(Str(v.quality == VideoQuality::Small      ? L"VideoQualityNoteSmall"
-                                    : v.quality == VideoQuality::Balanced ? L"VideoQualityNoteBalanced"
-                                    : v.quality == VideoQuality::Highest  ? L"VideoQualityNoteHighest"
-                                                                          : L"VideoQualityNoteHigh"));
 
         auto encoderName = [](VideoEncoder e) {
             return Str(e == VideoEncoder::Nvidia ? L"VideoEncoderNvidia" : e == VideoEncoder::Windows ? L"VideoEncoderWindows" : L"VideoEncoderAuto");
@@ -582,7 +591,6 @@ namespace winrt::SRUpscale::implementation
             if (v.codec == VideoCodec::H265) v.h265BitDepth = i == 1 ? 10 : 8;
         }
         else if (combo == VideoFormatCombo() && i <= 2) v.container = static_cast<VideoContainer>(i);
-        else if (combo == VideoQualityCombo() && i <= 3) v.quality = static_cast<VideoQuality>(i);
         else if (combo == VideoEncoderCombo() && static_cast<size_t>(i) < m_videoEncoders.size()) v.encoder = m_videoEncoders[i];
         // The rebuild of the encoder list happens after this event, not inside it.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {

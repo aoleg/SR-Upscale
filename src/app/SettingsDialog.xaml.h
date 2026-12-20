@@ -17,6 +17,7 @@ namespace winrt::SRUpscale::implementation
         void SetHost(srup_app::ModelsHost* host);
         // Opens at Models with the download choice focused (the model drop-down's "Download models...").
         void ShowDownloads();
+        void ShowVideo(); // opened from the main window's Videos group
 
         void OnSectionChanged(Microsoft::UI::Xaml::Controls::SelectorBar const&, Microsoft::UI::Xaml::Controls::SelectorBarSelectionChangedEventArgs const&);
         Windows::Foundation::IAsyncAction OnBrowseModelsFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);

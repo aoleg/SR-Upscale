@@ -114,6 +114,9 @@ namespace srup_app
         int32_t filesInParallel = 2; // 1..8
         bool saveAutomatically = true;
         bool resizeExpanded = false;
+        // The options pane's groups (PaneGroups.h): open or closed as last left; at the first start Stills open.
+        bool stillsOpen = true;
+        bool videosOpen = false;
 
         // Settings dialog: models
         std::wstring modelsFolder;              // empty = "models" beside the executable; relative = inside the application's folder

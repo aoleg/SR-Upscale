@@ -16,6 +16,15 @@ namespace srup_app
     {
         FrameFunctionModel m;
         if (identity.rfind("F0", 0) != 0) return m;
+        static constexpr char kCreativity[] = "Creativity ";
+        if (size_t const c = identity.find(kCreativity); c != std::string::npos)
+        {
+            size_t i = c + sizeof kCreativity - 1;
+            int32_t v = 0;
+            bool any = false;
+            for (; i < identity.size() && identity[i] >= '0' && identity[i] <= '9'; ++i, any = true) v = v * 10 + (identity[i] - '0');
+            if (any) m.creativity = v;
+        }
         static constexpr char kTransformer[] = "transformer ";
         size_t const at = identity.find(kTransformer);
         if (at == std::string::npos) return m;
