@@ -85,27 +85,77 @@ std::vector<float> pad_to_min_tile(std::vector<float>&& img, int H, int W, int t
     return pad_to_min_tile(static_cast<const std::vector<float>&>(img), H, W, tile, Hp, Wp);
 }
 
-void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst) {
+std::vector<float> pad_replicate(std::vector<float>&& img, int H, int W, int Hp, int Wp) {
+    if (Hp == H && Wp == W) return std::move(img);
+    std::vector<float> out(static_cast<size_t>(3) * Hp * Wp);
+    for (int c = 0; c < 3; ++c)
+        for (int y = 0; y < Hp; ++y)
+            for (int x = 0; x < Wp; ++x)
+                out[(static_cast<size_t>(c) * Hp + y) * Wp + x] =
+                    img[(static_cast<size_t>(c) * H + std::min(y, H - 1)) * W + std::min(x, W - 1)];
+    return out;
+}
+
+void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq_w, int lq_h, int out_w, int out_h,
+                  float* dst) {
     auto clamp01 = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
-    if (out == lq) {
+    if (out_w == lq_w && out_h == lq_h) {
         for (int c = 0; c < 3; ++c)
-            for (int y = 0; y < lq; ++y)
-                for (int x = 0; x < lq; ++x)
-                    dst[(static_cast<size_t>(c) * out + y) * out + x] =
+            for (int y = 0; y < lq_h; ++y)
+                for (int x = 0; x < lq_w; ++x)
+                    dst[(static_cast<size_t>(c) * out_h + y) * out_w + x] =
                         clamp01(img[(static_cast<size_t>(c) * Hp + top + y) * Wp + left + x]);
         return;
     }
-    const std::vector<CubicTaps> taps = cubic_taps(lq, out);
-    parallel_rows(out, [&](int y) {
-        const CubicTaps& ty = taps[y];
+    const std::vector<CubicTaps> taps_y = cubic_taps(lq_h, out_h);
+    const std::vector<CubicTaps> taps_x = out_w == out_h && lq_w == lq_h ? taps_y : cubic_taps(lq_w, out_w);
+    parallel_rows(out_h, [&](int y) {
+        const CubicTaps& ty = taps_y[y];
         for (int c = 0; c < 3; ++c) {
             const float* plane = img + static_cast<size_t>(c) * Hp * Wp;
-            float* drow = dst + (static_cast<size_t>(c) * out + y) * out;
-            for (int x = 0; x < out; ++x) {
-                const CubicTaps& tx = taps[x];
+            float* drow = dst + (static_cast<size_t>(c) * out_h + y) * out_w;
+            for (int x = 0; x < out_w; ++x) {
+                const CubicTaps& tx = taps_x[x];
                 float acc = 0.0f;
                 for (int i = 0; i < 4; ++i) {
                     const float* row = plane + static_cast<size_t>(top + ty.idx[i]) * Wp + left;
+                    float s = row[tx.idx[0]] * tx.w[0];
+                    s += row[tx.idx[1]] * tx.w[1];
+                    s += row[tx.idx[2]] * tx.w[2];
+                    s += row[tx.idx[3]] * tx.w[3];
+                    if (i == 0) acc = s * ty.w[0];
+                    else acc += s * ty.w[i];
+                }
+                drow[x] = clamp01(acc);
+            }
+        }
+    });
+}
+
+void bicubic_region(const float* img, int Hp, int Wp, int H, int W, int scale, int x0, int y0, int w, int h,
+                    float* dst) {
+    auto clamp01 = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
+    if (scale == 1) {
+        for (int c = 0; c < 3; ++c)
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    dst[(static_cast<size_t>(c) * h + y) * w + x] =
+                        clamp01(img[(static_cast<size_t>(c) * Hp + y0 + y) * Wp + x0 + x]);
+        return;
+    }
+    // the taps of the whole enlargement (indices within the W x H picture), used for the rectangle's rows and columns
+    const std::vector<CubicTaps> all_y = cubic_taps(H, H * scale);
+    const std::vector<CubicTaps> all_x = cubic_taps(W, W * scale);
+    parallel_rows(h, [&](int y) {
+        const CubicTaps& ty = all_y[y0 + y];
+        for (int c = 0; c < 3; ++c) {
+            const float* plane = img + static_cast<size_t>(c) * Hp * Wp;
+            float* drow = dst + (static_cast<size_t>(c) * h + y) * w;
+            for (int x = 0; x < w; ++x) {
+                const CubicTaps& tx = all_x[x0 + x];
+                float acc = 0.0f;
+                for (int i = 0; i < 4; ++i) {
+                    const float* row = plane + static_cast<size_t>(ty.idx[i]) * Wp;
                     float s = row[tx.idx[0]] * tx.w[0];
                     s += row[tx.idx[1]] * tx.w[1];
                     s += row[tx.idx[2]] * tx.w[2];
@@ -168,7 +218,7 @@ std::vector<float> Upscaler::run(const std::vector<float>& img, int H, int W, co
     const int lq = kTile / o.scale;
     // the same checks as the grid of a job (tile count, a stride that leaves the tiles overlapping); throws
     // std::invalid_argument
-    const int stride = make_grid(W, H, o.scale, o.overlap).stride;
+    const int stride = make_grid(W, H, o.scale, o.overlap, Tiling::Grid1024).stride;
     int Hp = 0, Wp = 0;
     const std::vector<float> padded = pad_to_min_tile(img, H, W, lq, Hp, Wp);
     const std::vector<int> tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);

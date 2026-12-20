@@ -81,8 +81,10 @@ namespace srup_app
     };
     char const* RecipeKey(Recipe r); // "cheap", "reduced", "full", "x4"
 
-    // Tiles along a side of the model's output (the engine at the default overlap): 1 up to 1024 px, then one more per
-    // 768 px.
+    // Tiles along a side of the model's output with the 1024 grid at the default overlap: 1 up to 1024 px, then one
+    // more per 768 px. The bucket reference's counts (RecipeGeometry::tiles, tests/buckets); the recipes' sizes do not
+    // depend on it. The tile counts the window shows come from the engine's plan with the Tiles setting (fitted or the
+    // 1024 grid, MainWindow::PlannedTiles), so they follow that setting.
     int32_t TilesAlong(int32_t outputSide);
     // The largest whole-tile output size (1024, 1792, 2560, ...) not above 1.75 x tier.
     int32_t ReducedCap(int32_t tier);
@@ -91,7 +93,7 @@ namespace srup_app
     {
         PixelSize input;  // what goes into the model
         PixelSize output; // what comes out (input times the scale), resampled to the bucket afterwards
-        int32_t tiles = 0;
+        int32_t tiles = 0; // with the 1024 grid (TilesAlong)
         bool limited = false; // the crop was smaller than the recipe's input: used as it is (never enlarged)
     };
 

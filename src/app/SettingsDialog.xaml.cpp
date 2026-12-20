@@ -6,6 +6,7 @@
 
 #include "AppContext.h"
 #include "Buckets.h"
+#include "MemoryCheck.h"
 #include "Pickers.h"
 
 #include <algorithm>
@@ -65,6 +66,7 @@ namespace winrt::SRUpscale::implementation
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
+        TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         BuildGpuList();
         auto const& b = s.options.buckets;
         TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
@@ -144,12 +146,11 @@ namespace winrt::SRUpscale::implementation
         }
     }
 
-    // The checkpoints found, the VAE, and each official file not yet there with its Download button or its progress
-    // (UI design 8). The list comes from the main window's scan: what the engine identified, not file names.
+    // The checkpoints found and the VAE (UI design 8). The list comes from the main window's scan: what the engine
+    // identified, not file names. Downloads are one line under it, not a button per file (RefreshDownloadChoice).
     void SettingsDialog::RefreshModels()
     {
         ModelList().Items().Clear();
-        m_officialRows.clear();
         auto const& s = Ctx().settings;
         ModelsFolderBox().Text(Ctx().ModelsFolder());
         ModelsFolderReset().IsEnabled(!s.modelsFolder.empty());
@@ -170,65 +171,23 @@ namespace winrt::SRUpscale::implementation
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);
         }
+        // Each model with the graphics memory the engine's estimate gives for it with the engine settings here (UI
+        // design 7), before its path.
+        srup_int8_path const int8 = s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        srup_attention const attention = s.int8Attention ? SRUP_ATTENTION_INT8 : s.flashAttention ? SRUP_ATTENTION_FLASH2 : SRUP_ATTENTION_MEA;
         for (auto const& m : c.transformers)
-            ModelList().Items().Append(ListRow(DescribeModel(m.info), m.path, nullptr, m.path));
-
-        auto officialRow = [this](OfficialId id, std::wstring const& title, std::wstring const& caption) {
-            OfficialRow r;
-            r.id = id;
-            StackPanel right;
-            right.Orientation(Orientation::Horizontal);
-            right.Spacing(8);
-            r.download = Button();
-            r.download.Content(box_value(StrF(L"DownloadButton", {FormatBytes(Official(id).bytes)})));
-            r.download.Click([this, id](auto const&, auto const&) {
-                if (m_host) m_host->StartDownload(id);
-            });
-            r.progress = StackPanel();
-            r.progress.Orientation(Orientation::Horizontal);
-            r.progress.Spacing(8);
-            r.bar = ProgressBar();
-            r.bar.Width(140);
-            r.bar.Maximum(1);
-            r.bar.VerticalAlignment(VerticalAlignment::Center);
-            r.pause = Button();
-            r.pause.Click([this, id](auto const&, auto const&) {
-                if (!m_host) return;
-                auto st = m_host->DownloadState(id);
-                if (st && (st->state == Downloader::State::Paused || st->state == Downloader::State::Failed)) m_host->StartDownload(id);
-                else m_host->PauseDownload(id);
-            });
-            r.cancel = Button();
-            r.cancel.Content(box_value(Str(L"DownloadCancel")));
-            r.cancel.Click([this, id](auto const&, auto const&) {
-                if (m_host) m_host->CancelDownload(id);
-            });
-            r.progress.Children().Append(r.bar);
-            r.progress.Children().Append(r.pause);
-            r.progress.Children().Append(r.cancel);
-            right.Children().Append(r.download);
-            right.Children().Append(r.progress);
-            Grid row = ListRow(title, caption, right);
-            // The caption becomes the download's state while one exists.
-            r.status = row.Children().GetAt(0).as<StackPanel>().Children().Size() > 1
-                           ? row.Children().GetAt(0).as<StackPanel>().Children().GetAt(1).as<TextBlock>()
-                           : TextBlock();
-            r.status.Tag(box_value(caption));
-            ModelList().Items().Append(row);
-            m_officialRows.push_back(r);
-        };
-
+        {
+            srup_memory_estimate e{};
+            std::wstring caption = m.path;
+            if (!c.vae.path.empty() && EstimateMemory(Ctx().engine, m.info, c.vae.info, int8, attention, nullptr, e) && e.device_total)
+                caption = std::wstring(StrF(L"ModelRowCaption", {FormatBytes(e.device_total), m.path}));
+            ModelList().Items().Append(ListRow(DescribeModel(m.info), caption, nullptr, m.path));
+        }
         if (!c.vae.path.empty())
             ModelList().Items().Append(ListRow(StrF(L"VaeRowTitle", {FormatBytes(c.vae.info.file_bytes)}).c_str(), c.vae.path, nullptr, c.vae.path));
-        else officialRow(OfficialId::Vae, std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")));
+        else ModelList().Items().Append(ListRow(std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")), nullptr));
 
-        // Not installed: offered for download, with the graphics memory each needs (UI design 7).
-        for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
-            if (!m_host->Installed(id))
-                officialRow(id, std::wstring(Str(id == OfficialId::Int8 ? L"OfficialInt8Title" : L"OfficialBf16Title")),
-                            std::wstring(StrF(id == OfficialId::Int8 ? L"OfficialInt8Caption" : L"OfficialBf16Caption", {FormatBytes(Official(id).deviceBytes)})));
-
-        if (c.transformers.empty() && !c.folderMissing && m_officialRows.empty())
+        if (c.transformers.empty() && !c.folderMissing)
         {
             TextBlock t;
             t.Text(Str(L"ModelListEmpty"));
@@ -236,26 +195,157 @@ namespace winrt::SRUpscale::implementation
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);
         }
+        m_offered.clear(); // the list changed: the choice is made again
         UpdateDownloadRows();
     }
 
+    DownloadFile const* SettingsDialog::ChosenDownload() const
+    {
+        int32_t const i = const_cast<SettingsDialog*>(this)->DownloadCombo().SelectedIndex();
+        if (i < 0 || i >= static_cast<int32_t>(m_offered.size())) return nullptr;
+        return &DownloadAt(m_offered[i]);
+    }
+
+    // The files of the catalogue that are neither here nor under way, each "name, size, graphics memory", the
+    // suggested upscaler first (UI design 7). Rebuilt only when that set changes, so an open list is left alone.
+    void SettingsDialog::RefreshDownloadChoice()
+    {
+        if (!m_host) return;
+        if (m_host->CatalogPending() && DownloadCombo().Items().Size() > 0) return; // as it was until the scan is done
+        std::vector<int> offered;
+        if (!m_host->CatalogPending())
+            for (auto const& f : DownloadFiles())
+                if (!m_host->Installed(f) && !m_host->DownloadState(f)) offered.push_back(DownloadKey(f));
+        bool const changed = offered != m_offered || DownloadCombo().Items().Size() != offered.size();
+        if (changed)
+        {
+            DownloadFile const* before = ChosenDownload();
+            m_offered = offered;
+            bool const loading = m_loading;
+            m_loading = true;
+            DownloadCombo().Items().Clear();
+            int32_t select = m_offered.empty() ? -1 : 0;
+            for (size_t i = 0; i < m_offered.size(); ++i)
+            {
+                DownloadFile const& f = DownloadAt(m_offered[i]);
+                DownloadCombo().Items().Append(box_value(hstring(DownloadChoiceText(f))));
+                if (before && &f == before) select = static_cast<int32_t>(i);
+            }
+            DownloadCombo().SelectedIndex(select);
+            m_loading = loading;
+        }
+        bool const any = !m_offered.empty();
+        DownloadCombo().IsEnabled(any);
+        DownloadCombo().PlaceholderText(Str(any ? L"DownloadComboPlaceholder" : m_host->CatalogPending() ? L"ModelStatusScanning" : L"DownloadComboNone"));
+        DownloadFile const* chosen = ChosenDownload();
+        DownloadButton().IsEnabled(chosen != nullptr);
+        std::wstring note = chosen ? DownloadNoteText(*chosen) : std::wstring();
+        if (chosen && chosen->needs)
+            if (DownloadFile const* need = FindDownload(chosen->needs); need && !m_host->Installed(*need))
+                note += (note.empty() ? L"" : L" ") + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
+        DownloadNote().Text(note);
+        DownloadNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
+
+    void SettingsDialog::OnDownloadChoiceChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (!m_loading) RefreshDownloadChoice();
+    }
+
+    void SettingsDialog::OnDownloadClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (DownloadFile const* f = ChosenDownload(); f && m_host) m_host->StartDownload(*f);
+    }
+
+    void SettingsDialog::ShowDownloads()
+    {
+        SectionBar().SelectedItem(ModelsSectionItem());
+        Opened([weak = get_weak()](auto const&, auto const&) {
+            auto self = weak.get();
+            if (!self) return;
+            if (self->DownloadCombo().IsEnabled()) self->DownloadCombo().Focus(FocusState::Programmatic);
+            else self->ModelList().Focus(FocusState::Programmatic);
+        });
+    }
+
+    // The downloads under way, one line each as under the main window's model box; then the choice, which leaves out
+    // the files these lines show.
     void SettingsDialog::UpdateDownloadRows()
     {
-        for (auto& r : m_officialRows)
+        std::map<int, Downloader::Status> shown;
+        if (m_host)
+            for (auto const& f : DownloadFiles())
+                if (auto st = m_host->DownloadState(f); st && st->state != Downloader::State::Done) shown.emplace(DownloadKey(f), *st);
+        for (auto it = m_progressRows.begin(); it != m_progressRows.end();)
         {
-            auto st = m_host ? m_host->DownloadState(r.id) : std::nullopt;
-            bool const shown = st && st->state != Downloader::State::Done;
-            r.download.Visibility(shown ? Visibility::Collapsed : Visibility::Visible);
-            r.progress.Visibility(shown ? Visibility::Visible : Visibility::Collapsed);
-            if (r.status) r.status.Text(shown ? hstring(DownloadStatusText(*st)) : unbox_value_or<hstring>(r.status.Tag(), L""));
-            if (!shown) continue;
-            bool const active = st->state != Downloader::State::Paused && st->state != Downloader::State::Failed;
-            r.bar.IsIndeterminate(st->state == Downloader::State::Queued || st->state == Downloader::State::Connecting);
-            r.bar.Value(st->total ? double(st->done) / double(st->total) : 0.0);
-            r.bar.ShowPaused(st->state == Downloader::State::Paused);
-            r.bar.ShowError(st->state == Downloader::State::Failed);
-            r.pause.Content(box_value(Str(active ? L"DownloadPause" : st->state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+            if (shown.count(it->first))
+            {
+                ++it;
+                continue;
+            }
+            uint32_t index = 0;
+            if (DownloadRows().Children().IndexOf(it->second.panel, index)) DownloadRows().Children().RemoveAt(index);
+            it = m_progressRows.erase(it);
         }
+        for (auto const& [key, st] : shown)
+        {
+            auto found = m_progressRows.find(key);
+            if (found == m_progressRows.end())
+            {
+                DownloadFile const& f = DownloadAt(key);
+                ProgressRow r;
+                r.panel = Grid();
+                r.panel.ColumnSpacing(8);
+                for (auto width : {GridLengthHelper::FromValueAndType(1, GridUnitType::Star), GridLengthHelper::FromPixels(140), GridLengthHelper::Auto(),
+                                   GridLengthHelper::Auto()})
+                {
+                    ColumnDefinition c;
+                    c.Width(width);
+                    r.panel.ColumnDefinitions().Append(c);
+                }
+                r.status = TextBlock();
+                r.status.Style(NamedStyle(L"CaptionTextBlockStyle"));
+                r.status.TextTrimming(TextTrimming::CharacterEllipsis);
+                r.status.VerticalAlignment(VerticalAlignment::Center);
+                r.bar = ProgressBar();
+                r.bar.Maximum(1);
+                r.bar.VerticalAlignment(VerticalAlignment::Center);
+                Grid::SetColumn(r.bar, 1);
+                r.pause = Button();
+                Grid::SetColumn(r.pause, 2);
+                r.pause.Click([this, &f](auto const&, auto const&) {
+                    if (!m_host) return;
+                    auto now = m_host->DownloadState(f);
+                    if (now && (now->state == Downloader::State::Paused || now->state == Downloader::State::Failed)) m_host->StartDownload(f);
+                    else m_host->PauseDownload(f);
+                });
+                r.cancel = Button();
+                r.cancel.Content(box_value(Str(L"DownloadCancel")));
+                Grid::SetColumn(r.cancel, 3);
+                r.cancel.Click([this, &f](auto const&, auto const&) {
+                    if (m_host) m_host->CancelDownload(f);
+                });
+                r.panel.Children().Append(r.status);
+                r.panel.Children().Append(r.bar);
+                r.panel.Children().Append(r.pause);
+                r.panel.Children().Append(r.cancel);
+                Automation::AutomationProperties::SetName(r.panel, hstring(DownloadName(f)));
+                DownloadRows().Children().Append(r.panel);
+                found = m_progressRows.emplace(key, r).first;
+            }
+            ProgressRow& r = found->second;
+            bool const active = st.state != Downloader::State::Paused && st.state != Downloader::State::Failed;
+            hstring const text(DownloadStatusText(st));
+            r.status.Text(text);
+            ToolTipService::SetToolTip(r.status, box_value(text));
+            r.bar.IsIndeterminate(st.state == Downloader::State::Queued || st.state == Downloader::State::Connecting);
+            r.bar.Value(st.total ? double(st.done) / double(st.total) : 0.0);
+            r.bar.ShowPaused(st.state == Downloader::State::Paused);
+            r.bar.ShowError(st.state == Downloader::State::Failed);
+            r.pause.Content(box_value(Str(active ? L"DownloadPause" : st.state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+        }
+        DownloadRows().Visibility(m_progressRows.empty() ? Visibility::Collapsed : Visibility::Visible);
+        RefreshDownloadChoice();
     }
 
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseModelsFolder(IInspectable const&, RoutedEventArgs const&)
@@ -418,6 +508,13 @@ namespace winrt::SRUpscale::implementation
         }
         MinimumTierCombo().SelectedIndex(selected);
         m_loading = was;
+    }
+
+    // The main window makes new jobs when the dialog closes (OnJobOptionsChanged): the tiles change with this.
+    void SettingsDialog::OnTilingChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.tiling = TilingCombo().SelectedIndex() == 1 ? Tiling::Grid1024 : Tiling::Fitted;
     }
 
     void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)

@@ -13,6 +13,10 @@ extern "C" void launch_quantize_int8_rowwise_convrot64_kernel(const void* input,
                                                               int input_dtype_code, bool stochastic, int act_code,
                                                               uint64_t seed, const void* act_weight, float act_eps,
                                                               cudaStream_t stream);
+extern "C" bool launch_cutlass_int8_dequant_config(const void* A, const void* B, const void* xs, const void* ws,
+                                                   void* D, int64_t M, int64_t N, int64_t K, int out_dtype_code,
+                                                   int config, cudaStream_t stream);
+extern "C" int cutlass_int8_selected_config(int64_t M, int64_t N, int64_t K);
 extern "C" bool launch_cutlass_int8_dequant(const void* A, const void* B, const void* xs, const void* ws,
                                             const void* bias, void* D, int64_t M, int64_t N, int64_t K,
                                             int out_dtype_code, cudaStream_t stream);
@@ -28,6 +32,20 @@ extern "C" bool launch_cutlass_turing_int8_dequant_strided(const void*, const vo
 namespace {
 constexpr int kDtypeBf16 = 2;  // comfy::DTYPE_CODE_BFLOAT16
 constexpr int kActNone = 0;    // comfy::kActNone
+
+// comfy-kitchen's tile heuristic sends some shapes of the transformer tiles to its stream-K configuration 13
+// (128 x 256, banded), which on the RTX 5090 runs them at half the rate of the plain 128 x 256 (0) or 128 x 128
+// (1) tiles: the narrow feed-forward inputs of Flash (N 1280, K 2560) and the feed-forward outputs with K of 3840
+// and more (both models). Measured with `srupscale-cli w8a8-check --sweep` at 3136 to 5184 tokens. The INT32
+// accumulation is exact and the epilogue the same, so the output is bit-identical whichever tile runs. Only for
+// layers without bias (the configuration entry point takes none) and only where the activations stay far below
+// L2, so the heuristic's cache-band choice (from 48 MiB of M x K up) is never overridden. -1: keep the heuristic.
+int plain_config_instead(int M, int N, int K, const bf16* bias) {
+    if (bias != nullptr || static_cast<int64_t>(M) * K > (int64_t(40) << 20)) return -1;
+    const int selected = cutlass_int8_selected_config(M, N, K);
+    if (selected != 12 && selected != 13) return -1;
+    return N >= 2048 ? 0 : 1;
+}
 }  // namespace
 
 bool have_w8a8() { return true; }
@@ -38,14 +56,29 @@ void w8a8_linear(const bf16* X, const int8_t* Wq, const float* ws, const bf16* b
     launch_quantize_int8_rowwise_convrot64_kernel(X, xq, xs, M, K, group, kDtypeBf16, false, kActNone, 0, nullptr,
                                                   0.0f, stream);
     SRUP_CUDA(cudaGetLastError());
+    const int plain = plain_config_instead(M, N, K, bias);
+    if (plain >= 0 && launch_cutlass_int8_dequant_config(xq, Wq, xs, ws, Y, M, N, K, kDtypeBf16, plain, stream)) return;
     if (!launch_cutlass_int8_dequant(xq, Wq, xs, ws, bias, Y, M, N, K, kDtypeBf16, stream))
         throw std::runtime_error("INT8 GEMM: no CUTLASS configuration accepted M=" + std::to_string(M) +
                                  " N=" + std::to_string(N) + " K=" + std::to_string(K));
 }
 
+bool w8a8_linear_config(const bf16* X, const int8_t* Wq, const float* ws, bf16* Y, int8_t* xq, float* xs, int M,
+                        int N, int K, int group, int config, cudaStream_t stream) {
+    launch_quantize_int8_rowwise_convrot64_kernel(X, xq, xs, M, K, group, kDtypeBf16, false, kActNone, 0, nullptr,
+                                                  0.0f, stream);
+    SRUP_CUDA(cudaGetLastError());
+    return launch_cutlass_int8_dequant_config(xq, Wq, xs, ws, Y, M, N, K, kDtypeBf16, config, stream);
+}
+
 #else
 
 bool have_w8a8() { return false; }
+
+bool w8a8_linear_config(const bf16*, const int8_t*, const float*, bf16*, int8_t*, float*, int, int, int, int, int,
+                        cudaStream_t) {
+    return false;
+}
 
 void w8a8_linear(const bf16*, const int8_t*, const float*, const bf16*, bf16*, int8_t*, float*, int, int, int, int,
                  cudaStream_t) {

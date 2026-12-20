@@ -166,6 +166,44 @@ __global__ void add_kernel(const bf16* __restrict__ a, const bf16* __restrict__ 
     reinterpret_cast<uint4*>(out)[i] = ro;
 }
 
+// Softmax of long rows without holding them in registers: max, then exp written back with the sum, then the scaled
+// values. The BF16 output overwrites the row's start, so it is written in chunks of blockDim values, each read in
+// full before any of it is written (chunk c's output bytes end where chunk c + 1's input begins, or below).
+template <bool TO_BF16>
+__global__ void softmax_long_kernel(float* __restrict__ s, int L) {
+    float* row = s + static_cast<size_t>(blockIdx.x) * L;
+    __shared__ float red[32];
+    float m = -FLT_MAX;
+    for (int j = threadIdx.x; j < L; j += blockDim.x) m = fmaxf(m, row[j]);
+    for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = m;
+    __syncthreads();
+    m = -FLT_MAX;
+    for (int w = 0; w < (blockDim.x >> 5); ++w) m = fmaxf(m, red[w]);
+    __syncthreads();
+    float sum = 0.0f;
+    for (int j = threadIdx.x; j < L; j += blockDim.x) {
+        const float e = expf(row[j] - m);
+        row[j] = e;
+        sum += e;
+    }
+    for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = sum;
+    __syncthreads();
+    sum = 0.0f;
+    for (int w = 0; w < (blockDim.x >> 5); ++w) sum += red[w];
+    const float inv = 1.0f / sum;
+    for (int base = 0; base < L; base += blockDim.x) {
+        const int j = base + threadIdx.x;
+        const float v = j < L ? row[j] * inv : 0.0f;
+        __syncthreads();
+        if (j < L) {
+            if constexpr (TO_BF16) reinterpret_cast<bf16*>(row)[j] = __float2bfloat16(v);
+            else row[j] = v;
+        }
+    }
+}
+
 template <int PER_THREAD, bool TO_BF16>
 __global__ void softmax_inplace_kernel(float* __restrict__ s, int L) {
     float* row = s + static_cast<size_t>(blockIdx.x) * L;
@@ -405,6 +443,9 @@ void softmax_launch(float* scores, int rows, int L, cudaStream_t stream) {
     if (per <= 8) softmax_inplace_kernel<8, TO_BF16><<<rows, threads, 0, stream>>>(scores, L);
     else if (per <= 16) softmax_inplace_kernel<16, TO_BF16><<<rows, threads, 0, stream>>>(scores, L);
     else if (per <= 32) softmax_inplace_kernel<32, TO_BF16><<<rows, threads, 0, stream>>>(scores, L);
+    // rows above 16384: the VAE's mid-block attention of tiles above 1024 px (1152 px: 20736), with the row kept in
+    // memory (48 values on each of 512 threads need more registers than a block may have)
+    else if (L <= 1024 * 64) softmax_long_kernel<TO_BF16><<<rows, 1024, 0, stream>>>(scores, L);
     else throw std::runtime_error("softmax_rows_inplace: row too long");
     SRUP_CHECK_LAUNCH();
 }

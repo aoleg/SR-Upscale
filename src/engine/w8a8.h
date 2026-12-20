@@ -17,4 +17,9 @@ bool have_w8a8();
 void w8a8_linear(const bf16* X, const int8_t* Wq, const float* ws, const bf16* bias, bf16* Y, int8_t* xq,
                  float* xs, int M, int N, int K, int group, cudaStream_t stream);
 
+// The same without bias on one of comfy-kitchen's CUTLASS tile configurations (0 to 13; test aid). False if the
+// configuration does not take the shape.
+bool w8a8_linear_config(const bf16* X, const int8_t* Wq, const float* ws, bf16* Y, int8_t* xq, float* xs, int M,
+                        int N, int K, int group, int config, cudaStream_t stream);
+
 }  // namespace srup

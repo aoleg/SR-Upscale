@@ -29,6 +29,8 @@
 #include "model_info.h"
 #include "safetensors.h"
 #include "vae.h"
+#include "wavelet.h"
+#include "flash_kernels.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
@@ -347,9 +349,12 @@ int cmd_predict(const std::vector<std::string>& args) {
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
     DeviceBuffer lq = load_f32(in, o.get("key", "lq"), &shape);
-    SRUP_REQUIRE(shape.size() == 4 && shape[1] == 16 && shape[2] == Transformer::kLatent &&
-                     shape[3] == Transformer::kLatent,
-                 "predict: input latent must be [1, 16, 128, 128]");
+    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] > 0 && shape[3] > 0 &&
+                     shape[2] % 2 == 0 && shape[3] % 2 == 0 && shape[2] <= Transformer::kMaxLatent &&
+                     shape[3] <= Transformer::kMaxLatent,
+                 "predict: input latent must be [1, 16, h, w], h and w even and at most " +
+                     std::to_string(Transformer::kMaxLatent));
+    const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
     float t = 0.f;
     if (o.has("t")) {
         t = std::stof(o.get("t"));
@@ -367,7 +372,7 @@ int cmd_predict(const std::vector<std::string>& args) {
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
-    const size_t n = static_cast<size_t>(16) * Transformer::kLatent * Transformer::kLatent;
+    const size_t n = static_cast<size_t>(16) * lh * lw;
     DeviceBuffer pred(n * 4), corr(n * 4);
     const int reps = std::stoi(o.get("reps", "1"));
     double best = 1e9;
@@ -375,7 +380,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         if (r == 1) tr.set_debug_dump(nullptr, {});
         SRUP_CUDA(cudaDeviceSynchronize());
         Stopwatch sw;
-        tr.predict(lq.as<float>(), t, pred.as<float>(), nullptr);
+        tr.predict(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
         best = std::min(best, sw.seconds());
     }
@@ -393,7 +398,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         for (int r = 0; r < std::max(reps, 3); ++r) {
             SRUP_CUDA(cudaDeviceSynchronize());
             Stopwatch sw;
-            tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+            tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
             SRUP_CUDA(cudaStreamSynchronize(cs));
             eager = std::min(eager, sw.seconds());
         }
@@ -401,7 +406,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         cudaGraph_t graph = nullptr;
         cudaGraphExec_t exec = nullptr;
         SRUP_CUDA(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal));
-        tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+        tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
         SRUP_CUDA(cudaStreamEndCapture(cs, &graph));
         SRUP_CUDA(cudaGraphInstantiate(&exec, graph, 0));
         const double cap_ms = cap_sw.seconds() * 1e3;
@@ -427,17 +432,17 @@ int cmd_predict(const std::vector<std::string>& args) {
         SRUP_CUDA(cudaStreamDestroy(cs));
     }
     SafeTensorsWriter w;
-    const std::vector<int64_t> lshape = {1, 16, Transformer::kLatent, Transformer::kLatent};
+    const std::vector<int64_t> lshape = {1, 16, lh, lw};
     w.add_f32("prediction", lshape, download_f32(pred.as<float>(), n));
     w.add_f32("corrected", lshape, download_f32(corr.as<float>(), n));
     if (o.has("vae")) {
         tr.release_scratch();
         Vae vae(upath(o.get("vae")));
-        const int H = 8 * Transformer::kLatent;
-        DeviceBuffer rgb(static_cast<size_t>(3) * H * H * 4);
-        vae.decode(corr.as<float>(), Transformer::kLatent, Transformer::kLatent, rgb.as<float>(), nullptr);
+        const int H = 8 * lh, W = 8 * lw;
+        DeviceBuffer rgb(static_cast<size_t>(3) * H * W * 4);
+        vae.decode(corr.as<float>(), lh, lw, rgb.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
-        w.add_f32("decoded", {1, 3, H, H}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * H));
+        w.add_f32("decoded", {1, 3, H, W}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * W));
     }
     w.write(upath(o.need("out")));
     if (o.has("dump")) dbg.write(upath(o.get("dump")));
@@ -450,7 +455,7 @@ const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-r
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
-                                                 "colorize-local-batch"};
+                                                 "colorize-local-batch", "tiling"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -719,6 +724,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
     js.attention = attention_enum(o.get("attention", default_attention()));
     js.exact_input = o.has("exact-input") ? 1 : 0;
     js.seed = std::stoll(o.get("seed", "0"));
+    {
+        const std::string tl = o.get("tiling", "fitted");
+        if (tl == "fitted") js.tiling = SRUP_TILING_FITTED;
+        else if (tl == "grid1024") js.tiling = SRUP_TILING_GRID1024;
+        else throw UsageError("--tiling takes fitted or grid1024", false);
+    }
     Stopwatch sw_all;
     Stopwatch sw;
     srup_image* img = nullptr;
@@ -983,6 +994,207 @@ int cmd_window_table(const std::vector<std::string>& args) {
         if (i + 1 < 1024) std::printf(",");
     }
     std::printf("\n};\n");
+    return 0;
+}
+
+// wavelet: Flash's wavelet step on the CPU (test aid). With --in, --scale and --blend: the whole-picture bicubic of
+// the input and the step applied to the tensor `blend` (float [1, 3, H*scale, W*scale]) of --blend, written to --out
+// as `bicubic` and `result`. With --size N: the time of the bicubic (N/4 to N, x4) and the step on an N x N picture.
+int cmd_wavelet(const std::vector<std::string>& args) {
+    Opts o = parse_opts("wavelet", args, {}, {"in", "scale", "blend", "out", "size", "reps"});
+    if (o.has("size")) {
+        const int N = std::stoi(o.get("size")), n = N / 4, reps = std::stoi(o.get("reps", "3"));
+        std::vector<float> img(static_cast<size_t>(3) * n * n), sr(static_cast<size_t>(3) * N * N), ref(sr.size());
+        uint32_t s = 12345;
+        auto rnd = [&] { return (s = s * 1664525u + 1013904223u) / 4294967296.0f; };
+        for (float& v : img) v = rnd();
+        double tb = 1e9, tw = 1e9;
+        for (int r = 0; r < reps; ++r) {
+            for (float& v : sr) v = rnd();
+            Stopwatch sw;
+            bicubic_region(img.data(), n, n, n, n, 4, 0, 0, N, N, ref.data());
+            tb = std::min(tb, sw.seconds());
+            Stopwatch sw2;
+            wavelet_correct(sr.data(), ref.data(), N, N);
+            tw = std::min(tw, sw2.seconds());
+        }
+        std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms, together %.0f ms (best of %d)\n", N, N, tb * 1e3,
+                    tw * 1e3, (tb + tw) * 1e3, reps);
+        return 0;
+    }
+    RgbImage in = load_image_srgb(upath(o.need("in")));
+    const int scale = std::stoi(o.need("scale"));
+    const int H = in.height, W = in.width, OH = H * scale, OW = W * scale;
+    std::vector<float> planar = to_planar_f32(in);
+    SafeTensors st(upath(o.need("blend")));
+    SRUP_REQUIRE(st.info("blend").numel() == static_cast<int64_t>(3) * OH * OW, "wavelet: blend is not 3 x H*scale x W*scale");
+    std::vector<float> sr = st.read_f32("blend"), ref(static_cast<size_t>(3) * OH * OW);
+    Stopwatch sw;
+    bicubic_region(planar.data(), H, W, H, W, scale, 0, 0, OW, OH, ref.data());
+    const double tb = sw.seconds();
+    SafeTensorsWriter w;
+    w.add_f32("bicubic", {1, 3, OH, OW}, ref);
+    Stopwatch sw2;
+    wavelet_correct(sr.data(), ref.data(), OW, OH);
+    std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms\n", OW, OH, tb * 1e3, sw2.seconds() * 1e3);
+    w.add_f32("result", {1, 3, OH, OW}, sr);
+    w.write(upath(o.need("out")));
+    return 0;
+}
+
+// w8a8-check: every block linear of an INT8 ConvRot file (test aid): the fused W8A8 linear against the BF16 product
+// with the weights dequantized as the engine loads them, on random activations of --tokens rows (relative L2), and
+// the W8A8 linear's time and rate. Per distinct shape: the worst relative error and the rate.
+int cmd_w8a8_check(const std::vector<std::string>& args) {
+    Opts o = parse_opts("w8a8-check", args, {}, {"transformer", "tokens", "reps", "out", "sweep"});
+    SRUP_REQUIRE(have_w8a8(), "w8a8-check: this build has no INT8 kernels");
+    SafeTensors st(upath(o.need("transformer")));
+    const TransformerInfo ti = require_transformer(st);
+    SRUP_REQUIRE(ti.precision == Precision::Int8ConvRot, "w8a8-check: not an INT8 ConvRot file");
+    const int M = std::stoi(o.get("tokens", "4096")), reps = std::stoi(o.get("reps", "5"));
+    const int D = ti.model_dim;
+    std::FILE* out = o.has("out") ? _wfopen(upath(o.get("out")).c_str(), L"w") : nullptr;
+    if (out) std::fprintf(out, "layer\tN\tK\trel_l2\tms\tTOPS\n");
+    Gemm gemm;
+    struct Agg { double worst = 0, ms = 0; int n = 0; };
+    std::map<std::pair<int, int>, Agg> shapes;
+    DeviceBuffer X, Y1, Y2, Wq, Wd, ws, xq, xs;
+    uint32_t seed = 99;
+    int layers = 0;
+    for (int b = 0; b < ti.blocks; ++b) {
+        const std::string p = "visual_transformer_blocks." + std::to_string(b) + ".";
+        std::vector<std::string> names;
+        if (ti.flash) names = {p + "self_attention.qkv", p + "self_attention.out_layer"};
+        else names = {p + "self_attention.to_query", p + "self_attention.to_key", p + "self_attention.to_value",
+                      p + "self_attention.out_layer"};
+        names.push_back(p + "feed_forward.in_layer");
+        names.push_back(p + "feed_forward.out_layer");
+        for (const std::string& name : names) {
+            const TensorInfo& wt = st.info(name + ".weight");
+            const int N = static_cast<int>(wt.shape[0]), K = static_cast<int>(wt.shape[1]);
+            std::vector<float> hx(static_cast<size_t>(M) * K);
+            for (float& v : hx) v = ((seed = seed * 1664525u + 1013904223u) / 4294967296.0f - 0.5f) * 2.0f;
+            X = upload_vec(to_bf16_host(hx));
+            Wq = upload(st.data(wt), wt.bytes());
+            ws = upload(st.data(name + ".weight_scale"), static_cast<size_t>(N) * 4);
+            Wd.ensure(static_cast<size_t>(N) * K * 2);
+            dit_dequant_convrot(Wq.as<int8_t>(), ws.as<float>(), N, K, ti.convrot_group, Wd.as<bf16>(), nullptr);
+            Y1.ensure(static_cast<size_t>(M) * N * 2);
+            Y2.ensure(Y1.bytes());
+            xq.ensure(static_cast<size_t>(M) * K);
+            xs.ensure(static_cast<size_t>(M) * 4);
+            gemm.linear(X.as<bf16>(), Wd.as<bf16>(), nullptr, Y2.as<bf16>(), M, N, K, nullptr);
+            // timed as the transformer runs them: back to back on the stream, no host synchronisation between
+            // calls (the stream-K configurations take their workspace from the stream-ordered pool)
+            auto run = [&] {
+                w8a8_linear(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), nullptr, Y1.as<bf16>(), xq.as<int8_t>(),
+                            xs.as<float>(), M, N, K, ti.convrot_group, nullptr);
+            };
+            // the best of five trials of --reps calls each (single trials vary by up to 2x under WDDM)
+            run();
+            double best = 1e9;
+            for (int trial = 0; trial < 5; ++trial) {
+                SRUP_CUDA(cudaDeviceSynchronize());
+                Stopwatch sw;
+                for (int r = 0; r < reps; ++r) run();
+                SRUP_CUDA(cudaDeviceSynchronize());
+                best = std::min(best, sw.seconds() / reps);
+            }
+            const auto a = download_bf16_as_f32(Y1.as<bf16>(), static_cast<size_t>(M) * N);
+            const auto c = download_bf16_as_f32(Y2.as<bf16>(), a.size());
+            // the tile configuration must not change the output: every configuration that takes the shape
+            for (int cfg = 0; cfg < 14 && o.has("sweep"); ++cfg) {
+                if (!w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y2.as<bf16>(), xq.as<int8_t>(),
+                                        xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr))
+                    continue;
+                const auto e = download_bf16_as_f32(Y2.as<bf16>(), a.size());
+                SRUP_REQUIRE(std::memcmp(e.data(), a.data(), a.size() * sizeof(float)) == 0,
+                             "w8a8-check: configuration " + std::to_string(cfg) + " differs on " + name);
+            }
+            double d2 = 0, r2 = 0;
+            for (size_t i = 0; i < a.size(); ++i) {
+                const double d = static_cast<double>(a[i]) - c[i];
+                d2 += d * d, r2 += static_cast<double>(c[i]) * c[i];
+            }
+            const double rel = std::sqrt(d2 / r2), tops = 2.0 * M * N * K / best * 1e-12;
+            // --sweep: every CUTLASS configuration on each distinct shape, once
+            if (o.has("sweep") && shapes.find({N, K}) == shapes.end()) {
+                std::printf("  sweep N %d K %d:", N, K);
+                for (int cfg = 0; cfg < 14; ++cfg) {
+                    if (!w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y1.as<bf16>(),
+                                            xq.as<int8_t>(), xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr)) {
+                        std::printf(" %d:-", cfg);
+                        continue;
+                    }
+                    SRUP_CUDA(cudaDeviceSynchronize());
+                    Stopwatch sc;
+                    for (int r = 0; r < reps; ++r)
+                        w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y1.as<bf16>(),
+                                           xq.as<int8_t>(), xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr);
+                    SRUP_CUDA(cudaDeviceSynchronize());
+                    std::printf(" %d:%.3f", cfg, sc.seconds() / reps * 1e3);
+                }
+                std::printf(" ms (heuristic %.3f)\n", best * 1e3);
+            }
+            Agg& g = shapes[{N, K}];
+            g.worst = std::max(g.worst, rel), g.ms += best * 1e3, ++g.n;
+            if (out) std::fprintf(out, "%s\t%d\t%d\t%.6f\t%.4f\t%.1f\n", name.c_str(), N, K, rel, best * 1e3, tops);
+            ++layers;
+        }
+    }
+    if (out) std::fclose(out);
+    double total = 0;
+    std::printf("%d linears at %d tokens (width %d):\n  N\tK\tlayers\tworst rel L2\tms each\tTOPS\n", layers, M, D);
+    for (const auto& [nk, g] : shapes) {
+        const double ms = g.ms / g.n;
+        total += g.ms;
+        std::printf("  %d\t%d\t%d\t%.5f\t%.3f\t%.0f\n", nk.first, nk.second, g.n, g.worst, ms,
+                    2.0 * M * nk.first * nk.second / (ms * 1e-3) * 1e-12);
+    }
+    std::printf("all linears: %.1f ms\n", total);
+    return 0;
+}
+
+// na-bench: Flash's neighbourhood attention on random Q, K, V (test aid): the fast kernel against the naive one
+// (relative L2 and the share of outputs within 4 BF16 steps) and the time of each.
+int cmd_na_bench(const std::vector<std::string>& args) {
+    Opts o = parse_opts("na-bench", args, {}, {"h", "w", "heads", "window", "reps"});
+    const int h = std::stoi(o.get("h", "56")), w = std::stoi(o.get("w", "56")), heads = std::stoi(o.get("heads", "20"));
+    const int win = std::stoi(o.get("window", "31")), reps = std::stoi(o.get("reps", "20"));
+    const int L = h * w, I = heads * 128;
+    const size_t n = static_cast<size_t>(L) * 3 * I;
+    std::vector<float> hq(n);
+    uint32_t s = 7;
+    for (float& v : hq) v = ((s = s * 1664525u + 1013904223u) / 4294967296.0f - 0.5f) * 4.0f;  // scores of a few units
+    auto hb = to_bf16_host(hq);
+    DeviceBuffer qkv = upload_vec(hb), o1(static_cast<size_t>(L) * I * 2), o2(o1.bytes());
+    const bf16* p = qkv.as<bf16>();
+    const float scale = static_cast<float>(1.0 / std::sqrt(128.0));
+    double t[2] = {1e9, 1e9};
+    for (int k = 0; k < 2; ++k)
+        for (int r = 0; r < reps; ++r) {
+            SRUP_CUDA(cudaDeviceSynchronize());
+            Stopwatch sw;
+            (k == 0 ? na2d_naive_bf16 : na2d_fast_bf16)(p, p + I, p + 2 * I, 3 * static_cast<int64_t>(I),
+                                                         (k == 0 ? o1 : o2).as<bf16>(), I, h, w, heads, win, scale,
+                                                         nullptr);
+            SRUP_CUDA(cudaDeviceSynchronize());
+            t[k] = std::min(t[k], sw.seconds());
+        }
+    const auto a = download_bf16_as_f32(o1.as<bf16>(), static_cast<size_t>(L) * I);
+    const auto b = download_bf16_as_f32(o2.as<bf16>(), a.size());
+    double d2 = 0, r2 = 0;
+    size_t within = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double d = static_cast<double>(b[i]) - a[i];
+        d2 += d * d, r2 += static_cast<double>(a[i]) * a[i];
+        within += std::fabs(d) <= 4.0 * std::max(std::fabs(a[i]) * 0.0078125, 1e-6);
+    }
+    const double flop = 4.0 * L * heads * 128.0 * win * win;
+    std::printf("%d x %d tokens, %d heads, window %d: naive %.2f ms, fast %.2f ms (%.1f useful TFLOPS); fast vs naive "
+                "rel L2 %.2e, %.4f%% within 4 BF16 steps\n",
+                h, w, heads, win, t[0] * 1e3, t[1] * 1e3, flop / t[1] * 1e-12, std::sqrt(d2 / r2),
+                100.0 * within / a.size());
     return 0;
 }
 
@@ -1310,8 +1522,9 @@ void usage() {
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
-        "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
-        "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling fitted|grid1024]\n"
+        "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--identity]\n"
+        "                    [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
@@ -1342,6 +1555,9 @@ void usage() {
         "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
+        "  srupscale-cli wavelet --in <image> --scale <s> --blend <file.safetensors> --out <file.safetensors> | --size <N>\n"
+        "  srupscale-cli na-bench [--h 56] [--w 56] [--heads 20] [--window 31] [--reps 20]\n"
+        "  srupscale-cli w8a8-check --transformer <INT8 ConvRot file> [--tokens 4096] [--reps 5] [--out <list.tsv>] [--sweep]\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
@@ -1390,6 +1606,9 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
+        if (cmd == "wavelet") return cmd_wavelet(args);
+        if (cmd == "na-bench") return cmd_na_bench(args);
+        if (cmd == "w8a8-check") return cmd_w8a8_check(args);
         usage();
         return 2;
     } catch (const UsageError& e) {

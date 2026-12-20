@@ -33,9 +33,23 @@ std::vector<int> tile_positions(int length, int tile, int stride);
 std::vector<float> pad_to_min_tile(const std::vector<float>& img, int H, int W, int tile, int& Hp, int& Wp);
 // The same, taking the picture over: when no padding is needed it is moved into the result, not copied.
 std::vector<float> pad_to_min_tile(std::vector<float>&& img, int H, int W, int tile, int& Hp, int& Wp);
-// Bicubic (PyTorch CPU upsample_bicubic2d, A = -0.75, align_corners = false) of the lq x lq crop at (top, left)
-// of planar [3, Hp, Wp] to out x out, then clamped to [0, 1]. out == lq copies the crop.
-void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst);
+// Replicate-pads planar [3, H, W] on the bottom/right to Hp x Wp (each at least H, W); moves when no padding is needed.
+std::vector<float> pad_replicate(std::vector<float>&& img, int H, int W, int Hp, int Wp);
+// Bicubic (PyTorch CPU upsample_bicubic2d, A = -0.75, align_corners = false) of the lq_w x lq_h crop at (top, left)
+// of planar [3, Hp, Wp] to out_w x out_h (planar [3, out_h, out_w]), then clamped to [0, 1]. An output the size of
+// the crop copies it.
+void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq_w, int lq_h, int out_w, int out_h,
+                  float* dst);
+// The rectangle (x0, y0, w, h) of the whole picture's bicubic enlargement by `scale`, clamped to [0, 1]: the
+// W x H picture at the top left of planar [3, Hp, Wp], enlarged to W * scale x H * scale as the reference's
+// F.interpolate(scale_factor=scale) does (taps clamped to the picture, not to the padding). dst: planar [3, h, w].
+// Scale 1 copies.
+void bicubic_region(const float* img, int Hp, int Wp, int H, int W, int scale, int x0, int y0, int w, int h,
+                    float* dst);
+// The square form: lq x lq to out x out.
+inline void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, int lq, int out, float* dst) {
+    bicubic_tile(img, Hp, Wp, top, left, lq, lq, out, out, dst);
+}
 
 class Upscaler {
 public:
