@@ -1,7 +1,11 @@
 // Tests of the app's plain C++ logic: the record read back on a drop (Restore.cpp) and the file queue (Queue.cpp).
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
+
+#include <windows.h>
 
 #include "Queue.h"
 #include "Restore.h"
@@ -190,4 +194,30 @@ TEST(queue_big_folder_timing)
     CHECK(ids.size() == size_t(N));
     CHECK(q.Items().size() == size_t(N));
     CHECK(found == size_t(N));
+}
+
+// The source name in a result's record is written by whoever made the file: only a plain file name beside the result
+// is taken as its original, never a folder, a parent, a drive or an alternate data stream.
+TEST(find_original_takes_only_a_plain_file_beside_the_result)
+{
+    namespace fs = std::filesystem;
+    fs::path const dir = fs::temp_directory_path() / (L"srup_find_original_" + std::to_wstring(GetCurrentProcessId()));
+    fs::create_directories(dir / L"sub");
+    {
+        std::ofstream(dir / L"photo.jpg", std::ios::binary) << "x";
+    }
+    std::wstring const result = (dir / L"photo_upscaled.png").wstring();
+    std::string const sha = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"; // SHA-256 of "x"
+    CHECK(FindOriginal(result, "photo.jpg", "") == (dir / L"photo.jpg").wstring());
+    CHECK(FindOriginal(result, "photo.jpg", sha) == (dir / L"photo.jpg").wstring());
+    CHECK(FindOriginal(result, "photo.jpg", std::string(64, '0')).empty()); // another file's hash
+    CHECK(FindOriginal(result, "missing.jpg", "").empty());
+    CHECK(FindOriginal(result, "..", "").empty());
+    CHECK(FindOriginal(result, ".", "").empty());
+    CHECK(FindOriginal(result, "sub", "").empty()); // a folder
+    CHECK(FindOriginal(result, "..\\photo.jpg", "").empty());
+    CHECK(FindOriginal(result, "photo.jpg:stream", "").empty());
+    CHECK(FindOriginal(result, "photo\n.jpg", "").empty());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

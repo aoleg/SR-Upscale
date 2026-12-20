@@ -222,6 +222,7 @@
   <data name="MsgNothingToOpen" xml:space="preserve"><value>Nothing here can be opened as an image.</value></data>
   <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” holds only earlier results. Use “Include them” to upscale them again.</value></data>
   <data name="MsgPasteFailed" xml:space="preserve"><value>The picture could not be pasted: {0}</value></data>
+  <data name="MsgDropFailed" xml:space="preserve"><value>The dropped files could not be added: {0}</value></data>
   <data name="MsgPreviewFailed" xml:space="preserve"><value>The preview could not be computed: {0}</value></data>
   <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved as usual.</value></data>
   <data name="MsgRestoreAfterRun" xml:space="preserve"><value>Settings can be applied when the run ends.</value></data>
@@ -347,6 +348,7 @@
   <data name="RunStatusPreparing" xml:space="preserve"><value>Reading {0}…</value></data>
   <data name="RunStatusSaving" xml:space="preserve"><value>Saving {0}…</value></data>
   <data name="RunStatusSkipped" xml:space="preserve"><value>{0}, {1} skipped as too small</value></data>
+  <data name="RunStatusStopped" xml:space="preserve"><value>Stopped: {0} of {1} upscaled</value></data>
   <data name="RunStatusTile" xml:space="preserve"><value>{0}: tile {1} of {2}</value></data>
   <data name="RunStatusTileLeft" xml:space="preserve"><value>{0}: tile {1} of {2}, about {3} left</value></data>
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as</value></data>
