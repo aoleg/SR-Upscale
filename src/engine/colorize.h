@@ -46,8 +46,19 @@ public:
     // it (0: as it is; kColorizeTone, half way, is the default); the chroma still goes on the picture's own L*.
     // local (only for a model with local_pass(); pictures at least kColorizeLocalMin each way): the hinted local
     // pass after the global one, 10 network runs; ab then holds width x height per plane (chroma_size).
+    // max_batch: the local pass's tiles per network run at most (1..9; chosen from free dedicated memory: 9, 3 or 1).
     void predict(const uint8_t* rgb, int width, int height, int size, float tone, bool local, float* ab,
-                 float* timings = nullptr);
+                 float* timings = nullptr, int max_batch = 9);
+    // What the last predict() did.
+    struct LastRun {
+        bool local = false;     // the local pass ran
+        int batch = 0;          // its tiles per network run
+        bool fallback = false;  // the local pass was asked for but did not fit: the global pass, resized
+        size_t free_before = 0; // dedicated memory free before it (cudaMemGetInfo)
+        size_t free_low = 0;    // ... with the local pass's working memory allocated and written (0: not measured)
+        size_t working = 0;     // the colouriser's scratch on the card at most (weights not included)
+    };
+    const LastRun& last() const { return last_; }
     // whether the file says the model was trained for the local pass (metadata local_pass = "1")
     bool local_pass() const;
     // the chroma predict() gives: size x size, or with the local pass the picture's own size
@@ -75,6 +86,10 @@ private:
     std::string id_, name_, description_;
     int device_ = 0;
     bool local_pass_ = false;
+    LastRun last_;
+    long long noted_ = 0;  // bytes counted with add_other_bytes
+    int trim_id_ = 0;      // register_trim
+    void note_held();
 };
 
 // Puts the chroma (planar a*b*, ab_width x ab_height) on interleaved float RGB (sRGB, 0..1) in place: each pixel

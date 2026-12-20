@@ -445,10 +445,12 @@ int cmd_predict(const std::vector<std::string>& args) {
 }
 
 // The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
-const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata"};
+const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata", "colorize-after-run",
+                                                "colorize-keep-loaded"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
-                                                 "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local"};
+                                                 "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
+                                                 "colorize-local-batch"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -610,10 +612,34 @@ struct SourceChroma {
     std::vector<float> ab;  // planar a*, b*, aw x ah each
     int aw = 0, ah = 0;
     bool local = false;
+    srup_colorize_last last{};  // what the prediction did (the local pass's batch, the memory it found)
+    std::shared_ptr<srup_colorize_model> kept;  // --colorize-keep-loaded: the model, still loaded
     std::string model_id;
     float strength = 1.0f, tone = SRUP_COLORIZE_TONE;
     double load_s = 0, predict_s = 0;
 };
+
+// The line about the local pass's batch and memory (srup_colorize_get_last).
+std::string local_pass_text(const srup_colorize_last& l) {
+    char buf[200];
+    const double G = 1073741824.0;
+    if (l.local)
+        std::snprintf(buf, sizeof buf, "local pass, batch %d; dedicated memory free %.2f GiB before, %.2f GiB at the "
+                      "low point; working memory %.2f GiB", l.local_batch, l.free_before / G, l.free_low / G,
+                      l.working_bytes / G);
+    else if (l.local_fallback)
+        std::snprintf(buf, sizeof buf, "local pass skipped: not enough free GPU memory (%.2f GiB free); the global "
+                      "pass alone, resized", l.free_before / G);
+    else
+        std::snprintf(buf, sizeof buf, "global pass; working memory %.2f GiB", l.working_bytes / G);
+    return buf;
+}
+
+int32_t local_batch_option(const Opts& o, const char* name) {
+    const int v = std::stoi(o.get(name, "0"));
+    if (v < 0 || v > 9) throw UsageError(std::string("--") + name + " is 0 (chosen from free GPU memory) to 9");
+    return v;
+}
 
 // --local / --colorize-local: "auto" (-1, the default: when the model was trained for it), 0 or 1
 int32_t local_option(const Opts& o, const char* name) {
@@ -647,13 +673,17 @@ SourceChroma predict_source_chroma(const Opts& o, const srup_image* img, int dev
     srup_colorize_options_init(&co);
     co.tone = c.tone;
     co.local = local_option(o, "colorize-local");
-    c.local = local_runs(co.local, info, srup_image_width(img), srup_image_height(img));
+    co.local_batch = local_batch_option(o, "colorize-local-batch");
     int32_t aw = 0, ah = 0;
     api_check(srup_colorize_chroma_size(m, img, &co, &aw, &ah), "colorize");
     c.aw = aw, c.ah = ah;
     c.ab.resize(2 * static_cast<size_t>(aw) * ah);
     api_check(srup_colorize_predict(m, img, &co, c.ab.data(), c.ab.size()), "colorize");
     c.predict_s = sw.seconds();
+    c.last.size = sizeof c.last;
+    api_check(srup_colorize_get_last(m, &c.last), "colorize");
+    c.local = c.last.local != 0;
+    if (o.has("colorize-keep-loaded")) c.kept.reset(m_owner.release(), srup_colorize_model_destroy);
     return c;
 }
 
@@ -700,14 +730,16 @@ int cmd_upscale(const std::vector<std::string>& args) {
     // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
     const std::vector<int> gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
     SourceChroma chroma;
-    if (o.has("colorize")) {
+    // --colorize-after-run (a test of the application's order): the chroma predicted after the upscale, with the
+    // upscaler and its working memory still on the card
+    const auto colorize_now = [&] {
         chroma = predict_source_chroma(o, img, gpus[0]);
-        std::printf("colorize: colour model %s, chroma %dx%d%s from the source in %.1f ms (load %.2f s)\n",
-                    chroma.model_id.c_str(), chroma.aw, chroma.ah, chroma.local ? " (local pass)" : "",
-                    chroma.predict_s * 1e3,
-                    chroma.load_s);
+        std::printf("colorize: colour model %s, chroma %dx%d from the source in %.1f ms (load %.2f s); %s\n",
+                    chroma.model_id.c_str(), chroma.aw, chroma.ah, chroma.predict_s * 1e3, chroma.load_s,
+                    local_pass_text(chroma.last).c_str());
         std::fflush(stdout);
-    }
+    };
+    if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
     srup_job* job = nullptr;
     api_check(srup_job_create(img, &js, &job), "job");
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job_owner(job, srup_job_destroy);
@@ -773,6 +805,22 @@ int cmd_upscale(const std::vector<std::string>& args) {
     };
     api_check(srup_engine_run(eng, job, &ro, g_ctrl_c), "run");
     const double t_tiles = sw.seconds();
+    if (o.has("colorize") && o.has("colorize-after-run")) colorize_now();
+    if (chroma.kept) {  // the application's other order: predicted before the upscaler loaded, the model kept loaded
+        srup_colorize_options co;
+        srup_colorize_options_init(&co);
+        co.tone = chroma.tone;
+        co.local = local_option(o, "colorize-local");
+        co.local_batch = local_batch_option(o, "colorize-local-batch");
+        std::vector<float> again(chroma.ab.size());
+        Stopwatch sk;
+        api_check(srup_colorize_predict(chroma.kept.get(), img, &co, again.data(), again.size()), "colorize");
+        srup_colorize_last l{};
+        l.size = sizeof l;
+        api_check(srup_colorize_get_last(chroma.kept.get(), &l), "colorize");
+        std::printf("colorize again, the model kept loaded, after the upscale: %.1f ms; %s\n", sk.seconds() * 1e3,
+                    local_pass_text(l).c_str());
+    }
     srup_engine_memory mem{};
     mem.size = sizeof mem;
     api_check(srup_engine_get_memory(eng, &mem), "memory");
@@ -825,8 +873,11 @@ int cmd_upscale(const std::vector<std::string>& args) {
             std::string options;  // the colourisation is not part of the upscale: the record names it as an option
             if (o.has("colorize")) {
                 char buf[64];
-                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d", chroma.strength,
-                              chroma.tone, chroma.local ? 1 : 0);
+                char lb[64] = "";
+                if (chroma.local) std::snprintf(lb, sizeof lb, ", \"local_batch\": %d", chroma.last.local_batch);
+                if (chroma.last.local_fallback) std::snprintf(lb, sizeof lb, ", \"local_skipped\": \"memory\"");
+                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d%s", chroma.strength,
+                              chroma.tone, chroma.local ? 1 : 0, lb);
                 options = "{\"colorize\": {\"model\": \"" + json_escape(chroma.model_id) + "\", " + buf + "}}";
                 x.options_json = options.c_str();
             }
@@ -1134,7 +1185,8 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
 // the colourised picture in float (out, H x W x 3) for the comparison with the reference; --reps times the
 // prediction; --profile adds the time of each part (with a synchronisation after each).
 int cmd_colorize(const std::vector<std::string>& args) {
-    const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "local", "dump", "reps", "dump-features", "ab-in"});
+    const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "local", "local-batch", "dump", "reps", "dump-features",
+                                                          "ab-in"});
     if (o.positional.size() != 2) throw UsageError("colorize needs <in> <out.png>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     const int device = std::stoi(o.get("gpu", "0"));
@@ -1161,6 +1213,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
     co.input_size = S;
     co.tone = tone;
     co.local = local_option(o, "local");
+    co.local_batch = local_batch_option(o, "local-batch");
     const bool local = local_runs(co.local, info, W, H);
     int32_t aw = 0, ah = 0;
     api_check(srup_colorize_chroma_size(m, img, &co, &aw, &ah), "chroma size");
@@ -1196,6 +1249,10 @@ int cmd_colorize(const std::vector<std::string>& args) {
     std::printf("model %s (%s) on GPU %d, input %d x %d, tone %.2f, strength %.2f, local pass %s; weights %.0f MiB\n",
                 info.name, info.id, device, S, S, tone, ao.strength, local ? "on" : "off",
                 static_cast<double>(info.weight_bytes) / 1048576.0);
+    srup_colorize_last last{};
+    last.size = sizeof last;
+    api_check(srup_colorize_get_last(m, &last), "last");
+    std::printf("%s\n", local_pass_text(last).c_str());
     std::printf("time: load %.1f ms, first prediction %.1f ms, prediction %.2f ms (best of %d; mean %.2f), apply %.1f ms "
                 "(%dx%d)\n",
                 t_load * 1e3, t_first * 1e3, best * 1e3, reps, total / reps * 1e3, t_apply * 1e3, W, H);
@@ -1238,8 +1295,9 @@ int cmd_colorize(const std::vector<std::string>& args) {
             cz.predict(src, W, H, S, tone, local, ab.data());
             quiet = std::min(quiet, sw2.seconds());
         }
-        std::printf("no timing: prediction %.2f ms (best of %d), %s\n", quiet * 1e3, reps,
-                    cz.used_graph() ? "as one CUDA graph" : "eager (the graph is off or its capture failed)");
+        std::printf("no timing: prediction %.2f ms (best of %d), %s; scratch %.0f MiB\n", quiet * 1e3, reps,
+                    cz.used_graph() ? "as CUDA graphs" : "eager (the graph is off or its capture failed)",
+                    static_cast<double>(cz.scratch_bytes()) / 1048576.0);
     }
     return 0;
 }
@@ -1256,7 +1314,8 @@ void usage() {
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
-        "                    [--colorize-local auto|0|1]]\n"
+        "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
+        "                    [--colorize-keep-loaded]]\n"
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
@@ -1267,7 +1326,11 @@ void usage() {
         "      colour goes on the result's lightness. --colorize-tone (default 0.5) moves the colour model's input\n"
         "      half way to the tone of ordinary photographs (the result's tone never changes). --colorize-local: the\n"
         "      hinted local pass (3 x 3 tiles after the whole picture), by default when the colour model was trained\n"
-        "      for it. The record names the colour model, strength, tone and local pass.\n"
+        "      for it; its tiles run 9, 3 or 1 at a time, as free GPU memory allows (--colorize-local-batch: at most\n"
+        "      that many). --colorize-after-run (a test of the application's order): the colour is predicted after the\n"
+        "      upscale, with the upscaler still loaded; --colorize-keep-loaded keeps the colour model loaded through the\n"
+        "      upscale and predicts once more after it (tests). The record names the colour model, strength, tone and local\n"
+        "      pass (with its batch).\n"
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"
         "                    restores the colours of a faded print (no upscaling)\n"
@@ -1298,6 +1361,20 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::string cmd = args[0];
     args.erase(args.begin());
+    // Test aid (a smaller card): SRUP_TEST_HOLD_GIB=x holds x GiB of device 0 in this process, written, for the whole
+    // command, outside the engine's accounting, as another program's memory would be (in this process, so that
+    // Windows counts it in this process's budget: another process's idle memory would be evicted instead).
+    void* test_hold = nullptr;
+    if (char h[32]; GetEnvironmentVariableA("SRUP_TEST_HOLD_GIB", h, sizeof h) > 0) {
+        const size_t bytes = static_cast<size_t>(std::atof(h) * 1073741824.0);
+        if (bytes && cudaMalloc(&test_hold, bytes) == cudaSuccess) {
+            cudaMemset(test_hold, 1, bytes);
+            cudaDeviceSynchronize();
+            size_t f = 0, t = 0;
+            cudaMemGetInfo(&f, &t);
+            std::printf("test: holding %.2f GiB of GPU 0; %.2f GiB free\n", bytes / 1073741824.0, f / 1073741824.0);
+        }
+    }
     try {
         if (cmd == "gpu") {
             print_gpu();

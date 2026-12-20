@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
 #include <cstring>
 #include <string>
 
@@ -45,6 +48,77 @@ void add_bytes(int device, size_t bytes) {
     }
 }
 }  // namespace
+
+namespace {
+struct Gate {
+    std::mutex m;
+    std::condition_variable cv;
+    bool held = false;
+};
+Gate& gate_of(int device) {
+    static Gate g[kStatDevices];
+    return g[device >= 0 && device < kStatDevices ? device : kStatDevices - 1];
+}
+std::atomic<long long>& other_of(int device) {
+    static std::atomic<long long> o[kStatDevices];
+    return o[device >= 0 && device < kStatDevices ? device : kStatDevices - 1];
+}
+}  // namespace
+
+GrowthGate::GrowthGate(int device) : device_(device) {
+    Gate& g = gate_of(device);
+    std::unique_lock<std::mutex> lk(g.m);
+    g.cv.wait(lk, [&] { return !g.held; });
+    g.held = true;
+}
+
+void GrowthGate::release() {
+    if (!held_) return;
+    held_ = false;
+    Gate& g = gate_of(device_);
+    {
+        std::lock_guard<std::mutex> lk(g.m);
+        g.held = false;
+    }
+    g.cv.notify_one();
+}
+
+void add_other_bytes(int device, long long delta) { other_of(device).fetch_add(delta); }
+
+namespace {
+struct Trims {
+    std::mutex m;
+    int next = 1;
+    std::vector<std::pair<int, std::function<void()>>> fns;
+};
+Trims& trims_of(int device) {
+    static Trims t[kStatDevices];
+    return t[device >= 0 && device < kStatDevices ? device : kStatDevices - 1];
+}
+}  // namespace
+
+int register_trim(int device, std::function<void()> trim) {
+    Trims& t = trims_of(device);
+    std::lock_guard<std::mutex> lk(t.m);
+    t.fns.emplace_back(t.next, std::move(trim));
+    return t.next++;
+}
+
+void unregister_trim(int device, int id) {
+    Trims& t = trims_of(device);
+    std::lock_guard<std::mutex> lk(t.m);
+    t.fns.erase(std::remove_if(t.fns.begin(), t.fns.end(), [&](const auto& f) { return f.first == id; }), t.fns.end());
+}
+
+void trim_others(int device) {
+    Trims& t = trims_of(device);
+    std::lock_guard<std::mutex> lk(t.m);
+    for (auto& f : t.fns) f.second();
+}
+uint64_t other_bytes(int device) {
+    const long long v = other_of(device).load();
+    return v > 0 ? static_cast<uint64_t>(v) : 0;
+}
 
 MemStats mem_stats(int device) {
     const DeviceStats& s = stats_of(device);

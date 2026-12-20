@@ -399,7 +399,12 @@ __global__ void dwconv_ln_kernel(const float* __restrict__ x, int H, int W, int 
     const int nw = blockDim.x / 32;
     const int c4 = t * 4;
     const bool active = c4 < C;
-    const int row = blockIdx.y, x0 = blockIdx.x * kDwPix;
+    const int row = blockIdx.y % H, x0 = blockIdx.x * kDwPix;
+    {  // the image of the batch
+        const size_t img = static_cast<size_t>(blockIdx.y / H) * H * W * C;
+        x += img;
+        y += img;
+    }
     float acc[kDwPix][4];
     float4 bv = active ? *reinterpret_cast<const float4*>(bias + c4) : make_float4(0, 0, 0, 0);
 #pragma unroll
@@ -500,16 +505,18 @@ __device__ __forceinline__ float shuf_value(const bf16* conv, int w, int C, int 
     return fmaxf(v, 0.0f);
 }
 
-__global__ void shuffle_blur_kernel(const bf16* __restrict__ conv, int h, int w, int C, int r,
+__global__ void shuffle_blur_kernel(const bf16* __restrict__ conv, int nimg, int h, int w, int C, int r,
                                     const float* __restrict__ s, const float* __restrict__ t, bf16* __restrict__ out,
                                     int ldo) {
     const size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     const int Wo = w * r;
-    const size_t n = static_cast<size_t>(h) * r * Wo * C;
-    if (idx >= n) return;
+    const size_t per = static_cast<size_t>(h) * r * Wo;  // output pixels per image
+    if (idx >= nimg * per * C) return;
     const int c = static_cast<int>(idx % C);
-    const size_t pix = idx / C;
-    const int Y = static_cast<int>(pix / Wo), X = static_cast<int>(pix % Wo);
+    const size_t pix = idx / C;  // over the batch: the output rows are contiguous
+    conv += (pix / per) * h * w * C * r * r;
+    const size_t lp = pix % per;
+    const int Y = static_cast<int>(lp / Wo), X = static_cast<int>(lp % Wo);
     const int Yp = Y > 0 ? Y - 1 : 0, Xp = X > 0 ? X - 1 : 0;
     const float v = (shuf_value(conv, w, C, r, s, t, Yp, Xp, c) + shuf_value(conv, w, C, r, s, t, Yp, X, c)) +
                     (shuf_value(conv, w, C, r, s, t, Y, Xp, c) + shuf_value(conv, w, C, r, s, t, Y, X, c));
@@ -524,8 +531,8 @@ __global__ void shuffle_blur_kernel(const bf16* __restrict__ conv, int h, int w,
 constexpr int kLinM = 32, kLinN = 64, kLinK = 32;
 
 __global__ void __launch_bounds__(256) linear_part_kernel(const float* __restrict__ X, const float* __restrict__ X2,
-                                                          int ldx, const bf16* __restrict__ Wt, int M, int N, int kc,
-                                                          float* __restrict__ part) {
+                                                          int ldx, int x2_rows, const bf16* __restrict__ Wt, int M,
+                                                          int N, int kc, float* __restrict__ part) {
     __shared__ float xs[kLinM][kLinK + 1];
     __shared__ __align__(16) float ws[kLinK][kLinN];
     const int t = threadIdx.x;
@@ -539,7 +546,7 @@ __global__ void __launch_bounds__(256) linear_part_kernel(const float* __restric
             float v = 0;
             if (m < M) {
                 v = X[static_cast<size_t>(m) * ldx + k0 + kk];
-                if (X2) v += X2[static_cast<size_t>(m) * ldx + k0 + kk];
+                if (X2) v += X2[static_cast<size_t>(m % x2_rows) * ldx + k0 + kk];
             }
             xs[rr][kk] = v;
         }
@@ -647,14 +654,17 @@ __device__ __forceinline__ float ldf(const bf16* p) { return __bfloat162float(*p
 // keys c + 16 j, and outputs 2c, 2c + 1 of the head.
 template <typename KV>
 __global__ void attention_kernel(const float* __restrict__ Q, int ldq, const KV* __restrict__ K, int ldk,
-                                 const KV* __restrict__ V, int ldv, int Lq, int Lk, int chunks_per_split,
+                                 const KV* __restrict__ V, int ldv, int Lq, int Lk, int splits, int chunks_per_split,
                                  float* __restrict__ Opart, float* __restrict__ Mpart, float* __restrict__ Lpart) {
     __shared__ float qs[kAttQ][kHd + 1];
     __shared__ float ks[kAttK][kHd + 1];
     __shared__ float vs[kAttK][kHd];
     __shared__ float ps[kAttQ][kAttK + 1];
-    const int h = blockIdx.x, q0 = blockIdx.y * kAttQ, split = blockIdx.z;
+    const int h = blockIdx.x, q0 = blockIdx.y * kAttQ, split = blockIdx.z % splits, img = blockIdx.z / splits;
     const int t = threadIdx.x, r = t / 16, c = t % 16;
+    Q += static_cast<size_t>(img) * Lq * ldq;  // the batch's images: Lq query rows and Lk key rows each
+    K += static_cast<size_t>(img) * Lk * ldk;
+    V += static_cast<size_t>(img) * Lk * ldv;
     const float scale = 0.17677669529663687f;  // 1 / sqrt(32)
     for (int e = t; e < kAttQ * kHd; e += blockDim.x) {
         const int rr = e / kHd, d = e % kHd;
@@ -711,7 +721,7 @@ __global__ void attention_kernel(const float* __restrict__ Q, int ldq, const KV*
     }
     const int q = q0 + r;
     if (q >= Lq) return;
-    const size_t base = static_cast<size_t>(split) * Lq + q;
+    const size_t base = (static_cast<size_t>(img) * splits + split) * Lq + q;
     Opart[base * kD + h * kHd + 2 * c] = o0;
     Opart[base * kD + h * kHd + 2 * c + 1] = o1;
     if (c == 0) {
@@ -721,15 +731,18 @@ __global__ void attention_kernel(const float* __restrict__ Q, int ldq, const KV*
 }
 
 __global__ void attention_combine_kernel(const float* __restrict__ Opart, const float* __restrict__ Mpart,
-                                         const float* __restrict__ Lpart, int Lq, int splits, float* __restrict__ O) {
+                                         const float* __restrict__ Lpart, int nimg, int Lq, int splits,
+                                         float* __restrict__ O) {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= Lq * kD) return;
-    const int q = idx / kD, d = idx % kD, h = d / kHd;
+    if (idx >= nimg * Lq * kD) return;
+    const int qg = idx / kD, d = idx % kD, h = d / kHd;
+    const int img = qg / Lq, q = qg % Lq;
     float M = -INFINITY;
-    for (int s = 0; s < splits; ++s) M = fmaxf(M, Mpart[(static_cast<size_t>(s) * Lq + q) * kHeads + h]);
+    for (int s = 0; s < splits; ++s)
+        M = fmaxf(M, Mpart[((static_cast<size_t>(img) * splits + s) * Lq + q) * kHeads + h]);
     float num = 0, den = 0;
     for (int s = 0; s < splits; ++s) {
-        const size_t base = static_cast<size_t>(s) * Lq + q;
+        const size_t base = (static_cast<size_t>(img) * splits + s) * Lq + q;
         const float m = Mpart[base * kHeads + h];
         if (m == -INFINITY) continue;
         const float f = __expf(m - M);
@@ -740,30 +753,32 @@ __global__ void attention_combine_kernel(const float* __restrict__ Opart, const 
 }
 
 template <typename KV>
-void attention_launch(const float* Q, int ldq, const KV* K, int ldk, const KV* V, int ldv, int Lq, int Lk, float* O,
-                      float* part, int splits, cudaStream_t stream) {
+void attention_launch(const float* Q, int ldq, const KV* K, int ldk, const KV* V, int ldv, int nimg, int Lq, int Lk,
+                      float* O, float* part, int splits, cudaStream_t stream) {
     const int n_chunks = (Lk + kAttK - 1) / kAttK;
     splits = std::max(1, std::min(splits, n_chunks));
     const int per = (n_chunks + splits - 1) / splits;
     splits = (n_chunks + per - 1) / per;  // no empty split
     float* Op = part;
-    float* Mp = Op + static_cast<size_t>(splits) * Lq * kD;
-    float* Lp = Mp + static_cast<size_t>(splits) * Lq * kHeads;
-    dim3 grid(kHeads, (Lq + kAttQ - 1) / kAttQ, splits);
-    attention_kernel<KV><<<grid, 256, 0, stream>>>(Q, ldq, K, ldk, V, ldv, Lq, Lk, per, Op, Mp, Lp);
+    const size_t rows = static_cast<size_t>(nimg) * splits * Lq;
+    float* Mp = Op + rows * kD;
+    float* Lp = Mp + rows * kHeads;
+    dim3 grid(kHeads, (Lq + kAttQ - 1) / kAttQ, nimg * splits);
+    attention_kernel<KV><<<grid, 256, 0, stream>>>(Q, ldq, K, ldk, V, ldv, Lq, Lk, splits, per, Op, Mp, Lp);
     SRUP_CHECK_LAUNCH();
-    attention_combine_kernel<<<blocks_for(static_cast<size_t>(Lq) * kD), kThreads, 0, stream>>>(Op, Mp, Lp, Lq, splits,
-                                                                                               O);
+    attention_combine_kernel<<<blocks_for(static_cast<size_t>(nimg) * Lq * kD), kThreads, 0, stream>>>(
+        Op, Mp, Lp, nimg, Lq, splits, O);
     SRUP_CHECK_LAUNCH();
 }
 
 // ---- output ------------------------------------------------------------------------------------------------------
 
-__global__ void fold_refine_kernel(const float* __restrict__ Wr, const float* __restrict__ E, int Q,
+__global__ void fold_refine_kernel(const float* __restrict__ Wr, const float* __restrict__ E, int nimg, int Q,
                                    float* __restrict__ M) {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= 2 * kD) return;
-    const int k = idx / kD, c = idx % kD;
+    if (idx >= nimg * 2 * kD) return;
+    const int k = (idx / kD) % 2, c = idx % kD;
+    E += static_cast<size_t>(idx / (2 * kD)) * Q * kD;
     float s = 0;
     for (int q = 0; q < Q; ++q) s = fmaf(Wr[k * (Q + 3) + q], E[q * kD + c], s);
     M[idx] = s;
@@ -773,8 +788,11 @@ __global__ void fold_refine_kernel(const float* __restrict__ Wr, const float* __
 __global__ void output_g_kernel(const bf16* __restrict__ conv, int h, int w, const float* __restrict__ Mw,
                                 float* __restrict__ G) {
     __shared__ float red[8][32];
-    const int pix = blockIdx.x, c = threadIdx.x;
-    const int y = pix / w, x = pix % w;
+    const int pix = blockIdx.x, c = threadIdx.x;  // pix over the batch
+    const int img = pix / (h * w), lp = pix % (h * w);
+    const int y = lp / w, x = lp % w;
+    Mw += static_cast<size_t>(img) * 2 * kD;
+    G += static_cast<size_t>(img) * 32 * h * w;
     const uint4* src = reinterpret_cast<const uint4*>(conv + static_cast<size_t>(pix) * 4096 + c * 16);
     const uint4 u0 = src[0], u1 = src[1];
     const bf16* v0 = reinterpret_cast<const bf16*>(&u0);
@@ -804,13 +822,17 @@ __global__ void output_g_kernel(const bf16* __restrict__ conv, int h, int w, con
     }
 }
 
-__global__ void output_ab_kernel(const float* __restrict__ G, int Ho, int Wo, const float* __restrict__ Wr, int Q,
+__global__ void output_ab_kernel(const float* __restrict__ G, int nimg, int Ho, int Wo, const float* __restrict__ Wr, int Q,
                                  const float* __restrict__ br, const float* __restrict__ xn, float* __restrict__ ab) {
-    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= Ho * Wo) return;
+    const int gidx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (gidx >= nimg * Ho * Wo) return;
+    const int img = gidx / (Ho * Wo), idx = gidx % (Ho * Wo);
+    G += static_cast<size_t>(img) * 2 * Ho * Wo;
+    ab += static_cast<size_t>(img) * 2 * Ho * Wo;
     const int Y = idx / Wo, X = idx % Wo;
     const int Yp = Y > 0 ? Y - 1 : 0, Xp = X > 0 ? X - 1 : 0;
-    const float x0 = xn[idx * 3], x1 = xn[idx * 3 + 1], x2 = xn[idx * 3 + 2];
+    const float x0 = xn[static_cast<size_t>(gidx) * 3], x1 = xn[static_cast<size_t>(gidx) * 3 + 1],
+                x2 = xn[static_cast<size_t>(gidx) * 3 + 2];
 #pragma unroll
     for (int k = 0; k < 2; ++k) {
         const float* g = G + static_cast<size_t>(k) * Ho * Wo;
@@ -916,11 +938,11 @@ void cz_layernorm(const float* x, int rows, int C, const float* g, const float* 
     layernorm_launch(x, rows, C, g, b, eps, relu, y, ldy, stream);
 }
 
-void cz_dwconv_ln(const float* x, int H, int W, int C, const float* w, const float* bias, const float* g,
+void cz_dwconv_ln(const float* x, int n, int H, int W, int C, const float* w, const float* bias, const float* g,
                   const float* b, bf16* y, cudaStream_t stream) {
     SRUP_REQUIRE(C % 4 == 0 && C <= 4096, "colorize: depthwise width");
     const int threads = ((C / 4 + 31) / 32) * 32;
-    dim3 grid((W + kDwPix - 1) / kDwPix, H);
+    dim3 grid((W + kDwPix - 1) / kDwPix, n * H);
     dwconv_ln_kernel<<<grid, threads, 0, stream>>>(x, H, W, C, w, bias, g, b, y);
     SRUP_CHECK_LAUNCH();
 }
@@ -931,10 +953,10 @@ void cz_relu_affine(bf16* x, int rows, int C, const float* s, const float* t, cu
     SRUP_CHECK_LAUNCH();
 }
 
-void cz_shuffle_blur(const bf16* conv, int h, int w, int C, int r, const float* s, const float* t, bf16* out, int ldo,
-                     cudaStream_t stream) {
-    const size_t n = static_cast<size_t>(h) * r * w * r * C;
-    shuffle_blur_kernel<<<blocks_for(n), kThreads, 0, stream>>>(conv, h, w, C, r, s, t, out, ldo);
+void cz_shuffle_blur(const bf16* conv, int nimg, int h, int w, int C, int r, const float* s, const float* t,
+                     bf16* out, int ldo, cudaStream_t stream) {
+    const size_t n = static_cast<size_t>(nimg) * h * r * w * r * C;
+    shuffle_blur_kernel<<<blocks_for(n), kThreads, 0, stream>>>(conv, nimg, h, w, C, r, s, t, out, ldo);
     SRUP_CHECK_LAUNCH();
 }
 
@@ -947,26 +969,26 @@ int cz_linear_splits(int M, int N, int K) {
 }
 
 namespace {
-int linear_part(const float* X, const float* X2, int ldx, const bf16* Wt, int M, int N, int K, float* part,
-                cudaStream_t stream) {
+int linear_part(const float* X, const float* X2, int ldx, int x2_rows, const bf16* Wt, int M, int N, int K,
+                float* part, cudaStream_t stream) {
     SRUP_REQUIRE(N % kLinN == 0 && K % kLinK == 0, "colorize: linear shape");
     const int splits = cz_linear_splits(M, N, K);
     dim3 grid(N / kLinN, (M + kLinM - 1) / kLinM, splits);
-    linear_part_kernel<<<grid, 256, 0, stream>>>(X, X2, ldx, Wt, M, N, K / splits, part);
+    linear_part_kernel<<<grid, 256, 0, stream>>>(X, X2, ldx, x2_rows > 0 ? x2_rows : M, Wt, M, N, K / splits, part);
     SRUP_CHECK_LAUNCH();
     return splits;
 }
 }  // namespace
 
 void cz_linear(const float* X, const float* X2, int ldx, const bf16* Wt, const float* b, const float* R, bool relu,
-               float* Y, int ldy, int M, int N, int K, float* part, cudaStream_t stream) {
-    const int splits = linear_part(X, X2, ldx, Wt, M, N, K, part, stream);
+               float* Y, int ldy, int M, int N, int K, float* part, cudaStream_t stream, int x2_rows) {
+    const int splits = linear_part(X, X2, ldx, x2_rows, Wt, M, N, K, part, stream);
     cz_linear_reduce(part, splits, M, N, b, R, relu, Y, ldy, stream);
 }
 
 void cz_linear_ln(const float* X, int ldx, const bf16* Wt, const float* b, const float* R, const float* g,
                   const float* beta, float eps, float* Y, int M, int K, float* part, cudaStream_t stream) {
-    const int splits = linear_part(X, nullptr, ldx, Wt, M, 256, K, part, stream);
+    const int splits = linear_part(X, nullptr, ldx, 0, Wt, M, 256, K, part, stream);
     linear_reduce_ln_kernel<<<blocks_for(M, kThreads / 32), kThreads, 0, stream>>>(part, splits, M, b, R, g, beta, eps,
                                                                                    Y);
     SRUP_CHECK_LAUNCH();
@@ -980,26 +1002,27 @@ void cz_linear_reduce(const float* part, int splits, int M, int N, const float* 
     SRUP_CHECK_LAUNCH();
 }
 
-void cz_attention(const float* Q, int ldq, const bf16* K, int ldk, const bf16* V, int ldv, int Lq, int Lk, float* O,
-                  float* part, int splits, cudaStream_t stream) {
-    attention_launch(Q, ldq, K, ldk, V, ldv, Lq, Lk, O, part, splits, stream);
+void cz_attention(const float* Q, int ldq, const bf16* K, int ldk, const bf16* V, int ldv, int n, int Lq, int Lk,
+                  float* O, float* part, int splits, cudaStream_t stream) {
+    attention_launch(Q, ldq, K, ldk, V, ldv, n, Lq, Lk, O, part, splits, stream);
 }
-void cz_attention(const float* Q, int ldq, const float* K, int ldk, const float* V, int ldv, int Lq, int Lk, float* O,
-                  float* part, int splits, cudaStream_t stream) {
-    attention_launch(Q, ldq, K, ldk, V, ldv, Lq, Lk, O, part, splits, stream);
+void cz_attention(const float* Q, int ldq, const float* K, int ldk, const float* V, int ldv, int n, int Lq, int Lk,
+                  float* O, float* part, int splits, cudaStream_t stream) {
+    attention_launch(Q, ldq, K, ldk, V, ldv, n, Lq, Lk, O, part, splits, stream);
 }
 
-void cz_fold_refine(const float* Wr, const float* E, int Q, float* M, cudaStream_t stream) {
-    fold_refine_kernel<<<blocks_for(2 * kD), kThreads, 0, stream>>>(Wr, E, Q, M);
+void cz_fold_refine(const float* Wr, const float* E, int n, int Q, float* M, cudaStream_t stream) {
+    fold_refine_kernel<<<blocks_for(static_cast<size_t>(n) * 2 * kD), kThreads, 0, stream>>>(Wr, E, n, Q, M);
     SRUP_CHECK_LAUNCH();
 }
 
-void cz_output_ab(const bf16* conv, int h, int w, const float* M, const float* Wr, int Q, const float* br,
+void cz_output_ab(const bf16* conv, int n, int h, int w, const float* M, const float* Wr, int Q, const float* br,
                   const float* xn, float* G, float* ab, cudaStream_t stream) {
-    output_g_kernel<<<h * w, kD, 0, stream>>>(conv, h, w, M, G);
+    output_g_kernel<<<n * h * w, kD, 0, stream>>>(conv, h, w, M, G);
     SRUP_CHECK_LAUNCH();
     const int Ho = 4 * h, Wo = 4 * w;
-    output_ab_kernel<<<blocks_for(static_cast<size_t>(Ho) * Wo), kThreads, 0, stream>>>(G, Ho, Wo, Wr, Q, br, xn, ab);
+    output_ab_kernel<<<blocks_for(static_cast<size_t>(n) * Ho * Wo), kThreads, 0, stream>>>(G, n, Ho, Wo, Wr, Q, br, xn,
+                                                                                           ab);
     SRUP_CHECK_LAUNCH();
 }
 
