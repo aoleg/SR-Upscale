@@ -141,16 +141,172 @@ __global__ void tone_match_kernel(float* __restrict__ L, const float* __restrict
     L[idx] = l + amount * (m / 2.55f - l);
 }
 
-// The network's input from L*: grey RGB (a = b = 0), normalised with mean and std.
-__global__ void prep_from_lum_kernel(const float* __restrict__ Lin, int n, LabConst lc, float m0, float m1, float m2,
-                                     float s0, float s1, float s2, bf16* __restrict__ x8, float* __restrict__ xn) {
-    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+// ---- the local pass (colorize-finetune/check5.py run_methods 'local') ------------------------------------------
+
+// L* of every pixel of the 8-bit picture (its own, full resolution)
+__global__ void full_lum_kernel(const uint8_t* __restrict__ rgb, size_t n, float* __restrict__ L) {
+    const size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (idx >= n) return;
+    const uint8_t* p = rgb + idx * 3;
+    const float r = p[0] / 255.0f, g = p[1] / 255.0f, b = p[2] / 255.0f;
+    const float Y = 0.212671f * srgb_lin(r) + 0.715160f * srgb_lin(g) + 0.072169f * srgb_lin(b);
+    const float fy = Y > 0.008856f ? cbrtf(fmaxf(Y, 1e-12f)) : 7.787f * Y + 16.0f / 116.0f;
+    L[idx] = 116.0f * fy - 16.0f;
+}
+
+// Area resize (adaptive average pooling, as F.interpolate mode='area') of the h x w crop at (y0, x0) of a float plane
+// with row stride ld, to S_h x S_w; q (optional) = the result x 2.55 clamped to 0..255.
+__global__ void area_pool_kernel(const float* __restrict__ src, int ld, int y0, int x0, int h, int w, int S_h, int S_w,
+                                 float* __restrict__ out, float* __restrict__ q) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= S_h * S_w) return;
+    const int i = idx / S_w, j = idx % S_w;
+    const int ya = static_cast<int>((static_cast<long long>(i) * h) / S_h);
+    const int yb = static_cast<int>((static_cast<long long>(i + 1) * h + S_h - 1) / S_h);
+    const int xa = static_cast<int>((static_cast<long long>(j) * w) / S_w);
+    const int xb = static_cast<int>((static_cast<long long>(j + 1) * w + S_w - 1) / S_w);
+    float s = 0;
+    for (int y = ya; y < yb; ++y) {
+        const float* p = src + static_cast<size_t>(y0 + y) * ld + x0;
+        for (int x = xa; x < xb; ++x) s += p[x];
+    }
+    const float v = s / static_cast<float>((yb - ya) * (xb - xa));
+    out[idx] = v;
+    if (q) q[idx] = fminf(fmaxf(v * 2.55f, 0.0f), 255.0f);
+}
+
+// check5.tone_map: the mapping of 1024 values v = linspace(0, 255) (x 2.55 units) taken from the squashed picture's
+// sorted values: r = the fraction <= v, m = np.interp(r, target_cdf, 0..255), out = v + amount (m - v). In double,
+// as numpy computes it.
+constexpr int kToneLut = 1024;
+
+__global__ void tone_lut_kernel(const float* __restrict__ sorted, int n, float amount, float* __restrict__ lut) {
+    const int k = blockIdx.x * blockDim.x + threadIdx.x;
+    if (k >= kToneLut) return;
+    const double v = k == kToneLut - 1 ? 255.0 : k * (255.0 / (kToneLut - 1));
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (static_cast<double>(sorted[mid]) <= v) lo = mid + 1;
+        else hi = mid;
+    }
+    const double r = static_cast<double>(lo) / n;
+    double m;
+    if (r <= kToneCdf[0]) {
+        m = 0.0;
+    } else if (r >= kToneCdf[255]) {
+        m = 255.0;
+    } else {
+        int a = 0, b = 255;
+        while (b - a > 1) {
+            const int mid = (a + b) >> 1;
+            if (kToneCdf[mid] <= r) a = mid;
+            else b = mid;
+        }
+        m = a + (r - kToneCdf[a]) / (static_cast<double>(kToneCdf[b]) - kToneCdf[a]);
+    }
+    lut[k] = static_cast<float>(v + amount * (m - v));
+}
+
+// L* -> np.interp(clip(L* x 2.55, 0, 255), v, lut) / 2.55, in place
+__global__ void tone_apply_kernel(float* __restrict__ L, size_t n, const float* __restrict__ lut) {
+    const size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    const double x = fminf(fmaxf(L[idx] * 2.55f, 0.0f), 255.0f);
+    const double step = 255.0 / (kToneLut - 1);
+    int k = static_cast<int>(x / step);
+    if (k > kToneLut - 2) k = kToneLut - 2;
+    if (k > 0 && x < k * step) --k;
+    double y;
+    if (x >= 255.0) {
+        y = lut[kToneLut - 1];
+    } else {
+        const double vk = k * step, vk1 = k + 1 == kToneLut - 1 ? 255.0 : (k + 1) * step;
+        y = lut[k] + (x - vk) * (static_cast<double>(lut[k + 1]) - lut[k]) / (vk1 - vk);
+    }
+    L[idx] = static_cast<float>(y / 2.55);
+}
+
+// One tile's a*b* (planar 2 x S_h x S_w) resized bilinearly (align_corners=False) to th x tw, weighted by the window
+// sin(linspace(0, pi, th)) x sin(linspace(0, pi, tw)) (each at least 1e-3, torch.linspace's float values), added at
+// (y, x) to acc (planar 2 x height x width) and the weights to wsum.
+__device__ __forceinline__ float lin_pi(int i, int n) {
+    if (n == 1) return 0.0f;
+    const float step = 3.14159265358979323846f / static_cast<float>(n - 1);
+    return i < n / 2 ? step * i : 3.14159265358979323846f - step * (n - 1 - i);
+}
+
+__global__ void local_accum_kernel(const float* __restrict__ ab, int S_h, int S_w, int y, int x, int th, int tw,
+                                   int width, int height, float* __restrict__ acc, float* __restrict__ wsum) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= th * tw) return;
+    const int i = idx / tw, j = idx % tw;
+    const float sy = static_cast<float>(S_h) / th, sx = static_cast<float>(S_w) / tw;
+    float fy = sy * (i + 0.5f) - 0.5f, fx = sx * (j + 0.5f) - 0.5f;
+    if (fy < 0) fy = 0;
+    if (fx < 0) fx = 0;
+    const int y0 = static_cast<int>(fy), x0 = static_cast<int>(fx);
+    const int y1 = y0 < S_h - 1 ? y0 + 1 : y0, x1 = x0 < S_w - 1 ? x0 + 1 : x0;
+    const float ly = fy - y0, lx = fx - x0;
+    const float w = fmaxf(sinf(lin_pi(i, th)), 1e-3f) * fmaxf(sinf(lin_pi(j, tw)), 1e-3f);
+    const size_t plane = static_cast<size_t>(width) * height, o = static_cast<size_t>(y + i) * width + x + j;
+#pragma unroll
+    for (int c = 0; c < 2; ++c) {
+        const float* p = ab + static_cast<size_t>(c) * S_h * S_w;
+        const float v = (1 - ly) * ((1 - lx) * p[y0 * S_w + x0] + lx * p[y0 * S_w + x1]) +
+                        ly * ((1 - lx) * p[y1 * S_w + x0] + lx * p[y1 * S_w + x1]);
+        acc[c * plane + o] += v * w;
+    }
+    wsum[o] += w;
+}
+
+__global__ void local_finish_kernel(const float* __restrict__ acc, const float* __restrict__ wsum, size_t n,
+                                    float* __restrict__ ab) {
+    const size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    const float w = wsum[idx];
+    ab[idx] = acc[idx] / w;
+    ab[n + idx] = acc[n + idx] / w;
+}
+
+// The hint of the local pass: the box (fractions of the whole picture) of a planar 2 x hh x hw a*b* resampled to the
+// input size, as train5.crop_hint does it (affine_grid + grid_sample, bilinear, border, align_corners=False).
+struct HintBox {
+    float sx = 0, ox = 0, sy = 0, oy = 0;  // grid = s * base + o (normalised coordinates)
+    int hw = 0, hh = 0;
+};
+
+__device__ __forceinline__ float hint_sample(const float* __restrict__ plane, int hw, int hh, float ix, float iy) {
+    ix = fminf(fmaxf(ix, 0.0f), static_cast<float>(hw - 1));
+    iy = fminf(fmaxf(iy, 0.0f), static_cast<float>(hh - 1));
+    const int x0 = static_cast<int>(floorf(ix)), y0 = static_cast<int>(floorf(iy));
+    const int x1 = min(x0 + 1, hw - 1), y1 = min(y0 + 1, hh - 1);
+    const float lx = ix - x0, ly = iy - y0;
+    return (1 - ly) * ((1 - lx) * plane[y0 * hw + x0] + lx * plane[y0 * hw + x1]) +
+           ly * ((1 - lx) * plane[y1 * hw + x0] + lx * plane[y1 * hw + x1]);
+}
+
+// The network's input from L* (and a*b*: zero, or the hint): Lab to sRGB (clamped), normalised with mean and std.
+__global__ void prep_from_lum_kernel(const float* __restrict__ Lin, int Sh, int Sw, const float* __restrict__ hint,
+                                     HintBox hb, LabConst lc, float m0, float m1, float m2, float s0, float s1,
+                                     float s2, bf16* __restrict__ x8, float* __restrict__ xn) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= Sh * Sw) return;
     const float L = Lin[idx];
-    // back to RGB with a = b = 0
     const float f = (L + 16.0f) / 116.0f;
-    const float t = f > 0.206893f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f;
-    const float X = t * 0.95047f, Yv = t, Z = t * 1.08883f;
+    float fx = f, fz = f;
+    if (hint) {
+        const int i = idx / Sw, j = idx % Sw;
+        const float bx = (2.0f * j + 1.0f) / Sw - 1.0f, by = (2.0f * i + 1.0f) / Sh - 1.0f;
+        const float gx = hb.sx * bx + hb.ox, gy = hb.sy * by + hb.oy;
+        const float ix = ((gx + 1.0f) * hb.hw - 1.0f) * 0.5f, iy = ((gy + 1.0f) * hb.hh - 1.0f) * 0.5f;
+        const float a = hint_sample(hint, hb.hw, hb.hh, ix, iy);
+        const float b = hint_sample(hint + static_cast<size_t>(hb.hw) * hb.hh, hb.hw, hb.hh, ix, iy);
+        fx = f + a / 500.0f;
+        fz = f - b / 200.0f;
+    }
+    const auto finv = [](float v) { return v > 0.206893f ? v * v * v : (v - 16.0f / 116.0f) / 7.787f; };
+    const float X = finv(fx) * 0.95047f, Yv = finv(f), Z = finv(fz) * 1.08883f;
     float o[3];
 #pragma unroll
     for (int c = 0; c < 3; ++c) {
@@ -692,8 +848,62 @@ void cz_prep_input(const uint8_t* rgb, int width, int height, int S_h, int S_w, 
         tone_match_kernel<<<blocks_for(n), kThreads, 0, stream>>>(sc.L, sc.q, sc.q_sorted, n, fminf(tone, 1.0f));
         SRUP_CHECK_LAUNCH();
     }
-    prep_from_lum_kernel<<<blocks_for(n), kThreads, 0, stream>>>(sc.L, n, lc, mean[0], mean[1], mean[2], std[0],
-                                                                 std[1], std[2], x8, xn);
+    prep_from_lum_kernel<<<blocks_for(n), kThreads, 0, stream>>>(sc.L, S_h, S_w, nullptr, HintBox{}, lc, mean[0],
+                                                                 mean[1], mean[2], std[0], std[1], std[2], x8, xn);
+    SRUP_CHECK_LAUNCH();
+}
+
+// ---- the local pass ---------------------------------------------------------------------------------------------
+
+void cz_full_lum(const uint8_t* rgb, int width, int height, float* L, cudaStream_t stream) {
+    full_lum_kernel<<<blocks_for(static_cast<size_t>(width) * height), kThreads, 0, stream>>>(
+        rgb, static_cast<size_t>(width) * height, L);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_area_pool(const float* src, int ld, int y0, int x0, int h, int w, int S_h, int S_w, float* out, float* q,
+                  cudaStream_t stream) {
+    area_pool_kernel<<<blocks_for(static_cast<size_t>(S_h) * S_w), kThreads, 0, stream>>>(src, ld, y0, x0, h, w, S_h,
+                                                                                          S_w, out, q);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_tone_lut(float* q, int n, float amount, const CzInputScratch& sc, float* lut, cudaStream_t stream) {
+    size_t bytes = sc.temp_bytes;
+    SRUP_CUDA(cub::DeviceRadixSort::SortKeys(sc.temp, bytes, static_cast<const float*>(q), sc.q_sorted, n, 0,
+                                             static_cast<int>(sizeof(float) * 8), stream));
+    tone_lut_kernel<<<blocks_for(kToneLut), kThreads, 0, stream>>>(sc.q_sorted, n, fminf(amount, 1.0f), lut);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_tone_apply(float* L, size_t n, const float* lut, cudaStream_t stream) {
+    tone_apply_kernel<<<blocks_for(n), kThreads, 0, stream>>>(L, n, lut);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_prep_hinted(const float* L, int S_h, int S_w, const float* hint, int hint_w, int hint_h, const float box[4],
+                    const float* mean, const float* std, bf16* x8, float* xn, cudaStream_t stream) {
+    static const LabConst lc = lab_const();
+    HintBox hb;
+    if (hint) {  // train5.crop_hint's theta: box = y0 x0 y1 x1 as fractions of the picture
+        hb.sx = box[3] - box[1], hb.ox = box[1] + box[3] - 1.0f;
+        hb.sy = box[2] - box[0], hb.oy = box[0] + box[2] - 1.0f;
+        hb.hw = hint_w, hb.hh = hint_h;
+    }
+    prep_from_lum_kernel<<<blocks_for(static_cast<size_t>(S_h) * S_w), kThreads, 0, stream>>>(
+        L, S_h, S_w, hint, hb, lc, mean[0], mean[1], mean[2], std[0], std[1], std[2], x8, xn);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_local_accumulate(const float* ab, int S_h, int S_w, int y, int x, int th, int tw, int width, int height,
+                         float* acc, float* wsum, cudaStream_t stream) {
+    local_accum_kernel<<<blocks_for(static_cast<size_t>(th) * tw), kThreads, 0, stream>>>(ab, S_h, S_w, y, x, th, tw,
+                                                                                        width, height, acc, wsum);
+    SRUP_CHECK_LAUNCH();
+}
+
+void cz_local_finish(const float* acc, const float* wsum, size_t n, float* ab, cudaStream_t stream) {
+    local_finish_kernel<<<blocks_for(n), kThreads, 0, stream>>>(acc, wsum, n, ab);
     SRUP_CHECK_LAUNCH();
 }
 

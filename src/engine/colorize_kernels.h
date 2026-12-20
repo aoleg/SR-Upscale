@@ -27,6 +27,28 @@ size_t cz_tone_temp_bytes(int n);
 void cz_prep_input(const uint8_t* rgb, int width, int height, int S_h, int S_w, const float* mean, const float* std,
                    float tone, const CzInputScratch& sc, bf16* x8, float* xn, cudaStream_t stream);
 
+// ---- the local pass (colorize-finetune/check5.py run_methods 'local'), steps in order:
+// L* of every pixel of the 8-bit picture (width x height floats).
+void cz_full_lum(const uint8_t* rgb, int width, int height, float* L, cudaStream_t stream);
+// Area resize (F.interpolate mode='area') of the h x w crop at (y0, x0) of a float plane (row stride ld) to S_h x S_w;
+// q (or null) receives the values x 2.55 clamped to 0..255.
+void cz_area_pool(const float* src, int ld, int y0, int x0, int h, int w, int S_h, int S_w, float* out, float* q,
+                  cudaStream_t stream);
+// check5.tone_map's mapping from the squashed picture's values q (n of them; sorted into sc.q_sorted): 1024 floats.
+void cz_tone_lut(float* q, int n, float amount, const CzInputScratch& sc, float* lut, cudaStream_t stream);
+// The mapping applied to L* in place (n values).
+void cz_tone_apply(float* L, size_t n, const float* lut, cudaStream_t stream);
+// The network input from L* (S_h x S_w) and, if hint is not null, the box (y0, x0, y1, x1 as fractions) of the planar
+// a*b* hint (2 x hint_h x hint_w) resampled as train5.crop_hint; null hint: grey (a = b = 0).
+void cz_prep_hinted(const float* L, int S_h, int S_w, const float* hint, int hint_w, int hint_h, const float box[4],
+                    const float* mean, const float* std, bf16* x8, float* xn, cudaStream_t stream);
+// A tile's a*b* (planar 2 x S_h x S_w) resized to th x tw, windowed, added at (y, x) into acc (planar 2 x height x
+// width) and wsum (height x width).
+void cz_local_accumulate(const float* ab, int S_h, int S_w, int y, int x, int th, int tw, int width, int height,
+                         float* acc, float* wsum, cudaStream_t stream);
+// ab (planar 2 x n) = acc / wsum.
+void cz_local_finish(const float* acc, const float* wsum, size_t n, float* ab, cudaStream_t stream);
+
 // Row LayerNorm (biased variance) of float32 rows [rows, C]: y = (x - mean) / sqrt(var + eps) * g + b, optionally
 // ReLU, written as float32 or BF16 with row stride ldy. C a multiple of 4, at most 2048.
 void cz_layernorm(const float* x, int rows, int C, const float* g, const float* b, float eps, bool relu, float* y,

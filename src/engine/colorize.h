@@ -21,7 +21,8 @@ namespace srup {
 
 constexpr int kColorizeInput = 512;     // the network input DDColor was trained and is run at
 constexpr int kColorizeMaxInput = 1024;
-constexpr float kColorizeTone = 0.5f;  // largest input side accepted (memory grows with its square)
+constexpr float kColorizeTone = 0.5f;
+constexpr int kColorizeLocalMin = 16;  // largest input side accepted (memory grows with its square)
 
 class Colorizer {
 public:
@@ -43,7 +44,14 @@ public:
     // the pixel decoder and the colour decoder (with a device synchronisation after each; slightly slower).
     // tone (0..1): how far the input's lightness moves towards the target tone distribution before the network sees
     // it (0: as it is; kColorizeTone, half way, is the default); the chroma still goes on the picture's own L*.
-    void predict(const uint8_t* rgb, int width, int height, int size, float tone, float* ab, float* timings = nullptr);
+    // local (only for a model with local_pass(); pictures at least kColorizeLocalMin each way): the hinted local
+    // pass after the global one, 10 network runs; ab then holds width x height per plane (chroma_size).
+    void predict(const uint8_t* rgb, int width, int height, int size, float tone, bool local, float* ab,
+                 float* timings = nullptr);
+    // whether the file says the model was trained for the local pass (metadata local_pass = "1")
+    bool local_pass() const;
+    // the chroma predict() gives: size x size, or with the local pass the picture's own size
+    static void chroma_size(int width, int height, int size, bool local, int* out_width, int* out_height);
 
     // For tests: when set, each prediction also stores some intermediate features there (float32, NHWC rows):
     // input_L (the input's L*, S x S, after the tone matching), enc_norm3 (the encoder's last hooked norm), dec_out0..2
@@ -66,6 +74,7 @@ private:
     std::map<std::string, double>* fine_ = nullptr;
     std::string id_, name_, description_;
     int device_ = 0;
+    bool local_pass_ = false;
 };
 
 // Puts the chroma (planar a*b*, ab_width x ab_height) on interleaved float RGB (sRGB, 0..1) in place: each pixel

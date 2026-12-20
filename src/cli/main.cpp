@@ -448,7 +448,7 @@ int cmd_predict(const std::vector<std::string>& args) {
 const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
-                                                 "quality",     "colorize",   "colorize-strength", "colorize-tone"};
+                                                 "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -607,11 +607,25 @@ struct TileTotals {
 // the upscaler loads, so that the colour model's memory is free again for the tiles. It is put on the upscaled
 // result's lightness afterwards (the upscaler sees the picture as it is): docs/COLORIZE.md, "Where it goes".
 struct SourceChroma {
-    std::vector<float> ab;
+    std::vector<float> ab;  // planar a*, b*, aw x ah each
+    int aw = 0, ah = 0;
+    bool local = false;
     std::string model_id;
     float strength = 1.0f, tone = SRUP_COLORIZE_TONE;
     double load_s = 0, predict_s = 0;
 };
+
+// --local / --colorize-local: "auto" (-1, the default: when the model was trained for it), 0 or 1
+int32_t local_option(const Opts& o, const char* name) {
+    const std::string v = o.get(name, "auto");
+    if (v == "auto") return -1;
+    if (v == "0" || v == "1") return v == "1" ? 1 : 0;
+    throw UsageError(std::string("--") + name + " is 0, 1 or auto");
+}
+// whether the prediction will run the local pass (as srup_colorize_chroma_size decides it)
+bool local_runs(int32_t local, const srup_colorize_model_info& info, int W, int H) {
+    return local == 1 || (local == -1 && info.local_pass && W >= 16 && H >= 16);
+}
 
 SourceChroma predict_source_chroma(const Opts& o, const srup_image* img, int device) {
     SourceChroma c;
@@ -632,7 +646,12 @@ SourceChroma predict_source_chroma(const Opts& o, const srup_image* img, int dev
     srup_colorize_options co;
     srup_colorize_options_init(&co);
     co.tone = c.tone;
-    c.ab.resize(2 * static_cast<size_t>(SRUP_COLORIZE_INPUT) * SRUP_COLORIZE_INPUT);
+    co.local = local_option(o, "colorize-local");
+    c.local = local_runs(co.local, info, srup_image_width(img), srup_image_height(img));
+    int32_t aw = 0, ah = 0;
+    api_check(srup_colorize_chroma_size(m, img, &co, &aw, &ah), "colorize");
+    c.aw = aw, c.ah = ah;
+    c.ab.resize(2 * static_cast<size_t>(aw) * ah);
     api_check(srup_colorize_predict(m, img, &co, c.ab.data(), c.ab.size()), "colorize");
     c.predict_s = sw.seconds();
     return c;
@@ -654,8 +673,8 @@ int cmd_upscale(const std::vector<std::string>& args) {
         if (o.has("colorize")) throw UsageError("--colorize does not go with --identity");
         return cmd_upscale_identity(args);
     }
-    if ((o.has("colorize-strength") || o.has("colorize-tone")) && !o.has("colorize"))
-        throw UsageError("--colorize-strength and --colorize-tone need --colorize");
+    if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
+        throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
     SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output image>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     const OutputType out_type = output_type(o.positional[1], o);  // before any work, so that a wrong name fails at once
@@ -683,8 +702,9 @@ int cmd_upscale(const std::vector<std::string>& args) {
     SourceChroma chroma;
     if (o.has("colorize")) {
         chroma = predict_source_chroma(o, img, gpus[0]);
-        std::printf("colorize: colour model %s, chroma %dx%d from the source in %.1f ms (load %.2f s)\n",
-                    chroma.model_id.c_str(), SRUP_COLORIZE_INPUT, SRUP_COLORIZE_INPUT, chroma.predict_s * 1e3,
+        std::printf("colorize: colour model %s, chroma %dx%d%s from the source in %.1f ms (load %.2f s)\n",
+                    chroma.model_id.c_str(), chroma.aw, chroma.ah, chroma.local ? " (local pass)" : "",
+                    chroma.predict_s * 1e3,
                     chroma.load_s);
         std::fflush(stdout);
     }
@@ -781,7 +801,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         srup_colorize_apply_options ao;
         srup_colorize_apply_options_init(&ao);
         ao.strength = chroma.strength;
-        api_check(srup_colorize_apply(chroma.ab.data(), SRUP_COLORIZE_INPUT, SRUP_COLORIZE_INPUT, &ao, fres.data(), W, H),
+        api_check(srup_colorize_apply(chroma.ab.data(), chroma.aw, chroma.ah, &ao, fres.data(), W, H),
                   "colorize apply");
         t_colorize_apply = sa.seconds();
         for (size_t i = 0; i < fres.size(); ++i)
@@ -805,7 +825,8 @@ int cmd_upscale(const std::vector<std::string>& args) {
             std::string options;  // the colourisation is not part of the upscale: the record names it as an option
             if (o.has("colorize")) {
                 char buf[64];
-                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g", chroma.strength, chroma.tone);
+                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d", chroma.strength,
+                              chroma.tone, chroma.local ? 1 : 0);
                 options = "{\"colorize\": {\"model\": \"" + json_escape(chroma.model_id) + "\", " + buf + "}}";
                 x.options_json = options.c_str();
             }
@@ -1113,7 +1134,7 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
 // the colourised picture in float (out, H x W x 3) for the comparison with the reference; --reps times the
 // prediction; --profile adds the time of each part (with a synchronisation after each).
 int cmd_colorize(const std::vector<std::string>& args) {
-    const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "dump", "reps", "dump-features", "ab-in"});
+    const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "local", "dump", "reps", "dump-features", "ab-in"});
     if (o.positional.size() != 2) throw UsageError("colorize needs <in> <out.png>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     const int device = std::stoi(o.get("gpu", "0"));
@@ -1139,7 +1160,11 @@ int cmd_colorize(const std::vector<std::string>& args) {
     srup_colorize_options_init(&co);
     co.input_size = S;
     co.tone = tone;
-    std::vector<float> ab(2 * static_cast<size_t>(S) * S);
+    co.local = local_option(o, "local");
+    const bool local = local_runs(co.local, info, W, H);
+    int32_t aw = 0, ah = 0;
+    api_check(srup_colorize_chroma_size(m, img, &co, &aw, &ah), "chroma size");
+    std::vector<float> ab(2 * static_cast<size_t>(aw) * ah);
     sw = Stopwatch();
     api_check(srup_colorize_predict(m, img, &co, ab.data(), ab.size()), "predict");
     const double t_first = sw.seconds();
@@ -1159,17 +1184,18 @@ int cmd_colorize(const std::vector<std::string>& args) {
     std::vector<float> f(static_cast<size_t>(W) * H * 3);
     for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
     sw = Stopwatch();
-    api_check(srup_colorize_apply(ab.data(), S, S, &ao, f.data(), W, H), "apply");
+    api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
     write_rgb_png(o.positional[1], f, W, H);
     if (o.has("dump")) {
         SafeTensorsWriter w;
-        w.add_f32("ab", {2, S, S}, ab);
+        w.add_f32("ab", {2, ah, aw}, ab);
         w.add_f32("out", {H, W, 3}, f);
         w.write(upath(o.get("dump")));
     }
-    std::printf("model %s (%s) on GPU %d, input %d x %d, tone %.2f, strength %.2f; weights %.0f MiB\n", info.name,
-                info.id, device, S, S, tone, ao.strength, static_cast<double>(info.weight_bytes) / 1048576.0);
+    std::printf("model %s (%s) on GPU %d, input %d x %d, tone %.2f, strength %.2f, local pass %s; weights %.0f MiB\n",
+                info.name, info.id, device, S, S, tone, ao.strength, local ? "on" : "off",
+                static_cast<double>(info.weight_bytes) / 1048576.0);
     std::printf("time: load %.1f ms, first prediction %.1f ms, prediction %.2f ms (best of %d; mean %.2f), apply %.1f ms "
                 "(%dx%d)\n",
                 t_load * 1e3, t_first * 1e3, best * 1e3, reps, total / reps * 1e3, t_apply * 1e3, W, H);
@@ -1180,7 +1206,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
         if (o.has("dump-features")) {
             std::map<std::string, std::vector<float>> feats;
             cz.set_feature_dump(&feats);
-            cz.predict(src, W, H, S, tone, ab.data());
+            cz.predict(src, W, H, S, tone, local, ab.data());
             cz.set_feature_dump(nullptr);
             SafeTensorsWriter w;
             for (const auto& [k, v] : feats) w.add_f32(k, {static_cast<int64_t>(v.size())}, v);
@@ -1188,18 +1214,19 @@ int cmd_colorize(const std::vector<std::string>& args) {
         }
         if (!o.has("profile")) return 0;
         float t[4] = {}, sum[4] = {};
-        cz.predict(src, W, H, S, tone, ab.data(), t);
+        cz.predict(src, W, H, S, tone, local, ab.data(), t);
         for (int r = 0; r < reps; ++r) {
-            cz.predict(src, W, H, S, tone, ab.data(), t);
+            cz.predict(src, W, H, S, tone, local, ab.data(), t);
             for (int k = 0; k < 4; ++k) sum[k] += t[k];
         }
-        std::printf("profile (mean of %d, synchronised): input %.2f ms, encoder %.2f ms, pixel decoder %.2f ms, colour "
+        if (!local)  // the local pass times only its steps (below)
+            std::printf("profile (mean of %d, synchronised): input %.2f ms, encoder %.2f ms, pixel decoder %.2f ms, colour "
                     "decoder and output %.2f ms; scratch %.0f MiB\n",
                     reps, sum[0] / reps, sum[1] / reps, sum[2] / reps, sum[3] / reps,
                     static_cast<double>(cz.scratch_bytes()) / 1048576.0);
         std::map<std::string, double> fine;
         cz.set_fine_timing(&fine);
-        for (int r = 0; r < reps; ++r) cz.predict(src, W, H, S, tone, ab.data());
+        for (int r = 0; r < reps; ++r) cz.predict(src, W, H, S, tone, local, ab.data());
         cz.set_fine_timing(nullptr);
         double all = 0;
         for (const auto& [k, v] : fine) all += v;
@@ -1208,7 +1235,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
         double quiet = 1e30;
         for (int r = 0; r < reps; ++r) {
             Stopwatch sw2;
-            cz.predict(src, W, H, S, tone, ab.data());
+            cz.predict(src, W, H, S, tone, local, ab.data());
             quiet = std::min(quiet, sw2.seconds());
         }
         std::printf("no timing: prediction %.2f ms (best of %d), %s\n", quiet * 1e3, reps,
@@ -1228,7 +1255,8 @@ void usage() {
         "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
-        "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]]\n"
+        "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
+        "                    [--colorize-local auto|0|1]]\n"
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
@@ -1237,13 +1265,14 @@ void usage() {
         "      --colorize: colours a black-and-white picture. The colour model predicts the colour once from the source\n"
         "      (on the first --gpu, before the upscaler loads); the upscaler works on the picture as it is, and the\n"
         "      colour goes on the result's lightness. --colorize-tone (default 0.5) moves the colour model's input\n"
-        "      half way to the tone of ordinary photographs (the result's tone never changes). The record names the\n"
-        "      colour model, strength and tone.\n"
+        "      half way to the tone of ordinary photographs (the result's tone never changes). --colorize-local: the\n"
+        "      hinted local pass (3 x 3 tiles after the whole picture), by default when the colour model was trained\n"
+        "      for it. The record names the colour model, strength, tone and local pass.\n"
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"
         "                    restores the colours of a faded print (no upscaling)\n"
         "  srupscale-cli colorize <in> <out.png> --model <colour model.safetensors> [--gpu <index>] [--input-size 512]\n"
-        "                    [--tone 0.5] [--strength 1] [--dump <ab.safetensors>] [--reps N] [--profile]\n"
+        "                    [--tone 0.5] [--local auto|0|1] [--strength 1] [--dump <ab.safetensors>] [--reps N] [--profile]\n"
         "                    [--dump-features <f.safetensors>]\n"
         "                    colours a black-and-white picture (no upscaling)\n"
         "  srupscale-cli colorize <in> <out.png> --ab-in <ab.safetensors> [--strength 1] [--dump <f.safetensors>]\n"

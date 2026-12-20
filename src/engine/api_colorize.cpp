@@ -37,6 +37,7 @@ srup_colorize_options default_options() {
     srup_colorize_options o{};
     o.size = sizeof o;
     o.tone = SRUP_COLORIZE_TONE;
+    o.local = -1;
     return o;
 }
 
@@ -129,6 +130,7 @@ srup_status srup_colorize_model_get_info(const srup_colorize_model* m, srup_colo
         copy_text(i.description, sizeof i.description, m->model->description());
         i.device = m->model->device();
         i.weight_bytes = m->model->weight_bytes();
+        i.local_pass = m->model->local_pass() ? 1 : 0;
         write_struct(out, i);
         return SRUP_OK;
     });
@@ -138,24 +140,63 @@ void srup_colorize_options_init(srup_colorize_options* o) {
     if (o) *o = default_options();
 }
 
+namespace {
+// The options checked against the model and the picture: the input size and whether the local pass runs.
+srup_status resolve(const char* fn, const srup_colorize_model* m, const srup_image* img, const srup_colorize_options& opt,
+                    int* S, bool* local) {
+    const std::string f(fn);
+    if (!m || !m->model || !img) return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": bad argument");
+    if (img->img.width <= 0 || img->img.height <= 0) return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": empty image");
+    *S = opt.input_size == 0 ? SRUP_COLORIZE_INPUT : opt.input_size;
+    if (*S < 64 || *S > SRUP_COLORIZE_MAX_INPUT || *S % 32 != 0)
+        return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": input_size must be a multiple of 32 from 64 to 1024");
+    if (!(opt.tone >= 0.0f && opt.tone <= 1.0f)) return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": tone must be 0 to 1");
+    if (opt.local < -1 || opt.local > 1) return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": local must be -1, 0 or 1");
+    const bool big = img->img.width >= kColorizeLocalMin && img->img.height >= kColorizeLocalMin;
+    if (opt.local == 1 && !m->model->local_pass())
+        return api_fail(SRUP_E_UNSUPPORTED_SETTING, f + ": this colour model was not trained for the local pass");
+    if (opt.local == 1 && !big)
+        return api_fail(SRUP_E_INVALID_ARGUMENT, f + ": the local pass needs a picture of at least 16 pixels each way");
+    *local = opt.local == 1 || (opt.local == -1 && m->model->local_pass() && big);
+    return SRUP_OK;
+}
+}  // namespace
+
+srup_status srup_colorize_chroma_size(const srup_colorize_model* m, const srup_image* img,
+                                      const srup_colorize_options* o, int32_t* width, int32_t* height) {
+    return api_guard([&] {
+        if (!width || !height) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_chroma_size: bad argument");
+        const srup_colorize_options opt = read_struct(o, default_options());
+        int S = 0;
+        bool local = false;
+        const srup_status st = resolve("srup_colorize_chroma_size", m, img, opt, &S, &local);
+        if (st != SRUP_OK) return st;
+        int w = 0, h = 0;
+        Colorizer::chroma_size(img->img.width, img->img.height, S, local, &w, &h);
+        *width = w;
+        *height = h;
+        return SRUP_OK;
+    });
+}
+
 srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img, const srup_colorize_options* o,
                                   float* ab, size_t ab_count) {
     return api_guard([&] {
-        if (!m || !m->model || !img || !ab) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: bad argument");
-        if (img->img.width <= 0 || img->img.height <= 0)
-            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: empty image");
+        if (!ab) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: bad argument");
         const srup_colorize_options opt = read_struct(o, default_options());
-        const int S = opt.input_size == 0 ? SRUP_COLORIZE_INPUT : opt.input_size;
-        if (S < 64 || S > SRUP_COLORIZE_MAX_INPUT || S % 32 != 0)
-            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: input_size must be a multiple of 32 from 64 to 1024");
-        if (ab_count < 2 * static_cast<size_t>(S) * S)
-            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: ab needs 2 * input_size^2 floats");
-        if (!(opt.tone >= 0.0f && opt.tone <= 1.0f))
-            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: tone must be 0 to 1");
+        int S = 0;
+        bool local = false;
+        const srup_status st = resolve("srup_colorize_predict", m, img, opt, &S, &local);
+        if (st != SRUP_OK) return st;
+        int w = 0, h = 0;
+        Colorizer::chroma_size(img->img.width, img->img.height, S, local, &w, &h);
+        if (ab_count < 2 * static_cast<size_t>(w) * h)
+            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: ab needs 2 x the chroma size floats "
+                                                     "(srup_colorize_chroma_size)");
         std::unique_lock<std::mutex> lk(m->busy, std::try_to_lock);
         if (!lk.owns_lock()) return api_fail(SRUP_E_BUSY, "srup_colorize_predict: the model is busy");
         DeviceScope scope(m->model->device());
-        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, opt.tone, ab);
+        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, opt.tone, local, ab);
         return SRUP_OK;
     });
 }
