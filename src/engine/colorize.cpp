@@ -47,7 +47,8 @@ constexpr int kFfn = 2048;
 constexpr int kLayers = 9;
 constexpr float kBnEps = 1e-5f;
 
-// Test switch: SRUP_COLORIZE_NO_GRAPH=1 runs every prediction eagerly (no CUDA graph).
+// Test switches: SRUP_COLORIZE_NO_GRAPH=1 runs every prediction eagerly (no CUDA graph); SRUP_COLORIZE_LOCAL_BATCH=1 or
+// 3 runs the local pass's tiles in batches of that many instead of all 9 at once.
 std::string env_value(const char* name) {
     char* v = nullptr;
     size_t n = 0;
@@ -180,23 +181,27 @@ struct Colorizer::Impl {
     DeviceBuffer dn_g, dn_b, mlp_wt[3], mlp_b[3];
     DeviceBuffer refine_w, refine_b;
 
-    // scratch for one input size
-    int sh = 0, sw = 0;
+    // scratch for one input size and up to cap images at once (the local pass's tiles run as one batch)
+    int sh = 0, sw = 0, cap = 0;
+    int nb = 1;  // the images the network runs on now (in8, xn in; ab out: nb blocks one after another)
     DeviceBuffer rgb8, in8, xn, xs, xs2, tmp, hid, hook3, cat[3], dout[3], shufc, lastc, pos[3], src[3], srcpos[3], kb,
         vb, part, lpart, epart, lum, lum_q, lum_sorted, sort_temp, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
     size_t scratch = 0;
-    int enc_splits[4] = {1, 1, 1, 1};  // the encoder's second linear split over K (prepare)
 
-    // The network after the input step as one CUDA graph: captured at the second prediction of a size (the first
-    // runs eagerly and loads every kernel), launched from then on; captured again when a buffer moves.
-    cudaGraphExec_t graph = nullptr;
-    bool graph_dirty = true, graph_failed = false, graph_used = false, timing_marks = false;
-    int eager_runs = 0;
+    // The network after the input step as one CUDA graph per batch size (1, and the local pass's tiles): captured at
+    // the second run of a size (the first runs eagerly and loads every kernel), launched from then on; captured
+    // again when a buffer moves.
+    struct GraphSlot {
+        cudaGraphExec_t exec = nullptr;
+        int batch = 0, eager_runs = 0;
+    };
+    GraphSlot graphs[2];
+    bool graph_failed = false, graph_used = false, timing_marks = false;
     void drop_graph() {
-        if (graph) cudaGraphExecDestroy(graph);
-        graph = nullptr;
-        graph_dirty = true;
-        eager_runs = 0;
+        for (GraphSlot& g : graphs) {
+            if (g.exec) cudaGraphExecDestroy(g.exec);
+            g = GraphSlot{};
+        }
     }
 
     // graph_buffer: the captured network reads or writes it (a new allocation needs a new capture); the input
@@ -213,9 +218,10 @@ struct Colorizer::Impl {
     DeviceBuffer full_l, acc, wsum, abg, lut, ab_full;
 
     void load(const SafeTensors& st);
-    void prepare(int S_h, int S_w);
+    void prepare(int S_h, int S_w, int images);
     void run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings);
     void run_local(const uint8_t* rgb, int width, int height, float tone, float* ab_host);
+    int local_batch = 9;  // the local pass's tiles per network run: 9, or 3 or 1 (SRUP_COLORIZE_LOCAL_BATCH, tests)
     void net_pass(const std::function<void(int)>& mark);
     void network(const std::function<void(int)>& mark);
     std::map<std::string, std::vector<float>>* dump = nullptr;
@@ -257,7 +263,7 @@ struct Colorizer::Impl {
     }
     ~Impl() {
         for (cudaEvent_t e : events) cudaEventDestroy(e);
-        if (graph) cudaGraphExecDestroy(graph);
+        drop_graph();
     }
 };
 
@@ -406,16 +412,30 @@ void Colorizer::Impl::load(const SafeTensors& st) {
     refine_b = up32(r.get("refine_net.0.0.bias", {2}));
 }
 
-void Colorizer::Impl::prepare(int S_h, int S_w) {
+// The encoder's second linear (N = C, K = 4 C) has few output tiles at 512 in stages 2 and 3 (48 and 24 of 128 x 128
+// for one image): split it over K into float32 slices, added to the residual afterwards, until about 96 tiles. At 512
+// on the RTX 5090 that gives splits 1, 1, 2, 4 for one image, the fastest measured (1, 1, 4, 8 and 1, 2, 4, 8 were
+// 0.1 ms slower, no split 1.5 ms); a batch of 9 needs none.
+static int enc_split(size_t rows, int C) {
+    const size_t tiles = ((rows + 127) / 128) * ((C + 127) / 128);
+    int sp = 1;
+    while (tiles * sp * 2 <= 96 && (4 * C) / (sp * 2) >= 512 && (4 * C) % (sp * 2 * 64) == 0) sp *= 2;
+    return sp;
+}
+
+void Colorizer::Impl::prepare(int S_h, int S_w, int images) {
     const size_t b16 = sizeof(bf16), f32 = sizeof(float);
-    const size_t P = static_cast<size_t>(S_h) * S_w;
-    const size_t P0 = P / 16;  // stage 0 pixels
+    images = std::max(images, cap);
+    const size_t P1 = static_cast<size_t>(S_h) * S_w;
+    const size_t P = P1 * images;  // over the batch
+    const size_t P0 = P / 16;      // stage 0 pixels
+    const size_t NQ = static_cast<size_t>(kQueries) * images;
     take(rgb8, 1, false);
     take(in8, P * 8 * b16);
-    take(lum, P * f32);
-    take(lum_q, P * f32);
-    take(lum_sorted, P * f32);
-    take(sort_temp, cz_tone_temp_bytes(static_cast<int>(P)));
+    take(lum, P1 * f32);
+    take(lum_q, P1 * f32);
+    take(lum_sorted, P1 * f32);
+    take(sort_temp, cz_tone_temp_bytes(static_cast<int>(P1)));
     take(xn, P * 3 * f32);
     take(xs, P0 * kDims[0] * f32);
     take(xs2, P0 * kDims[0] * f32);
@@ -445,44 +465,39 @@ void Colorizer::Impl::prepare(int S_h, int S_w) {
     }
     take(kb, P0 * kHidden * b16);
     take(vb, P0 * kHidden * b16);
-    take(part, 16 * kQueries * (kHidden + 16) * f32);
+    take(part, 16 * NQ * (kHidden + 16) * f32);
     {
         const int shapes[4][2] = {{kHidden, kHidden}, {2 * kHidden, kHidden}, {kFfn, kHidden}, {kHidden, kFfn}};
         size_t lp = 0;
-        for (int i = 0; i < 4; ++i)
-            lp = std::max(lp, static_cast<size_t>(cz_linear_splits(kQueries, shapes[i][0], shapes[i][1])) * kQueries *
-                                  shapes[i][0]);
+        for (const int n : {1, images})
+            for (int i = 0; i < 4; ++i)
+                lp = std::max(lp, static_cast<size_t>(cz_linear_splits(kQueries * n, shapes[i][0], shapes[i][1])) *
+                                      kQueries * n * shapes[i][0]);
         take(lpart, lp * f32);
     }
-    // The encoder's second linear (N = C, K = 4 C) has few output tiles at 512 in stages 2 and 3 (48 and 24 of
-    // 128 x 128): split it over K into float32 slices, added to the residual afterwards, until about 96 tiles. At
-    // 512 on the RTX 5090 that gives splits 1, 1, 2, 4, the fastest measured (1, 1, 4, 8 and 1, 2, 4, 8 were 0.1 ms
-    // slower, no split 1.5 ms).
     {
         size_t ep = 0;
-        for (int i = 0; i < 4; ++i) {
-            const size_t hw = P / (16 << (2 * i));
-            const int C = kDims[i];
-            const size_t tiles = ((hw + 127) / 128) * ((C + 127) / 128);
-            int sp = 1;
-            while (tiles * sp * 2 <= 96 && (4 * C) / (sp * 2) >= 512 && (4 * C) % (sp * 2 * 64) == 0) sp *= 2;
-            enc_splits[i] = sp;
-            if (sp > 1) ep = std::max(ep, sp * hw * C);
-        }
+        for (const int n : {1, images})
+            for (int i = 0; i < 4; ++i) {
+                const size_t rows = P1 * n / (16 << (2 * i));
+                const int sp = enc_split(rows, kDims[i]);
+                if (sp > 1) ep = std::max(ep, sp * rows * kDims[i]);
+            }
         take(epart, std::max<size_t>(ep, 1) * f32);
     }
-    take(qo, kQueries * kHidden * f32);
-    take(qq, kQueries * 2 * kHidden * f32);
-    take(qv, kQueries * kHidden * f32);
-    take(att, kQueries * kHidden * f32);
-    take(tq, kQueries * kHidden * f32);
-    take(qh, kQueries * kFfn * f32);
-    take(emb, kQueries * kHidden * f32);
-    take(mm, 2 * kHidden * f32);
+    take(qo, NQ * kHidden * f32);
+    take(qq, NQ * 2 * kHidden * f32);
+    take(qv, NQ * kHidden * f32);
+    take(att, NQ * kHidden * f32);
+    take(tq, NQ * kHidden * f32);
+    take(qh, NQ * kFfn * f32);
+    take(emb, NQ * kHidden * f32);
+    take(mm, images * 2 * kHidden * f32);
     take(G, 2 * P * f32);
     take(ab, 2 * P * f32);
     sh = S_h;
     sw = S_w;
+    cap = images;
 }
 
 void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings) {
@@ -496,6 +511,7 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone,
         timings[k] = std::chrono::duration<float, std::milli>(now - t_last).count();
         t_last = now;
     };
+    nb = 1;
     const size_t bytes = static_cast<size_t>(width) * height * 3;
     take(rgb8, bytes, false);
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, bytes, cudaMemcpyHostToDevice, s));
@@ -520,13 +536,18 @@ void Colorizer::Impl::net_pass(const std::function<void(int)>& mark) {
     const cudaStream_t s = stream;
     const bool eager = fine || dump || graph_failed || getenv_flag("SRUP_COLORIZE_NO_GRAPH") || timing_marks;
     graph_used = false;
-    if (eager || eager_runs < 1) {
+    GraphSlot& slot = graphs[nb == 1 ? 0 : 1];
+    if (slot.batch != nb) {
+        if (slot.exec) cudaGraphExecDestroy(slot.exec);
+        slot = GraphSlot{};
+        slot.batch = nb;
+    }
+    cudaGraphExec_t& graph = slot.exec;
+    if (eager || slot.eager_runs < 1) {
         network(mark);
-        if (!eager) ++eager_runs;
+        if (!eager) ++slot.eager_runs;
     } else {
-        if (!graph || graph_dirty) {
-            if (graph) cudaGraphExecDestroy(graph);
-            graph = nullptr;
+        if (!graph) {
             cudaGraph_t g = nullptr;
             SRUP_CUDA(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
             bool ok = true;
@@ -545,7 +566,6 @@ void Colorizer::Impl::net_pass(const std::function<void(int)>& mark) {
                 graph_failed = true;
                 network(mark);
             }
-            graph_dirty = false;
         }
         if (graph) {
             SRUP_CUDA(cudaGraphLaunch(graph, s));
@@ -584,6 +604,7 @@ void Colorizer::Impl::run_local(const uint8_t* rgb, int width, int height, float
         cz_tone_apply(full_l.as<float>(), n, lut.as<float>(), s);
     }
     const auto none = [](int) {};
+    nb = 1;
     // global
     cz_area_pool(full_l.as<float>(), width, 0, 0, height, width, sh, sw, Lsq, nullptr, s);
     keep("input_L", Lsq, static_cast<size_t>(P));
@@ -596,21 +617,33 @@ void Colorizer::Impl::run_local(const uint8_t* rgb, int width, int height, float
     SRUP_CUDA(cudaMemsetAsync(acc.get(), 0, 2 * n * f32, s));
     SRUP_CUDA(cudaMemsetAsync(wsum.get(), 0, n * f32, s));
     const int th = height / 2, tw = width / 2;
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) {
-            // Python's round() of (i (H - th)) / 2: halves go to the even neighbour
-            const auto rnd = [](int num) { return (num / 2) + ((num % 2) && ((num / 2) % 2) ? 1 : 0); };
-            const int y = rnd(i * (height - th)), x = rnd(j * (width - tw));
+    int ty[9], tx[9];
+    for (int t = 0; t < 9; ++t) {
+        // Python's round() of (i (H - th)) / 2: halves go to the even neighbour
+        const auto rnd = [](int num) { return (num / 2) + ((num % 2) && ((num / 2) % 2) ? 1 : 0); };
+        ty[t] = rnd((t / 3) * (height - th));
+        tx[t] = rnd((t % 3) * (width - tw));
+    }
+    // the tiles in batches of local_batch (9: all at once)
+    for (int t0 = 0; t0 < 9; t0 += local_batch) {
+        nb = local_batch;
+        for (int k = 0; k < nb; ++k) {
+            const int y = ty[t0 + k], x = tx[t0 + k];
             const float box[4] = {static_cast<float>(static_cast<double>(y) / height),
                                   static_cast<float>(static_cast<double>(x) / width),
                                   static_cast<float>(static_cast<double>(y + th) / height),
                                   static_cast<float>(static_cast<double>(x + tw) / width)};
             cz_area_pool(full_l.as<float>(), width, y, x, th, tw, sh, sw, Lsq, nullptr, s);
-            cz_prep_hinted(Lsq, sh, sw, abg.as<float>(), sw, sh, box, mean, std, in8.as<bf16>(), xn.as<float>(), s);
-            net_pass(none);
-            cz_local_accumulate(ab.as<float>(), sh, sw, y, x, th, tw, width, height, acc.as<float>(), wsum.as<float>(),
-                                s);
+            cz_prep_hinted(Lsq, sh, sw, abg.as<float>(), sw, sh, box, mean, std,
+                           in8.as<bf16>() + static_cast<size_t>(k) * P * 8, xn.as<float>() + static_cast<size_t>(k) * P * 3,
+                           s);
         }
+        net_pass(none);
+        for (int k = 0; k < nb; ++k)
+            cz_local_accumulate(ab.as<float>() + static_cast<size_t>(k) * 2 * P, sh, sw, ty[t0 + k], tx[t0 + k], th, tw,
+                                width, height, acc.as<float>(), wsum.as<float>(), s);
+    }
+    nb = 1;
     cz_local_finish(acc.as<float>(), wsum.as<float>(), n, ab_full.as<float>(), s);
     tick("local pass");
     SRUP_CUDA(cudaMemcpyAsync(ab_host, ab_full.get(), 2 * n * f32, cudaMemcpyDeviceToHost, s));
@@ -624,11 +657,11 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
     int H = sh / 4, W = sw / 4;
     {
         Conv2dArgs a;
-        a.x = in8.as<bf16>(), a.H = sh, a.W = sw, a.C = 8;
+        a.x = in8.as<bf16>(), a.N = nb, a.H = sh, a.W = sw, a.C = 8;
         a.w = stem_w.as<bf16>(), a.K = kDims[0], a.R = 4, a.S = 4, a.stride = 4, a.pad = 0, a.P = H, a.Q = W;
         a.y32 = xs2.as<float>(), a.bias32 = stem_b.as<float>();
         conv2d_bf16(a, s);
-        cz_layernorm(xs2.as<float>(), H * W, kDims[0], stem_lng.as<float>(), stem_lnb.as<float>(), 1e-6f, false,
+        cz_layernorm(xs2.as<float>(), nb * H * W, kDims[0], stem_lng.as<float>(), stem_lnb.as<float>(), 1e-6f, false,
                      xs.as<float>(), kDims[0], s);
         tick("enc stem");
     }
@@ -637,10 +670,10 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
         Stage& sg = stages[i];
         if (i > 0) {
             const int Cp = kDims[i - 1];
-            cz_layernorm(xs.as<float>(), H * W, Cp, sg.down_lng.as<float>(), sg.down_lnb.as<float>(), 1e-6f, false,
+            cz_layernorm(xs.as<float>(), nb * H * W, Cp, sg.down_lng.as<float>(), sg.down_lnb.as<float>(), 1e-6f, false,
                          tmp.as<bf16>(), Cp, s);
             Conv2dArgs a;
-            a.x = tmp.as<bf16>(), a.H = H, a.W = W, a.C = Cp;
+            a.x = tmp.as<bf16>(), a.N = nb, a.H = H, a.W = W, a.C = Cp;
             a.w = sg.down_w.as<bf16>(), a.K = C, a.R = 2, a.S = 2, a.stride = 2, a.pad = 0, a.P = H / 2, a.Q = W / 2;
             a.y32 = xs.as<float>(), a.bias32 = sg.down_b.as<float>();
             conv2d_bf16(a, s);
@@ -648,21 +681,22 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
             H /= 2;
             W /= 2;
         }
-        const int hw = H * W;
+        const int hw = nb * H * W;  // rows over the batch
+        const int sp = enc_split(static_cast<size_t>(hw), C);
         for (const Block& b : sg.blocks) {
-            cz_dwconv_ln(xs.as<float>(), H, W, C, b.dw.as<float>(), b.dwb.as<float>(), b.lng.as<float>(),
+            cz_dwconv_ln(xs.as<float>(), nb, H, W, C, b.dw.as<float>(), b.dwb.as<float>(), b.lng.as<float>(),
                          b.lnb.as<float>(), tmp.as<bf16>(), s);
             tick(i == 0 ? "enc dwconv+ln s0" : i == 1 ? "enc dwconv+ln s1" : i == 2 ? "enc dwconv+ln s2" : "enc dwconv+ln s3");
             Conv2dArgs a;
-            a.x = tmp.as<bf16>(), a.H = H, a.W = W, a.C = C;
+            a.x = tmp.as<bf16>(), a.N = nb, a.H = H, a.W = W, a.C = C;
             a.w = b.w1.as<bf16>(), a.K = 4 * C, a.R = 1, a.S = 1, a.pad = 0, a.P = H, a.Q = W;
             a.bias = b.b1.as<bf16>(), a.y = hid.as<bf16>();
             conv2d_bf16(a, s);
             tick(i == 0 ? "enc linear1 s0" : i == 1 ? "enc linear1 s1" : i == 2 ? "enc linear1 s2" : "enc linear1 s3");
             dit_gelu(hid.as<bf16>(), static_cast<size_t>(hw) * 4 * C, s);
             tick("enc gelu");
-            if (enc_splits[i] > 1) {
-                const int sp = enc_splits[i], Ks = 4 * C / sp;
+            if (sp > 1) {
+                const int Ks = 4 * C / sp;
                 GemmDesc d;
                 d.M = hw, d.N = C, d.K = Ks, d.A = hid.as<bf16>(), d.lda = 4 * C, d.B = b.w2.as<bf16>(), d.ldb = 4 * C;
                 d.trans_b = true, d.C = epart.get(), d.ldc = C, d.out = OutType::F32;
@@ -672,7 +706,7 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
                                  C, s);
             } else {
                 Conv2dArgs c;
-                c.x = hid.as<bf16>(), c.H = H, c.W = W, c.C = 4 * C;
+                c.x = hid.as<bf16>(), c.N = nb, c.H = H, c.W = W, c.C = 4 * C;
                 c.w = b.w2.as<bf16>(), c.K = C, c.R = 1, c.S = 1, c.pad = 0, c.P = H, c.Q = W;
                 c.y32 = xs.as<float>(), c.bias32 = b.b2.as<float>(), c.res32 = xs.as<float>();
                 conv2d_bf16(c, s);
@@ -698,26 +732,26 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
     for (int j = 0; j < 3; ++j) {
         const UnetBlock& u = unet[j];
         const int ni = u.cout + u.cskip;
-        gemm.linear(up_in, u.shuf_w.as<bf16>(), nullptr, shufc.as<bf16>(), H * W, u.cout * 4, u.cin, s);
+        gemm.linear(up_in, u.shuf_w.as<bf16>(), nullptr, shufc.as<bf16>(), nb * H * W, u.cout * 4, u.cin, s);
         tick("dec shuffle gemm");
-        cz_shuffle_blur(shufc.as<bf16>(), H, W, u.cout, 2, u.shuf_s.as<float>(), u.shuf_t.as<float>(), cat[j].as<bf16>(),
+        cz_shuffle_blur(shufc.as<bf16>(), nb, H, W, u.cout, 2, u.shuf_s.as<float>(), u.shuf_t.as<float>(), cat[j].as<bf16>(),
                         ni, s);
         tick("dec shuffle+blur");
         H *= 2;
         W *= 2;
         Conv2dArgs a;
-        a.x = cat[j].as<bf16>(), a.H = H, a.W = W, a.C = ni;
+        a.x = cat[j].as<bf16>(), a.N = nb, a.H = H, a.W = W, a.C = ni;
         a.w = u.conv_w.as<bf16>(), a.K = u.cout, a.R = 3, a.S = 3, a.pad = 1, a.P = H, a.Q = W;
         a.y = dout[j].as<bf16>();
         conv2d_bf16(a, s);
         tick("dec conv3x3");
-        cz_relu_affine(dout[j].as<bf16>(), H * W, u.cout, u.conv_s.as<float>(), u.conv_t.as<float>(), s);
+        cz_relu_affine(dout[j].as<bf16>(), nb * H * W, u.cout, u.conv_s.as<float>(), u.conv_t.as<float>(), s);
         tick("dec relu+bn");
         keep(j == 0 ? "dec_out0" : j == 1 ? "dec_out1" : "dec_out2", dout[j].as<bf16>(), static_cast<size_t>(H) * W * u.cout);
         up_in = dout[j].as<bf16>();
     }
     // the last pixel shuffle's convolution (its ReLU, shuffle and blur are applied with the output, below)
-    gemm.linear(dout[2].as<bf16>(), last_w.as<bf16>(), last_b.as<bf16>(), lastc.as<bf16>(), H * W, 4096, 256, s);
+    gemm.linear(dout[2].as<bf16>(), last_w.as<bf16>(), last_b.as<bf16>(), lastc.as<bf16>(), nb * H * W, 4096, 256, s);
     tick("dec last gemm");
     mark(2);
 
@@ -725,61 +759,66 @@ void Colorizer::Impl::network(const std::function<void(int)>& mark) {
     int hwl[3];
     for (int l = 0; l < 3; ++l) {
         hwl[l] = (sh / (16 >> l)) * (sw / (16 >> l));
-        gemm.linear(dout[l].as<bf16>(), proj_w[l].as<bf16>(), proj_b[l].as<bf16>(), src[l].as<bf16>(), hwl[l],
+        gemm.linear(dout[l].as<bf16>(), proj_w[l].as<bf16>(), proj_b[l].as<bf16>(), src[l].as<bf16>(), nb * hwl[l],
                     kHidden, unet[l].cout, s);
-        add_bf16(src[l].as<bf16>(), pos[l].as<bf16>(), srcpos[l].as<bf16>(), static_cast<size_t>(hwl[l]) * kHidden, s);
+        const size_t per = static_cast<size_t>(hwl[l]) * kHidden;
+        for (int b = 0; b < nb; ++b)
+            add_bf16(src[l].as<bf16>() + b * per, pos[l].as<bf16>(), srcpos[l].as<bf16>() + b * per, per, s);
     }
     tick("cd input proj");
-    SRUP_CUDA(cudaMemcpyAsync(qo.get(), query_feat.get(), kQueries * kHidden * sizeof(float), cudaMemcpyDeviceToDevice, s));
+    for (int b = 0; b < nb; ++b)
+        SRUP_CUDA(cudaMemcpyAsync(qo.as<float>() + static_cast<size_t>(b) * kQueries * kHidden, query_feat.get(),
+                                  kQueries * kHidden * sizeof(float), cudaMemcpyDeviceToDevice, s));
+    const int NQ = nb * kQueries;
     float* const Q = qo.as<float>();
     const float* const QE = query_embed.as<float>();
     for (int i = 0; i < kLayers; ++i) {
         const DecLayer& L = layers[i];
         const int l = i % 3;
         // cross-attention
-        cz_linear(Q, QE, kHidden, L.cq_wt.as<bf16>(), L.cq_b.as<float>(), nullptr, false, qq.as<float>(), kHidden,
-                  kQueries, kHidden, kHidden, lpart.as<float>(), s);
+        cz_linear(Q, QE, kHidden, L.cq_wt.as<bf16>(), L.cq_b.as<float>(), nullptr, false, qq.as<float>(), kHidden, NQ,
+                  kHidden, kHidden, lpart.as<float>(), s, kQueries);
         tick("cd small linears");
-        gemm.linear(srcpos[l].as<bf16>(), L.ck_w.as<bf16>(), L.ck_b.as<bf16>(), kb.as<bf16>(), hwl[l], kHidden,
+        gemm.linear(srcpos[l].as<bf16>(), L.ck_w.as<bf16>(), L.ck_b.as<bf16>(), kb.as<bf16>(), nb * hwl[l], kHidden,
                     kHidden, s);
-        gemm.linear(src[l].as<bf16>(), L.cv_w.as<bf16>(), L.cv_b.as<bf16>(), vb.as<bf16>(), hwl[l], kHidden, kHidden,
-                    s);
+        gemm.linear(src[l].as<bf16>(), L.cv_w.as<bf16>(), L.cv_b.as<bf16>(), vb.as<bf16>(), nb * hwl[l], kHidden,
+                    kHidden, s);
         tick("cd memory K V");
-        cz_attention(qq.as<float>(), kHidden, kb.as<bf16>(), kHidden, vb.as<bf16>(), kHidden, kQueries, hwl[l],
+        cz_attention(qq.as<float>(), kHidden, kb.as<bf16>(), kHidden, vb.as<bf16>(), kHidden, nb, kQueries, hwl[l],
                      att.as<float>(), part.as<float>(), 16, s);
         tick("cd cross attention");
         cz_linear_ln(att.as<float>(), kHidden, L.co_wt.as<bf16>(), L.co_b.as<float>(), Q, L.c_lng.as<float>(),
-                     L.c_lnb.as<float>(), 1e-5f, Q, kQueries, kHidden, lpart.as<float>(), s);
+                     L.c_lnb.as<float>(), 1e-5f, Q, NQ, kHidden, lpart.as<float>(), s);
         tick("cd small linears");
         // self-attention
         cz_linear(Q, QE, kHidden, L.sqk_wt.as<bf16>(), L.sqk_b.as<float>(), nullptr, false, qq.as<float>(),
-                  2 * kHidden, kQueries, 2 * kHidden, kHidden, lpart.as<float>(), s);
+                  2 * kHidden, NQ, 2 * kHidden, kHidden, lpart.as<float>(), s, kQueries);
         cz_linear(Q, nullptr, kHidden, L.sv_wt.as<bf16>(), L.sv_b.as<float>(), nullptr, false, qv.as<float>(), kHidden,
-                  kQueries, kHidden, kHidden, lpart.as<float>(), s);
+                  NQ, kHidden, kHidden, lpart.as<float>(), s);
         tick("cd small linears");
-        cz_attention(qq.as<float>(), 2 * kHidden, qq.as<float>() + kHidden, 2 * kHidden, qv.as<float>(), kHidden,
+        cz_attention(qq.as<float>(), 2 * kHidden, qq.as<float>() + kHidden, 2 * kHidden, qv.as<float>(), kHidden, nb,
                      kQueries, kQueries, att.as<float>(), part.as<float>(), 1, s);
         tick("cd self attention");
         cz_linear_ln(att.as<float>(), kHidden, L.so_wt.as<bf16>(), L.so_b.as<float>(), Q, L.s_lng.as<float>(),
-                     L.s_lnb.as<float>(), 1e-5f, Q, kQueries, kHidden, lpart.as<float>(), s);
+                     L.s_lnb.as<float>(), 1e-5f, Q, NQ, kHidden, lpart.as<float>(), s);
         // feed-forward
         cz_linear(Q, nullptr, kHidden, L.f1_wt.as<bf16>(), L.f1_b.as<float>(), nullptr, true, qh.as<float>(), kFfn,
-                  kQueries, kFfn, kHidden, lpart.as<float>(), s);
+                  NQ, kFfn, kHidden, lpart.as<float>(), s);
         cz_linear_ln(qh.as<float>(), kFfn, L.f2_wt.as<bf16>(), L.f2_b.as<float>(), Q, L.f_lng.as<float>(),
-                     L.f_lnb.as<float>(), 1e-5f, Q, kQueries, kFfn, lpart.as<float>(), s);
+                     L.f_lnb.as<float>(), 1e-5f, Q, NQ, kFfn, lpart.as<float>(), s);
         tick("cd small linears");
     }
-    cz_layernorm(Q, kQueries, kHidden, dn_g.as<float>(), dn_b.as<float>(), 1e-5f, false, tq.as<float>(), kHidden, s);
+    cz_layernorm(Q, NQ, kHidden, dn_g.as<float>(), dn_b.as<float>(), 1e-5f, false, tq.as<float>(), kHidden, s);
     cz_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[0].as<bf16>(), mlp_b[0].as<float>(), nullptr, true,
-              att.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
+              att.as<float>(), kHidden, NQ, kHidden, kHidden, lpart.as<float>(), s);
     cz_linear(att.as<float>(), nullptr, kHidden, mlp_wt[1].as<bf16>(), mlp_b[1].as<float>(), nullptr, true,
-              tq.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
+              tq.as<float>(), kHidden, NQ, kHidden, kHidden, lpart.as<float>(), s);
     cz_linear(tq.as<float>(), nullptr, kHidden, mlp_wt[2].as<bf16>(), mlp_b[2].as<float>(), nullptr, false,
-              emb.as<float>(), kHidden, kQueries, kHidden, kHidden, lpart.as<float>(), s);
+              emb.as<float>(), kHidden, NQ, kHidden, kHidden, lpart.as<float>(), s);
     keep("color_embed", emb.as<float>(), static_cast<size_t>(kQueries) * kHidden);
-    cz_fold_refine(refine_w.as<float>(), emb.as<float>(), kQueries, mm.as<float>(), s);
+    cz_fold_refine(refine_w.as<float>(), emb.as<float>(), nb, kQueries, mm.as<float>(), s);
     tick("cd small linears");
-    cz_output_ab(lastc.as<bf16>(), sh / 4, sw / 4, mm.as<float>(), refine_w.as<float>(), kQueries,
+    cz_output_ab(lastc.as<bf16>(), nb, sh / 4, sw / 4, mm.as<float>(), refine_w.as<float>(), kQueries,
                  refine_b.as<float>(), xn.as<float>(), G.as<float>(), ab.as<float>(), s);
     tick("output");
 }
@@ -827,7 +866,11 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
     SRUP_REQUIRE(size >= 64 && size <= kColorizeMaxInput && size % 32 == 0,
                  "colorize: the input size must be a multiple of 32 from 64 to " + std::to_string(kColorizeMaxInput));
     SRUP_REQUIRE(tone >= 0.0f && tone <= 1.0f, "colorize: the tone matching is 0 to 1");
-    impl_->prepare(size, size);
+    if (local) {
+        const int lb = std::atoi(env_value("SRUP_COLORIZE_LOCAL_BATCH").c_str());
+        impl_->local_batch = lb == 1 || lb == 3 ? lb : 9;
+    }
+    impl_->prepare(size, size, local ? impl_->local_batch : 1);
     impl_->dump = dump_;
     impl_->fine = fine_;
     if (local) {

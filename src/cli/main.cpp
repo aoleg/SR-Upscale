@@ -1238,8 +1238,9 @@ int cmd_colorize(const std::vector<std::string>& args) {
             cz.predict(src, W, H, S, tone, local, ab.data());
             quiet = std::min(quiet, sw2.seconds());
         }
-        std::printf("no timing: prediction %.2f ms (best of %d), %s\n", quiet * 1e3, reps,
-                    cz.used_graph() ? "as one CUDA graph" : "eager (the graph is off or its capture failed)");
+        std::printf("no timing: prediction %.2f ms (best of %d), %s; scratch %.0f MiB\n", quiet * 1e3, reps,
+                    cz.used_graph() ? "as CUDA graphs" : "eager (the graph is off or its capture failed)",
+                    static_cast<double>(cz.scratch_bytes()) / 1048576.0);
     }
     return 0;
 }
