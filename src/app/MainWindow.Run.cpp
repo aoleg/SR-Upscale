@@ -1196,7 +1196,7 @@ namespace winrt::SRUpscale::implementation
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         std::string const colorizeJson = post.color.Active() && post.color.colorize
                                              ? ColorizeRecordJson(colorizer, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
-                                                                  post.color.chroma->local)
+                                                                  *post.color.chroma)
                                              : std::string();
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson, colorizeJson);
         std::string const name = ToUtf8(FileNameOf(item->path));

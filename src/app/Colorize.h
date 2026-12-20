@@ -43,8 +43,10 @@ namespace srup_app
     // The record's "colorize" object, as the command line writes it: {"model": ..., "strength": ..., "tone": ...}, the
     // strength being the share of the predicted colours in the result (the weight, less Keep tone), the tone the tone
     // matching of the network's input (srup_colorize_options.tone; the app predicts with the engine's default), "local"
-    // whether the hinted local pass ran (the app leaves it to the model: the engine's default).
-    std::string ColorizeRecordJson(std::string const& modelId, double strength, bool local, double tone = SRUP_COLORIZE_TONE);
+    // whether the hinted local pass ran (the app leaves it to the model and the engine), with "local_batch" when it ran
+    // or "local_skipped": "memory" when it did not fit: the command line's keys (srup_colorize_get_last).
+    std::string ColorizeRecordJson(std::string const& modelId, double strength, ChromaPlanes const& chroma,
+                                   double tone = SRUP_COLORIZE_TONE);
 
     class Colorizers
     {

@@ -85,6 +85,7 @@
     X(srup_colorize_options_init)                                                                                      \
     X(srup_colorize_chroma_size)                                                                                       \
     X(srup_colorize_predict)                                                                                           \
+    X(srup_colorize_get_last)                                                                                          \
     X(srup_colorize_apply)
 
 namespace srup_app

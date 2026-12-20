@@ -73,12 +73,14 @@ namespace srup_app
         return std::clamp((kColorizeNone - residue) / (kColorizeNone - kColorizeAll), 0.0, 1.0);
     }
 
-    std::string ColorizeRecordJson(std::string const& modelId, double strength, bool local, double tone)
+    std::string ColorizeRecordJson(std::string const& modelId, double strength, ChromaPlanes const& chroma, double tone)
     {
         double const s = std::round(std::clamp(strength, 0.0, 1.0) * 10000.0) / 10000.0;
         double const t = std::round(std::clamp(tone, 0.0, 1.0) * 10000.0) / 10000.0;
         return "{\"model\": " + JsonString(modelId) + ", \"strength\": " + Number(s) + ", \"tone\": " + Number(t) +
-               ", \"local\": " + (local ? "1" : "0") + "}";
+               ", \"local\": " + (chroma.local ? "1" : "0") +
+               (chroma.local ? ", \"local_batch\": " + std::to_string(chroma.localBatch) : std::string()) +
+               (chroma.localSkipped ? ", \"local_skipped\": \"memory\"" : "") + "}";
     }
 
     Colorizers::~Colorizers() { Release(); }
@@ -155,15 +157,19 @@ namespace srup_app
         auto chroma = std::make_shared<ChromaPlanes>();
         st = m_api->srup_colorize_chroma_size(m_model, image, &o, &chroma->width, &chroma->height);
         if (st != SRUP_OK || chroma->width <= 0 || chroma->height <= 0) return nullptr;
-        // Whether the local pass runs, by the engine's rule for local = -1: a model trained for it, a picture of at least
-        // 16 pixels each way.
-        srup_colorize_model_info info{};
-        m_api->srup_colorize_model_info_init(&info);
-        if (m_api->srup_colorize_model_get_info(m_model, &info) == SRUP_OK)
-            chroma->local = info.local_pass != 0 && m_api->srup_image_width(image) >= 16 && m_api->srup_image_height(image) >= 16;
         chroma->ab.resize(size_t(2) * size_t(chroma->width) * size_t(chroma->height));
         st = m_api->srup_colorize_predict(m_model, image, &o, chroma->ab.data(), chroma->ab.size());
         if (st != SRUP_OK) return nullptr;
+        // Whether the local pass ran, and at which batch (the engine picks it from free GPU memory and falls back to the
+        // global pass, at the same size, when not even one tile fits).
+        srup_colorize_last last{};
+        last.size = sizeof(last);
+        if (m_api->srup_colorize_get_last && m_api->srup_colorize_get_last(m_model, &last) == SRUP_OK)
+        {
+            chroma->local = last.local != 0;
+            chroma->localBatch = last.local_batch;
+            chroma->localSkipped = last.local_fallback != 0;
+        }
         return chroma;
     }
 

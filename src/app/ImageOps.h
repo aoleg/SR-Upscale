@@ -46,7 +46,9 @@ namespace srup_app
         std::vector<float> ab;
         int32_t width = 0;
         int32_t height = 0;
-        bool local = false; // made with the local pass
+        bool local = false;         // made with the local pass
+        int32_t localBatch = 0;     // its tiles per network run (9, 3 or 1), as the engine chose from free GPU memory
+        bool localSkipped = false;  // the local pass was due but did not fit in free GPU memory: the global pass ran
     };
     struct ColorStep
     {
