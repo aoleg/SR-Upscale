@@ -5,6 +5,7 @@
 // (Grey.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "TextFit.h"
 
 #include "AppContext.h"
 #include "Buckets.h"
@@ -241,6 +242,8 @@ namespace winrt::SRUpscale::implementation
             !m_image->levels.empty())
             if (auto f = m_videoFacts.find(id); f != m_videoFacts.end())
                 still = std::make_shared<StillRequest>(StillRequest{m_videoBackend, f->second, item->video.mode, VideoCreativity(), m_loadedModel, m_image});
+        // A video's still is made as its job makes the frame, or not at all: never as a picture at the Stills scale.
+        std::wstring const videoStillFailed = item->kind == ItemKind::Video ? std::wstring(Str(L"VideoStillFailed")) : std::wstring();
         // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
         // every model's, so that a change of model needs no new one.
         std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
@@ -251,7 +254,7 @@ namespace winrt::SRUpscale::implementation
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
            int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice,
-           std::shared_ptr<StillRequest> still) -> fire_and_forget {
+           std::shared_ptr<StillRequest> still, std::wstring videoStillFailed) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
@@ -272,6 +275,11 @@ namespace winrt::SRUpscale::implementation
                 js.creativity = still->creativity;
                 js.timestep = stillPlan.timestep;
                 if (input) job = EngineJob::Create(api, input, js, error);
+            }
+            else if (!videoStillFailed.empty())
+            {
+                error.message = winrt::to_string(videoStillFailed) + (stillError.empty() ? std::string() : " " + stillError);
+                OutputDebugStringA(("SRUpscale: video still not made: " + error.message + "\n").c_str());
             }
             else if (source && resize.mode == ResizeMode::Auto)
             {
@@ -347,7 +355,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
             });
         }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
-          still);
+          still, videoStillFailed);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
@@ -398,6 +406,8 @@ namespace winrt::SRUpscale::implementation
         }
         for (auto& fn : waiters)
             if (fn) fn(ok);
+        // A video's still: the shown size follows its job's output before its first tile is composed.
+        if (ok && id == m_current && item->kind == ItemKind::Video) UpdateViewerGeometry();
         if (ok && id == m_current)
         {
             SyncAfter();
@@ -1132,11 +1142,11 @@ namespace winrt::SRUpscale::implementation
         {
             if (!m_runWrites.empty())
                 if (QueueItem const* saving = m_queue.Find(*m_runWrites.begin()))
-                    RunStatusText().Text(StrF(L"RunStatusSaving", {FileNameOf(saving->path)}));
+                    RunStatusText().Text(StrF(L"RunStatusSaving", {ShortenMiddle(FileNameOf(saving->path), kStatusName)}));
             return;
         }
         double const spt = SecondsPerTile();
-        std::wstring const name = FileNameOf(running->path), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
+        std::wstring const name = ShortenMiddle(FileNameOf(running->path), kStatusName), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
         if (spt > 0 && total > done)
             RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * leftWork)}));
         else

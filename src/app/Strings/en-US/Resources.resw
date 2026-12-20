@@ -590,6 +590,7 @@
   <data name="VideoRewriting" xml:space="preserve"><value>Rewriting {0} as a standard MP4...</value></data>
   <data name="VideoRewritten" xml:space="preserve"><value>{0} is now a standard MP4.</value></data>
   <data name="VideoSection.Text" xml:space="preserve"><value>Video</value></data>
+  <data name="VideoStillFailed" xml:space="preserve"><value>The upscaled side of this frame could not be made at the video's size.</value></data>
   <data name="VideoStopButtonText" xml:space="preserve"><value>Stop</value></data>
   <data name="VideoUnreadableJob" xml:space="preserve"><value>An unfinished video job could not be read ({0}): {1}</value></data>
   <data name="VideoWrittenAs" xml:space="preserve"><value>Videos are written as {0} by the {1} encoder.</value></data>

@@ -11,6 +11,7 @@
 #include "FakeVideo.h"
 #include "ModuleVideo.h"
 #include "PaneGroups.h"
+#include "TextFit.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -71,6 +72,13 @@ namespace winrt::SRUpscale::implementation
         }
 
         bool Exists(std::wstring const& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+        // A job stopped for its model (none loaded, changed, another one) is not broken: once the model named in the
+        // message is loaded it goes on, so its row stays paused, with Continue.
+        bool ModelProblem(VideoJobProblem p)
+        {
+            return p == VideoJobProblem::NoModel || p == VideoJobProblem::ModelChanged || p == VideoJobProblem::OtherModel;
+        }
     }
 
     // ---- start and end -------------------------------------------------------------------------------------------
@@ -444,7 +452,7 @@ namespace winrt::SRUpscale::implementation
             // on the thread pool. The window carries on in OnVideoJobReady.
             m_videoCreating = id;
             item->state = ItemState::Running;
-            RunStatusText().Text(StrF(L"RunStatusVideoStart", {name}));
+            RunStatusText().Text(StrF(L"RunStatusVideoStart", {ShortenMiddle(name, kStatusName)}));
             RefreshRow(id);
             UpdateUpscaleUi();
             [](std::shared_ptr<VideoBackend> backend, std::wstring jobFile, VideoJobSpec spec, uint64_t id, weak_ref<MainWindow> weak,
@@ -479,10 +487,10 @@ namespace winrt::SRUpscale::implementation
         {
             if (item)
             {
-                item->state = ItemState::Failed;
+                item->state = ModelProblem(problem) && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
                 item->error = ProblemMessage(problem, error, &item->video);
                 RefreshRow(id);
-                RunStatusText().Text(StrF(L"RunStatusVideoFailed", {NameOf(item->path), item->error}));
+                RunStatusText().Text(StrF(L"RunStatusVideoFailed", {ShortenMiddle(NameOf(item->path), kStatusName), item->error}));
             }
             if (m_videoRunning) RunNextVideo(0);
             return;
@@ -522,7 +530,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::StartVideoTimer(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
-        std::wstring const name = item ? NameOf(item->path) : std::wstring();
+        std::wstring const name = item ? ShortenMiddle(NameOf(item->path), kStatusName) : std::wstring(); // for the status line
         m_videoStopping = false;
         if (!m_videoTimer)
         {
@@ -553,7 +561,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(id);
         VideoJobProgress const p = m_videoJob->Progress();
         VideoJobState const state = m_videoJob->State();
-        std::wstring const name = item ? NameOf(item->path) : std::wstring();
+        std::wstring const name = item ? ShortenMiddle(NameOf(item->path), kStatusName) : std::wstring(); // for the status line
         if (item)
         {
             item->video.framesDone = p.framesDone;
@@ -630,11 +638,12 @@ namespace winrt::SRUpscale::implementation
         case VideoJobState::Failed:
         {
             std::wstring const error = ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
+            bool const modelProblem = ModelProblem(m_videoJob->Problem());
             m_videoJob.reset();
             m_videoItem = 0;
             if (item)
             {
-                item->state = ItemState::Failed;
+                item->state = modelProblem && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
                 item->error = error;
             }
             RefreshVideoSources(id, true);
@@ -701,7 +710,7 @@ namespace winrt::SRUpscale::implementation
         }
         m_videoStopping = true;
         m_videoJob->Stop();
-        if (QueueItem const* item = m_queue.Find(m_videoItem)) RunStatusText().Text(StrF(L"RunStatusVideoStopping", {NameOf(item->path)}));
+        if (QueueItem const* item = m_queue.Find(m_videoItem)) RunStatusText().Text(StrF(L"RunStatusVideoStopping", {ShortenMiddle(NameOf(item->path), kStatusName)}));
         UpdateVideoUi();
     }
 

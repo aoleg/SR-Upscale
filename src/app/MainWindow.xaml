@@ -535,8 +535,13 @@
                         </Button>
                     </Grid>
                     <ProgressBar x:Name="RunProgress" x:Uid="RunProgress" Minimum="0" Maximum="1" Value="0" />
-                    <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <!-- Always two lines high, so Upscale does not move as the text changes ("done", a paused video, the
+                         progress). A file name in it is shortened to fit (TextFit.h); a longer message is cut after two
+                         lines, and the whole text is in the tooltip. -->
+                    <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
+                               LineHeight="16" LineStackingStrategy="BlockLineHeight" Height="32"
+                               TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               ToolTipService.ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 </StackPanel>
             </Grid>
 

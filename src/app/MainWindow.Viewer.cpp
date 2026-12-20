@@ -241,11 +241,24 @@ namespace winrt::SRUpscale::implementation
                     if (out.w == 0) out = plan.result; // skipped: nothing to show on the "after" side
                     limit = double(std::max(plan.result.w, plan.result.h)) / std::max(out.w, out.h);
                 }
-                // A still of a video: shown at the output's size, as its processed frames are (MainWindow.Player.cpp).
-                if (m_player && m_playerItem == m_current && m_player->AfterInfo() && out.w > 0 && out.h > 0)
+                // A still of a video: the whole frame, shown at the video's output size as its processed frames are
+                // (MainWindow.Player.cpp; the output's own once there is one, else the size planned for its mode). Its job
+                // makes the frame as the video's job does, not at the Stills scale: the reduction is from the job's
+                // output (until it is made, the size shown) to the size shown.
+                QueueItem const* video = m_queue.Find(m_current);
+                PixelSize shownSize{};
+                if (m_player && m_playerItem == m_current && m_player->AfterInfo())
+                    shownSize = {uint32_t(m_player->AfterInfo()->width), uint32_t(m_player->AfterInfo()->height)};
+                else if (video && video->kind == ItemKind::Video && video->video.outWidth > 0)
+                    shownSize = {uint32_t(video->video.outWidth), uint32_t(video->video.outHeight)};
+                if (video && video->kind == ItemKind::Video && shownSize.w > 0 && shownSize.h > 0)
                 {
-                    FrameSourceInfo const& a = *m_player->AfterInfo();
-                    limit = std::min(double(a.width) / out.w, double(a.height) / out.h);
+                    region = {0, 0, double(src.w), double(src.h)};
+                    out = shownSize;
+                    auto it = m_work.find(m_current);
+                    if (it != m_work.end() && it->second.job && it->second.key == JobKey())
+                        out = {uint32_t(it->second.job->Grid().output_width), uint32_t(it->second.job->Grid().output_height)};
+                    if (out.w > 0 && out.h > 0) limit = std::min(double(shownSize.w) / out.w, double(shownSize.h) / out.h);
                 }
             }
             m_shownReduction = std::min({1.0, kMaxShown / std::max(out.w, out.h), limit});

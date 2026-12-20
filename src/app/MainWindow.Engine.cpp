@@ -149,6 +149,7 @@ namespace winrt::SRUpscale::implementation
             ReestimateVideos();
             RefreshQueueRows();
             UpdateSizesText();
+            UpdateVideoUi(); // the Videos group's line on what a started job keeps names the model too
         }
         NotifyModelsListener(true); // the dialog shows the folders too, which the drop-down does not
         // A dropped result that came in during the scan: its settings, and the model it names, now (before loading,
