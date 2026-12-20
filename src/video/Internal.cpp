@@ -9,6 +9,7 @@
 
 extern "C"
 {
+#include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/error.h>
 #include <libavutil/mem.h>
@@ -137,5 +138,36 @@ namespace srup_video::detail
         if (to < 0) return AVERROR(EINVAL);
         self->pos_ = uint64_t(to);
         return to;
+    }
+
+    void Demuxer::Close()
+    {
+        if (fmt) avformat_close_input(&fmt);
+        file.Close();
+    }
+
+    Status Demuxer::Open(std::wstring const& path, std::function<uint64_t()> const& readableLength)
+    {
+        Close();
+        Status s = file.Open(path, readableLength);
+        if (!s) return s;
+        fmt = avformat_alloc_context();
+        if (!fmt) return Status::Error(Code::Internal, "Out of memory.");
+        fmt->pb = file.Avio();
+        fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+        int r = avformat_open_input(&fmt, Utf8(path).c_str(), nullptr, nullptr); // frees fmt on failure
+        if (r < 0)
+        {
+            file.Close();
+            if (readableLength) return Status::Error(Code::NotYet, "Not enough of the file is written yet.");
+            return Status::Error(Code::Unsupported, FileNameUtf8(path) + " is not a file FFmpeg can read (" + AvErrorText(r) + ").");
+        }
+        r = avformat_find_stream_info(fmt, nullptr);
+        if (r < 0)
+        {
+            Close();
+            return Status::Error(Code::Unsupported, "The streams of " + FileNameUtf8(path) + " cannot be read (" + AvErrorText(r) + ").");
+        }
+        return Status::Success();
     }
 }

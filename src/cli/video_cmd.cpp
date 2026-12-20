@@ -1,0 +1,232 @@
+// srupscale-cli video: makes a video in one of the four output modes through the video module (src/video): reads the
+// source, makes every frame, encodes and writes the output with the audio copied, resumable after Ctrl+C or a crash.
+#include <windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "video/FFmpegRuntime.h"
+#include "video/Job.h"
+#include "video/Reader.h"
+#include "video/Resample.h"
+
+using namespace srup_video;
+
+namespace {
+
+std::wstring wide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring r(size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n);
+    return r;
+}
+
+std::string narrow(const std::wstring& s) {
+    if (s.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+    std::string r(size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
+    return r;
+}
+
+// The stand-in for the model: bicubic resampling to the output size (no model, no GPU).
+class BicubicStandIn : public FrameProcessor {
+public:
+    Status Begin(const SourceInfo&, const OutputPlan& plan, std::string& identity) override {
+        w_ = plan.width;
+        h_ = plan.height;
+        identity = "bicubic stand-in (swscale bicubic), " + std::to_string(w_) + "x" + std::to_string(h_);
+        return Status::Success();
+    }
+    Status Process(const Frame& in, Frame& out, const std::atomic<bool>&) override { return ResampleBicubic(in, w_, h_, out); }
+
+private:
+    int32_t w_ = 0, h_ = 0;
+};
+
+std::atomic<Job*> g_job{nullptr};
+
+BOOL WINAPI on_ctrl(DWORD type) {
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT) {
+        if (Job* j = g_job.load()) {
+            j->RequestStop();
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+struct VideoArgs {
+    std::string in, out;
+    std::string mode, codec = "h264", encoder = "auto", quality = "high", encoder_name, list_folder;
+    int bits = 0;
+    bool resume = false, overwrite = false, no_audio = false, bicubic = false, rewrite = false, quiet = false;
+    long long stop_after = -1;
+};
+
+int usage_error(const std::string& m) {
+    std::fprintf(stderr, "error: %s\n", m.c_str());
+    std::fprintf(stderr,
+                 "usage: srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
+                 "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume]\n"
+                 "                    [--overwrite] [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet]\n"
+                 "                    [--stop-after <frames>] [--encoder-name <FFmpeg encoder>]\n");
+    return 2;
+}
+
+void print_progress(const JobProgress& p, bool final_line) {
+    std::printf("\r%lld / %lld frames, %.1f / %.1f s, %.1f frames/s, %.1f MB written%s", static_cast<long long>(p.framesDone),
+                static_cast<long long>(p.framesTotal), p.secondsDone, p.secondsTotal, p.framesPerSecond,
+                static_cast<double>(p.committedBytes) / 1e6, final_line ? "\n" : "   ");
+    std::fflush(stdout);
+}
+
+}  // namespace
+
+int cmd_video(const std::vector<std::string>& args) {
+    VideoArgs a;
+    std::vector<std::string> pos;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& k = args[i];
+        auto value = [&](std::string& dst) {
+            if (i + 1 >= args.size()) return false;
+            dst = args[++i];
+            return true;
+        };
+        std::string v;
+        if (k == "--mode") { if (!value(a.mode)) return usage_error("--mode needs a value"); }
+        else if (k == "--codec") { if (!value(a.codec)) return usage_error("--codec needs a value"); }
+        else if (k == "--encoder") { if (!value(a.encoder)) return usage_error("--encoder needs a value"); }
+        else if (k == "--quality") { if (!value(a.quality)) return usage_error("--quality needs a value"); }
+        else if (k == "--encoder-name") { if (!value(a.encoder_name)) return usage_error("--encoder-name needs a value"); }
+        else if (k == "--list-folder") { if (!value(a.list_folder)) return usage_error("--list-folder needs a value"); }
+        else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); a.bits = std::atoi(v.c_str()); }
+        else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); a.stop_after = std::atoll(v.c_str()); }
+        else if (k == "--resume") a.resume = true;
+        else if (k == "--overwrite") a.overwrite = true;
+        else if (k == "--no-audio") a.no_audio = true;
+        else if (k == "--bicubic") a.bicubic = true;
+        else if (k == "--rewrite") a.rewrite = true;
+        else if (k == "--quiet") a.quiet = true;
+        else if (k.rfind("--", 0) == 0) return usage_error("unknown option " + k + " for video");
+        else pos.push_back(k);
+    }
+    if (pos.size() != 2) return usage_error("video needs <in> and <out>");
+    a.in = pos[0];
+    a.out = pos[1];
+
+    JobSpec spec;
+    spec.source = wide(a.in);
+    spec.output = wide(a.out);
+    if (a.mode.empty()) return usage_error("--mode is needed: hd, fullhd, 2x or 4x");
+    if (!ParseMode(a.mode, spec.mode)) return usage_error("--mode is hd, fullhd, 2x or 4x");
+    if (a.codec == "h264") spec.encode.codec = Codec::H264;
+    else if (a.codec == "h265") spec.encode.codec = Codec::H265;
+    else return usage_error("--codec is h264 or h265");
+    spec.encode.bitDepth = a.bits ? a.bits : (spec.encode.codec == Codec::H265 ? 10 : 8);
+    if (spec.encode.bitDepth != 8 && spec.encode.bitDepth != 10) return usage_error("--bits is 8 or 10");
+    if (spec.encode.bitDepth == 10 && spec.encode.codec == Codec::H264) return usage_error("10 bits needs --codec h265");
+    if (a.encoder == "auto") spec.encode.encoder = Encoder::Auto;
+    else if (a.encoder == "nvidia") spec.encode.encoder = Encoder::Nvidia;
+    else if (a.encoder == "windows") spec.encode.encoder = Encoder::Windows;
+    else return usage_error("--encoder is auto, nvidia or windows");
+    if (a.quality == "compact") spec.encode.quality = Quality::Compact;
+    else if (a.quality == "standard") spec.encode.quality = Quality::Standard;
+    else if (a.quality == "high") spec.encode.quality = Quality::High;
+    else if (a.quality == "maximum") spec.encode.quality = Quality::Maximum;
+    else return usage_error("--quality is compact, standard, high or maximum");
+    // The output's extension chooses the container; MKV is also chosen when the source needs it (then the name must say so).
+    std::wstring ext = spec.output.size() >= 4 ? spec.output.substr(spec.output.size() - 4) : L"";
+    for (auto& c : ext) c = wchar_t(towlower(c));
+    if (ext == L".mkv") spec.encode.container = Container::Mkv;
+    else if (ext == L".mp4") spec.encode.container = Container::Mp4;
+    else return usage_error("the output must end in .mp4 or .mkv (it sets the container)");
+    spec.copyAudio = !a.no_audio;
+    spec.overwrite = a.overwrite;
+    spec.unfinishedListFolder = wide(a.list_folder);
+    spec.encoderNameOverride = a.encoder_name;
+
+    Status s = LoadFFmpeg();
+    if (!s) {
+        std::fprintf(stderr, "error: %s\n", s.message.c_str());
+        return 1;
+    }
+
+    BicubicStandIn standIn;
+    FrameProcessor& processor = standIn; // the model's frame function follows (plan F0); --bicubic will keep this one
+    std::unique_ptr<Job> job;
+    std::wstring jobFile = JobFileFor(spec.output);
+    bool exists = GetFileAttributesW(jobFile.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (exists && !a.resume) {
+        std::fprintf(stderr, "error: an unfinished job for %s exists (%s); add --resume to continue it\n", a.out.c_str(),
+                     narrow(jobFile).c_str());
+        return 1;
+    }
+    if (!exists && a.resume && !a.overwrite && GetFileAttributesW(spec.output.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (!a.quiet) std::printf("%s is finished already (there is no unfinished job for it)\n", a.out.c_str());
+        return 0;
+    }
+    s = exists ? Job::Resume(jobFile, processor, job) : Job::Create(spec, processor, job);
+    if (!s) {
+        std::fprintf(stderr, "error: %s\n", s.message.c_str());
+        return 1;
+    }
+    const JobDescription& d = job->Description();
+    if (!a.quiet) {
+        std::printf("%s\n", FFmpegDescription().c_str());
+        std::printf("%s %s: %dx%d -> %dx%d (%s), encoder %s, frames made by the bicubic stand-in\n", exists ? "resuming" : "starting",
+                    a.out.c_str(), d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode),
+                    d.encoderName.c_str());
+        if (exists) std::printf("the output holds %.2f s (%lld frames)\n", d.secondsDone, static_cast<long long>(d.framesDone));
+    }
+
+    g_job = job.get();
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    auto last = std::chrono::steady_clock::now();
+    long long made = 0;
+    s = job->Run([&](const Frame&, const Frame&, const JobProgress& p) {
+        ++made;
+        if (a.stop_after >= 0 && made >= a.stop_after) job->RequestStop();
+        auto now = std::chrono::steady_clock::now();
+        if (!a.quiet && now - last > std::chrono::seconds(1)) {
+            last = now;
+            print_progress(p, false);
+        }
+    });
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
+    g_job = nullptr;
+    JobProgress p = job->Progress();
+    if (!a.quiet) print_progress(p, true);
+    if (s.code == Code::Stopped) {
+        std::printf("stopped; the job continues with: srupscale-cli video \"%s\" \"%s\" --mode %s --resume\n", a.in.c_str(),
+                    a.out.c_str(), ModeName(spec.mode));
+        return 3;
+    }
+    if (!s) {
+        std::fprintf(stderr, "error: %s\n", s.message.c_str());
+        return 1;
+    }
+    if (!a.quiet)
+        std::printf("done: %s (encoder %s; %llu writes, %llu flushes, %llu pieces this run)\n", narrow(p.outputPath).c_str(),
+                    p.encoderName.c_str(), static_cast<unsigned long long>(p.io.writes), static_cast<unsigned long long>(p.io.flushes),
+                    static_cast<unsigned long long>(p.io.pieces));
+    if (p.interrupted && d.spec.encode.container == Container::Mp4) {
+        if (a.rewrite) {
+            s = RewriteAsStandardMp4(p.outputPath);
+            if (!s) {
+                std::fprintf(stderr, "error: %s\n", s.message.c_str());
+                return 1;
+            }
+            if (!a.quiet) std::printf("rewritten as a standard MP4\n");
+        } else if (!a.quiet) {
+            std::printf("note: the run was interrupted, so the MP4 is fragmented (it plays everywhere common); --rewrite makes it a "
+                        "standard MP4\n");
+        }
+    }
+    return 0;
+}

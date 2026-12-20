@@ -1,7 +1,8 @@
-add_executable(srupscale main.cpp srupscale.rc)
-target_link_libraries(srupscale PRIVATE srup_engine)
+add_executable(srupscale main.cpp video_cmd.cpp srupscale.rc)
+target_link_libraries(srupscale PRIVATE srup_engine srup_video)
 set_target_properties(srupscale PROPERTIES OUTPUT_NAME srupscale-cli RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(MSVC)
     # Only for the C++ source: CMake passes compile options to the resource compiler too, which knows none of these.
     target_compile_options(srupscale PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/utf-8;/permissive->")
 endif()
+srup_copy_ffmpeg_dlls(srupscale)

@@ -41,6 +41,7 @@ extern "C"
 namespace srup_video
 {
     using detail::AvErrorText;
+    using detail::Demuxer;
     using detail::FileNameUtf8;
     using detail::Utf8;
 
@@ -155,6 +156,7 @@ namespace srup_video
             info.fileSize = fileSize;
             info.container = fmt->iformat && fmt->iformat->name ? fmt->iformat->name : "";
             info.chapterCount = int32_t(fmt->nb_chapters);
+            info.startMicroseconds = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
             for (unsigned i = 0; i < fmt->nb_streams; ++i)
             {
                 AVStream* st = fmt->streams[i];
@@ -202,44 +204,6 @@ namespace srup_video
             info.frameCountEstimate = st->nb_frames > 0 ? st->nb_frames
                                                          : int64_t(std::llround(info.durationSeconds * info.frameRate.Value()));
         }
-
-        // The demuxer over an InputFile.
-        struct Demuxer
-        {
-            detail::InputFile file;
-            AVFormatContext* fmt = nullptr;
-
-            ~Demuxer() { Close(); }
-            void Close()
-            {
-                if (fmt) avformat_close_input(&fmt);
-                file.Close();
-            }
-            Status Open(std::wstring const& path, std::function<uint64_t()> const& readableLength)
-            {
-                Close();
-                Status s = file.Open(path, readableLength);
-                if (!s) return s;
-                fmt = avformat_alloc_context();
-                if (!fmt) return Status::Error(Code::Internal, "Out of memory.");
-                fmt->pb = file.Avio();
-                fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
-                int r = avformat_open_input(&fmt, Utf8(path).c_str(), nullptr, nullptr); // frees fmt on failure
-                if (r < 0)
-                {
-                    file.Close();
-                    if (readableLength) return Status::Error(Code::NotYet, "Not enough of the file is written yet.");
-                    return Status::Error(Code::Unsupported, FileNameUtf8(path) + " is not a file FFmpeg can read (" + AvErrorText(r) + ").");
-                }
-                r = avformat_find_stream_info(fmt, nullptr);
-                if (r < 0)
-                {
-                    Close();
-                    return Status::Error(Code::Unsupported, "The streams of " + FileNameUtf8(path) + " cannot be read (" + AvErrorText(r) + ").");
-                }
-                return Status::Success();
-            }
-        };
 
         struct FrameDeleter
         {

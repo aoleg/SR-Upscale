@@ -33,6 +33,8 @@
 namespace fs = std::filesystem;
 using namespace srup;
 
+int cmd_video(const std::vector<std::string>& args); // video_cmd.cpp
+
 namespace {
 
 // A mistake in the command line (exit code 2): the message, and the usage text unless show_usage is false.
@@ -1345,7 +1347,14 @@ void usage() {
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
-        "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n");
+        "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
+        "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
+        "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume] [--overwrite]\n"
+        "                    [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet] [--stop-after <frames>]\n"
+        "                    makes a video in one of the four output modes, audio and subtitles copied; the output is written\n"
+        "                    about once a second and named <name>.partial.<ext> until it is finished; after Ctrl+C or a crash\n"
+        "                    --resume continues where it stopped (an MP4 then ends fragmented; --rewrite makes it standard).\n"
+        "                    Frames are made by a bicubic stand-in for now.\n");
 }
 
 }  // namespace
@@ -1390,6 +1399,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
+        if (cmd == "video") return cmd_video(args);
         usage();
         return 2;
     } catch (const UsageError& e) {

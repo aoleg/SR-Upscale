@@ -9,6 +9,7 @@
 #include "VideoTypes.h"
 
 struct AVIOContext;
+struct AVFormatContext;
 
 namespace srup_video::detail
 {
@@ -47,5 +48,19 @@ namespace srup_video::detail
         uint64_t pos_ = 0;
         bool failed_ = false;
         AVIOContext* avio_ = nullptr;
+    };
+
+    // A demuxer over an InputFile: opened, stream facts read (avformat_find_stream_info).
+    struct Demuxer
+    {
+        InputFile file;
+        AVFormatContext* fmt = nullptr;
+
+        Demuxer() = default;
+        ~Demuxer() { Close(); }
+        Demuxer(Demuxer const&) = delete;
+        Demuxer& operator=(Demuxer const&) = delete;
+        void Close();
+        Status Open(std::wstring const& path, std::function<uint64_t()> const& readableLength);
     };
 }

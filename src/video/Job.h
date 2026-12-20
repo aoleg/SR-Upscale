@@ -61,6 +61,7 @@ namespace srup_video
         bool copyAudio = true; // audio, subtitles, attachments and chapters, as StreamsToCopy allows
         std::wstring unfinishedListFolder; // where the list of unfinished jobs is kept; empty = no list
         bool overwrite = false; // replace an existing output file at the end (else creation fails if it exists)
+        std::string encoderNameOverride; // test aid (WriterOptions::encoderNameOverride); stored in the job file
     };
 
     // What a job file says, plus how far the output has got: for the queue to show a paused job at start.

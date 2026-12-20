@@ -116,6 +116,16 @@ namespace srup_video
         // are then plain fragments with frag_discont and the next fragment number; the file stays fragmented.
         bool append = false;
         int32_t nextFragmentIndex = 1;
+        // Also for a resume: what the file already holds, as timestamps in the file's own stream time bases (the
+        // job reads them from the file's last pieces). Frames for which AlreadyWritten is true are not to be made
+        // again; copied packets at or before copiedUpTo[i] (aligned with copyStreams; kNoTimestamp = none) are dropped.
+        int64_t videoUpTo = kNoTimestamp;
+        std::vector<int64_t> copiedUpTo;
+        // MP4 append: each track's edit-list shift as the file's header gives it (PieceScan::trackShift; stream order:
+        // the video, then the copies). The muxer starts every track of a discontinuous fragment at the first packet's
+        // dts - pts, while the kept header's edit lists were made for the first session's start; the writer offsets
+        // each track's timestamps so that the file reads back with the source's timestamps.
+        std::vector<int64_t> trackShift;
         // Uninterrupted MP4: written as fragments while running (hybrid_fragmented) and turned into an ordinary MP4
         // by Finish. False after a resume, so the file stays plain fragmented MP4.
         bool finalizeStandard = true;
@@ -155,5 +165,7 @@ namespace srup_video
         virtual WriterIoStats Stats() const = 0; // any thread
         virtual std::string EncoderName() const = 0; // FFmpeg's name of the encoder opened ("h264_nvenc")
         virtual int64_t LastVideoPts() const = 0; // of the last frame in a written piece; kNoTimestamp before
+        // Resume: whether the file already holds the frame with this source timestamp (options.videoUpTo).
+        virtual bool AlreadyWritten(int64_t sourcePts) const = 0;
     };
 }

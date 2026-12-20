@@ -175,6 +175,9 @@ namespace srup_video
         int64_t durationPts = 0;  // of the video stream, in timeBase; 0 when unknown
         double durationSeconds = 0.0;
         int64_t frameCountEstimate = 0; // from the container's count or duration x rate; exact only after a full read
+        // The file's start time over all its streams, in microseconds (0 when unknown): the origin of the output's
+        // time line (output timestamps are the source's minus this).
+        int64_t startMicroseconds = 0;
 
         std::vector<StreamSummary> streams; // every stream of the file, video included
         int32_t chapterCount = 0;
