@@ -25,10 +25,21 @@
         "SRUP_TEST_SWITCHES": "ON",
         "SRUP_TESTS": "ON"
       }
+    },
+    {
+      "name": "ci",
+      "displayName": "Release architectures with the unit tests, no RELEASE folder (the engine workflow)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/ci",
+      "cacheVariables": {
+        "SRUP_RELEASE_DIR": "",
+        "SRUP_TESTS": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
-    { "name": "dev", "configurePreset": "dev" }
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "ci", "configurePreset": "ci" }
   ]
 }

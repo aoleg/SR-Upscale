@@ -6,7 +6,7 @@
 # The pull-request workflow (.github/workflows/tests.yml) runs exactly that.
 #
 # srup_unit_api: the engine's C API on the CPU (test_api_*.cpp: image loading, tile grids, model file checks), linked
-# with the engine library. Built only inside the main build with SRUP_TESTS=ON (on in the dev preset), which needs the
+# with the engine library. Built only inside the main build with SRUP_TESTS=ON (on in the dev and ci presets), which needs the
 # CUDA toolkit to compile the engine; it runs on any machine, a GPU is not used.
 cmake_minimum_required(VERSION 3.26)
 

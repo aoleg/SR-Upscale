@@ -3,7 +3,8 @@
 # the tests; the same command runs them locally.
 #
 # The engine tests that link the CUDA engine (srup_unit_api) are not built here: they need the CUDA Toolkit and a long
-# CUTLASS build. They build with the dev preset (SRUP_TESTS=ON) and run with ctest in build\dev.
+# CUTLASS build. The engine workflow (engine.yml) builds and runs them when the engine or the tests change; locally they
+# build with the dev preset (SRUP_TESTS=ON) and run with ctest in build\dev.
 name: Tests
 
 on:
