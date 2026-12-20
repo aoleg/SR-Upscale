@@ -433,8 +433,6 @@ namespace winrt::SRUpscale::implementation
         m_pipeline.Start(m_runIds);
         m_runWrites.clear();
         m_runItem = 0;
-        m_runSaved = 0;
-        m_runFailed = 0;
         m_runSkipped = 0;
         m_reportsFailed.clear();
         m_scanNote.clear();
@@ -472,7 +470,7 @@ namespace winrt::SRUpscale::implementation
         LoadSelectedModel([this, generation](bool ok) {
             if (!m_running || generation != m_runGeneration) return;
             if (ok) PumpRun();
-            else FinishRun(false);
+            else FinishRun(false, true); // nothing ran: the model did not load
         });
     }
 
@@ -675,7 +673,6 @@ namespace winrt::SRUpscale::implementation
                     {
                         item->state = ItemState::Failed;
                         item->error = self->m_work[id].error;
-                        ++self->m_runFailed;
                         self->AppendReport(id, "failed", item->error);
                     }
                     self->RefreshRow(id);
@@ -806,7 +803,6 @@ namespace winrt::SRUpscale::implementation
         }
         m_pipeline.RunEnded(id, false, false);
         item->state = ItemState::Failed;
-        ++m_runFailed;
         if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
         {
             item->error = Str(L"ErrorNoGraphicsMemory");
@@ -832,7 +828,7 @@ namespace winrt::SRUpscale::implementation
                 if (m_loadedDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")"; // names the card
                 ShowMessage(hstring(text), InfoBarSeverity::Error);
             }
-            FinishRun(false);
+            FinishRun(false, true);
             return;
         }
         PumpRun();
@@ -861,7 +857,7 @@ namespace winrt::SRUpscale::implementation
         FinishRun(true);
     }
 
-    void MainWindow::FinishRun(bool cancelled)
+    void MainWindow::FinishRun(bool cancelled, bool stopped)
     {
         if (!m_running) return;
         m_running = false;
@@ -879,9 +875,18 @@ namespace winrt::SRUpscale::implementation
         if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
         else
         {
-            size_t const total = m_runIds.size() - m_runSkipped;
-            hstring status = m_runFailed ? StrF(L"RunStatusDoneFailed", {std::to_wstring(total - m_runFailed), std::to_wstring(total)})
-                                         : StrF(L"RunStatusDone", {std::to_wstring(total)});
+            // Counted from the files themselves: written or being written, or upscaled and kept for Save as. A run
+            // that stopped early (the model did not load, the graphics card was lost or full) says so.
+            size_t total = 0, upscaled = 0;
+            for (uint64_t runId : m_runIds)
+                if (QueueItem const* item = m_queue.Find(runId); item && item->state != ItemState::Skipped)
+                {
+                    ++total;
+                    if (item->state == ItemState::Saving || item->state == ItemState::Saved || item->state == ItemState::Finished) ++upscaled;
+                }
+            hstring status = stopped            ? StrF(L"RunStatusStopped", {std::to_wstring(upscaled), std::to_wstring(total)})
+                             : upscaled < total ? StrF(L"RunStatusDoneFailed", {std::to_wstring(upscaled), std::to_wstring(total)})
+                                                : StrF(L"RunStatusDone", {std::to_wstring(total)});
             if (m_runSkipped) status = StrF(L"RunStatusSkipped", {std::wstring(status), std::to_wstring(m_runSkipped)});
             RunStatusText().Text(status);
             // The taskbar button flashes when a run ends while the window is in the background (UI design 9).
@@ -1217,79 +1222,103 @@ namespace winrt::SRUpscale::implementation
            PixelSize bucket, int8_t knownBw) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
-            std::vector<uint8_t> rgb;
-            if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
-            EngineError e = ComposeResult(*job, post, rgb);
-            int32_t width = job->Grid().output_width, height = job->Grid().output_height;
-            if (e.Ok() && bucket.w > 0)
-            {
-                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
-                {
-                    rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
-                    width = int32_t(bucket.w);
-                    height = int32_t(bucket.h);
-                }
-                // The result is exactly the bucket, or nothing is written.
-                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
-                {
-                    e.status = SRUP_E_INTERNAL;
-                    e.message = "the result is not the size of its bucket";
-                }
-            }
-            // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
-            // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
-            std::vector<uint8_t> grey;
-            if (e.Ok() && greyAsGrey)
-            {
-                srup_image const* const src = source.get();
-                int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
-                if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
-                {
-                    LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
-                    rgb.clear();
-                    rgb.shrink_to_fit();
-                }
-            }
+            // Out of memory here (a large result while other files are prepared) fails this file only: the window
+            // always hears of the write, so the run goes on.
+            EngineError e;
             srup_record* record = nullptr;
-            if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
+            SidecarCopy copied;
+            try
             {
-                srup_record_extra x{};
-                api.srup_record_extra_init(&x);
-                x.app_version = kAppVersion;
-                x.source_name = name.c_str();
-                char const* sha = api.srup_image_sha256(source.get());
-                x.source_sha256 = sha && *sha ? sha : nullptr;
-                x.source_width = int32_t(sourceSize.w);
-                x.source_height = int32_t(sourceSize.h);
-                x.options_json = options.c_str();
-                e = CaptureError(api, api.srup_job_record(job->Get(), &x, &record));
+                std::vector<uint8_t> rgb;
+                if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+                e = ComposeResult(*job, post, rgb);
+                int32_t width = job->Grid().output_width, height = job->Grid().output_height;
+                if (e.Ok() && bucket.w > 0)
+                {
+                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
+                    {
+                        rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
+                        width = int32_t(bucket.w);
+                        height = int32_t(bucket.h);
+                    }
+                    // The result is exactly the bucket, or nothing is written.
+                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
+                    {
+                        e.status = SRUP_E_INTERNAL;
+                        e.message = "the result is not the size of its bucket";
+                    }
+                }
+                // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
+                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
+                std::vector<uint8_t> grey;
+                if (e.Ok() && greyAsGrey)
+                {
+                    srup_image const* const src = source.get();
+                    int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
+                    if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
+                    {
+                        LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
+                        rgb.clear();
+                        rgb.shrink_to_fit();
+                    }
+                }
+                if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
+                {
+                    srup_record_extra x{};
+                    api.srup_record_extra_init(&x);
+                    x.app_version = kAppVersion;
+                    x.source_name = name.c_str();
+                    char const* sha = api.srup_image_sha256(source.get());
+                    x.source_sha256 = sha && *sha ? sha : nullptr;
+                    x.source_width = int32_t(sourceSize.w);
+                    x.source_height = int32_t(sourceSize.h);
+                    x.options_json = options.c_str();
+                    e = CaptureError(api, api.srup_job_record(job->Get(), &x, &record));
+                }
+                if (e.Ok())
+                {
+                    srup_image_write_options pw{};
+                    api.srup_image_write_options_init(&pw);
+                    pw.path = path.c_str();
+                    pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
+                                   : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
+                                                                  : SRUP_FILE_TYPE_PNG;
+                    pw.jpeg_quality = jpegQuality;
+                    pw.width = width;
+                    pw.height = height;
+                    pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
+                    pw.pixels = grey.empty() ? rgb.data() : grey.data();
+                    pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
+                    pw.record = record;
+                    pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
+                    pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
+                    e = CaptureError(api, api.srup_image_write(&pw));
+                }
+                rgb.clear();
+                rgb.shrink_to_fit();
+                grey.clear();
+                grey.shrink_to_fit();
+                if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             }
-            if (e.Ok())
+            catch (std::bad_alloc const&)
             {
-                srup_image_write_options pw{};
-                api.srup_image_write_options_init(&pw);
-                pw.path = path.c_str();
-                pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
-                               : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
-                                                              : SRUP_FILE_TYPE_PNG;
-                pw.jpeg_quality = jpegQuality;
-                pw.width = width;
-                pw.height = height;
-                pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
-                pw.pixels = grey.empty() ? rgb.data() : grey.data();
-                pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
-                pw.record = record;
-                pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
-                pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
-                e = CaptureError(api, api.srup_image_write(&pw));
+                e = EngineError{};
+                e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                e.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+            }
+            catch (std::exception const& ex)
+            {
+                e = EngineError{};
+                e.status = SRUP_E_INTERNAL;
+                e.message = ex.what();
+            }
+            catch (hresult_error const& ex)
+            {
+                e = EngineError{};
+                e.status = SRUP_E_INTERNAL;
+                e.message = ToUtf8(ex.message());
             }
             if (record) api.srup_record_destroy(record);
-            rgb.clear();
-            rgb.shrink_to_fit();
-            grey.clear();
-            grey.shrink_to_fit();
-            SidecarCopy copied;
-            if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
@@ -1338,7 +1367,6 @@ namespace winrt::SRUpscale::implementation
         {
             item->state = ItemState::Failed;
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
-            ++m_runFailed;
             if (ofRun) AppendReport(id, "failed", item->error);
         }
         RefreshRow(id);
