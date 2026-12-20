@@ -6,6 +6,7 @@
 
 #include "AppContext.h"
 #include "Buckets.h"
+#include "MemoryCheck.h"
 #include "Pickers.h"
 
 #include <algorithm>
@@ -170,8 +171,18 @@ namespace winrt::SRUpscale::implementation
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);
         }
+        // Each model with the graphics memory the engine's estimate gives for it with the engine settings here (UI
+        // design 7), before its path.
+        srup_int8_path const int8 = s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        srup_attention const attention = s.int8Attention ? SRUP_ATTENTION_INT8 : s.flashAttention ? SRUP_ATTENTION_FLASH2 : SRUP_ATTENTION_MEA;
         for (auto const& m : c.transformers)
-            ModelList().Items().Append(ListRow(DescribeModel(m.info), m.path, nullptr, m.path));
+        {
+            srup_memory_estimate e{};
+            std::wstring caption = m.path;
+            if (!c.vae.path.empty() && EstimateMemory(Ctx().engine, m.info, c.vae.info, int8, attention, nullptr, e) && e.device_total)
+                caption = std::wstring(StrF(L"ModelRowCaption", {FormatBytes(e.device_total), m.path}));
+            ModelList().Items().Append(ListRow(DescribeModel(m.info), caption, nullptr, m.path));
+        }
         if (!c.vae.path.empty())
             ModelList().Items().Append(ListRow(StrF(L"VaeRowTitle", {FormatBytes(c.vae.info.file_bytes)}).c_str(), c.vae.path, nullptr, c.vae.path));
         else ModelList().Items().Append(ListRow(std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")), nullptr));

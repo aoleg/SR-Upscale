@@ -268,24 +268,15 @@ namespace winrt::SRUpscale::implementation
 
     // ---- downloads ---------------------------------------------------------------------------------------------
 
-    // The VAE: any VAE will do. An upscaler: a file the engine identified as that one. A Flash file is not identified
-    // by this engine build yet (the variant comes with the Flash port), so it is known by its exact size until then.
+    // The VAE: any VAE will do. An upscaler: a file the engine identified as that one (model, generation, precision).
     bool MainWindow::Installed(DownloadFile const& f) const
     {
         if (f.kind == DownloadKind::Vae) return !m_catalog.vae.path.empty();
-        DownloadFile const* flash = FindDownload("flash-int8");
+        std::string_view const id = f.id;
+        srup_variant const variant = id == "flash-int8" ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B;
+        srup_precision const precision = id == "bf16" ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
         for (auto const& m : m_catalog.transformers)
-        {
-            bool const isFlash = flash && m.info.file_bytes == flash->bytes && m.info.precision == SRUP_PRECISION_INT8_CONVROT;
-            if (&f == flash)
-            {
-                if (isFlash) return true;
-                continue;
-            }
-            if (isFlash || m.info.generation != SRUP_GEN_B) continue;
-            srup_precision const precision = std::string_view(f.id) == "bf16" ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
-            if (m.info.precision == precision) return true;
-        }
+            if (m.info.variant == variant && m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
         return false;
     }
 

@@ -190,6 +190,7 @@
   <data name="ModelNone" xml:space="preserve"><value>no model</value></data>
   <data name="ModelProblemHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ModelProblemMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
+  <data name="ModelRowCaption" xml:space="preserve"><value>Needs about {0} of graphics memory. {1}</value></data>
   <data name="ModelScaleFallback" xml:space="preserve"><value>{0} is not available with this model; using 2x.</value></data>
   <data name="ModelStatusCannotCreate" xml:space="preserve"><value>Cannot create the folder {0}</value></data>
   <data name="ModelStatusEjected" xml:space="preserve"><value>Ejected. Press Eject again or Upscale to load it.</value></data>
