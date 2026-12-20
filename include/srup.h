@@ -117,6 +117,13 @@ typedef enum srup_generation {
 } srup_generation;
 typedef enum srup_precision { SRUP_PRECISION_BF16 = 0, SRUP_PRECISION_INT8_CONVROT = 1 } srup_precision;
 typedef enum srup_vae_layout { SRUP_VAE_NONE = 0, SRUP_VAE_BFL = 1, SRUP_VAE_DIFFUSERS = 2 } srup_vae_layout;
+/* Which model a transformer file holds (by its tensor names and shapes). */
+typedef enum srup_variant {
+    SRUP_VARIANT_NONE = 0,  /* not a usable transformer (VAEs, unknown files) */
+    SRUP_VARIANT_4B = 1,    /* Kandinsky ImageSR 2.0 (4B): 50 blocks of full width; generation tells official or repack */
+    SRUP_VARIANT_FLASH = 2, /* Kandinsky ImageSR 2.0 Flash (2B): 47 blocks of varying width, neighbourhood attention */
+    SRUP_VARIANT_OTHER = 3  /* another uniform shape the engine runs like the 4B model (such as a pruned 2.7B) */
+} srup_variant;
 
 #define SRUP_SCALE_X1 0x1u
 #define SRUP_SCALE_X2 0x2u
@@ -134,23 +141,40 @@ typedef struct srup_file_info {
     uint64_t device_bytes_dequant; /* INT8 files: weights with SRUP_INT8_DEQUANT; otherwise equal to device_bytes */
     char fingerprint[72];          /* "sha256:" + 64 hex digits of size, header and three 1 MiB data samples */
     char reason[256];              /* UTF-8: why the file is unknown or unusable */
+    srup_variant variant;          /* transformers; SRUP_VARIANT_NONE otherwise */
 } srup_file_info;
 SRUP_API void srup_file_info_init(srup_file_info* info);
 /* Reads the safetensors header and about 3 MiB of data; loads no weights. SRUP_OK also for an unrecognised file
    (kind SRUP_FILE_UNKNOWN, reason filled); errors only when the file cannot be read. */
 SRUP_API srup_status srup_identify_file(const wchar_t* path, srup_file_info* out);
 
+/* How a picture is cut into tiles. */
+typedef enum srup_tiling {
+    /* The default: tiles fitted to the picture. One tile size per job, width and height chosen separately from 896
+       to 1152 output pixels in steps of 32; the fewest tiles that cover the picture with neighbours overlapping by at
+       least overlap * 1024 output pixels (256 at the default 0.25); the last tile of a row or column flush with the
+       picture's edge; a picture smaller than 896 pixels on a side padded (replicate) up to 896 on that side. */
+    SRUP_TILING_FITTED = 0,
+    /* The reference's grid of 1024 x 1024 tiles with the overlap a fraction of the tile, as earlier versions (to
+       reproduce their results bit for bit). */
+    SRUP_TILING_GRID1024 = 1
+} srup_tiling;
+
 typedef struct srup_grid {
     uint32_t size;
     int32_t width, height;               /* input size (after any pre-resize) */
     int32_t scale;                       /* 1, 2 or 4 */
     double overlap;                      /* (0, 1) */
-    int32_t tile;                        /* output tile edge, 1024 */
+    int32_t tile;                        /* output tile edge: the larger of tile_width and tile_height */
     int32_t input_tile;                  /* tile / scale */
-    int32_t stride;                      /* input pixels between tile origins */
+    int32_t stride;                      /* input pixels between tile origins (grid1024; fitted: the larger of the
+                                            column and row strides) */
     int32_t padded_width, padded_height; /* input after replicate padding to at least one tile */
     int32_t output_width, output_height; /* width * scale, height * scale: the result */
     int32_t rows, cols, tile_count;      /* tile index = row * cols + col */
+    /* Added with fitted tiles (a caller with an older, shorter struct gets them cut off and fitted tiling): */
+    int32_t tile_width, tile_height; /* output tile size; 1024 x 1024 with grid1024 */
+    srup_tiling tiling;              /* the plan; srup_grid_tile and srup_grid_order_nearest recompute it from here */
 } srup_grid;
 
 #define SRUP_BORDER_TOP 0x1u
@@ -161,14 +185,17 @@ typedef struct srup_grid {
 typedef struct srup_tile_info {
     uint32_t size;
     int32_t index, row, col;
-    srup_rect input;   /* crop of the padded input (input_tile square) */
-    srup_rect output;  /* the tile in output pixels (tile square; may reach into the padding) */
+    srup_rect input;   /* crop of the padded input (tile_width / scale x tile_height / scale) */
+    srup_rect output;  /* the tile in output pixels (tile_width x tile_height; may reach into the padding) */
     srup_rect visible; /* output clipped to the result */
     uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the window is flat */
     uint64_t seed;     /* derived from the job seed and (row, col); reserved for per-tile noise */
 } srup_tile_info;
 
+/* The tile plan of a job with these settings. srup_grid_compute is srup_grid_compute_ex with SRUP_TILING_FITTED. */
 SRUP_API srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out);
+SRUP_API srup_status srup_grid_compute_ex(int32_t width, int32_t height, int32_t scale, double overlap,
+                                          srup_tiling tiling, srup_grid* out);
 SRUP_API srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out);
 /* All tile indices (count must be tile_count), nearest first to the output pixel (x, y): distance to the centre of
    the tile's visible rectangle, ties by index. */
@@ -248,18 +275,19 @@ typedef struct srup_job_settings {
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
+    srup_tiling tiling;       /* default SRUP_TILING_FITTED; a caller with an older, shorter struct gets fitted */
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
 typedef struct srup_job srup_job;
-/* Copies the image (planar float32, padded). The grid follows from the image size, scale and overlap. */
+/* Copies the image (planar float32, padded). The grid follows from the image size, scale, overlap and tiling. */
 SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_settings* settings, srup_job** out);
 SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
 SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
 SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
-/* One computed tile's pixels: the full tile square (tile x tile), row 0 = tile top. SRUP_E_TILES_MISSING if the
+/* One computed tile's pixels: the full tile (tile_width x tile_height of the grid), row 0 = tile top. SRUP_E_TILES_MISSING if the
    tile is not computed. Any thread, also inside the tile callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);

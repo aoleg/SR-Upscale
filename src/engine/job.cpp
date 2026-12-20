@@ -103,7 +103,7 @@ int window_table_mismatches() {
 }
 
 Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s) {
-    grid_ = make_grid(W, H, s.scale, s.overlap);
+    grid_ = make_grid(W, H, s.scale, s.overlap, s.tiling == SRUP_TILING_GRID1024 ? Tiling::Grid1024 : Tiling::Fitted);
     // planar float32 v / 255 (as the reference's NumPy conversion), replicate-padded to at least one tile
     std::vector<float> planar(static_cast<size_t>(3) * W * H);
     const size_t n = static_cast<size_t>(W) * H;

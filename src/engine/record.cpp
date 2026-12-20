@@ -35,7 +35,8 @@ namespace {
 constexpr const char* kRecordKeyword = "SR-Upscale-Record";
 constexpr const char* kRecordTitle = "SR Upscale parameters";
 constexpr const char* kSoftwareName = "SR Upscale";
-constexpr int kMajor = 1, kMinor = 0;
+// 1.1: "upscale.tiling" (a record without it is from the 1024 grid)
+constexpr int kMajor = 1, kMinor = 1;
 constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t c = 0) {
@@ -619,7 +620,7 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         j += "  \"upscale\": {\"scale\": " + std::to_string(s.scale);
         if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity);
         j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
-             ", \"overlap\": " + num(s.overlap) + "},\n";
+             ", \"overlap\": " + num(s.overlap) + ", \"tiling\": " + q(tiling_name(g)) + "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"precision\": \"" +
              precision_name(b.transformer.precision) + "\", \"bytes\": " + std::to_string(b.transformer.file_bytes) +

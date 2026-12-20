@@ -12,7 +12,11 @@ struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
 };
 
+enum class Tiling { Fitted = 0, Grid1024 = 1 };  // srup_tiling
+
 struct Grid {
+    Tiling tiling = Tiling::Grid1024;  // the plan this grid was made with
+    int tile_w = kTileOut, tile_h = kTileOut;  // output tile size
     int W = 0, H = 0;  // input size
     int scale = 0;
     double overlap = 0;
@@ -35,7 +39,9 @@ struct Grid {
 };
 
 // Throws std::invalid_argument on a bad size, scale or overlap.
-Grid make_grid(int W, int H, int scale, double overlap);
+Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling = Tiling::Grid1024);
+// The plan's name in the record: "fitted-896-1152" or "grid1024".
+const char* tiling_name(const Grid& g);
 
 // Per-tile seed from a job seed and the tile's grid position (splitmix64); reserved for per-tile noise.
 uint64_t tile_seed(int64_t job_seed, int row, int col);

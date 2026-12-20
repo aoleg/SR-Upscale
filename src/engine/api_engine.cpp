@@ -219,6 +219,7 @@ srup_job_settings default_settings() {
     s.attention = SRUP_ATTENTION_DEFAULT;
     s.exact_input = 0;
     s.seed = 0;
+    s.tiling = SRUP_TILING_FITTED;
     return s;
 }
 
@@ -296,6 +297,8 @@ void validate_settings(const srup_job_settings& s) {
     if (s.attention < SRUP_ATTENTION_DEFAULT || s.attention > SRUP_ATTENTION_NAIVE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
+    if (s.tiling != SRUP_TILING_FITTED && s.tiling != SRUP_TILING_GRID1024)
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
 }
 
 // Runs one tile through bicubic, encode, predict and decode; returns its BF16 pixels.
@@ -689,14 +692,7 @@ srup_status srup_job_destroy(srup_job* job) {
 srup_status srup_job_get_grid(const srup_job* job, srup_grid* out) {
     return api_guard([&] {
         if (!job || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "job or out is null");
-        const Grid& g = job->job->grid();
-        srup_grid r{};
-        r.size = sizeof r;
-        r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
-        r.tile = kTileOut, r.input_tile = g.lq, r.stride = g.stride;
-        r.padded_width = g.Wp, r.padded_height = g.Hp, r.output_width = g.outW, r.output_height = g.outH;
-        r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
-        write_struct(out, r);
+        write_struct(out, grid_struct(job->job->grid()));
         return SRUP_OK;
     });
 }

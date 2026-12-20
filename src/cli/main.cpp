@@ -450,7 +450,7 @@ const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-r
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
-                                                 "colorize-local-batch"};
+                                                 "colorize-local-batch", "tiling"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -719,6 +719,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
     js.attention = attention_enum(o.get("attention", default_attention()));
     js.exact_input = o.has("exact-input") ? 1 : 0;
     js.seed = std::stoll(o.get("seed", "0"));
+    {
+        const std::string tl = o.get("tiling", "fitted");
+        if (tl == "fitted") js.tiling = SRUP_TILING_FITTED;
+        else if (tl == "grid1024") js.tiling = SRUP_TILING_GRID1024;
+        else throw UsageError("--tiling takes fitted or grid1024", false);
+    }
     Stopwatch sw_all;
     Stopwatch sw;
     srup_image* img = nullptr;
@@ -1310,8 +1316,9 @@ void usage() {
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
-        "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
-        "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling fitted|grid1024]\n"
+        "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--identity]\n"
+        "                    [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"

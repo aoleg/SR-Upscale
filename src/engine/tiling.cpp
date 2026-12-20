@@ -12,7 +12,11 @@ namespace {
 constexpr int64_t kMaxTiles = 1000000;  // far more than any image needs (20000 x 20000 pixels at x4 and overlap 0.25 is about 11000)
 }
 
-Grid make_grid(int W, int H, int scale, double overlap) {
+const char* tiling_name(const Grid& g) { return g.tiling == Tiling::Fitted ? "fitted-896-1152" : "grid1024"; }
+
+Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling) {
+    // Fitted tiles are not built yet: until they are, every job runs the 1024 grid and says so in its record.
+    (void)tiling;
     if (scale != 1 && scale != 2 && scale != 4) throw std::invalid_argument("scale must be 1, 2 or 4");
     // Not 0: tiles that only touch leave a seam, because the blend weight of a tile's first row and column is 0.
     if (!(overlap > 0.0 && overlap < 1.0)) throw std::invalid_argument("overlap must lie in (0, 1)");
