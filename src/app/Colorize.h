@@ -38,9 +38,10 @@ namespace srup_app
     using ChromaMap = std::shared_ptr<std::vector<float> const>;
     using ChromaMaps = std::map<std::string, ChromaMap>; // by colorizer id
 
-    // The record's "colorize" object, as the command line writes it: {"model": ..., "strength": ...}, the strength
-    // being the share of the predicted colours in the result (the weight, less Keep tone).
-    std::string ColorizeRecordJson(std::string const& modelId, double strength);
+    // The record's "colorize" object, as the command line writes it: {"model": ..., "strength": ..., "tone": ...}, the
+    // strength being the share of the predicted colours in the result (the weight, less Keep tone), the tone the tone
+    // matching of the network's input (srup_colorize_options.tone; the app predicts with the engine's default).
+    std::string ColorizeRecordJson(std::string const& modelId, double strength, double tone = SRUP_COLORIZE_TONE);
 
     class Colorizers
     {

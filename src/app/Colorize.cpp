@@ -73,10 +73,11 @@ namespace srup_app
         return std::clamp((kColorizeNone - residue) / (kColorizeNone - kColorizeAll), 0.0, 1.0);
     }
 
-    std::string ColorizeRecordJson(std::string const& modelId, double strength)
+    std::string ColorizeRecordJson(std::string const& modelId, double strength, double tone)
     {
         double const s = std::round(std::clamp(strength, 0.0, 1.0) * 10000.0) / 10000.0;
-        return "{\"model\": " + JsonString(modelId) + ", \"strength\": " + Number(s) + "}";
+        double const t = std::round(std::clamp(tone, 0.0, 1.0) * 10000.0) / 10000.0;
+        return "{\"model\": " + JsonString(modelId) + ", \"strength\": " + Number(s) + ", \"tone\": " + Number(t) + "}";
     }
 
     Colorizers::~Colorizers() { Release(); }
