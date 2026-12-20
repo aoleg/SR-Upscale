@@ -140,6 +140,10 @@
   <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The file stores the settings it was made with: opening it again restores them.</value></data>
   <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
   <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
+  <data name="FrameBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Previous frame</value></data>
+  <data name="FrameBackButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Previous frame (Left arrow)</value></data>
+  <data name="FrameForwardButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Next frame</value></data>
+  <data name="FrameForwardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Next frame (Right arrow)</value></data>
   <data name="GpuCard" xml:space="preserve"><value>{0} ({1})</value></data>
   <data name="GpuCardUnsupported" xml:space="preserve"><value>{0} ({1}) (not supported)</value></data>
   <data name="GpuHeader.Text" xml:space="preserve"><value>Graphics cards</value></data>
@@ -280,6 +284,17 @@
   <data name="PickOutputFolderTitle" xml:space="preserve"><value>Output folder</value></data>
   <data name="PickTreeCopyFolderTitle" xml:space="preserve"><value>Where the copy of the folder tree goes</value></data>
   <data name="PickVaeFolderTitle" xml:space="preserve"><value>VAE folder</value></data>
+  <data name="PlayButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Play</value></data>
+  <data name="PlayButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Play the processed part (Space)</value></data>
+  <data name="PlayerPause" xml:space="preserve"><value>Pause (Space)</value></data>
+  <data name="PlayerPauseName" xml:space="preserve"><value>Pause</value></data>
+  <data name="PlayerPlay" xml:space="preserve"><value>Play the processed part (Space)</value></data>
+  <data name="PlayerPlayName" xml:space="preserve"><value>Play</value></data>
+  <data name="PlayerPosition" xml:space="preserve"><value>Frame {0}   {1} / {2}</value></data>
+  <data name="PlayerProcessedAll" xml:space="preserve"><value>The whole video is processed</value></data>
+  <data name="PlayerProcessedNone" xml:space="preserve"><value>Nothing is processed yet: each frame shown is upscaled on its own</value></data>
+  <data name="PlayerProcessedUpTo" xml:space="preserve"><value>Processed up to {0}; frames after that are upscaled on their own when shown</value></data>
+  <data name="PlayerTestFailed" xml:space="preserve"><value>The test video could not be opened: {0}</value></data>
   <data name="QueueClearItem.Text" xml:space="preserve"><value>Clear all</value></data>
   <data name="QueueDone" xml:space="preserve"><value>, {0} done</value></data>
   <data name="QueueFilesMany" xml:space="preserve"><value>{0} files</value></data>
@@ -408,6 +423,7 @@
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
   <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps a small source at the resolution set, with more detail made up by the model; otherwise it goes to a lower tier at x2.</value></data>

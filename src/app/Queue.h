@@ -27,9 +27,16 @@ namespace srup_app
         Skipped,   // Auto (training buckets): too small for the minimum tier; error holds the reason
     };
 
+    enum class ItemKind
+    {
+        Picture,
+        Video, // shown in the player (MainWindow.Player.cpp)
+    };
+
     struct QueueItem
     {
         uint64_t id = 0;
+        ItemKind kind = ItemKind::Picture;
         std::wstring path;        // full path of the source image
         std::wstring root;        // folder that was scanned, empty for files added one by one
         std::wstring relativeDir; // folder of the file below root ("" at the top or for single files)

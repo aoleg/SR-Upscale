@@ -80,6 +80,7 @@ namespace winrt::SRUpscale::implementation
         for (int i = 1; i < count; ++i)
             if (GetFileAttributesW(argv[i]) != INVALID_FILE_ATTRIBUTES) paths.emplace_back(argv[i]);
         LocalFree(argv);
-        AddPaths(std::move(paths));
+        if (paths.empty()) OpenPlayerTest(); // a test video for the player, when asked for (MainWindow.Player.cpp)
+        else AddPaths(std::move(paths));
     }
 }

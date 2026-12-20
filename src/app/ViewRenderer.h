@@ -39,6 +39,12 @@ namespace srup_app
         void SetAfter(std::shared_ptr<ImagePyramid const> after);
         // Level-0 pixels [x0, x1) x [y0, y1) of the "after" pyramid changed: its cached tiles there are uploaded again.
         void InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
+        // A stream of frames (the video player) drawn in place of the pyramids: `before` stretched over the displayed
+        // image, `after` over it right of the divider (null: "before" everywhere). Each frame is one texture, uploaded
+        // when it changes. ClearStream returns to the pyramids, which are kept meanwhile.
+        void SetStreamFrames(std::shared_ptr<HostImage const> before, std::shared_ptr<HostImage const> after);
+        void ClearStream();
+        bool Streaming() const { return m_streamBefore != nullptr; }
         // How the source maps to the displayed image: `region` of the source fills displayW x displayH.
         void SetGeometry(SourceRect region, double displayW, double displayH);
         // Draws and presents. `dividerX` is the divider's position in physical pixels from the pane's left edge: the
@@ -76,6 +82,9 @@ namespace srup_app
         void DrawLayer(ImagePyramid const& src, SourceRect const& region, uint64_t layer, D2D1_INTERPOLATION_MODE enlarge,
                        D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible);
         void DrawBoth(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, float afterFrom);
+        void DrawStream(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, float afterFrom);
+        // The texture of a stream frame, uploaded again when the frame changed or the device was recreated.
+        ID2D1Bitmap1* StreamBitmap(std::shared_ptr<HostImage const> const& frame, winrt::com_ptr<ID2D1Bitmap1>& bitmap, HostImage const*& uploaded);
         Tile* GetTile(ImagePyramid const& src, uint64_t layer, int level, uint32_t tx, uint32_t ty);
         void Trim();
 
@@ -95,6 +104,10 @@ namespace srup_app
         std::shared_ptr<ImagePyramid const> m_after;
         SourceRect m_region{};
         double m_displayW = 0, m_displayH = 0;
+        std::shared_ptr<HostImage const> m_streamBefore, m_streamAfter;
+        winrt::com_ptr<ID2D1Bitmap1> m_streamBeforeBitmap, m_streamAfterBitmap;
+        HostImage const* m_streamBeforeUploaded = nullptr; // the frame in each texture
+        HostImage const* m_streamAfterUploaded = nullptr;
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0;
         uint64_t m_frame = 0;

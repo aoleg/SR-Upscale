@@ -18,7 +18,9 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "TestSources.h"
 #include "TreeCopy.h"
+#include "VideoPlayer.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
 
@@ -99,6 +101,13 @@ namespace winrt::SRUpscale::implementation
 
         // Viewer, messages, queue
         void OnZoomModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        // The video player's controls (MainWindow.Player.cpp)
+        void OnPlayClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnFrameStepClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTimelineValueChanged(Windows::Foundation::IInspectable const&,
+                                    Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnTimelineKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnTimelineSizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
         void OnIncludeSkippedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnQueueKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
@@ -365,6 +374,36 @@ namespace winrt::SRUpscale::implementation
         void SetViewerCursor(ViewCursor kind);
         void UpdateViewerCursor(Windows::Foundation::Point at);
         Windows::Foundation::Point ViewerPoint(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        // A picture is shown: a decoded file or a still of a video (m_image), or the player's frames.
+        bool ViewerHasPicture() const { return m_image != nullptr || (m_renderer && m_renderer->Streaming()); }
+
+        // The video player (MainWindow.Player.cpp): a video item's frames in the viewer, played where processed and
+        // shown as stills elsewhere, a still's "after" side made through the picture path (m_work, RequestPreview).
+        struct PlayerSources
+        {
+            std::shared_ptr<srup_app::FrameSource> before, after; // after: null when nothing is processed
+            // A test output whose processed part grows (SRUP_PLAYER_TEST): from `growFrom` seconds at `growRate`
+            // seconds of video per second, counted from `growStart` (steady seconds).
+            std::shared_ptr<srup_app::TestSourceBase> grow;
+            double growFrom = 0, growRate = 0, growStart = 0;
+        };
+        void OpenPlayer(uint64_t id);
+        void ClosePlayer();
+        void OnPlayerChanged();
+        void ShowStream(srup_app::VideoPlayer::Pair const& pair);
+        void ShowStill(srup_app::VideoFrame const& frame);
+        void LeaveStill();
+        void UpdatePlayerUi();
+        void UpdateTimeline();
+        void TogglePlay();
+        void StepFrame(int direction);
+        void SeekTo(double seconds);
+        void StartPlayerTicks();
+        void OnPlayerTick();
+        void OnPlayerTimer();
+        bool PlayerKeyDown(Windows::System::VirtualKey key, bool shift);
+        void OpenPlayerTest();
+        std::wstring PlayerTime(double seconds) const;
 
         HWND m_hwnd{nullptr};
         HICON m_iconSmall{nullptr};
@@ -479,6 +518,17 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_wheelAt = 0;
         uint64_t m_menuItemId = 0;                // the row the queue menu acts on (0: none, for a click below the rows)
         std::unique_ptr<srup_app::ViewRenderer> m_renderer;
+        std::unordered_map<uint64_t, PlayerSources> m_videoSources; // the frame sources of each video item
+        std::unique_ptr<srup_app::VideoPlayer> m_player;
+        uint64_t m_playerItem = 0;                  // the video item in the player (0: none)
+        uint64_t m_playerSerial = 0;                // the player's pair last shown
+        int64_t m_stillPts = srup_app::kNoPts;      // the frame shown as a still, its "after" through the picture path
+        bool m_settingTimeline = false;
+        bool m_playerTicking = false;
+        winrt::event_token m_playerTickToken{};
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_playerTimer{nullptr};
+        bool m_playPending = false;                 // play once the seek in progress has landed
+        double m_processedShown = -1;               // the processed end the timeline shows
         srup_app::ViewState m_view;
         std::shared_ptr<srup_app::ImagePyramid const> m_image; // the decoded current file
         uint64_t m_imageId = 0;

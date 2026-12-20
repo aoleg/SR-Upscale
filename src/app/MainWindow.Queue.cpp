@@ -184,6 +184,8 @@ namespace winrt::SRUpscale::implementation
             if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
         if (replacing)
         {
+            ClosePlayer();
+            m_videoSources.clear();
             StopPreview();
             m_work.clear(); // the tiles of the files replaced
             m_sizeById.clear();
@@ -449,6 +451,8 @@ namespace winrt::SRUpscale::implementation
                 m_sizeById.erase(id);
                 if (id == m_previewItem) StopPreview();
                 m_work.erase(id);
+                if (id == m_playerItem) ClosePlayer();
+                m_videoSources.erase(id);
             }
         if (m_queue.Items().empty()) m_queue.Clear(); // also forgets the skipped files
         if (!m_queue.Find(m_current)) m_current = m_queue.Items().empty() ? 0 : m_queue.Items().front().id;
@@ -469,6 +473,8 @@ namespace winrt::SRUpscale::implementation
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
         m_work.erase(id);
+        if (id == m_playerItem) ClosePlayer();
+        m_videoSources.erase(id);
         if (m_current == id)
         {
             m_current = 0;
@@ -505,6 +511,7 @@ namespace winrt::SRUpscale::implementation
             ReleaseWork(previous);
         }
         QueueItem* item = m_queue.Find(id);
+        if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)
         {
             m_current = 0;
@@ -517,6 +524,11 @@ namespace winrt::SRUpscale::implementation
             m_selectingRow = true;
             QueueList().SelectedItem(row->second);
             m_selectingRow = false;
+        }
+        if (item->kind == ItemKind::Video)
+        {
+            OpenPlayer(id);
+            return;
         }
         UpdateSizesText();
         LoadViewerImage(id);
@@ -574,12 +586,15 @@ namespace winrt::SRUpscale::implementation
         InputPlan plan = PlanInput(src, o);
         if (auto w = m_work.find(m_current); w != m_work.end() && w->second.automatic && w->second.key == JobKey()) plan = w->second.plan;
         PixelSize const in = plan.input;
-        PixelSize const out = plan.result;
+        PixelSize out = plan.result;
+        // A video with processed frames: the output's size, at which its stills are shown too (MainWindow.Player.cpp).
+        bool const videoOutput = item->kind == ItemKind::Video && m_player && m_playerItem == m_current && m_player->AfterInfo();
+        if (videoOutput) out = {uint32_t(m_player->AfterInfo()->width), uint32_t(m_player->AfterInfo()->height)};
         auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
         // Auto: a picture too small for the minimum tier has no result size.
         hstring sizes = plan.skipped ? StrF(L"ViewerSizeSkipped", {name, std::to_wstring(src.w), std::to_wstring(src.h)})
                                      : StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
-        if (m_shownReduction < 1) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
+        if (m_shownReduction < 1 && !videoOutput) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
         ViewerSizeText().Text(sizes);
         if (o.resize.mode == ResizeMode::None) ResizeResultText().Text(L"");
         else if (plan.automatic)

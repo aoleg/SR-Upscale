@@ -139,6 +139,8 @@ namespace winrt::SRUpscale::implementation
         else if (r.mode != ResizeMode::None)
             k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
                  std::to_wstring(int(r.condition));
+        // A still of a video (MainWindow.Player.cpp): each frame is a picture of its own.
+        if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == m_current) k += L"|frame " + std::to_wstring(m_stillPts);
         return k;
     }
 
@@ -169,6 +171,21 @@ namespace winrt::SRUpscale::implementation
         {
             if (then) then(false);
             return;
+        }
+        if (item->kind == ItemKind::Video && !w.source)
+        {
+            // A still of a video (MainWindow.Player.cpp): the frame shown, as the viewer has it, is the source.
+            if (id == m_playerItem && m_stillPts != kNoPts && m_imageId == id && m_image && !m_image->levels.empty())
+            {
+                HostImage const& frame = m_image->levels[0];
+                EngineError error;
+                w.source = EngineImageFromPixels(Ctx().engine, int32_t(frame.w), int32_t(frame.h), SRUP_FORMAT_BGRA8, frame.px.get(), frame.stride, error);
+            }
+            if (!w.source)
+            {
+                if (then) then(false);
+                return;
+            }
         }
         w.skipped = false;
         if (then) w.waiters.push_back(std::move(then));
@@ -297,7 +314,8 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(id);
         if (it == m_work.end() || !item) return; // removed meanwhile
         ItemWork& w = it->second;
-        if (source) w.source = source;
+        // A still of a video was given its source by the player: one made for another frame is not kept.
+        if (source && (item->kind == ItemKind::Picture || w.preparingKey == key)) w.source = source;
         if (!w.preparing || w.preparingKey != key) return; // settings changed meanwhile: another preparation runs
         w.preparing = false;
         auto waiters = std::move(w.waiters);
@@ -401,11 +419,12 @@ namespace winrt::SRUpscale::implementation
         }
         std::vector<uint64_t> ids;
         for (auto const& item : m_queue.Items())
-            if (!item.viewOnly &&
+            if (!item.viewOnly && item.kind == ItemKind::Picture &&
                 (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded ||
                  item.state == ItemState::Skipped))
                 ids.push_back(item.id);
-        if (ids.empty() && m_queue.Find(m_current) && !CurrentViewOnly()) ids.push_back(m_current);
+        if (QueueItem const* current = m_queue.Find(m_current); ids.empty() && current && !CurrentViewOnly() && current->kind == ItemKind::Picture)
+            ids.push_back(m_current);
         if (ids.empty()) return;
         // Copy of the folder tree: results already there are done (resume), taken names are not upscaled, and a copy
         // that would land in a source tree stops the run before anything happens.
@@ -1110,7 +1129,7 @@ namespace winrt::SRUpscale::implementation
     {
         UpscaleButtonText().Text(m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
         Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
-        bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly; });
+        bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly && q.kind == ItemKind::Picture; });
         UpscaleButton().IsEnabled(m_running || (m_engine && anyToRun));
         SaveAsButton().IsEnabled(CanSaveCurrent());
     }
@@ -1358,6 +1377,7 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::CanSaveCurrent() const
     {
+        if (m_playerItem != 0 && m_playerItem == m_current) return false; // a still of a video is not saved as a picture
         auto it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return false;
         return it->second.job->TilesDone() == it->second.job->Grid().tile_count;

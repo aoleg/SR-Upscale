@@ -349,6 +349,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel x:Name="MessageArea" Grid.Row="0" Spacing="4" Padding="8,8,8,0">
                     <InfoBar x:Name="ModelBanner" x:Uid="ModelBanner" IsClosable="False" Severity="Informational" />
@@ -409,7 +410,53 @@
                     </Grid>
                 </Grid>
 
-                <Grid x:Name="QueuePanel" Grid.Row="2" Visibility="Collapsed" MaxHeight="220"
+                <!-- The video player's controls under the picture (MainWindow.Player.cpp): the whole video on the timeline, the
+                     processed part marked on its track. Shown for a video. -->
+                <Grid x:Name="VideoBar" Grid.Row="2" Visibility="Collapsed" Padding="8,4,12,4" ColumnSpacing="2"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid.Resources>
+                        <SolidColorBrush x:Key="SliderTrackFill" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFill" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="Transparent" />
+                    </Grid.Resources>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="FrameBackButton" x:Uid="FrameBackButton" Click="OnFrameStepClick" Tag="-1" Width="36" Height="32" Padding="0"
+                            Background="Transparent" BorderThickness="0">
+                        <FontIcon Glyph="&#xE892;" FontSize="14" />
+                    </Button>
+                    <Button x:Name="PlayButton" x:Uid="PlayButton" Grid.Column="1" Click="OnPlayClick" Width="36" Height="32" Padding="0"
+                            Background="Transparent" BorderThickness="0">
+                        <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="14" />
+                    </Button>
+                    <Button x:Name="FrameForwardButton" x:Uid="FrameForwardButton" Grid.Column="2" Click="OnFrameStepClick" Tag="1" Width="36"
+                            Height="32" Padding="0" Background="Transparent" BorderThickness="0">
+                        <FontIcon Glyph="&#xE893;" FontSize="14" />
+                    </Button>
+                    <Grid x:Name="TimelineHost" Grid.Column="3" Margin="8,0,10,0">
+                        <Rectangle x:Name="TimelineTrack" Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center"
+                                   Fill="{ThemeResource ControlStrongFillColorDisabledBrush}" IsHitTestVisible="False" />
+                        <Rectangle x:Name="TimelineProcessed" Height="4" RadiusX="2" RadiusY="2" Margin="9,0,0,0" Width="0" HorizontalAlignment="Left"
+                                   VerticalAlignment="Center" Fill="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False" />
+                        <Slider x:Name="TimelineSlider" x:Uid="TimelineSlider" VerticalAlignment="Center" Minimum="0" Maximum="1" StepFrequency="0.001"
+                                IsThumbToolTipEnabled="False" ValueChanged="OnTimelineValueChanged" PreviewKeyDown="OnTimelineKeyDown"
+                                SizeChanged="OnTimelineSizeChanged" />
+                    </Grid>
+                    <TextBlock x:Name="TimelineText" Grid.Column="4" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+
+                <Grid x:Name="QueuePanel" Grid.Row="3" Visibility="Collapsed" MaxHeight="220"
                       BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
