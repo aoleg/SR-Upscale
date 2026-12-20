@@ -1,4 +1,4 @@
-// Dropping an upscaled PNG (UI design 6.2): the parameter record read back into settings, and the original looked
+// Dropping an upscaled PNG, JPEG or WebP (UI design 6.2): the parameter record read back into settings, and the original looked
 // for beside the result by its recorded name and confirmed by its recorded hash. Plain C++, testable on its own.
 #pragma once
 
@@ -40,6 +40,13 @@ namespace srup_app
         std::string modelGeneration;             // "A", "B"
         std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
         int32_t outputWidth = 0, outputHeight = 0;
+        // Made in Auto (training buckets): options.buckets holds the mode's settings; options.scale and
+        // options.creativity are the picture's (the scale its placement gave, the mode's Creativity), not the ordinary
+        // ones, and are not restored as such.
+        bool automatic = false;
+        // Restore colors: options.colorRestore, colorModel and keepTint hold the record's; the weight it applied to the
+        // picture (information only, -1 when the record has none: off, or made before colour restoration).
+        double colorWeight = -1;
     };
     // False when a required field is missing (the engine's reader has checked the rest).
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);

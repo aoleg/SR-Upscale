@@ -242,7 +242,11 @@ namespace srup_app
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
         if (release && m_deviceUsed)
         {
-            for (int32_t device : m_devices) m_api.srup_device_release(device);
+            auto const releaseDevices = [this] {
+                for (int32_t device : m_devices) m_api.srup_device_release(device);
+            };
+            if (m_releaseGuard) m_releaseGuard(releaseDevices);
+            else releaseDevices();
             m_deviceUsed = false;
         }
     }

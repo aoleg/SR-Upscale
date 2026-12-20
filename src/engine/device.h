@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,8 @@ size_t device_used_bytes();  // total device memory in use (cudaMemGetInfo), all
 // Dedicated VRAM this process may still use (cudaMemGetInfo's free figure: on Windows (WDDM) it is exactly the
 // process's DXGI local-segment budget minus its usage, 0 once the usage is over the budget).
 size_t dedicated_free_bytes();
+// False in a dev build run with SRUP_TEST_NO_MEMORY_CHECK set: the dedicated-memory checks are off (tests).
+bool memory_checks_enabled();
 // The device's DXGI budget minus usage for this process, signed; works before a CUDA context exists. False if
 // DXGI cannot say.
 bool dedicated_slack(long long* slack);
@@ -52,6 +55,36 @@ public:
 private:
     bool prev_;
 };
+
+// Memory growth on a device, one component at a time. A component holds the gate from its free-memory check until
+// its memory has grown to what the check was for: the upscaler's load (check to weights loaded) and run (check to
+// the first tile computed: its working memory is allocated by then and stays), the colouriser's prediction (its
+// working memory is freed again before it returns). So another component's reading of the free figure is never
+// overtaken by this one's allocations. Not owned by a thread: one thread may acquire, another release.
+class GrowthGate {
+public:
+    explicit GrowthGate(int device);  // waits for the device's gate
+    ~GrowthGate() { release(); }
+    GrowthGate(const GrowthGate&) = delete;
+    GrowthGate& operator=(const GrowthGate&) = delete;
+    void release();  // early (idempotent)
+
+private:
+    int device_;
+    bool held_ = true;
+};
+
+// Device bytes held by components other than the upscaler (the colourisers: weights and the scratch they keep
+// between predictions), per device: the upscaler's own working memory is the engine's total less its weights and
+// these.
+void add_other_bytes(int device, long long delta);
+uint64_t other_bytes(int device);
+// Memory such a component keeps between calls only to be faster (the colouriser's working memory): `trim` frees it.
+// The upscaler calls trim_others() with the device's growth gate held, before its memory grows (a load, or a run
+// whose working memory is not allocated yet), so the component is not inside a call then.
+int register_trim(int device, std::function<void()> trim);
+void unregister_trim(int device, int id);
+void trim_others(int device);
 
 class DeviceBuffer {
 public:

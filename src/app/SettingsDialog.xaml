@@ -20,6 +20,7 @@
             <SelectorBarItem x:Name="ModelsSectionItem" x:Uid="ModelsSection" Tag="models" IsSelected="True" />
             <SelectorBarItem x:Name="OutputSectionItem" x:Uid="OutputSection" Tag="output" />
             <SelectorBarItem x:Name="EngineSectionItem" x:Uid="EngineSection" Tag="engine" />
+            <SelectorBarItem x:Name="AdvancedSectionItem" x:Uid="AdvancedSection" Tag="advanced" />
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
         </SelectorBar>
 
@@ -64,6 +65,7 @@
                 <RadioButtons x:Name="OutputLocationRadios" x:Uid="OutputLocationRadios" SelectionChanged="OnOutputLocationChanged">
                     <RadioButton x:Uid="OutputBesideImage" />
                     <RadioButton x:Uid="OutputOneFolder" />
+                    <RadioButton x:Uid="OutputTreeCopy" />
                 </RadioButtons>
                 <TextBox x:Name="SuffixBox" x:Uid="SuffixBox" Width="260" HorizontalAlignment="Left" TextChanged="OnSuffixChanged" />
                 <TextBlock x:Name="SuffixExample" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -75,6 +77,29 @@
                     <TextBox x:Name="OutputFolderBox" x:Uid="OutputFolderBox" IsReadOnly="True" />
                     <Button x:Name="OutputFolderBrowse" x:Uid="OutputFolderBrowse" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseOutputFolder" />
                 </Grid>
+                <Grid x:Name="TreeCopyFolderGrid" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TreeCopyFolderBox" x:Uid="TreeCopyFolderBox" IsReadOnly="True" />
+                    <Button x:Name="TreeCopyFolderBrowse" x:Uid="TreeCopyFolderBrowse" Grid.Column="1" VerticalAlignment="Bottom" Click="OnBrowseTreeCopyFolder" />
+                    <Button x:Name="TreeCopyFolderBeside" x:Uid="TreeCopyFolderBeside" Grid.Column="2" VerticalAlignment="Bottom" Click="OnTreeCopyBesideClick" />
+                </Grid>
+                <ComboBox x:Name="FormatCombo" x:Uid="FormatCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnFormatChanged">
+                    <ComboBoxItem x:Uid="FormatPng" />
+                    <ComboBoxItem x:Uid="FormatJpeg" />
+                    <ComboBoxItem x:Uid="FormatWebp" />
+                </ComboBox>
+                <NumberBox x:Name="JpegQualityBox" x:Uid="JpegQualityBox" Minimum="1" Maximum="100" SmallChange="1" LargeChange="5" Width="220"
+                           HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValidationMode="InvalidInputOverwritten"
+                           ValueChanged="OnJpegQualityChanged" />
+                <TextBlock x:Name="FormatNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ToggleSwitch x:Name="GreySwitch" x:Uid="GreySwitch" Toggled="OnGreyToggled" />
+                <TextBlock x:Uid="GreyNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 
@@ -109,6 +134,51 @@
                     <TextBlock x:Uid="GpuNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Advanced: the training buckets of "Resize before" > "Auto (training buckets)" -->
+        <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
+                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />
+                <ComboBox x:Name="TrainerCombo" x:Uid="TrainerCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="TrainerAiToolkit" />
+                    <ComboBoxItem x:Uid="TrainerMusubi" />
+                </ComboBox>
+                <TextBlock x:Uid="TrainerNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="ResolutionCombo" x:Uid="ResolutionCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged" />
+                <TextBlock x:Uid="ResolutionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="TooSmallCombo" x:Uid="TooSmallCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="TooSmallLower" />
+                    <ComboBoxItem x:Uid="TooSmallX4" />
+                </ComboBox>
+                <TextBlock x:Uid="TooSmallNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="MinimumTierCombo" x:Uid="MinimumTierCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged" />
+                <TextBlock x:Uid="MinimumTierNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="FaithfulCombo" x:Uid="FaithfulCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
+                    <ComboBoxItem x:Uid="FaithfulReduced" />
+                    <ComboBoxItem x:Uid="FaithfulFull" />
+                </ComboBox>
+                <TextBlock x:Uid="FaithfulNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Spacing="2">
+                    <TextBlock x:Uid="DetailSliderHeader" />
+                    <Grid Width="260" HorizontalAlignment="Left">
+                        <Slider x:Name="DetailSlider" x:Uid="DetailSlider" Minimum="0" Maximum="2" StepFrequency="1" TickFrequency="1"
+                                TickPlacement="Outside" SnapsTo="Ticks" IsThumbToolTipEnabled="False" ValueChanged="OnDetailSliderChanged" />
+                    </Grid>
+                    <Grid Width="260" HorizontalAlignment="Left">
+                        <TextBlock x:Uid="DetailSliderFaster" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Left" />
+                        <TextBlock x:Uid="DetailSliderFaithful" Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Right" />
+                    </Grid>
+                </StackPanel>
+                <TextBlock x:Uid="DetailSliderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 

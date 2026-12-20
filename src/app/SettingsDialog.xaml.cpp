@@ -5,6 +5,7 @@
 #endif
 
 #include "AppContext.h"
+#include "Buckets.h"
 #include "Pickers.h"
 
 #include <algorithm>
@@ -41,6 +42,7 @@ namespace winrt::SRUpscale::implementation
         ModelsPanel().Visibility(tag == L"models" ? Visibility::Visible : Visibility::Collapsed);
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
+        AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
     }
 
@@ -48,9 +50,14 @@ namespace winrt::SRUpscale::implementation
     {
         m_loading = true;
         auto const& s = Ctx().settings;
-        OutputLocationRadios().SelectedIndex(s.outputLocation == OutputLocation::Folder ? 1 : 0);
+        OutputLocationRadios().SelectedIndex(static_cast<int32_t>(s.outputLocation)); // in the order of OutputLocation
         SuffixBox().Text(s.suffix);
         OutputFolderBox().Text(s.outputFolder);
+        TreeCopyFolderBox().Text(s.treeCopyFolder);
+        GreySwitch().IsOn(s.saveGreyAsGreyscale);
+        FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
+        JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
+        JpegQualityBox().Value(s.jpegQuality);
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
@@ -59,8 +66,16 @@ namespace winrt::SRUpscale::implementation
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
         BuildGpuList();
+        auto const& b = s.options.buckets;
+        TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
+        for (int32_t tier : kTiers) ResolutionCombo().Items().Append(box_value(StrF(L"TierItem", {std::to_wstring(tier)})));
+        ResolutionCombo().SelectedIndex(int32_t(std::find(std::begin(kTiers), std::end(kTiers), b.resolution) - std::begin(kTiers)));
+        TooSmallCombo().SelectedIndex(static_cast<int32_t>(b.tooSmall));
+        FaithfulCombo().SelectedIndex(static_cast<int32_t>(b.faithful));
+        DetailSlider().Value(b.slider);
         m_loading = false;
         UpdateOutputUi();
+        UpdateMinimumTiers();
     }
 
     // ---- models ------------------------------------------------------------------------------------------------
@@ -283,15 +298,29 @@ namespace winrt::SRUpscale::implementation
     {
         auto const& s = Ctx().settings;
         bool folder = s.outputLocation == OutputLocation::Folder;
+        bool const tree = s.outputLocation == OutputLocation::TreeCopy;
         OutputFolderBox().IsEnabled(folder);
         OutputFolderBrowse().IsEnabled(folder);
-        SuffixExample().Text(StrF(L"SuffixExample", {s.suffix}));
+        // Where the copy of a folder tree goes: only with that choice. Empty means beside the source folder.
+        TreeCopyFolderGrid().Visibility(tree ? Visibility::Visible : Visibility::Collapsed);
+        TreeCopyFolderBeside().IsEnabled(!s.treeCopyFolder.empty());
+        if (tree)
+            SuffixExample().Text(s.treeCopyFolder.empty()
+                                     ? StrF(L"TreeCopyExampleBeside", {s.suffix, OutputExtension(s.outputFormat)})
+                                     : StrF(L"TreeCopyExampleFolder", {s.suffix, OutputExtension(s.outputFormat), s.treeCopyFolder}));
+        else SuffixExample().Text(StrF(L"SuffixExample", {s.suffix, OutputExtension(s.outputFormat)}));
+        // The quality box only for JPEG; a note on what each format keeps.
+        JpegQualityBox().Visibility(s.outputFormat == OutputFormat::Jpeg ? Visibility::Visible : Visibility::Collapsed);
+        FormatNote().Text(Str(s.outputFormat == OutputFormat::Jpeg   ? L"FormatNoteJpeg"
+                              : s.outputFormat == OutputFormat::Webp ? L"FormatNoteWebp"
+                                                                     : L"FormatNotePng"));
     }
 
     void SettingsDialog::OnOutputLocationChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (m_loading) return;
-        Ctx().settings.outputLocation = OutputLocationRadios().SelectedIndex() == 1 ? OutputLocation::Folder : OutputLocation::BesideImage;
+        int32_t const i = OutputLocationRadios().SelectedIndex();
+        Ctx().settings.outputLocation = i == 1 ? OutputLocation::Folder : i == 2 ? OutputLocation::TreeCopy : OutputLocation::BesideImage;
         UpdateOutputUi();
     }
 
@@ -305,6 +334,28 @@ namespace winrt::SRUpscale::implementation
         UpdateOutputUi();
     }
 
+    void SettingsDialog::OnFormatChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        int32_t const i = FormatCombo().SelectedIndex();
+        if (i < 0 || i > 2) return;
+        Ctx().settings.outputFormat = static_cast<OutputFormat>(i);
+        UpdateOutputUi();
+    }
+
+    // Typed quality: clamped to 1..100 by the box; text that is not a number puts the value back.
+    void SettingsDialog::OnJpegQualityChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double const v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(Ctx().settings.jpegQuality);
+            return;
+        }
+        Ctx().settings.jpegQuality = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 100);
+    }
+
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseOutputFolder(IInspectable const&, RoutedEventArgs const&)
     {
         auto strong = get_strong();
@@ -315,6 +366,92 @@ namespace winrt::SRUpscale::implementation
             OutputFolderBox().Text(folder);
         }
         co_return;
+    }
+
+    Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseTreeCopyFolder(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto strong = get_strong();
+        std::wstring folder = PickFolder(OwnerWindow(), std::wstring(Str(L"PickTreeCopyFolderTitle")), Ctx().settings.treeCopyFolder);
+        if (!folder.empty())
+        {
+            Ctx().settings.treeCopyFolder = folder;
+            TreeCopyFolderBox().Text(folder);
+            UpdateOutputUi();
+        }
+        co_return;
+    }
+
+    void SettingsDialog::OnTreeCopyBesideClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        Ctx().settings.treeCopyFolder.clear();
+        TreeCopyFolderBox().Text(L"");
+        UpdateOutputUi();
+    }
+
+    void SettingsDialog::OnGreyToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
+    }
+
+    // ---- advanced: training buckets ------------------------------------------------------------------------------
+
+    // The minimum tier: the ladder from the resolution down, the stored value kept when it is on it, else the lowest.
+    void SettingsDialog::UpdateMinimumTiers()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto& b = Ctx().settings.options.buckets;
+        MinimumTierCombo().Items().Clear();
+        int32_t selected = -1, count = 0;
+        for (int32_t tier : kTiers)
+        {
+            if (tier > b.resolution) continue;
+            if (tier == b.minimumTier) selected = count;
+            MinimumTierCombo().Items().Append(box_value(StrF(L"TierItem", {std::to_wstring(tier)})));
+            ++count;
+        }
+        if (selected < 0)
+        {
+            selected = count - 1;
+            b.minimumTier = kTiers[kTierCount - 1];
+        }
+        MinimumTierCombo().SelectedIndex(selected);
+        m_loading = was;
+    }
+
+    void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& b = Ctx().settings.options.buckets;
+        auto combo = sender.as<ComboBox>();
+        int32_t const i = combo.SelectedIndex();
+        if (i < 0) return;
+        if (combo == TrainerCombo()) b.trainer = i == 1 ? Trainer::Musubi : Trainer::AiToolkit;
+        else if (combo == TooSmallCombo()) b.tooSmall = i == 1 ? TooSmall::X4ThenLowerTier : TooSmall::LowerTier;
+        else if (combo == FaithfulCombo()) b.faithful = i == 1 ? FaithfulSize::Full : FaithfulSize::Reduced;
+        else if (combo == ResolutionCombo() && i < kTierCount)
+        {
+            b.resolution = kTiers[i];
+            UpdateMinimumTiers();
+        }
+        else if (combo == MinimumTierCombo())
+        {
+            // The list starts at the resolution.
+            int32_t n = 0;
+            for (int32_t tier : kTiers)
+            {
+                if (tier > b.resolution) continue;
+                if (n++ == i) b.minimumTier = tier;
+            }
+        }
+    }
+
+    // Detail and grain: 0 "Faster" (the cheap recipe more often) to 2 "More faithful".
+    void SettingsDialog::OnDetailSliderChanged(IInspectable const&, Controls::Primitives::RangeBaseValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        Ctx().settings.options.buckets.slider = std::clamp(static_cast<int32_t>(std::lround(e.NewValue())), 0, 2);
     }
 
     // ---- engine ------------------------------------------------------------------------------------------------

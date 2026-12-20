@@ -290,7 +290,7 @@ namespace srup_app
     {
         PostOptions p;
         p.fidelity = o.fidelity;
-        p.sharpen = o.sharpen;
+        p.sharpen = o.resize.mode == ResizeMode::Auto ? 0.0 : o.sharpen; // Auto (training buckets): Sharpen is off
         p.sharpenMethod = o.sharpenMethod;
         p.colorFix = o.colorFix;
         return p;
@@ -304,9 +304,13 @@ namespace srup_app
         return m;
     }
 
-    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic)
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor, ImagePlace const& place)
     {
-        if (post.IsIdentity() || image.w <= 0 || image.h <= 0) return;
+        if (post.IsIdentity() || image.w <= 0 || image.h <= 0)
+        {
+            if (beforeColor) *beforeColor = image;
+            return;
+        }
         bool const haveBicubic = bicubic.w == image.w && bicubic.h == image.h && !bicubic.px.empty();
 
         if (post.colorFix == ColorFix::Wavelet && haveBicubic)
@@ -351,7 +355,50 @@ namespace srup_app
             });
         }
 
+        if (beforeColor) *beforeColor = image;
+
+        // Pixel by pixel (its reach is 0, so OperationsMargin is unchanged); the engine uses several threads.
+        if (post.color.Active()) ApplyColorStep(post.color, image.px.data(), image.w, image.h, place);
+
         if (post.sharpen > 0) Sharpen(image, post.sharpenMethod, float(post.sharpen));
+    }
+
+    void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
+    {
+        if (!color.Active() || !rgb || width < 1 || height < 1) return;
+        size_t const n = size_t(width) * height;
+        if (!color.colorize)
+        {
+            srup_color_apply_options co{};
+            co.size = sizeof(co);
+            co.weight = float(std::clamp(color.weight, 0.0, 1.0));
+            co.keep_tint = float(std::clamp(color.keepTint, 0.0, 1.0));
+            color.apply(&color.transform, &co, rgb, n);
+            return;
+        }
+        // Colorize: the predicted colours on the image's own lightness, then mixed with the original by the weight
+        // and Keep tone (both scale the share of the new colours: a grey picture's tone is grey).
+        float const share = float(std::clamp(color.weight, 0.0, 1.0) * (1.0 - std::clamp(color.keepTint, 0.0, 1.0)));
+        if (share <= 0) return;
+        std::vector<float> original;
+        if (share < 1) original.assign(rgb, rgb + n * 3);
+        srup_colorize_apply_options co{};
+        co.size = sizeof(co);
+        co.strength = 1.0f;
+        co.x = place.x;
+        co.y = place.y;
+        co.full_width = place.fullWidth;
+        co.full_height = place.fullHeight;
+        if (color.colorize(color.chroma->ab.data(), color.chroma->width, color.chroma->height, &co, rgb, width, height) != SRUP_OK)
+        {
+            if (!original.empty()) std::copy(original.begin(), original.end(), rgb);
+            return;
+        }
+        if (original.empty()) return;
+        ParallelFor(height, [&](int32_t y0, int32_t y1) {
+            for (size_t k = size_t(y0) * width * 3, e = size_t(y1) * width * 3; k < e; ++k)
+                rgb[k] = original[k] + (rgb[k] - original[k]) * share;
+        });
     }
 
     void FillUncovered(FloatImage& image, std::vector<uint8_t> const& covered)

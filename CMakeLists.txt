@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 
-project(SRUpscale VERSION 0.1.2 LANGUAGES CXX CUDA)
+project(SRUpscale VERSION 0.2.1 LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,13 +20,16 @@ find_package(CUDAToolkit 12.8 REQUIRED)
 set(SRUP_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 set(CUTLASS_DIR ${SRUP_THIRD_PARTY}/cutlass)
 if(NOT EXISTS ${CUTLASS_DIR}/include/cutlass/cutlass.h)
-    message(FATAL_ERROR "CUTLASS not found. Run: git submodule update --init third_party/cutlass third_party/flash-attention third_party/comfy-kitchen")
+    message(FATAL_ERROR "CUTLASS not found. Run: git submodule update --init third_party/cutlass third_party/flash-attention third_party/comfy-kitchen third_party/libwebp")
 endif()
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # Optional cache of the prebuilt CUDA kernel objects (SRUP_KERNEL_CACHE_DIR); off when the variable is empty
 include(cmake/KernelCache.cmake)
+
+# libwebp for lossless WebP output
+include(cmake/libwebp.cmake)
 
 add_subdirectory(src/engine)
 add_subdirectory(src/dll)
@@ -37,6 +40,11 @@ add_subdirectory(src/cli)
 # and the models folder.
 set(SRUP_RELEASE_DIR "" CACHE PATH "Folder to fill with the release files; empty for none")
 if(SRUP_RELEASE_DIR)
+    # the colorizers (435 MiB each, git-ignored like every large model): copied when the checkout has them
+    set(SRUP_COLORIZE_COPY "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/assets/colorize")
+        set(SRUP_COLORIZE_COPY COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/colorize" "${SRUP_RELEASE_DIR}/res/colorize")
+    endif()
     add_custom_target(release_folder ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}"
         # earlier builds shipped cuBLASLt; the engine no longer uses it, so a copy left from them is removed
@@ -45,9 +53,12 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/srupengine.dll"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
+        # the built-in colour-restoration model(s), beside the engine
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color" "${SRUP_RELEASE_DIR}/res/color"
+        ${SRUP_COLORIZE_COPY}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
-                "${SRUP_RELEASE_DIR}"
+                "${CMAKE_SOURCE_DIR}/TRAIN.md" "${SRUP_RELEASE_DIR}"
         # the README's pictures, at the same relative path as in the repository
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/img" "${SRUP_RELEASE_DIR}/img"
         DEPENDS srupscale srupengine

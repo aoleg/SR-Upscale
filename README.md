@@ -30,6 +30,7 @@ The idea came from [AGSoft Kandinsky Image SR Upscale](https://github.com/Art-xm
 - **[CUTLASS](https://github.com/NVIDIA/cutlass)** (NVIDIA, BSD-3-Clause): every matrix multiply, in the transformer and in the VAE, and the VAE's convolutions. Also the memory-efficient attention kernel, used when FlashAttention-2 is switched off.
 - **[FlashAttention](https://github.com/Dao-AILab/flash-attention)** 2.7.4 (BSD-3-Clause): the default attention kernel.
 - **[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen)** 0.2.44 (Comfy-Org, Apache-2.0): the INT8 path. Its kernels quantize the activations and run the INT8 matrix multiplies of the INT8 model, and its SageAttention kernels do the optional INT8 attention.
+- **[libwebp](https://chromium.googlesource.com/webm/libwebp)** 1.6.0 (Google, BSD-3-Clause): the lossless WebP encoder, linked in statically.
 - **Windows App SDK (WinUI 3)** (Microsoft): the desktop app. Chosen for native DPI scaling and a native dark theme, with nothing foreign-looking like Qt. It ships self-contained in `res\`, so nothing gets installed.
 
 Licences and notices for all of these are in `THIRD_PARTY_NOTICES.md` and the `licenses` folder.
@@ -40,13 +41,15 @@ Get the zip from [Releases](https://github.com/aoleg/SR-Upscale/releases), unzip
 
 Choose where the weights go. If you already have the weights downloaded somewhere, like your ComfyUI `diffusion_models` folder, point SR Upscale to that folder (Choose folder... in the model list); it looks through its subfolders too. It tries to find the VAE automatically: in the models folder itself, then in a `vae` folder up to three levels above it, which is where ComfyUI and SwarmUI keep it. Or just click to download the weights into the tool's own `models` folder; a model download fetches the VAE too if there is none. Downloads can be paused and resumed, and each file is checked against its SHA-256 when it is done.
 
-After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real, as long as there are no more than 16 of them (Settings > Engine). A big picture at Fit has more than that, so click into it to zoom in and preview that part. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten.
+After that, just open a single image or a folder, or drop an image or a folder onto the main window. A preview starts in the background, one tile at a time: the tiles under the view are upscaled for real: all of them, or, when there are more than 64 (Settings > Engine), the 64 nearest the point you clicked. A big picture at Fit has more than that, so click where you want to look, or zoom in. Click Upscale (Ctrl+Enter) to finish the run and save the image; the preview tiles are reused, not computed again. Esc cancels at once and keeps the finished tiles, so the next Upscale carries on from there. By default, the upscaled images are saved alongside the originals as `<filename>_upscaled.png`; a second upscale of the same picture becomes `<filename>_upscaled_2.png`, and nothing is overwritten. PNG is the default; Settings > Output switches to JPEG or lossless WebP.
 
 ![SR Upscale in the light theme: a ×4 upscale, before and after](img/light.jpg)
 
-Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too) or by that record. The queue says how many were skipped and offers to include them. If you drop a single upscaled PNG into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
+Tip: upscaled pictures embed the upscaling parameters, in all three output formats. If you drop a folder that mixes originals and upscales, the upscales are skipped; they are detected by the result suffix (`_upscaled` unless you changed it; numbered ones too, in any of the three output formats) or by that record (which also catches a result that was renamed). The queue says how many were skipped and offers to include them. If you drop a single upscaled picture into the window, it loads the upscale parameters (Undo puts yours back). If the original picture still sits alongside under its recorded name, and its SHA-256 matches the one in the record, it is loaded as well, so you get before and after. Without the original, the result is just shown; Use as source turns it into a normal picture to upscale again.
 
 ## The knobs and buttons
+
+![The Upscale settings, with Restore colors on Auto](img/restore-colors.png)
 
 - **Model:** the checkpoints found in the models folder, plus the commands Choose folder... and Download... at the bottom of the list. The line under it says what is loaded and how much GPU memory it takes.
 - **Eject** (top row): unloads the model and frees GPU and system memory. Press it again, or press Upscale, to load the model back.
@@ -54,14 +57,44 @@ Tip: upscaled PNGs embed the upscaling parameters. If you drop a folder that mix
 - **Creativity:** 0 to 8, default 4. How much new fine detail the model draws. Lower keeps the original look; higher adds pores, hair and texture, and also sharpens the noise already in the picture. Each step is one of the model authors' nine calibrated presets for the scale; there is nothing in between.
 - **No Seed, no Denoise:** the model is one deterministic step, so a seed would change nothing: the same picture with the same settings gives the same result. AGSoft's Denoise mixes noise in before that step; that greys and alters the picture and removes no noise, so it is not here.
 - **Fidelity:** 0 to 1, default 0. A per-pixel mix of the upscaled result with the original enlarged with bicubic: 0 is the upscale alone, 1 is the bicubic original. Use it to tone the model down.
+- **Restore colors:** Auto, Always or Never, default Never. Corrects the colours of faded prints: a small colour model looks at the whole picture once and works out one correction for it (curves and a colour balance) that takes away the cast and gives a print its blacks and whites back. It changes colours and tones, never detail. Auto judges how sure it is that the picture needs it: it corrects clear fades in full, leaves alone clean photographs and pictures with only a slight cast (which may simply be the look of the period), and gives the uncertain cases in between a share of the correction to match. Always corrects every colour picture in full. Black-and-white and toned pictures are left as they are in both. The estimate is made once per picture, on the CPU, from the picture the model upscales. With a colorizer chosen as the Color model instead, the same three modes give black-and-white pictures colours; no colorizers ship for now: see [The colorizers](#the-colorizers).
+  - **Color model:** the colour models in the program's `res\color` folder: Faded prints (the default), Faded prints 2, Kodachrome look, Print film look and Stock photo look (see [The colour models](#the-colour-models)); then, under the heading Colorize black and white, any colorizers in `res\colorize` (none ship for now; see [The colorizers](#the-colorizers)). One or the other applies, never both.
+  - **Keep tone:** 0 to 1, default 0 (called Keep tint up to version 0.2.1). How much of the original is given back. With a colour model, the original's tint; the model already keeps a quarter of it, and brightness and contrast are corrected either way. With a colorizer, the original's own colours: a sepia print's toning, a colour photo's colours.
 - **Sharpen:** 0 to 2, default 0.20, applied after the model. **Method:** Edge-aware (bilateral), the default, sharpens texture and fine detail but leaves strong edges alone, so they get no halo; Unsharp mask is the classic, at a 0.5 px radius; Deconvolution reverses a slight blur; High pass works at a wider radius (2 px), so it adds local contrast more than crispness; Wavelet / multiscale sharpens three scales of detail, the finest the most.
 - **Color fix:** None, Wavelet or AdaIN. Pulls the colours back to the original's if the model shifted them. Wavelet takes the colours from the original and keeps the model's detail; AdaIN matches the per-channel average and contrast of the whole picture, so on a partial preview it is approximate until every tile is done.
-- Fidelity, Sharpen and Color fix are applied on the CPU after the model, so changing them shows at once and costs no GPU time.
+- Color fix, Fidelity, Restore colors and Sharpen are applied on the CPU after the model, in that order, so changing them shows at once and costs no GPU time (a colorizer predicts a picture's colours once, on the graphics card, in about 10 ms). A result's parameter record keeps them, Restore colors with the model and the share of the correction that was applied, and opening the result again restores them.
 - **Resize before:** shrinks or enlarges the source before the upscale. Mode: by width, height, width and height, longest side or shortest side. Fit (width and height only): proportional, stretch or crop. When: always, only if larger, only if smaller. The line under it shows the resulting sizes.
+- **Resize before > Auto (training buckets):** makes each picture fit a bucket of a LoRA trainer, for training sets. See [TRAIN.md](TRAIN.md).
 - **Files in parallel:** 1 to 8, default 2. How many files are in flight in a batch: decoded ahead and written behind while the GPU works on one. The GPU still upscales one file at a time; 2 keeps it busy, more rarely helps.
 - **Save automatically:** on by default. Off, nothing is written until you use Save as (Ctrl+S).
 - **The viewer:** click toggles between Fit and 100 %, drag pans, the wheel zooms up to 400 %. Drag the divider to compare before and after; hold B to see the whole "before".
 - **Shortcuts:** Ctrl+O open, Ctrl+Shift+O open folder, Ctrl+S save as, Ctrl+Enter upscale, Esc cancel, Ctrl+C copies the result, Ctrl+V pastes a picture into the queue. Right-click a queue row for Show in folder, Remove and Clear all.
+
+### The colour models
+
+In an attempt to restore colors of faded images without distorting their pixels, I trained several small neural networks. Believe me, I looked hard for an existing solution; none exist. (If you wanted to say "why not auto-balance" or "just load that in Qwen", please talk to your model. No. Solution. Exists. I looked really hard.) Basically, they are trained on pairs of images consisting of a known-good image and its "faded" copy. What is considered a "good" image depends on the model; each model I trained used a different mix, some of them single malts, the two Faded prints models are blends. The Stock photo look was trained on modern stock photos (Unsplash Lite), shot and color-corrected to perfection; Kodachrome look uses scans of 1940s large format Kodachrome slides; Print film look was trained on a bunch of images shot in early 2000s on cheap film, processed and scanned by a lab. The "faded" copy was artificially degraded in one of two ways: for half the set I simulated chemical degradation typical for the process of the era to varying degrees, the other half got the fade of a real faded photo: its cast at each tone, the tone curve and saturation loss.
+
+**What they are, technically.** Each model is a small convolutional network: 298,020 parameters, a 1.2 MB file. It looks at a 256 × 256 copy of the whole picture and predicts one correction for it: three tone curves (one per channel, in optical density, the way film dyes work), a 3 × 3 colour matrix and an offset. The correction is then applied to every pixel of the full-size picture, so it remaps colours and tones and can neither invent nor move a single pixel. On a Core i9-12900K with an RTX 5090, the estimate takes about 35–65 ms on the CPU or about 45 ms on the GPU, and applying it to the full-size picture a fraction of a second on the CPU (about 0.1 s for 2.6 megapixels).
+
+**How they were trained.** Each training pair is a known-good picture (the target) and a degraded copy (the input). About half the fades come from a model of dye fading in colour prints (each dye fading at its own rate, yellowed paper, lifted blacks, a flattened tonal range, then a scan with exposure and white-balance errors), the other half from 367 real faded prints from pastvu.com used as donors; some pairs are not faded at all, so a good picture should come out unchanged. The target keeps 25 % of the fade's colour on purpose, so a restored print still looks its age. Faded prints was trained for about 110,000 steps on about 3,500 known-good pictures, and Faded prints 2 for 40,000 steps from scratch on about 8,000, on an RTX 5090; the three looks are Faded prints fine-tuned for 20,000 steps on their own set, with one more kind of pair: pictures of the set rendered in the other sets' looks, so whatever rendering goes in, the look comes out.
+
+**How they are different.**
+
+- **Faded prints** (the default): neutral restoration. Takes the cast away the hardest; sometimes leaves a picture a touch cool and grey.
+- **Faded prints 2:** the same job, warmer and gentler. Leaves more of the period warmth on red-magenta and yellowed prints, and changes clean modern photos less. Trained on Kodachrome, print film, well-preserved old photos and stock in equal shares.
+- **Kodachrome look:** restores, then renders like 1940s large-format Kodachrome: deep blacks, contrast, warm and strong reds.
+- **Print film look:** restores, then renders like an early-2000s minilab print: lighter, soft blacks, cool-green shadows.
+- **Stock photo look:** restores, then renders like modern graded stock. The closest to Faded prints, but leaves more of a magenta fade.
+
+All of them work with Auto. What none of them can do: one correction covers the whole picture, so uneven fading and local stains stay; a sepia-toned print with a little colour in it can come out grey; night pictures and slide film are sometimes over-corrected (Auto reduces this).
+
+### The colorizers
+
+The engine and the app can colour black-and-white photographs with DDColor (Kang et al., ICCV 2023), ported to CUDA. The support is there; the models are not. I didn't ship them in their current shape, and the work on them is ongoing.
+
+The problem is twofold. First, the colours are worked out at 512 × 512 and then stretched over the upscaled picture, which gives it a coloring-book look: flat patches of colour with soft edges, laid over detail they know nothing about. Second, and worse, real black-and-white photographs shot on silver film don't follow the tone curves of later chemistry or of monochrome digital photos, which these models learned from. The result looks like an early 20th-century coloured postcard. So far the results don't meet the bar, so I decided not to ship them for now.
+
+If colorizer files are present in `res\colorize`, they appear in the Color model list under Colorize black and white; otherwise the list shows the colour models only.
 
 ## Settings
 
@@ -75,7 +108,7 @@ The gear at the top right.
 - **FlashAttention-2:** on by default. Off, the reference's own (memory-efficient) attention kernel runs instead; same quality, slower.
 - **Fused INT8 kernels (INT8 checkpoints):** on by default. Off, an INT8 checkpoint is expanded to BF16 when it loads, the AGSoft way: it then needs as much GPU memory as the BF16 model. Greyed out for a BF16 model.
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
-- **Preview tiles at most:** default 16. The preview runs only when the view holds no more than this many tiles.
+- **Preview tiles at most:** default 64 (16 in version 0.2.0 and earlier; a settings file written by those keeps its value). When the view holds more tiles, the preview computes this many, nearest the point you clicked.
 - Changing any of these discards the tiles already computed.
 - **Graphics cards:** the NVIDIA cards in the PC, by name and memory; tick the ones to use (default: the first card). With several ticked, each card holds its own copy of the model, so each needs the free memory the model needs, and the cards share the tiles of every picture, each taking the next tile when it finishes one. The program then also uses more RAM: with the INT8 model and two cards, about 12 GB at its peak instead of 6 GB. Cards of different models compute slightly different pixels (a change about as small as switching FlashAttention-2 off), so a picture done on several cards is not bit-for-bit the same as one done on a single card, or as the same picture done again. A card the engine cannot use (older than RTX 30) is shown greyed out. Changing the cards reloads the model; tiles already computed are kept. The choice is remembered per card, so it still holds when the cards are numbered differently.
 
@@ -89,21 +122,39 @@ The models folder (Default puts it back to `models` beside the program) and the 
 
 ![Settings, Output](img/settings-output.png)
 
-Where results go: beside the image, or in one folder. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+Where results go: beside the image, in one folder, or in a copy of the folder tree. In one folder, the subfolders of a folder you dropped are recreated under it, so files with the same name do not collide. The suffix is `upscaled` by default; files ending in `_<suffix>` are skipped when you drop a folder.
+
+**In a copy of the folder tree** is made for image sets, such as a training set with captions: the companion files come along, and a stopped run goes on where it left off. See [TRAIN.md](TRAIN.md).
+
+**Save black-and-white sources as greyscale** (off by default): when the source is black and white, the result is saved with one channel (an 8-bit greyscale PNG, a one-channel JPEG; WebP has no grey mode and stores the same value in R, G and B). The model adds a slight tint to such pictures; this takes it out, and the files are smaller. Toned prints (sepia, cyanotype) count as black and white, and their tone is dropped on purpose: what decides is whether colours differ at the same brightness, which a single overall tint does not do, or whether the picture holds more or less of one tone and never its opposite, as an unevenly toned print does. A strongly coloured photograph of mostly one hue (sea and sky) can now and then be taken for a toned print. It applies to every place results go and to Save as.
+
+The file format: PNG (the default), JPEG or WebP (lossless).
+
+- **PNG** is lossless.
+- **JPEG** makes much smaller files. JPEG quality (1 to 100, default 95) appears when JPEG is chosen. Colour is kept at full resolution (4:4:4, no chroma subsampling).
+- **WebP (lossless)** keeps every pixel like PNG, in a file usually smaller (by 25 to 32 % on upscaled photographs), and saves quickly (about 0.2 s for 4 megapixels, writing included), but is limited to 16383 pixels on a side. Windows 10 needs the WebP Image Extension from the Microsoft Store to show WebP files; Windows 11 has it.
+
+Every result stores the settings it was made with, whatever the format, so opening it again restores them: a PNG in a text chunk of its own, a JPEG or WebP in its XMP metadata, beside the source's own (other programs show and decode the file as usual). Save as offers all three types, whatever is set here; a name typed with `.png`, `.jpg` or `.webp` is saved in that type.
+
+### Advanced
+
+Settings for *Resize before > Auto (training buckets)*, which prepares a set for training a LoRA. They and the mode itself are described in [TRAIN.md](TRAIN.md).
 
 ## Batch mode
 
-It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
+It just works. Drop or open a folder, click Upscale, and it goes through every image in it, subfolders included. Earlier results are skipped (see the tip above), and so is a copy of a folder tree found beside its source folder (`pick_upscaled` beside `pick`); the status line says so. For a set to be upscaled into a copy of itself, with captions and other companion files, and to be stopped and continued later, choose *In a copy of the folder tree* in Settings > Output (see [TRAIN.md](TRAIN.md)). A file that fails is marked in the queue and the run moves on to the next one. Files dropped during a run are added to the end of the queue; they are not part of the run in progress, so click Upscale again when it ends. The progress shows on the taskbar button too, and the PC does not go to sleep during a run.
 
-Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is always an 8-bit sRGB PNG, without transparency.
+Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GIF, WebP, JPEG XR and ICO out of the box; HEIC, AVIF and camera raw files once the matching image extension from the Microsoft Store is installed. Only the first frame or page of a multi-frame file is used. EXIF orientation is applied, and colour profiles (RGB, grey and CMYK) are converted to sRGB. The output is an 8-bit sRGB image without transparency: PNG by default, or JPEG or lossless WebP (Settings > Output).
 
 ## The command-line tool
 
 `srupscale-cli.exe` sits next to the app and runs the same engine. It does one file per call, with no queue and no model search: you give it both model files.
 
 ```
-srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <file> [options]
+srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
 ```
+
+The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:4) or `.webp` (lossless WebP, at most 16383 pixels on a side). Any other extension is refused. All three carry the parameter record (see `info`).
 
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
@@ -111,22 +162,36 @@ srupscale-cli upscale <input image> <output.png> --transformer <file> --vae <fil
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
-- `--metadata`: copy the source's EXIF, XMP and text into the PNG. Off by default, unlike the app.
-- `--no-record`: write the PNG without the parameter record.
+- `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
+- `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
+- `--no-record`: write the result without the parameter record.
+- `--colorize <colorizer file>`: colours the result with a colorizer file (none ship for now; see [The colorizers](#the-colorizers)), as Always in the app: the colours are predicted from the source before the upscaler loads and put on the upscaled result. `--colorize-strength 0..2`: the share of the predicted colours, default 1 (0 is grey, above 1 more saturated). Needs a graphics card.
 
-An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Sharpen, Color fix and Resize before are app-only. Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
+An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Restore colors (except a colorizer, `--colorize`), Sharpen, Color fix and Resize before are app-only (`color` below does Restore colors on its own). Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
 ```
 srupscale-cli info <file.safetensors | result.png> [...]
 ```
 
-Tells you what a model file is and whether it can be used. Given a PNG written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
+Tells you what a model file is and whether it can be used. Given a PNG, JPEG or WebP written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.
 
 ```
 srupscale-cli gpu
 ```
 
 Lists the CUDA devices with their compute capability and memory, and marks the ones that are not supported. These are the numbers `--gpu` takes; CUDA may number the cards differently from other tools such as nvidia-smi. Running `srupscale-cli` with no arguments prints the usage and the same list.
+
+```
+srupscale-cli color <input image> <output.png> --model <colour model> [--mode auto|always] [--weight 0..1] [--keep-tint 0..1] [--gpu 0|cpu] [--json <file>]
+```
+
+Restores the colours of a faded print without upscaling it, with any of the app's colour models (the files in `res\color`, such as `res\color\faded-prints-1.safetensors`). `--mode auto` (the default) corrects a picture as far as it is sure it needs it (as Auto in the app), `always` in full; `--weight` sets the share directly. `--keep-tint` is the app's Keep tone. The model runs on GPU 0 by default, or on the CPU with `--gpu cpu`, which is nearly as fast. It prints what it measured (the colour change, the measures Auto weighs, its score and the weight it chose); `--json` writes the transform. Unlike the app, `always` also corrects black-and-white pictures.
+
+```
+srupscale-cli colorize <input image> <output.png> --model <colorizer file> [--gpu 0] [--strength 0..2]
+```
+
+Colours a picture with a colorizer file (none ship for now; see [The colorizers](#the-colorizers)) without upscaling it, as Always in the app; `--strength` as `--colorize-strength` above. It needs a graphics card and prints how long the load, the prediction and the colouring took.
 
 Other commands and options in the usage text are for development.
 
@@ -151,17 +216,17 @@ Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.Full
 - **"Models folder not found":** the folder you chose is gone or on a drive that is not connected. Connect the drive, choose another folder, or use the program's own `models` folder, which SR Upscale creates next to `SRUpscale.exe` when it is missing.
 - **"Models folder cannot be created":** the program's own `models` folder is missing and SR Upscale cannot write to its own folder, for example under Program Files. Move the SR Upscale folder to a place you can write to, or choose a models folder elsewhere.
 - **A download stopped or failed:** Resume continues from where it stopped. A file that fails its SHA-256 check is deleted; download it again. Downloads use the Windows proxy settings.
-- **No preview:** the view holds more than 16 tiles. Zoom in, or raise Preview tiles at most in Settings > Engine.
+- **Only part of the picture previews:** the view holds more tiles than Preview tiles at most (64 by default); the nearest ones are computed. Click elsewhere or zoom in to preview another part, or raise the setting in Settings > Engine.
 - **1x is missing:** the art0123 checkpoints have no 1x; use an official one.
 - **A folder's images are skipped:** they end in `_upscaled` or carry a record. Use Include them in the queue.
 - **"Windows cannot open … as an image":** install the codec (HEIF, AVIF or Raw Image Extension) from the Microsoft Store, or convert the file.
 
 ## What it writes and sends
 
-- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. The app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
-- **The source's metadata is copied** into the result: EXIF, XMP and text, which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
+- **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
+- **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
-- **Disk:** results go beside the images or into the output folder you set; models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
+- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
 - **Removing it:** delete the folder.
 
 ## Licence

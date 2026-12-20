@@ -67,9 +67,26 @@
     X(srup_record_version_minor)                                                                                       \
     X(srup_record_software)                                                                                            \
     X(srup_record_destroy)                                                                                             \
-    X(srup_png_write_options_init)                                                                                     \
-    X(srup_png_write)                                                                                                  \
-    X(srup_png_read_record)
+    X(srup_image_write_options_init)                                                                                   \
+    X(srup_image_write)                                                                                                \
+    X(srup_image_read_record)                                                                                          \
+    X(srup_color_model_load)                                                                                           \
+    X(srup_color_model_destroy)                                                                                        \
+    X(srup_color_model_info_init)                                                                                      \
+    X(srup_color_model_get_info)                                                                                       \
+    X(srup_color_transform_init)                                                                                       \
+    X(srup_color_predict)                                                                                              \
+    X(srup_color_apply_options_init)                                                                                   \
+    X(srup_color_apply)                                                                                                \
+    X(srup_colorize_model_load)                                                                                        \
+    X(srup_colorize_model_destroy)                                                                                     \
+    X(srup_colorize_model_info_init)                                                                                   \
+    X(srup_colorize_model_get_info)                                                                                    \
+    X(srup_colorize_options_init)                                                                                      \
+    X(srup_colorize_chroma_size)                                                                                       \
+    X(srup_colorize_predict)                                                                                           \
+    X(srup_colorize_get_last)                                                                                          \
+    X(srup_colorize_apply)
 
 namespace srup_app
 {

@@ -1,0 +1,92 @@
+// Colour restoration of faded prints in the application: the colour models found in res\color\, the estimate made
+// once per picture, the weight a mode gives it, and its part of the parameter record. Plain C++ with no WinRT
+// dependency, so it can be tested on its own; the engine's functions come in through EngineApi.
+//
+// The model looks at the whole picture the engine upscales (after the pre-resize) and returns one colour transform;
+// ApplyOperations (ImageOps.h) applies it after Fidelity and before Sharpen, so a change of mode, model weight or
+// keep tint is reapplied at once with no GPU work.
+#pragma once
+
+#include <srup.h>
+
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "EngineApi.h"
+#include "Settings.h"
+
+namespace srup_app
+{
+    // Below this residual chroma a picture is monochrome (black and white, or a toned print): nothing to restore, so
+    // it is never corrected, in Auto or in Always. The engine's own Auto uses the same bound (kAutoMonochrome).
+    inline constexpr float kColorMonochromeResidual = 1.0f;
+
+    // What a colour model said about one picture.
+    struct ColorEstimate
+    {
+        bool valid = false;
+        std::string modelId;            // the model that made it
+        srup_color_transform transform{}; // the engine's, filled by srup_color_predict
+    };
+
+    // The estimates of one picture, by model id.
+    using ColorEstimates = std::map<std::string, ColorEstimate>;
+    // The estimate by the model `id`, or nullptr.
+    ColorEstimate const* FindEstimate(ColorEstimates const& estimates, std::string const& id);
+
+    bool IsMonochrome(srup_color_transform const& t);
+
+    // The share of the correction applied: 0 for Never, without an estimate, or for a monochrome picture; the
+    // estimate's auto_weight for Auto; 1 for Always.
+    double ColorWeight(ColorRestoreMode mode, ColorEstimate const& estimate);
+
+    // "never", "auto", "always" (the settings file and the record use the same words).
+    char const* ColorRestoreKey(ColorRestoreMode mode);
+    bool ColorRestoreFromKey(std::string_view key, ColorRestoreMode& out);
+
+    // The record's "color_restore" object in the application's options: {"mode": "never"} when off, otherwise
+    // {"mode": ..., "model": ..., "weight": <the weight applied>, "keep_tint": ...}.
+    std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint);
+
+    // The colour models of a folder, loaded on the CPU (device -1): no CUDA context, no GPU memory, nothing to release
+    // before a device is. Loaded once; the list does not change while the application runs.
+    class ColorModels
+    {
+    public:
+        struct Entry
+        {
+            std::wstring path;
+            std::string id;    // "faded-prints-1"
+            std::string name;  // "Faded prints" (UTF-8)
+            srup_color_model* model = nullptr;
+            std::unique_ptr<std::mutex> lock; // the engine allows one prediction at a time per model
+        };
+
+        ColorModels() = default;
+        ColorModels(ColorModels const&) = delete;
+        ColorModels& operator=(ColorModels const&) = delete;
+        ~ColorModels();
+
+        // Loads every *.safetensors of `folder` (with a trailing backslash) that is a colour model, in name order.
+        // Files of another kind are skipped. Returns how many loaded.
+        size_t Load(EngineApi const& api, std::wstring const& folder);
+
+        std::vector<Entry> const& Entries() const { return m_entries; }
+        // The model with this id; an empty id or one not found gives the first model; nullptr when there is none.
+        Entry const* Find(std::string const& id) const;
+
+        // The estimate of `image` by the model `id` (as Find picks it). False when there is no model or it failed.
+        bool Predict(std::string const& id, srup_image const* image, ColorEstimate& out) const;
+        // Adds to `estimates` those of `image` by every model not in it yet, at most `threads` models at a time, so
+        // that a change of model needs no new estimate. A model that fails is left out.
+        void PredictAll(srup_image const* image, int32_t threads, ColorEstimates& estimates) const;
+
+    private:
+        EngineApi const* m_api = nullptr;
+        std::vector<Entry> m_entries;
+    };
+}

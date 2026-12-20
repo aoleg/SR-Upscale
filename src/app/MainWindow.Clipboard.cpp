@@ -57,7 +57,7 @@ namespace winrt::SRUpscale::implementation
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey() && CanSaveCurrent())
         {
             auto job = it->second.job;
-            PostOptions post = PostOptionsFrom(Ctx().settings.options);
+            PostOptions post = PostFor(m_current, true);
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
             co_await resume_background();
