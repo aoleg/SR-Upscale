@@ -247,7 +247,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
                     }
                     const size_t row_off = static_cast<size_t>(ty) * kTileOut;
                     const uint16_t* st = bicubic ? nullptr : stored[idx];
-                    const float* bt = bicubic ? bic[idx].data() : nullptr;
+                    const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
                     for (int x = xa; x < xb; ++x) {
                         const int tx = x - left;
                         const float hx = window(tx, ci == 0, ci + 1 == g.cols());

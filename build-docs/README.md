@@ -6,9 +6,9 @@ A native Windows command-line image upscaler for NVIDIA GPUs. It runs the one-st
 
 ## Requirements
 
-To run: Windows 10 or 11 (x64), an NVIDIA GeForce RTX 30-series GPU or newer (compute capability 8.6, 8.9 or 12.0) with a current driver. GPU memory, whatever the image size, with the CUDA context and a 256 MiB reserve included: about 6.1 GiB with an INT8 transformer file and 9.6 GiB with a BF16 one (or an INT8 file run with `--int8 dequant`). The finished tiles are kept in system memory, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
+To run: Windows 10 or 11 (x64), an NVIDIA GeForce RTX 30-series GPU or newer (compute capability 8.6, 8.9 or 12.0) with a current driver. GPU memory, whatever the image size, with the CUDA context and a 256 MiB reserve included: about 6.0 GiB with an INT8 transformer file and 9.5 GiB with a BF16 one (or an INT8 file run with `--int8 dequant`). The finished tiles are kept in system memory, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
 
-To build: Visual Studio 2022 or newer, or its Build Tools, with the "Desktop development with C++" workload (it brings CMake and Ninja); the CUDA Toolkit 13; Git.
+To build the engine and srupscale-cli: Visual Studio 2022 or newer, or its Build Tools, with the "Desktop development with C++" workload and its "C++ CMake tools for Windows" component (CMake and Ninja; `build.cmd` takes them from another Visual Studio installation when the newest one lacks them); the CUDA Toolkit 13 (the release workflow uses 13.5 with Visual Studio 2026; 13.0 with Visual Studio 2022 also builds; 13.3 failed to compile CUTLASS with either on one test machine); Git. The desktop application (`src\app\build-app.cmd`) needs Visual Studio 2026 (toolset v145).
 
 ## Build
 
@@ -18,7 +18,7 @@ From a clone of this repository:
 build.cmd
 ```
 
-This fetches the pinned submodules if needed, configures with the `release` CMake preset (GPU architectures 8.6, 8.9 and 12.0), builds `srupscale-cli.exe` and `srupengine.dll`, and puts them with `LICENSE` and `THIRD_PARTY_NOTICES.md` into the `RELEASE` folder (the DLL into its `res` subfolder). That folder is the whole program: it runs from any location with only the NVIDIA driver installed, and nothing is read or written outside it unless a command names a path. `build.cmd package` does the same and then makes `build\release\package\SR-Upscale-<version>-win-x64.zip` from the folder, leaving out settings files, logs and a `models` subfolder. `build.cmd dev` builds for the installed GPU only, into `build\dev\bin`, which compiles faster.
+This fetches the pinned submodules if needed, configures with the `release` CMake preset (GPU architectures 8.6, 8.9 and 12.0), builds `srupscale-cli.exe` and `srupengine.dll`, and puts them with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `README.md`, `TRAIN.md` and the README's pictures into the `RELEASE` folder (the DLL and the colour models into its `res` subfolder). That folder is the whole program: it runs from any location with only the NVIDIA driver installed, and nothing is read or written outside it unless a command names a path. `build.cmd package` does the same and then makes `build\release\package\SR-Upscale-<version>-win-x64.zip` from the folder, leaving out settings files, logs and a `models` subfolder. `build.cmd dev` builds for the installed GPU only, into `build\dev\bin`, which compiles faster.
 
 Release order with the desktop application: `build.cmd release` (the engine and the CLI), then `src\app\build-app.cmd`, then `build.cmd package`. The folder then holds `SRUpscale.exe` (a small launcher for the desktop application), `srupscale-cli.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses` (the Windows App SDK's licence and notices) and `res`, which holds the application itself (`SRUpscale.App.exe`), `srupengine.dll` and the Windows App SDK files. The application keeps its settings (`SRUpscale.ini`) and looks for a `models` folder at the top of the folder, beside the launcher, also when `res\SRUpscale.App.exe` is started directly. The package step copies `LICENSE` and `THIRD_PARTY_NOTICES.md` from the repository root into the folder again, so the root `THIRD_PARTY_NOTICES.md` is the one list of third-party components for everything in the archive.
 
@@ -52,7 +52,7 @@ A transformer file and a VAE file, both safetensors:
 - Transformer: the official BF16 diffusers bundle (`transformer\diffusion_pytorch_model.safetensors`, with its `config.json` beside it), the official INT8 ConvRot file, or the single-file BF16 and INT8 ConvRot conversions; the file type, generation and supported scales are read from the file.
 - VAE: the Flux VAE as a diffusers file (`vae\diffusion_pytorch_model.safetensors`) or a BFL-layout `ae.safetensors`. A 4-channel VAE such as the SDXL VAE is refused with a message.
 
-`srupscale-cli info <file> [...]` prints what a model file is and whether it can be used; given a PNG written by srupscale-cli, it prints the parameters stored in it.
+`srupscale-cli info <file> [...]` prints what a model file is and whether it can be used; given a result written by srupscale-cli (PNG, JPEG or WebP), it prints the parameters stored in it.
 
 ## Usage
 
@@ -60,7 +60,7 @@ A transformer file and a VAE file, both safetensors:
 srupscale-cli upscale <input image> <output.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
 ```
 
-The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded. All three carry the parameter record.
+The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded, and so are an output folder that does not exist and a JPEG or WebP result larger than the type allows. All three carry the parameter record.
 
 - `--scale 1|2|4`: output scale.
 - `--creativity 0..8`: how much the model may invent (selects the diffusion time step); default 4.
@@ -86,7 +86,7 @@ Inputs are anything Windows Imaging Component reads (JPEG, PNG, TIFF, BMP, WebP 
 srupscale-cli color <input image> <output.png> --model <colour model> [--gpu N|cpu] [--mode auto|always] [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]
 ```
 
-Restores the colours of a faded print, without upscaling. The model (`assets/color/faded-prints-1.safetensors`, about 300,000 parameters, copied by the build to `RELEASE/res/color/`) looks at a 256 x 256 copy of the whole picture and returns one transform: three monotone curves in density, a 3 x 3 matrix and an offset. It is applied to every pixel in float, so it changes colour and tone, never detail. `--mode auto` (default) applies the weight the engine derives from what it measured (0 for monochrome pictures, clean ones and those with only a slight cast, 1 for clear fades, a share matching the rule's certainty in between; the rule is in `color_restore.h`); `always` applies weight 1; `--weight` overrides both. `--keep-tint` gives back that share of the original's tint (CIELAB a\*, b\*), lightness corrected anyway. `--gpu` runs the model's convolutions on that CUDA device (default 0) or on the CPU (`cpu`); applying is CPU work either way. `--json` writes the transform and the measures.
+Restores the colours of a faded print, without upscaling; the output must be a PNG. A colour model (one of the five in `assets/color`, such as `faded-prints-1.safetensors`, about 300,000 parameters each, copied by the build to `RELEASE/res/color/`) looks at a 256 x 256 copy of the whole picture and returns one transform: three monotone curves in density, a 3 x 3 matrix and an offset. It is applied to every pixel in float, so it changes colour and tone, never detail. `--mode auto` (default) applies the weight the engine derives from what it measured (0 for monochrome pictures, clean ones and those with only a slight cast, 1 for clear fades, a share matching the rule's certainty in between; the rule is in `color_restore.h`); `always` applies weight 1; `--weight` overrides both. `--keep-tint` gives back that share of the original's tint (CIELAB a\*, b\*), lightness corrected anyway. `--gpu` runs the model's convolutions on that CUDA device (default 0) or on the CPU (`cpu`); applying is CPU work either way. `--json` writes the transform and the measures.
 
 The desktop application applies the same transform after Fidelity and before Sharpen (Restore colors: Auto, Always or Never; the colour model; Keep tint), with the model on the CPU, skips monochrome pictures in Always as well, and keeps the mode, the model's id, the weight applied and Keep tint in the parameter record's application options (`options.color_restore`).
 

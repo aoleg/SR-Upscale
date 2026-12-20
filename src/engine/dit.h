@@ -8,6 +8,7 @@
 
 #include "device.h"
 #include "gemm.h"
+#include "linear_backend.h"
 #include "model_info.h"
 
 namespace srup {
@@ -99,7 +100,9 @@ private:
     int8_t* xq_ = nullptr;
     float *xs_ = nullptr, *scores_ = nullptr, *v32_ = nullptr, *o32_ = nullptr, *lse_ = nullptr;
     void* att8_ = nullptr;
-    Gemm gemm_;
+    // a workspace only for the stream-K test kernels (--gemm cutlass-sk): the default linears and the attention's
+    // float32 products need none
+    Gemm gemm_{linear_backend() == LinearBackend::CutlassStreamK ? Gemm::kWorkspace : 0};
     // default attention (owner's decision, 2026-12-16): FlashAttention-2 when it is built, else the reference's kernel
 #ifdef SRUP_HAVE_FLASH2
     AttentionKind attention_ = AttentionKind::Flash2;

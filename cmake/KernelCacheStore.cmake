@@ -3,6 +3,9 @@
 # under a temporary name and then renamed, so that a build stopped half way, or two builds storing the same entry at
 # once, never leave an entry that looks complete and is not. An entry that exists already is left alone.
 
+# a script run with cmake -P sets no policies of its own: IN_LIST (CMP0057) is an error under CMake 3.x without this
+cmake_policy(VERSION 3.26)
+
 if(EXISTS "${ENTRY}/objects.txt")
     return()
 endif()

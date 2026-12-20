@@ -61,26 +61,41 @@ namespace winrt::SRUpscale::implementation
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
             co_await resume_background();
-            if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
-            std::vector<uint8_t> rgb;
-            EngineError const error = ComposeResult(*job, post, rgb);
+            // A very large result can run out of memory and the encoder can fail: either is a message, not a crash.
+            EngineError error;
             InMemoryRandomAccessStream stream;
-            if (error.Ok())
+            try
             {
-                uint32_t const w = uint32_t(job->Grid().output_width), h = uint32_t(job->Grid().output_height);
-                std::vector<uint8_t> bgra(size_t(w) * h * 4);
-                for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+                if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+                std::vector<uint8_t> rgb;
+                error = ComposeResult(*job, post, rgb);
+                if (error.Ok())
                 {
-                    bgra[i * 4 + 0] = rgb[i * 3 + 2];
-                    bgra[i * 4 + 1] = rgb[i * 3 + 1];
-                    bgra[i * 4 + 2] = rgb[i * 3 + 0];
-                    bgra[i * 4 + 3] = 255;
+                    uint32_t const w = uint32_t(job->Grid().output_width), h = uint32_t(job->Grid().output_height);
+                    std::vector<uint8_t> bgra(size_t(w) * h * 4);
+                    for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+                    {
+                        bgra[i * 4 + 0] = rgb[i * 3 + 2];
+                        bgra[i * 4 + 1] = rgb[i * 3 + 1];
+                        bgra[i * 4 + 2] = rgb[i * 3 + 0];
+                        bgra[i * 4 + 3] = 255;
+                    }
+                    rgb = {};
+                    auto encoder = co_await BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId(), stream);
+                    encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96, 96, bgra);
+                    co_await encoder.FlushAsync();
+                    stream.Seek(0);
                 }
-                rgb = {};
-                auto encoder = co_await BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId(), stream);
-                encoder.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96, 96, bgra);
-                co_await encoder.FlushAsync();
-                stream.Seek(0);
+            }
+            catch (std::bad_alloc const&)
+            {
+                error.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+            }
+            catch (hresult_error const& ex)
+            {
+                error.status = SRUP_E_INTERNAL;
+                error.message = ToUtf8(ex.message());
             }
             dispatcher.TryEnqueue([weak, error, stream] {
                 auto self = weak.get();
@@ -91,8 +106,16 @@ namespace winrt::SRUpscale::implementation
                     self->ShowMessage(StrF(L"MsgCopyFailed", {FromUtf8(error.message)}), InfoBarSeverity::Error);
                     return;
                 }
-                PutPicture(stream, nullptr);
-                self->ShowMessage(Str(L"MsgCopied"), InfoBarSeverity::Success);
+                // Another program holding the clipboard makes this throw.
+                try
+                {
+                    PutPicture(stream, nullptr);
+                    self->ShowMessage(Str(L"MsgCopied"), InfoBarSeverity::Success);
+                }
+                catch (hresult_error const& ex)
+                {
+                    self->ShowMessage(StrF(L"MsgCopyFailed", {ex.message()}), InfoBarSeverity::Error);
+                }
             });
             co_return;
         }

@@ -9,14 +9,14 @@ This is a native Windows, pure C++ AI upscale tool. No Python dependencies, no c
 - Native Windows (WinUI 3) and native C++: fast, responsive, no external dependencies. Nothing to download except the model weights of your choice.
 - Low-level work in native CUDA kernels: no cuDNN, no cuBLASLt, just CUTLASS and native CUDA kernels. Bonus: you only need what you already have, the graphics driver. There is nothing else to install; it "just works".
 - Small for what it does, because it does not carry the cuBLASLt DLL (about 460 MB on its own): the whole zip is about 80 MB.
-- INT8 weights stay INT8 on the GPU. The transformer's linear layers multiply in INT8 on the tensor cores, so the weights take about 4.3 GB of GPU memory instead of 8.2 GB.
+- INT8 weights stay INT8 on the GPU. The transformer's linear layers multiply in INT8 on the tensor cores, so the weights take about 4.2 GB of GPU memory instead of 8.2 GB.
 - Optional INT8 attention (Settings > Engine) makes each tile about 7 % faster with no visible quality cost (measured on an RTX 5090, INT8 model, ×4).
 
 ## Supported models
 
 Currently, Kandinsky ImageSR 2.0 by Kandinsky Lab, BF16 and INT8 checkpoints. Go for the INT8 one unless you have a beefy GPU and want to squeeze the last drop of quality (that your bare eye won't see anyway, but who am I to babysit you).
 
-The INT8 model needs about 6.6 GB of free GPU memory, the BF16 model about 10.3 GB. The repacked checkpoints from art0123/Kandinsky-SR on Hugging Face work too, at ×2 and ×4 only. Finished tiles are kept in system RAM, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
+The INT8 model needs about 6.5 GB of free GPU memory, the BF16 model about 10.2 GB. The repacked checkpoints from art0123/Kandinsky-SR on Hugging Face work too, at ×2 and ×4 only. Finished tiles are kept in system RAM, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
 
 Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.26 s with the INT8 model, 0.36 s with BF16.
 
@@ -167,10 +167,10 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--no-record`: write the result without the parameter record.
 - `--colorize <colorizer file>`: colours the result with a colorizer file (none ship for now; see [The colorizers](#the-colorizers)), as Always in the app: the colours are predicted from the source before the upscaler loads and put on the upscaled result. `--colorize-strength 0..2`: the share of the predicted colours, default 1 (0 is grey, above 1 more saturated). Needs a graphics card.
 
-An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`) stops it with an error and exit code 2. Fidelity, Restore colors (except a colorizer, `--colorize`), Sharpen, Color fix and Resize before are app-only (`color` below does Restore colors on its own). Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
+An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`), or a value that is not a number or is out of range (`--scale 2.5`, `--seed x`), stops it with an error and exit code 2. Fidelity, Restore colors (except a colorizer, `--colorize`), Sharpen, Color fix and Resize before are app-only (`color` below does Restore colors on its own). Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
 ```
-srupscale-cli info <file.safetensors | result.png> [...]
+srupscale-cli info <file.safetensors | result.png|.jpg|.webp> [...]
 ```
 
 Tells you what a model file is and whether it can be used. Given a PNG, JPEG or WebP written by SR Upscale, it prints the stored record. The exit code is 1 when a file is not usable.

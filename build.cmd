@@ -1,8 +1,9 @@
 @echo off
 rem Builds srupscale-cli.exe and srupengine.dll. Usage: build.cmd [release|dev|package]
 rem Finds Visual Studio (or its Build Tools) with vswhere, puts its bundled CMake and Ninja
-rem on PATH, loads the x64 MSVC environment and runs the CMake preset. release also fills
-rem the RELEASE folder; package does that and then makes the release archive from it.
+rem on PATH (another installation's when the newest has none), loads the newest x64 MSVC
+rem environment and runs the CMake preset. release also fills the RELEASE folder; package
+rem does that and then makes the release archive from it.
 setlocal
 set "PRESET=%~1"
 if "%PRESET%"=="" set "PRESET=release"
@@ -24,6 +25,16 @@ if "%VSDIR%"=="" (
   exit /b 1
 )
 set "CMDIR=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake"
+if exist "%CMDIR%\Ninja\ninja.exe" goto have_cmake
+rem This Visual Studio has no C++ CMake tools: its compiler, with CMake and Ninja from another installation.
+set "CMVS="
+for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -products * -latest -requires Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath`) do set "CMVS=%%i"
+if "%CMVS%"=="" (
+  echo Visual Studio's C++ CMake tools were not found. In the Visual Studio Installer, add "C++ CMake tools for Windows" to the C++ workload.
+  exit /b 1
+)
+set "CMDIR=%CMVS%\Common7\IDE\CommonExtensions\Microsoft\CMake"
+:have_cmake
 set "PATH=%CMDIR%\CMake\bin;%CMDIR%\Ninja;%PATH%"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 if errorlevel 1 (

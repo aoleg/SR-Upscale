@@ -1,16 +1,18 @@
 cmake_minimum_required(VERSION 3.26)
 
+# RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0), unless the configure names its own (a preset, -D or CUDAARCHS). Set before
+# project(), which otherwise fills in the CUDA compiler's own default (sm_52 before CUDA 13, sm_75 from it), on which
+# the FlashAttention and INT8 kernels do not build.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
+    set(CMAKE_CUDA_ARCHITECTURES 86 89 120)
+endif()
+
 project(SRUpscale VERSION 0.2.2 LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-
-if(NOT CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "52")
-    # RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0)
-    set(CMAKE_CUDA_ARCHITECTURES 86 89 120)
-endif()
 
 option(SRUP_FLASH_ATTENTION "Build the FlashAttention-2 forward kernel" ON)
 option(SRUP_INT8 "Build the fused INT8 ConvRot path (comfy-kitchen kernels)" ON)
