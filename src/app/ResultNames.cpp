@@ -1,0 +1,92 @@
+#include <windows.h>
+
+#include "ResultNames.h"
+
+#include <cwchar>
+#include <cwctype>
+
+namespace srup_app
+{
+    namespace
+    {
+        std::wstring_view FileNameOf(std::wstring_view path)
+        {
+            size_t p = path.find_last_of(L"\\/");
+            return p == std::wstring_view::npos ? path : path.substr(p + 1);
+        }
+
+        std::wstring_view StemOf(std::wstring_view fileName)
+        {
+            size_t dot = fileName.find_last_of(L'.');
+            return (dot == std::wstring_view::npos || dot == 0) ? fileName : fileName.substr(0, dot);
+        }
+
+        bool EndsWith(std::wstring const& s, std::wstring const& tail)
+        {
+            return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+        }
+    }
+
+    std::wstring LowerInvariant(std::wstring_view s)
+    {
+        if (s.empty()) return {};
+        std::wstring out(s);
+        int n = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, s.data(), static_cast<int>(s.size()), out.data(),
+                              static_cast<int>(out.size()), nullptr, nullptr, 0);
+        if (n <= 0) return std::wstring(s);
+        out.resize(static_cast<size_t>(n));
+        return out;
+    }
+
+    std::wstring CleanSuffix(std::wstring_view suffix)
+    {
+        std::wstring clean;
+        for (wchar_t c : suffix)
+            if (c >= 32 && std::wcschr(L"\\/:*?\"<>|", c) == nullptr) clean.push_back(c);
+        while (!clean.empty() && (clean.front() == L'_' || clean.front() == L' ')) clean.erase(clean.begin());
+        while (!clean.empty() && (clean.back() == L' ' || clean.back() == L'.')) clean.pop_back();
+        return clean.empty() ? std::wstring(L"upscaled") : clean;
+    }
+
+    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix)
+    {
+        if (suffix.empty()) return false;
+        std::wstring stem = LowerInvariant(StemOf(FileNameOf(fileName)));
+        std::wstring tail = L"_" + LowerInvariant(suffix);
+        if (EndsWith(stem, tail)) return true;
+        // Numbered form: "_<suffix>_<digits>".
+        size_t us = stem.find_last_of(L'_');
+        if (us == std::wstring::npos || us + 1 >= stem.size()) return false;
+        for (size_t i = us + 1; i < stem.size(); ++i)
+            if (!std::iswdigit(stem[i])) return false;
+        return EndsWith(stem.substr(0, us), tail);
+    }
+
+    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix)
+    {
+        if (suffix.empty()) return false;
+        std::wstring const lower = LowerInvariant(name), tail = L"_" + LowerInvariant(suffix);
+        if (!EndsWith(lower, tail)) return false;
+        std::wstring const source = lower.substr(0, lower.size() - tail.size());
+        for (auto const& other : names)
+            if (LowerInvariant(other) == source) return true;
+        return false;
+    }
+
+    std::wstring ResultStem(std::wstring_view path, std::wstring_view suffix)
+    {
+        std::wstring_view const name = FileNameOf(path);
+        std::wstring const stem(StemOf(name));
+        if (!IsEarlierResultName(name, suffix)) return stem + L"_" + std::wstring(suffix);
+        std::wstring const tail = L"_" + LowerInvariant(suffix);
+        return EndsWith(LowerInvariant(stem), tail) ? stem : stem.substr(0, stem.find_last_of(L'_'));
+    }
+
+    std::wstring NumberedResultName(std::wstring_view stem, int n, std::wstring_view extension)
+    {
+        std::wstring name(stem);
+        if (n > 1) name += L"_" + std::to_wstring(n);
+        name += extension;
+        return name;
+    }
+}
