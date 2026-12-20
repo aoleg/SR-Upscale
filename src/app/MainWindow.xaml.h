@@ -565,8 +565,30 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_playerTimer{nullptr};
         bool m_playPending = false;                 // play once the seek in progress has landed
         double m_processedShown = -1;               // the processed end the timeline shows
-        std::wstring VideoJobMessage(srup_app::VideoJob const& job) const;
-        std::wstring ProblemMessage(srup_app::VideoJobProblem problem, std::string const& error) const;
+        std::wstring ProblemMessage(srup_app::VideoJobProblem problem, std::string const& error, srup_app::VideoItem const* v = nullptr) const;
+        void SetVideoModel(srup_app::VideoItem& v, std::string const& frameFunction);
+        std::wstring VideoModelName(srup_app::VideoItem const& v) const;
+        std::string ChosenModelKey() const;
+        double EstimateVideo(srup_app::QueueItem const& item, srup_app::VideoFacts const& facts, int32_t w, int32_t h) const;
+        void ReestimateVideos();
+        // The rewrites of finished MP4s running (RewriteVideo): closing the window cancels them.
+        struct RewriteState
+        {
+            std::atomic<bool> cancel{false};
+            std::atomic<int> running{0};
+        };
+        std::shared_ptr<RewriteState> m_rewrites = std::make_shared<RewriteState>();
+        // What PrepareJob needs to make a video's still as its job makes the frame (VideoBackend::PrepareStill).
+        struct StillRequest
+        {
+            std::shared_ptr<srup_app::VideoBackend> backend;
+            srup_app::VideoFacts facts;
+            srup_app::VideoMode mode;
+            int32_t creativity;
+            std::wstring transformer;
+            std::shared_ptr<srup_app::ImagePyramid const> image;
+        };
+        int m_videoTicks = 0;
         void OnVideoJobReady(uint64_t id, std::unique_ptr<srup_app::VideoJob> job, std::string error, srup_app::VideoJobProblem problem, bool resumed);
         void StartVideoTimer(uint64_t id);
         void ReopenPlayer(uint64_t id);

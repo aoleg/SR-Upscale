@@ -12,6 +12,29 @@ namespace srup_app
 
     std::wstring VideoJobFileFor(std::wstring const& output) { return output + L".srjob"; }
 
+    FrameFunctionModel ModelOfFrameFunction(std::string const& identity)
+    {
+        FrameFunctionModel m;
+        if (identity.rfind("F0", 0) != 0) return m;
+        static constexpr char kTransformer[] = "transformer ";
+        size_t const at = identity.find(kTransformer);
+        if (at == std::string::npos) return m;
+        size_t const from = at + sizeof kTransformer - 1;
+        size_t const end = identity.find_first_of(",; ", from);
+        m.fingerprint = identity.substr(from, end == std::string::npos ? std::string::npos : end - from);
+        static constexpr char kWith[] = "F0 with ";
+        size_t const colon = identity.find(": ");
+        if (identity.rfind(kWith, 0) == 0 && colon != std::string::npos && colon < at)
+            m.headline = identity.substr(sizeof kWith - 1, colon - (sizeof kWith - 1));
+        return m;
+    }
+
+    std::string SpeedKeyOf(std::string const& identity)
+    {
+        FrameFunctionModel const m = ModelOfFrameFunction(identity);
+        return m.Known() ? m.fingerprint : std::string("stand-in");
+    }
+
     std::wstring VideoPartialPathFor(std::wstring const& output)
     {
         size_t const slash = output.find_last_of(L"\\/");

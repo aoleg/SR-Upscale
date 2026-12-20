@@ -143,6 +143,13 @@ namespace winrt::SRUpscale::implementation
         if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
         CheckScaleForModel();
         UpdateModelUi();
+        // Video rows name their job's model as the list does, and estimate with the chosen one.
+        if (std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return q.kind == ItemKind::Video; }))
+        {
+            ReestimateVideos();
+            RefreshQueueRows();
+            UpdateSizesText();
+        }
         NotifyModelsListener(true); // the dialog shows the folders too, which the drop-down does not
         // A dropped result that came in during the scan: its settings, and the model it names, now (before loading,
         // so that a different recorded model is not loaded first and then replaced).
@@ -300,6 +307,7 @@ namespace winrt::SRUpscale::implementation
             m_modelDevices.clear();
             ok = true;
             RefreshModelMemory();
+            ReestimateVideos(); // a video's estimate is the speed measured with this model
         }
         else if (e.Cancelled())
         {

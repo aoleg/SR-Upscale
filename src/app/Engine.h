@@ -159,10 +159,10 @@ namespace srup_app
         void QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done);
 
         // A video job's frame (VideoJob.h): runs `fn` on the engine thread, in turn with the other calls, with the
-        // loaded engine (null when none) and the number of the load it came from (it changes with every load and
-        // eject). Blocks the calling thread until `fn` has run, so never call it from the UI thread. False when the
-        // engine is shutting down and `fn` did not run.
-        bool CallBlocking(std::function<void(srup_engine*, uint64_t load)> const& fn);
+        // loaded engine (null when none), the number of the load it came from (it changes with every load and
+        // eject) and the transformer file it was loaded from. Blocks the calling thread until `fn` has run, so never
+        // call it from the UI thread. False when the engine is shutting down and `fn` did not run.
+        bool CallBlocking(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const& fn);
 
     private:
         enum class Kind { Load, Run };
@@ -196,6 +196,7 @@ namespace srup_app
         std::vector<int32_t> m_devices;
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
         uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
+        std::wstring m_transformer; // the file m_engine's transformer came from
         ReleaseGuard m_releaseGuard;
 
         State m_uiState = State::Empty;

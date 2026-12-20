@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <tuple>
 
 #include "video/F0Processor.h"
 #include "video/FFmpegRuntime.h"
@@ -299,6 +300,28 @@ namespace srup_app
             sv::OutputPlan m_plan;
         };
 
+        bool ReadList(wchar_t const* path, int32_t list, std::vector<float>& out)
+        {
+            int32_t count = 0;
+            if (srup_get_timesteps(path, list, nullptr, 0, &count) != SRUP_OK || count <= 0) return false;
+            out.resize(size_t(count));
+            if (srup_get_timesteps(path, list, out.data(), count, &count) != SRUP_OK) return false;
+            out.resize(size_t(count));
+            return true;
+        }
+
+        // The Creativity presets and the timesteps baked into the transformer file (srup_get_timesteps); t is left
+        // as it is when they cannot be read.
+        bool ReadTimesteps(wchar_t const* transformer, sv::TimestepTable& t)
+        {
+            sv::TimestepTable read;
+            if (!transformer || !*transformer || !ReadList(transformer, SRUP_TIMESTEPS_BAKED, read.baked) || !ReadList(nullptr, 1, read.x1) ||
+                !ReadList(nullptr, 2, read.x2) || !ReadList(nullptr, 4, read.x4))
+                return false;
+            t = std::move(read);
+            return true;
+        }
+
         // F0, the model's frames, run on the app's engine: each call goes to the engine's thread in turn with the
         // pictures' runs and the viewer's stills. A frame whose engine is not the one Begin saw (another model was
         // loaded, or the model was ejected) fails, so that a file never mixes models.
@@ -311,14 +334,19 @@ namespace srup_app
             {
                 sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
                 m_problem = VideoJobProblem::NoModel;
-                bool const ran = m_call && m_call([&](srup_engine* engine, uint64_t load) {
+                bool const ran = m_call && m_call([&](srup_engine* engine, uint64_t load, wchar_t const* transformer) {
                     if (!engine)
                     {
                         status = sv::Status::Error(sv::Code::Engine, "No model is loaded.");
                         return;
                     }
                     m_problem = VideoJobProblem::None;
-                    m_f0 = std::make_unique<sv::F0Processor>(engine, m_settings);
+                    // The scale-1 route (HD, Full HD, non-square sources) sets the timestep itself: the Creativity
+                    // presets and the values baked into this transformer. Without them F0 runs exact 2x and 4x only
+                    // and says so for the rest.
+                    sv::F0Settings settings = m_settings;
+                    ReadTimesteps(transformer, settings.timesteps);
+                    m_f0 = std::make_unique<sv::F0Processor>(engine, std::move(settings));
                     m_load = load;
                     status = m_f0->Begin(source, plan, identity);
                 });
@@ -329,7 +357,7 @@ namespace srup_app
             sv::Status Process(sv::Frame const& in, sv::Frame& out, std::atomic<bool> const& cancel) override
             {
                 sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
-                bool const ran = m_call([&](srup_engine* engine, uint64_t load) {
+                bool const ran = m_call([&](srup_engine* engine, uint64_t load, wchar_t const*) {
                     if (!engine || load != m_load || !m_f0)
                     {
                         m_problem = VideoJobProblem::ModelChanged;
@@ -362,15 +390,11 @@ namespace srup_app
             return sscanf_s(text.c_str() + at + std::strlen(key), "%lf", &out) == 1;
         }
 
-        // THE SWITCH POINT for a new job's frame function. F0 runs the model where it can today: exact 2x and 4x of
-        // square-pixel sources. The scale-1 route (HD, Full HD, non-square sources) needs the model's timesteps,
-        // which the engine's C API does not give yet (engine session's chunk X2): those frames come from the stand-in
-        // until then, when this test becomes `true` and F0Settings::timesteps is filled from that call.
-        bool UseF0(sv::OutputPlan const& plan) { return !plan.resample && (plan.engineScale == 2 || plan.engineScale == 4); }
-
-        std::unique_ptr<sv::FrameProcessor> MakeProcessor(bool f0, VideoEngineCall const& engine, int32_t creativity, double overlap)
+        // A new job's frame function: the model's (F0) for every mode, on the app's engine; the bicubic stand-in only
+        // for a backend without an engine (tests, and the player's checks without a model).
+        std::unique_ptr<sv::FrameProcessor> MakeProcessor(VideoEngineCall const& engine, int32_t creativity, double overlap)
         {
-            if (!f0 || !engine) return std::make_unique<BicubicStandIn>();
+            if (!engine) return std::make_unique<BicubicStandIn>();
             sv::F0Settings s;
             s.creativity = std::clamp(creativity, 0, 8);
             s.overlap = overlap;
@@ -385,7 +409,7 @@ namespace srup_app
             double creativity = 4, overlap = 0.25;
             NumberAfter(identity, "Creativity ", creativity);
             NumberAfter(identity, "overlap ", overlap);
-            return MakeProcessor(true, engine, int32_t(std::lround(creativity)), overlap);
+            return MakeProcessor(engine, int32_t(std::lround(creativity)), overlap);
         }
 
         VideoJobProblem ProblemOf(sv::Status const& s, sv::FrameProcessor const& processor)
@@ -398,6 +422,33 @@ namespace srup_app
 
         // ---- the job ---------------------------------------------------------------------------------------------
 
+        // Frames per second measured this session, per model (SpeedKeyOf; the two models differ) and output size. A
+        // size not measured with the model yet is estimated from the last one that was, by output pixels (the larger
+        // frames take a little longer per pixel: about 1.4 frames/s at Full HD and 2.3 at HD with the 4B model).
+        class SpeedBook
+        {
+        public:
+            void Note(std::string const& key, int32_t width, int32_t height, double framesPerSecond)
+            {
+                std::lock_guard lock(m_mutex);
+                m_exact[{key, width, height}] = framesPerSecond;
+                m_pixels[key] = framesPerSecond * double(width) * height;
+            }
+            double FramesPerSecond(std::string const& key, int32_t width, int32_t height) const
+            {
+                if (width <= 0 || height <= 0) return 0.0;
+                std::lock_guard lock(m_mutex);
+                if (auto it = m_exact.find({key, width, height}); it != m_exact.end()) return it->second;
+                auto it = m_pixels.find(key);
+                return it == m_pixels.end() ? 0.0 : it->second / (double(width) * height);
+            }
+
+        private:
+            mutable std::mutex m_mutex;
+            std::map<std::tuple<std::string, int32_t, int32_t>, double> m_exact;
+            std::map<std::string, double> m_pixels;
+        };
+
         // What the output's readers share with the job (they may outlive it).
         struct OutputState
         {
@@ -409,10 +460,11 @@ namespace srup_app
         class ModuleJob final : public VideoJob
         {
         public:
-            ModuleJob(std::unique_ptr<sv::FrameProcessor> processor, std::unique_ptr<sv::Job> job, std::shared_ptr<std::atomic<double>> pixelRate)
-                : m_processor(std::move(processor)), m_job(std::move(job)), m_pixelRate(std::move(pixelRate))
+            ModuleJob(std::unique_ptr<sv::FrameProcessor> processor, std::unique_ptr<sv::Job> job, std::shared_ptr<SpeedBook> speeds)
+                : m_processor(std::move(processor)), m_job(std::move(job)), m_speeds(std::move(speeds))
             {
                 m_info = InfoOf(m_job->Description());
+                m_speedKey = SpeedKeyOf(m_info.frameFunction);
                 m_timeBase = m_job->Description().source.timeBase;
                 Note(m_job->Progress());
             }
@@ -532,7 +584,7 @@ namespace srup_app
                 m_out->committedBytes.store(p.committedBytes);
                 if (p.committedPts != sv::kNoTimestamp) m_out->committedSeconds.store(sv::ToSeconds(p.committedPts, m_timeBase));
                 if (p.framesPerSecond > 0 && m_info.outWidth > 0 && m_info.outHeight > 0)
-                    m_pixelRate->store(p.framesPerSecond * double(m_info.outWidth) * m_info.outHeight);
+                    m_speeds->Note(m_speedKey, m_info.outWidth, m_info.outHeight, p.framesPerSecond);
             }
 
             void Work()
@@ -575,7 +627,8 @@ namespace srup_app
 
             std::unique_ptr<sv::FrameProcessor> m_processor; // outlives m_job (declared first, destroyed last)
             std::unique_ptr<sv::Job> m_job;
-            std::shared_ptr<std::atomic<double>> m_pixelRate;
+            std::shared_ptr<SpeedBook> m_speeds;
+            std::string m_speedKey;
             VideoJobInfo m_info;
             sv::Rational m_timeBase;
             std::shared_ptr<OutputState> m_out = std::make_shared<OutputState>();
@@ -646,11 +699,69 @@ namespace srup_app
                 return true;
             }
 
-            double EstimatedFramesPerSecond(VideoFacts const&, int32_t outWidth, int32_t outHeight) override
+            bool PrepareStill(VideoFacts const& source, VideoMode mode, int32_t creativity, std::wstring const& transformer, uint8_t const* bgra,
+                              int32_t width, int32_t height, size_t stride, VideoStillPlan& out, std::string& error) override
             {
-                // Output pixels per second measured by the jobs of this session (none yet: no estimate).
-                double const rate = m_pixelRate->load();
-                return rate > 0 && outWidth > 0 && outHeight > 0 ? rate / (double(outWidth) * outHeight) : 0.0;
+                sv::SourceInfo info;
+                if (!SourceOf(source.path, info, error)) return false;
+                sv::OutputPlan plan;
+                sv::Status s = sv::PlanOutput(info, ModeOf(mode), plan);
+                if (!s)
+                {
+                    error = s.message;
+                    return false;
+                }
+                // As F0 makes the frame: scale 2 or 4 on the frame as it is, else the frame resampled to the output
+                // and scale 1 at the timestep for the ratio, snapped to the transformer's.
+                out = {};
+                out.scale = plan.engineScale == 2 || plan.engineScale == 4 ? plan.engineScale : 1;
+                if (out.scale == 1)
+                {
+                    sv::TimestepTable table;
+                    if (!ReadTimesteps(transformer.c_str(), table))
+                    {
+                        error = "The model's timesteps could not be read.";
+                        return false;
+                    }
+                    out.timestep = sv::SnapToBaked(sv::TimestepForRatio(plan.ratio, std::clamp(creativity, 0, 8), table), table.baked);
+                }
+                sv::Frame frame;
+                frame.Allocate(width, height, sv::PixelFormat::Rgb24);
+                for (int32_t y = 0; y < height; ++y)
+                {
+                    uint8_t const* in = bgra + size_t(y) * stride;
+                    uint8_t* o = frame.data[0] + frame.stride[0] * y;
+                    for (int32_t x = 0; x < width; ++x, in += 4, o += 3)
+                    {
+                        o[0] = in[2];
+                        o[1] = in[1];
+                        o[2] = in[0];
+                    }
+                }
+                sv::Frame const* use = &frame;
+                sv::Frame resampled;
+                if (plan.resample)
+                {
+                    s = sv::ResampleBicubic(frame, plan.resampleWidth, plan.resampleHeight, resampled);
+                    if (!s)
+                    {
+                        error = s.message;
+                        return false;
+                    }
+                    use = &resampled;
+                }
+                out.width = use->width;
+                out.height = use->height;
+                out.rgb.resize(size_t(out.width) * out.height * 3);
+                for (int32_t y = 0; y < out.height; ++y)
+                    std::memcpy(out.rgb.data() + size_t(y) * out.width * 3, use->data[0] + use->stride[0] * y, size_t(out.width) * 3);
+                return true;
+            }
+
+            double EstimatedFramesPerSecond(VideoFacts const&, int32_t outWidth, int32_t outHeight, std::string const& model) override
+            {
+                // Output pixels per second measured by this session's jobs with that model (none yet: no estimate).
+                return m_speeds->FramesPerSecond(m_engine ? model : std::string("stand-in"), outWidth, outHeight);
             }
 
             std::shared_ptr<FrameSource> OpenSource(std::wstring const& path, std::string& error) override
@@ -696,7 +807,7 @@ namespace srup_app
                     error = s.message;
                     return nullptr;
                 }
-                std::unique_ptr<sv::FrameProcessor> processor = MakeProcessor(UseF0(plan), m_engine, spec.creativity, spec.overlap);
+                std::unique_ptr<sv::FrameProcessor> processor = MakeProcessor(m_engine, spec.creativity, spec.overlap);
                 sv::JobSpec js;
                 js.source = spec.source;
                 js.output = spec.output;
@@ -713,7 +824,7 @@ namespace srup_app
                     if (problem) *problem = ProblemOf(s, *processor);
                     return nullptr;
                 }
-                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_pixelRate);
+                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_speeds);
             }
 
             std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error, VideoJobProblem* problem = nullptr) override
@@ -734,7 +845,7 @@ namespace srup_app
                     if (problem) *problem = ProblemOf(s, *processor);
                     return nullptr;
                 }
-                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_pixelRate);
+                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_speeds);
             }
 
             bool Inspect(std::wstring const& jobFile, VideoJobInfo& out, std::string& error) override
@@ -790,7 +901,7 @@ namespace srup_app
             VideoEngineCall m_engine;
             std::mutex m_mutex;
             std::map<std::wstring, sv::SourceInfo> m_sources; // what Probe found, by path (for PlanOutput)
-            std::shared_ptr<std::atomic<double>> m_pixelRate = std::make_shared<std::atomic<double>>(0.0);
+            std::shared_ptr<SpeedBook> m_speeds = std::make_shared<SpeedBook>();
             std::once_flag m_encodersOnce;
             EncoderSupport m_encoders;
         };

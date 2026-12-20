@@ -23,9 +23,9 @@ namespace srup_app
     bool VideoModuleBuiltIn();
 
     // What a video job needs of the app's engine: a call on the engine's thread, in turn with the pictures' calls, with
-    // the loaded engine (null when none) and the number of its load (Engine::CallBlocking). False when there is no
-    // engine. Empty: the jobs have no engine (every frame comes from the stand-in).
-    using VideoEngineCall = std::function<bool(std::function<void(srup_engine*, uint64_t load)> const&)>;
+    // the loaded engine (null when none), the number of its load and its transformer file (Engine::CallBlocking).
+    // False when there is no engine. Empty: the jobs have no engine (every frame comes from the bicubic stand-in).
+    using VideoEngineCall = std::function<bool(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const&)>;
 
     // The backend over the module; listFolder holds the list of unfinished jobs. Null without the module.
     std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const& listFolder, VideoEngineCall engine);

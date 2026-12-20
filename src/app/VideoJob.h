@@ -64,6 +64,29 @@ namespace srup_app
         std::string frameFunction;  // what makes the frames, as the job file names it (model fingerprints, route)
     };
 
+    // The model a frame function's identity names. F0's reads "F0 with the Flash model (INT8 ConvRot): transformer
+    // sha256:..., vae sha256:...; ...": fingerprint "sha256:...", headline "the Flash model (INT8 ConvRot)" (empty
+    // for an identity written before the headline existed). Neither for a frame function without a model.
+    struct FrameFunctionModel
+    {
+        std::string fingerprint; // the transformer file's, as srup_file_info::fingerprint gives it
+        std::string headline;
+        bool Known() const { return !fingerprint.empty(); }
+    };
+    FrameFunctionModel ModelOfFrameFunction(std::string const& identity);
+    // A still of a video upscaled as the video's job would make that frame (plan F0): the engine's input (the frame,
+    // resampled where the route needs it), the engine's scale, and at scale 1 the timestep (0: the scale's preset).
+    struct VideoStillPlan
+    {
+        int32_t scale = 2;
+        float timestep = 0;
+        int32_t width = 0, height = 0;
+        std::vector<uint8_t> rgb; // width x height, RGB8, rows packed
+    };
+
+    // The key the measured speed is kept under: the transformer's fingerprint, or "stand-in" without a model.
+    std::string SpeedKeyOf(std::string const& identity);
+
     // Why a job failed, where the window words it itself; Other: Error() as the video module put it.
     enum class VideoJobProblem
     {
@@ -137,8 +160,14 @@ namespace srup_app
         virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) = 0;
         // The encoders that work here; probed once, by the first call (it loads the encoders: not at start).
         virtual EncoderSupport Encoders() = 0;
-        // Frames per second expected for such a job before it runs (0: no estimate).
-        virtual double EstimatedFramesPerSecond(VideoFacts const& source, int32_t outWidth, int32_t outHeight) = 0;
+        // Frames per second expected for such a job before it runs, from the frames this session has measured with
+        // `model` (the chosen transformer's fingerprint; the backends without a model ignore it). 0: no estimate.
+        virtual double EstimatedFramesPerSecond(VideoFacts const& source, int32_t outWidth, int32_t outHeight, std::string const& model) = 0;
+
+        // The engine's job for a still of the video (`bgra`, the source frame shown) at `mode`, with the timesteps of
+        // `transformer`. False where the backend has no plan of its own (the still is then a picture job). Any thread.
+        virtual bool PrepareStill(VideoFacts const& source, VideoMode mode, int32_t creativity, std::wstring const& transformer,
+                                  uint8_t const* bgra, int32_t width, int32_t height, size_t stride, VideoStillPlan& out, std::string& error) = 0;
 
         // The source's frames, for the player.
         virtual std::shared_ptr<FrameSource> OpenSource(std::wstring const& path, std::string& error) = 0;

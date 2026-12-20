@@ -157,7 +157,13 @@ namespace winrt::SRUpscale::implementation
             k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
                  std::to_wstring(int(r.condition));
         // A still of a video (MainWindow.Player.cpp): each frame is a picture of its own.
-        if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == m_current) k += L"|frame " + std::to_wstring(m_stillPts);
+        if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == m_current)
+        {
+            k += L"|frame " + std::to_wstring(m_stillPts);
+            // made as the video's job makes its frames: at the video's size, with the model loaded
+            for (QueueItem const& item : m_queue.Items())
+                if (item.id == m_current && item.kind == ItemKind::Video) k += L"|video " + std::to_wstring(int(item.video.mode)) + L"|" + m_loadedModel;
+        }
         return k;
     }
 
@@ -229,6 +235,12 @@ namespace winrt::SRUpscale::implementation
         }
         js.seed = seed;
         EngineImage source = w.source;
+        // A still of a video: the engine's input, scale and timestep as the video's job has them (VideoBackend::PrepareStill).
+        std::shared_ptr<StillRequest> still;
+        if (item->kind == ItemKind::Video && m_videoBackend && id == m_playerItem && m_stillPts != kNoPts && m_imageId == id && m_image &&
+            !m_image->levels.empty())
+            if (auto f = m_videoFacts.find(id); f != m_videoFacts.end())
+                still = std::make_shared<StillRequest>(StillRequest{m_videoBackend, f->second, item->video.mode, s.options.creativity, m_loadedModel, m_image});
         // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
         // every model's, so that a change of model needs no new one.
         std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
@@ -238,7 +250,8 @@ namespace winrt::SRUpscale::implementation
         int32_t const colorizeDevice = ColorizeDevice();
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
-           int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice) -> fire_and_forget {
+           int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice,
+           std::shared_ptr<StillRequest> still) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
@@ -247,7 +260,20 @@ namespace winrt::SRUpscale::implementation
             EngineImage input;
             std::shared_ptr<EngineJob> job;
             std::shared_ptr<AutoPrepared> automatic;
-            if (source && resize.mode == ResizeMode::Auto)
+            VideoStillPlan stillPlan;
+            std::string stillError;
+            HostImage const* frame = still ? &still->image->levels[0] : nullptr;
+            if (source && still &&
+                still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
+                                             int32_t(frame->h), frame->stride, stillPlan, stillError))
+            {
+                input = EngineImageFromPixels(api, stillPlan.width, stillPlan.height, SRUP_FORMAT_RGB8, stillPlan.rgb.data(), size_t(stillPlan.width) * 3, error);
+                js.scale = stillPlan.scale;
+                js.creativity = still->creativity;
+                js.timestep = stillPlan.timestep;
+                if (input) job = EngineJob::Create(api, input, js, error);
+            }
+            else if (source && resize.mode == ResizeMode::Auto)
             {
                 // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
                 // measurement, the placement, the print-screen score and (for a source at least as large as its
@@ -320,7 +346,8 @@ namespace winrt::SRUpscale::implementation
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
             });
-        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice);
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
+          still);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,

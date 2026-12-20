@@ -30,6 +30,10 @@ extern "C"
         return Api().srup_engine_run(e, job, o, cancel);
     }
     void srup_file_info_init(srup_file_info* info) { Api().srup_file_info_init(info); }
+    srup_status srup_get_timesteps(const wchar_t* path, int32_t list, float* out, int32_t capacity, int32_t* count)
+    {
+        return Api().srup_get_timesteps(path, list, out, capacity, count);
+    }
     void srup_image_destroy(srup_image* img) { Api().srup_image_destroy(img); }
     srup_status srup_image_from_pixels(int32_t width, int32_t height, srup_pixel_format format, const void* pixels, size_t stride,
                                        srup_image** out)

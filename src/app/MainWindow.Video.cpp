@@ -83,7 +83,7 @@ namespace winrt::SRUpscale::implementation
         bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
         // A job's frames go to the engine's thread in turn with the pictures' (Engine::CallBlocking), once there is one.
         auto engine = m_videoEngine;
-        VideoEngineCall const call = [engine](std::function<void(srup_engine*, uint64_t)> const& fn) {
+        VideoEngineCall const call = [engine](std::function<void(srup_engine*, uint64_t, wchar_t const*)> const& fn) {
             Engine* e = engine->load();
             return e && e->CallBlocking(fn);
         };
@@ -119,7 +119,8 @@ namespace winrt::SRUpscale::implementation
             q->video.framesDone = info.framesDone;
             q->video.framesTotal = info.source.frameCount;
             q->video.interrupted = true;
-            q->video.framesPerSecond = m_videoBackend->EstimatedFramesPerSecond(info.source, info.outWidth, info.outHeight);
+            SetVideoModel(q->video, info.frameFunction);
+            q->video.framesPerSecond = EstimateVideo(*q, info.source, info.outWidth, info.outHeight);
             m_videoFacts[q->id] = info.source;
             m_sizeById[q->id] = {uint32_t(info.source.width), uint32_t(info.source.height)};
             restored.push_back(q->id);
@@ -135,6 +136,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::StopVideosForClose()
     {
         if (m_videoTimer) m_videoTimer.Stop();
+        // A rewrite of a finished MP4 stops at its next packet and deletes its copy (".rewrite.mp4"); the file it was
+        // rewriting stays as it was.
+        m_rewrites->cancel = true;
+        for (int i = 0; i < 500 && m_rewrites->running > 0; ++i) Sleep(20);
         if (!m_videoJob) return;
         m_videoJob->Stop();
         m_videoJob->Wait(15);
@@ -217,7 +222,61 @@ namespace winrt::SRUpscale::implementation
         if (!m_videoBackend->PlanSize(f->second, item.video.mode, w, h)) w = h = 0;
         item.video.outWidth = w;
         item.video.outHeight = h;
-        item.video.framesPerSecond = w > 0 ? m_videoBackend->EstimatedFramesPerSecond(f->second, w, h) : 0;
+        item.video.framesPerSecond = w > 0 ? EstimateVideo(item, f->second, w, h) : 0;
+    }
+
+    // ---- which model makes a video's frames --------------------------------------------------------------------------
+
+    void MainWindow::SetVideoModel(VideoItem& v, std::string const& frameFunction)
+    {
+        FrameFunctionModel const m = ModelOfFrameFunction(frameFunction);
+        v.modelFingerprint = m.fingerprint;
+        v.modelHeadline = m.headline;
+    }
+
+    // The model as the Model list names it when its file is there, else as the job file does; empty without a model.
+    std::wstring MainWindow::VideoModelName(VideoItem const& v) const
+    {
+        if (v.modelFingerprint.empty()) return {};
+        for (auto const& t : m_catalog.transformers)
+            if (v.modelFingerprint == t.info.fingerprint) return DescribeModel(t.info);
+        return v.modelHeadline.empty() ? Wide(v.modelFingerprint.substr(0, 19)) : Wide(v.modelHeadline);
+    }
+
+    // The fingerprint of the transformer a new video job would use: the loaded one, else the one chosen.
+    std::string MainWindow::ChosenModelKey() const
+    {
+        std::wstring const& path = m_loadedModel.empty() ? Ctx().settings.model : m_loadedModel;
+        for (auto const& t : m_catalog.transformers)
+            if (SamePath(t.path, path)) return t.info.fingerprint;
+        return {};
+    }
+
+    // The speed expected for the item, as this session measured it with the model its job has (or will have).
+    double MainWindow::EstimateVideo(QueueItem const& item, VideoFacts const& facts, int32_t w, int32_t h) const
+    {
+        std::string const key = item.video.modelFingerprint.empty() ? ChosenModelKey() : item.video.modelFingerprint;
+        return m_videoBackend ? m_videoBackend->EstimatedFramesPerSecond(facts, w, h, key) : 0;
+    }
+
+    // The estimates of the videos not running, after a measurement or a change of model.
+    void MainWindow::ReestimateVideos()
+    {
+        for (auto const& q : m_queue.Items())
+        {
+            if (q.kind != ItemKind::Video || !q.video.probed || q.video.outWidth <= 0 || q.id == m_videoItem) continue;
+            if (q.state != ItemState::Waiting && q.state != ItemState::Cancelled && q.state != ItemState::Paused) continue;
+            auto f = m_videoFacts.find(q.id);
+            if (f == m_videoFacts.end()) continue;
+            double const fps = EstimateVideo(q, f->second, q.video.outWidth, q.video.outHeight);
+            if (fps == q.video.framesPerSecond) continue; // 0: none measured with this model, the row shows none
+            if (QueueItem* item = m_queue.Find(q.id))
+            {
+                item->video.framesPerSecond = fps;
+                RefreshRow(q.id);
+            }
+        }
+        UpdateRunEstimate();
     }
 
     // The player's frame sources for a video item: the source, and the output as far as it is written (the job's,
@@ -279,7 +338,11 @@ namespace winrt::SRUpscale::implementation
             if (v.framesPerSecond > 0 && v.framesTotal > v.framesDone)
                 return StrF(L"QueueStateVideoRunning", {done, total, Duration(double(v.framesTotal - v.framesDone) / v.framesPerSecond)});
             return StrF(L"QueueStateVideoRunningNoEta", {done, total});
-        case ItemState::Paused: return StrF(L"QueueStateVideoPaused", {done, total});
+        case ItemState::Paused:
+        {
+            std::wstring const model = VideoModelName(v);
+            return model.empty() ? StrF(L"QueueStateVideoPaused", {done, total}) : StrF(L"QueueStateVideoPausedModel", {done, total, model});
+        }
         default: return {};
         }
     }
@@ -415,7 +478,7 @@ namespace winrt::SRUpscale::implementation
             if (item)
             {
                 item->state = ItemState::Failed;
-                item->error = ProblemMessage(problem, error);
+                item->error = ProblemMessage(problem, error, &item->video);
                 RefreshRow(id);
                 RunStatusText().Text(StrF(L"RunStatusVideoFailed", {NameOf(item->path), item->error}));
             }
@@ -440,6 +503,7 @@ namespace winrt::SRUpscale::implementation
         }
         {
             item->video.jobFile = job->Info().jobFile;
+            SetVideoModel(item->video, job->Info().frameFunction);
             item->video.outWidth = job->Info().outWidth;
             item->video.outHeight = job->Info().outHeight;
             item->video.framesDone = job->Progress().framesDone;
@@ -517,6 +581,8 @@ namespace winrt::SRUpscale::implementation
                 tb->SetProgressState(m_hwnd, paused ? TBPF_PAUSED : TBPF_NORMAL);
                 tb->SetProgressValue(m_hwnd, ULONGLONG(p.framesDone), ULONGLONG(std::max<int64_t>(1, p.framesTotal)));
             }
+            // The other videos' estimates follow what this one measures (every two seconds).
+            if (++m_videoTicks % 8 == 0) ReestimateVideos();
             std::wstring const done = std::to_wstring(p.framesDone), total = std::to_wstring(p.framesTotal);
             if (m_videoStopping) RunStatusText().Text(StrF(L"RunStatusVideoStopping", {name}));
             else if (paused) RunStatusText().Text(StrF(L"RunStatusVideoPaused", {name, done, total}));
@@ -534,6 +600,7 @@ namespace winrt::SRUpscale::implementation
             if (item) item->state = ItemState::Paused;
             RefreshVideoSources(id, true);
             RefreshRow(id);
+            ReestimateVideos();
             FinishVideoRun(StrF(L"RunStatusVideoStopped", {name, std::to_wstring(p.framesDone), std::to_wstring(p.framesTotal)}));
             return;
         }
@@ -550,6 +617,7 @@ namespace winrt::SRUpscale::implementation
             }
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoDone", {name}));
+            ReestimateVideos();
             // A video made in more than one session is a fragmented MP4: the offer to rewrite it as a standard one.
             if (p.interrupted && Ctx().settings.video.afterInterrupted == AfterInterrupted::Ask && p.outputPath.size() > 4 &&
                 _wcsicmp(p.outputPath.c_str() + p.outputPath.size() - 4, L".mp4") == 0)
@@ -559,7 +627,7 @@ namespace winrt::SRUpscale::implementation
         }
         case VideoJobState::Failed:
         {
-            std::wstring const error = VideoJobMessage(*m_videoJob);
+            std::wstring const error = ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
             m_videoJob.reset();
             m_videoItem = 0;
             if (item)
@@ -576,19 +644,23 @@ namespace winrt::SRUpscale::implementation
         }
     }
 
-    // A failed job's message: the window's own words where it knows the cause, else the video module's.
-    std::wstring MainWindow::ProblemMessage(VideoJobProblem problem, std::string const& error) const
+    // A failed job's message: the window's own words where it knows the cause, naming the job's model where it has
+    // one (`model`, VideoModelName), else the video module's.
+    std::wstring MainWindow::ProblemMessage(VideoJobProblem problem, std::string const& error, VideoItem const* v) const
     {
+        std::wstring const model = v ? VideoModelName(*v) : std::wstring();
         switch (problem)
         {
-        case VideoJobProblem::NoModel: return std::wstring(Str(L"VideoNoModel"));
-        case VideoJobProblem::ModelChanged: return std::wstring(Str(L"VideoModelChanged"));
-        case VideoJobProblem::OtherModel: return std::wstring(Str(L"VideoOtherModel"));
+        case VideoJobProblem::NoModel: return std::wstring(model.empty() ? Str(L"VideoNoModel") : StrF(L"VideoNoModelNamed", {model}));
+        case VideoJobProblem::ModelChanged: return std::wstring(model.empty() ? Str(L"VideoModelChanged") : StrF(L"VideoModelChangedNamed", {model}));
+        case VideoJobProblem::OtherModel:
+            // CannotResume also covers other settings or files with the same model: the module's words then.
+            if (v && !v->modelFingerprint.empty() && v->modelFingerprint == ChosenModelKey()) return Wide(error);
+            if (model.empty()) return std::wstring(Str(L"VideoOtherModel"));
+            return std::wstring(StrF(L"VideoOtherModelNamed", {model}));
         default: return Wide(error);
         }
     }
-
-    std::wstring MainWindow::VideoJobMessage(VideoJob const& job) const { return ProblemMessage(job.Problem(), job.Error()); }
 
     void MainWindow::FinishVideoRun(hstring const& status)
     {
@@ -735,11 +807,13 @@ namespace winrt::SRUpscale::implementation
             s->second.after = nullptr;
             ReopenPlayer(owner);
         }
-        [](std::shared_ptr<VideoBackend> backend, std::wstring path, uint64_t owner, weak_ref<MainWindow> weak,
+        ++m_rewrites->running;
+        [](std::shared_ptr<VideoBackend> backend, std::wstring path, uint64_t owner, std::shared_ptr<RewriteState> state, weak_ref<MainWindow> weak,
            Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
             co_await resume_background();
             std::string error;
-            bool const ok = backend->RewriteAsStandardMp4(path, {}, error);
+            bool const ok = backend->RewriteAsStandardMp4(path, [state](double) { return !state->cancel; }, error);
+            --state->running;
             dispatcher.TryEnqueue([weak, path, ok, error, owner] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
@@ -747,7 +821,7 @@ namespace winrt::SRUpscale::implementation
                 if (ok) self->ShowMessage(StrF(L"VideoRewritten", {NameOf(path)}), InfoBarSeverity::Success);
                 else self->ShowMessage(StrF(L"VideoRewriteFailed", {NameOf(path), Wide(error)}), InfoBarSeverity::Error);
             });
-        }(m_videoBackend, path, owner, get_weak(), DispatcherQueue());
+        }(m_videoBackend, path, owner, m_rewrites, get_weak(), DispatcherQueue());
     }
 
     // ---- the options pane --------------------------------------------------------------------------------------------

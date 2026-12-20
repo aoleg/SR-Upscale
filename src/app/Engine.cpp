@@ -173,7 +173,7 @@ namespace srup_app
         m_wake.notify_one();
     }
 
-    bool Engine::CallBlocking(std::function<void(srup_engine*, uint64_t)> const& fn)
+    bool Engine::CallBlocking(std::function<void(srup_engine*, uint64_t, wchar_t const*)> const& fn)
     {
         std::mutex done;
         std::condition_variable ran;
@@ -182,7 +182,7 @@ namespace srup_app
             std::lock_guard lock(m_mutex);
             if (m_stop) return false;
             m_tasks.push_back([this, &fn, &done, &ran, &finished] {
-                fn(m_engine, m_engine ? m_load : 0);
+                fn(m_engine, m_engine ? m_load : 0, m_engine ? m_transformer.c_str() : L"");
                 std::lock_guard l(done);
                 finished = true;
                 ran.notify_all();
@@ -317,6 +317,7 @@ namespace srup_app
                 if (status == SRUP_OK)
                 {
                     m_engine = engine;
+                    m_transformer = options.transformer;
                     ++m_load;
                 }
                 else

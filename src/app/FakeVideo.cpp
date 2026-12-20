@@ -544,7 +544,13 @@ namespace srup_app
                 return Plan(source, mode, width, height);
             }
 
-            double EstimatedFramesPerSecond(VideoFacts const& source, int32_t, int32_t) override
+            bool PrepareStill(VideoFacts const&, VideoMode, int32_t, std::wstring const&, uint8_t const*, int32_t, int32_t, size_t, VideoStillPlan&,
+                              std::string&) override
+            {
+                return false;
+            }
+
+            double EstimatedFramesPerSecond(VideoFacts const& source, int32_t, int32_t, std::string const&) override
             {
                 FakeVideoSpec v;
                 return ReadFakeVideo(source.path, v) ? v.speed : 0;

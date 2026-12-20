@@ -46,6 +46,8 @@ namespace srup_app
         int64_t framesTotal = 0;
         double framesPerSecond = 0; // measured while running; before a run, the estimate (0: none)
         std::wstring jobFile;     // the job's file once it exists (a job that was started)
+        std::string modelFingerprint; // the transformer the job was started with (empty: none, or no job yet)
+        std::string modelHeadline;    // and how the job file names it (MainWindow::VideoModelName)
         bool interrupted = false; // resumed at least once: an MP4 output ends fragmented
     };
 

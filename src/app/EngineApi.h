@@ -25,6 +25,7 @@
     X(srup_identify_file)                                                                                              \
     X(srup_grid_compute)                                                                                               \
     X(srup_grid_compute_ex)                                                                                            \
+    X(srup_get_timesteps)                                                                                              \
     X(srup_grid_tile)                                                                                                  \
     X(srup_grid_order_nearest)                                                                                         \
     X(srup_estimate_memory)                                                                                            \
