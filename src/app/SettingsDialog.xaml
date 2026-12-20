@@ -162,7 +162,7 @@
         <!-- Advanced: the tile plan, then the training buckets of "Resize before" > "Auto (training buckets)" -->
         <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
             <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
-                <ComboBox x:Name="TilingCombo" x:Uid="TilingCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnTilingChanged">
+                <ComboBox x:Name="TilingCombo" x:Uid="TilingCombo" Width="300" HorizontalAlignment="Left" SelectionChanged="OnTilingChanged">
                     <ComboBoxItem x:Uid="TilingFitted" />
                     <ComboBoxItem x:Uid="TilingGrid1024" />
                 </ComboBox>
