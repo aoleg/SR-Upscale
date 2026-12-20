@@ -159,10 +159,16 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Advanced: the training buckets of "Resize before" > "Auto (training buckets)" -->
+        <!-- Advanced: the tile plan, then the training buckets of "Resize before" > "Auto (training buckets)" -->
         <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
             <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
-                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ComboBox x:Name="TilingCombo" x:Uid="TilingCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnTilingChanged">
+                    <ComboBoxItem x:Uid="TilingFitted" />
+                    <ComboBoxItem x:Uid="TilingGrid1024" />
+                </ComboBox>
+                <TextBlock x:Uid="TilingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                 <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />
                 <ComboBox x:Name="TrainerCombo" x:Uid="TrainerCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
                     <ComboBoxItem x:Uid="TrainerAiToolkit" />

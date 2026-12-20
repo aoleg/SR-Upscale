@@ -248,6 +248,8 @@
   <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough free graphics memory to upscale: it needs about {0}, and {1} is available. Close programs that use the graphics card, then press Upscale again.</value></data>
   <data name="MsgSaveFailed" xml:space="preserve"><value>{0} could not be saved: {1}</value></data>
   <data name="MsgSavedAs" xml:space="preserve"><value>Saved as {0}</value></data>
+  <data name="MsgTilingFitted" xml:space="preserve"><value> It was made with fitted tiles: Tiles is set to them (Settings, Advanced).</value></data>
+  <data name="MsgTilingGrid1024" xml:space="preserve"><value> It was made with the 1024 grid of earlier versions: Tiles is set to it (Settings, Advanced).</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already in the copy of the folder tree: nothing to upscale. Delete a result to upscale its picture again.</value></data>
   <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files are already in the copy of the folder tree and count as done; the others are upscaled now.</value></data>
   <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files are not upscaled because another file of their folder gets the same result name (see the queue).</value></data>
@@ -415,6 +417,10 @@
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
+  <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
+  <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid (as earlier versions)</value></data>
+  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side, chosen for each picture: usually fewer or smaller tiles than the 1024 grid. The 1024 grid gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
   <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps a small source at the resolution set, with more detail made up by the model; otherwise it goes to a lower tier at x2.</value></data>

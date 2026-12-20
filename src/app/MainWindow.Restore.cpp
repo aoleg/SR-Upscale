@@ -146,7 +146,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.model, true};
+        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true};
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -162,6 +162,12 @@ namespace winrt::SRUpscale::implementation
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
+        // The tile plan the picture was made with (a record without one: the 1024 grid), so that the same settings make
+        // the same tiles; said when it changes the setting of Settings, Advanced.
+        std::wstring tilingNote;
+        if (r.tiling != s.tiling)
+            tilingNote = std::wstring(Str(r.tiling == Tiling::Grid1024 ? L"MsgTilingGrid1024" : L"MsgTilingFitted"));
+        s.tiling = r.tiling;
 
         // The model: the same file by fingerprint, else one of the same name and precision.
         int32_t match = -1;
@@ -204,7 +210,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + modelNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + modelNote + engineNote;
         ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
                            {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
     }
@@ -215,6 +221,7 @@ namespace winrt::SRUpscale::implementation
         auto& s = Ctx().settings;
         s.options = m_restoreUndo.options;
         s.overlap = m_restoreUndo.overlap;
+        s.tiling = m_restoreUndo.tiling;
         std::wstring const model = m_restoreUndo.model;
         m_restoreUndo.valid = false;
         LoadOptionsToUi();

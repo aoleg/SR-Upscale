@@ -434,6 +434,7 @@ namespace winrt::SRUpscale::implementation
         {
             srup_app::UpscaleOptions options;
             double overlap = 0.25;
+            srup_app::Tiling tiling = srup_app::Tiling::Fitted;
             std::wstring model;
             bool valid = false;
         } m_restoreUndo;

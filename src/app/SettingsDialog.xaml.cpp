@@ -65,6 +65,7 @@ namespace winrt::SRUpscale::implementation
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
+        TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         BuildGpuList();
         auto const& b = s.options.buckets;
         TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
@@ -496,6 +497,13 @@ namespace winrt::SRUpscale::implementation
         }
         MinimumTierCombo().SelectedIndex(selected);
         m_loading = was;
+    }
+
+    // The main window makes new jobs when the dialog closes (OnJobOptionsChanged): the tiles change with this.
+    void SettingsDialog::OnTilingChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.tiling = TilingCombo().SelectedIndex() == 1 ? Tiling::Grid1024 : Tiling::Fitted;
     }
 
     void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
