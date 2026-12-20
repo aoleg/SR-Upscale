@@ -565,7 +565,14 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_playerTimer{nullptr};
         bool m_playPending = false;                 // play once the seek in progress has landed
         double m_processedShown = -1;               // the processed end the timeline shows
-        std::shared_ptr<srup_app::VideoBackend> m_videoBackend;          // the fake one until the video module is connected
+        std::wstring VideoJobMessage(srup_app::VideoJob const& job) const;
+        std::wstring ProblemMessage(srup_app::VideoJobProblem problem, std::string const& error) const;
+        void OnVideoJobReady(uint64_t id, std::unique_ptr<srup_app::VideoJob> job, std::string error, srup_app::VideoJobProblem problem, bool resumed);
+        void StartVideoTimer(uint64_t id);
+        void ReopenPlayer(uint64_t id);
+        uint64_t m_videoCreating = 0; // the video item whose job is being created or continued on the thread pool
+        std::shared_ptr<srup_app::VideoBackend> m_videoBackend;          // the video module's, or the test one (FakeVideo.h)
+        std::shared_ptr<std::atomic<srup_app::Engine*>> m_videoEngine = std::make_shared<std::atomic<srup_app::Engine*>>(nullptr); // the jobs' way to m_engine
         std::unordered_map<uint64_t, srup_app::VideoFacts> m_videoFacts; // what was read of each video item
         std::set<uint64_t> m_videoProbing;          // video items being read
         std::unique_ptr<srup_app::VideoJob> m_videoJob; // the job running or paused in memory (one at a time)

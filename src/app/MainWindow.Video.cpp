@@ -81,7 +81,13 @@ namespace winrt::SRUpscale::implementation
         // The video module when this build has it; SRUP_VIDEO_BACKEND=fake (or a build without it): the test backend.
         wchar_t choice[16] = {};
         bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
-        if (!fake) m_videoBackend = std::shared_ptr<VideoBackend>(MakeModuleVideoBackend(Ctx().homeDir));
+        // A job's frames go to the engine's thread in turn with the pictures' (Engine::CallBlocking), once there is one.
+        auto engine = m_videoEngine;
+        VideoEngineCall const call = [engine](std::function<void(srup_engine*, uint64_t)> const& fn) {
+            Engine* e = engine->load();
+            return e && e->CallBlocking(fn);
+        };
+        if (!fake) m_videoBackend = std::shared_ptr<VideoBackend>(MakeModuleVideoBackend(Ctx().homeDir, call));
         if (!m_videoBackend) m_videoBackend = std::shared_ptr<VideoBackend>(MakeFakeVideoBackend(Ctx().homeDir));
         std::vector<uint64_t> restored;
         for (std::wstring const& jobFile : m_videoBackend->ListUnfinished())
@@ -183,6 +189,7 @@ namespace winrt::SRUpscale::implementation
         else
         {
             item->video.probed = true;
+            Ctx().videoEncoders = m_videoBackend->Encoders(); // probed with the file, on the thread pool
             item->video.mode = Ctx().settings.video.mode;
             item->video.frameRate = facts.frameRate;
             item->video.framesTotal = facts.frameCount;
@@ -234,7 +241,13 @@ namespace winrt::SRUpscale::implementation
             auto f = m_videoFacts.find(id);
             s.after = m_videoBackend->OpenFinished(item->outputPath, f == m_videoFacts.end() ? 0 : f->second.startMicroseconds, error);
         }
-        if (!reopen || id != m_playerItem || !m_player) return;
+        if (reopen) ReopenPlayer(id);
+    }
+
+    // The player showing the item opened again with its sources as they are now, at the same position.
+    void MainWindow::ReopenPlayer(uint64_t id)
+    {
+        if (id != m_playerItem || !m_player) return;
         double const position = m_player->PositionSeconds();
         double const divider = m_divider ? m_divider->Position() : 0.5;
         ClosePlayer();
@@ -295,6 +308,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RunNextVideo(uint64_t prefer)
     {
+        if (m_videoCreating) return; // one job at a time: the one being made goes on in OnVideoJobReady
         QueueItem* item = nullptr;
         if (QueueItem* p = m_queue.Find(prefer); p && Runnable(*p)) item = p;
         for (auto& q : m_queue.Items())
@@ -333,9 +347,9 @@ namespace winrt::SRUpscale::implementation
                 RefreshRow(other);
             }
             std::string error;
-            std::unique_ptr<VideoJob> job;
-            if (!item->video.jobFile.empty()) job = m_videoBackend->Resume(item->video.jobFile, error);
-            else
+            std::wstring const jobFile = item->video.jobFile;
+            VideoJobSpec spec;
+            if (jobFile.empty())
             {
                 auto const& s = Ctx().settings;
                 auto f = m_videoFacts.find(id);
@@ -345,15 +359,15 @@ namespace winrt::SRUpscale::implementation
                 {
                     std::set<std::wstring> reserved;
                     auto taken = [](std::wstring const& p) { return Exists(p) || Exists(VideoPartialPathFor(p)) || Exists(VideoJobFileFor(p)); };
-                    VideoJobSpec spec;
                     spec.source = item->path;
                     spec.output = OutputPathFor(*item, s, taken, reserved, encode.container == VideoContainer::Mkv ? L".mkv" : L".mp4");
                     spec.mode = item->video.mode;
                     spec.encode = encode;
-                    job = m_videoBackend->Create(spec, error);
+                    spec.creativity = s.options.creativity;
+                    spec.overlap = s.overlap;
                 }
             }
-            if (!job)
+            if (!error.empty())
             {
                 item->state = ItemState::Failed;
                 item->error = Wide(error);
@@ -361,6 +375,70 @@ namespace winrt::SRUpscale::implementation
                 RunNextVideo(0);
                 return;
             }
+            // Creating or continuing a job starts its frame function, which may wait for the engine (a picture's run):
+            // on the thread pool. The window carries on in OnVideoJobReady.
+            m_videoCreating = id;
+            item->state = ItemState::Running;
+            RunStatusText().Text(StrF(L"RunStatusVideoStart", {name}));
+            RefreshRow(id);
+            UpdateUpscaleUi();
+            [](std::shared_ptr<VideoBackend> backend, std::wstring jobFile, VideoJobSpec spec, uint64_t id, weak_ref<MainWindow> weak,
+               Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+                co_await resume_background();
+                std::string error;
+                VideoJobProblem problem = VideoJobProblem::Other;
+                auto job = std::make_shared<std::unique_ptr<VideoJob>>(
+                    jobFile.empty() ? backend->Create(spec, error, &problem) : backend->Resume(jobFile, error, &problem));
+                bool const resumed = !jobFile.empty();
+                if (!dispatcher.TryEnqueue([weak, id, job, error, problem, resumed] {
+                        if (auto self = weak.get()) self->OnVideoJobReady(id, std::move(*job), error, problem, resumed);
+                    }))
+                    job->reset();
+            }(m_videoBackend, jobFile, spec, id, get_weak(), DispatcherQueue());
+            return;
+        }
+        StartVideoTimer(id);
+    }
+
+    // A job created or continued on the thread pool (RunNextVideo): it runs, unless the run was stopped meanwhile.
+    void MainWindow::OnVideoJobReady(uint64_t id, std::unique_ptr<VideoJob> job, std::string error, VideoJobProblem problem, bool resumed)
+    {
+        if (m_videoCreating == id) m_videoCreating = 0;
+        QueueItem* item = m_queue.Find(id);
+        if (m_closing)
+        {
+            job.reset(); // never ran: its job file stays, to be continued
+            return;
+        }
+        if (!job)
+        {
+            if (item)
+            {
+                item->state = ItemState::Failed;
+                item->error = ProblemMessage(problem, error);
+                RefreshRow(id);
+                RunStatusText().Text(StrF(L"RunStatusVideoFailed", {NameOf(item->path), item->error}));
+            }
+            if (m_videoRunning) RunNextVideo(0);
+            return;
+        }
+        if (!item || !m_videoRunning)
+        {
+            // Stopped (or removed) while the job was being made: a new one goes again, a continued one stays paused.
+            std::wstring const jobFile = job->Info().jobFile;
+            job.reset();
+            std::string ignored;
+            if (!resumed) m_videoBackend->Discard(jobFile, true, ignored);
+            if (item)
+            {
+                item->state = resumed ? ItemState::Paused : ItemState::Waiting;
+                if (!resumed) item->video.jobFile.clear();
+                RefreshRow(id);
+            }
+            UpdateUpscaleUi();
+            return;
+        }
+        {
             item->video.jobFile = job->Info().jobFile;
             item->video.outWidth = job->Info().outWidth;
             item->video.outHeight = job->Info().outHeight;
@@ -372,6 +450,13 @@ namespace winrt::SRUpscale::implementation
             m_videoJob->Start();
             RefreshVideoSources(id, true); // the player shows the output as it grows
         }
+        StartVideoTimer(id);
+    }
+
+    void MainWindow::StartVideoTimer(uint64_t id)
+    {
+        QueueItem const* item = m_queue.Find(id);
+        std::wstring const name = item ? NameOf(item->path) : std::wstring();
         m_videoStopping = false;
         if (!m_videoTimer)
         {
@@ -419,6 +504,13 @@ namespace winrt::SRUpscale::implementation
         {
             bool const paused = state == VideoJobState::Paused;
             if (item) item->state = paused ? ItemState::Paused : ItemState::Running;
+            // The player reads the output from its first whole piece on: until then the job has nothing to open.
+            if (auto s = m_videoSources.find(id); s != m_videoSources.end() && !s->second.after && p.framesDone > 0)
+                if (auto out = m_videoJob->OpenOutput())
+                {
+                    out.reset();
+                    RefreshVideoSources(id, true);
+                }
             RunProgress().Value(fraction);
             if (auto tb = Taskbar())
             {
@@ -467,22 +559,36 @@ namespace winrt::SRUpscale::implementation
         }
         case VideoJobState::Failed:
         {
-            std::string const error = m_videoJob->Error();
+            std::wstring const error = VideoJobMessage(*m_videoJob);
             m_videoJob.reset();
             m_videoItem = 0;
             if (item)
             {
                 item->state = ItemState::Failed;
-                item->error = Wide(error);
+                item->error = error;
             }
             RefreshVideoSources(id, true);
             RefreshRow(id);
-            RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, Wide(error)}));
+            RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, error}));
             RunNextVideo(0);
             return;
         }
         }
     }
+
+    // A failed job's message: the window's own words where it knows the cause, else the video module's.
+    std::wstring MainWindow::ProblemMessage(VideoJobProblem problem, std::string const& error) const
+    {
+        switch (problem)
+        {
+        case VideoJobProblem::NoModel: return std::wstring(Str(L"VideoNoModel"));
+        case VideoJobProblem::ModelChanged: return std::wstring(Str(L"VideoModelChanged"));
+        case VideoJobProblem::OtherModel: return std::wstring(Str(L"VideoOtherModel"));
+        default: return Wide(error);
+        }
+    }
+
+    std::wstring MainWindow::VideoJobMessage(VideoJob const& job) const { return ProblemMessage(job.Problem(), job.Error()); }
 
     void MainWindow::FinishVideoRun(hstring const& status)
     {
@@ -620,18 +726,28 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RewriteVideo(std::wstring const& path)
     {
         ShowMessage(StrF(L"VideoRewriting", {NameOf(path)}), InfoBarSeverity::Informational);
-        [](std::shared_ptr<VideoBackend> backend, std::wstring path, weak_ref<MainWindow> weak,
+        // The player lets go of the file, which the rewrite replaces, and reads it again afterwards.
+        uint64_t owner = 0;
+        for (auto const& q : m_queue.Items())
+            if (q.kind == ItemKind::Video && q.outputPath == path) owner = q.id;
+        if (auto s = m_videoSources.find(owner); owner && s != m_videoSources.end())
+        {
+            s->second.after = nullptr;
+            ReopenPlayer(owner);
+        }
+        [](std::shared_ptr<VideoBackend> backend, std::wstring path, uint64_t owner, weak_ref<MainWindow> weak,
            Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
             co_await resume_background();
             std::string error;
             bool const ok = backend->RewriteAsStandardMp4(path, {}, error);
-            dispatcher.TryEnqueue([weak, path, ok, error] {
+            dispatcher.TryEnqueue([weak, path, ok, error, owner] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
+                if (owner) self->RefreshVideoSources(owner, true);
                 if (ok) self->ShowMessage(StrF(L"VideoRewritten", {NameOf(path)}), InfoBarSeverity::Success);
                 else self->ShowMessage(StrF(L"VideoRewriteFailed", {NameOf(path), Wide(error)}), InfoBarSeverity::Error);
             });
-        }(m_videoBackend, path, get_weak(), DispatcherQueue());
+        }(m_videoBackend, path, owner, get_weak(), DispatcherQueue());
     }
 
     // ---- the options pane --------------------------------------------------------------------------------------------

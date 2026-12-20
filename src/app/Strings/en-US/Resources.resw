@@ -531,6 +531,7 @@
   <data name="VideoEncoderNoteAuto" xml:space="preserve"><value>Automatic uses the NVIDIA encoder, or the Windows H.264 encoder on the processor when the NVIDIA one cannot be used.</value></data>
   <data name="VideoEncoderNoteMissing" xml:space="preserve"><value>The encoder chosen earlier ({0}) did not start on this computer.</value></data>
   <data name="VideoEncoderNoteNone" xml:space="preserve"><value>No video encoder started on this computer, so videos cannot be upscaled.</value></data>
+  <data name="VideoEncoderNoteWindowsSize" xml:space="preserve"><value>Its files are about one and a half times the size of the NVIDIA encoder's at the same quality.</value></data>
   <data name="VideoEncoderNoteWindowsH265" xml:space="preserve"><value>The Windows encoder makes H.264 only, so it cannot be chosen with H.265.</value></data>
   <data name="VideoEncoderNvidia" xml:space="preserve"><value>NVIDIA</value></data>
   <data name="VideoEncoderWindows" xml:space="preserve"><value>Windows (CPU)</value></data>
@@ -553,6 +554,9 @@
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>
   <data name="VideoNoEncoder" xml:space="preserve"><value>No video encoder works on this computer, so {0} cannot be made.</value></data>
+  <data name="VideoNoModel" xml:space="preserve"><value>No model is loaded. Choose a model, then upscale the video again.</value></data>
+  <data name="VideoModelChanged" xml:space="preserve"><value>The model was changed or ejected while the video was being made. Load the model it was started with, then continue the video.</value></data>
+  <data name="VideoOtherModel" xml:space="preserve"><value>This video was started with another model. Choose that model, then continue the video.</value></data>
   <data name="VideoOtherRunning" xml:space="preserve"><value>Another video is being made. This one can continue when it is done.</value></data>
   <data name="VideoQualityBalanced.Content" xml:space="preserve"><value>Balanced</value></data>
   <data name="VideoQualityCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video quality</value></data>

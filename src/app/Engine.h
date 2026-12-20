@@ -158,6 +158,12 @@ namespace srup_app
         // The model's memory now, after the calls queued before it.
         void QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done);
 
+        // A video job's frame (VideoJob.h): runs `fn` on the engine thread, in turn with the other calls, with the
+        // loaded engine (null when none) and the number of the load it came from (it changes with every load and
+        // eject). Blocks the calling thread until `fn` has run, so never call it from the UI thread. False when the
+        // engine is shutting down and `fn` did not run.
+        bool CallBlocking(std::function<void(srup_engine*, uint64_t load)> const& fn);
+
     private:
         enum class Kind { Load, Run };
         uint64_t Register(Kind kind, srup_cancel*& token, EngineError& error);
@@ -189,6 +195,7 @@ namespace srup_app
         srup_engine* m_engine = nullptr;
         std::vector<int32_t> m_devices;
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
+        uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
         ReleaseGuard m_releaseGuard;
 
         State m_uiState = State::Empty;

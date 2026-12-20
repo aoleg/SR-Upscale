@@ -557,6 +557,7 @@ namespace winrt::SRUpscale::implementation
             std::wstring const codec = r.codec == VideoCodec::H265 ? std::wstring(StrF(L"VideoCodecNameH265", {std::to_wstring(r.bitDepth)}))
                                                                    : std::wstring(Str(L"VideoCodecNameH264"));
             note += StrF(L"VideoWrittenAs", {codec, std::wstring(encoderName(r.encoder))});
+            if (r.encoder == VideoEncoder::Windows) note += L" " + std::wstring(Str(L"VideoEncoderNoteWindowsSize"));
         }
         VideoEncoderNote().Text(note);
         m_loading = was;

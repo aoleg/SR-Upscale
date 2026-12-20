@@ -381,6 +381,7 @@ namespace srup_app
                 std::lock_guard lock(m_mutex);
                 return m_error;
             }
+            VideoJobProblem Problem() const override { return State() == VideoJobState::Failed ? VideoJobProblem::Other : VideoJobProblem::None; }
 
             std::shared_ptr<FrameSource> OpenOutput() override
             {
@@ -524,6 +525,7 @@ namespace srup_app
             explicit FakeBackend(std::wstring listFolder) : m_listFolder(std::move(listFolder)) {}
 
             bool NeedsModel() const override { return false; }
+            EncoderSupport Encoders() override { return ProbeVideoEncoders(); }
 
             bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) override
             {
@@ -597,7 +599,7 @@ namespace srup_app
                 return s;
             }
 
-            std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error) override
+            std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error, VideoJobProblem* = nullptr) override
             {
                 FakeVideoSpec v;
                 if (!ReadFakeVideo(spec.source, v))
@@ -646,7 +648,7 @@ namespace srup_app
                 return std::make_unique<FakeJob>(std::move(info), std::move(v), m_listFolder, false);
             }
 
-            std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error) override
+            std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error, VideoJobProblem* = nullptr) override
             {
                 VideoJobInfo info;
                 FakeVideoSpec v;

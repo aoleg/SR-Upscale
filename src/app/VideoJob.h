@@ -45,6 +45,9 @@ namespace srup_app
         ResolvedVideo encode;
         bool copyAudio = true;
         bool overwrite = false;
+        // The model's settings for the frames (as for pictures); a job continued later keeps those it was started with.
+        int32_t creativity = 4;
+        double overlap = 0.25;
     };
 
     // What a job file says, and how far its output has got (for the queue at start).
@@ -58,6 +61,17 @@ namespace srup_app
         int32_t outHeight = 0;
         int64_t framesDone = 0;     // whole pieces' frames in the output
         bool resumedBefore = false; // the output already holds a join: it ends fragmented
+        std::string frameFunction;  // what makes the frames, as the job file names it (model fingerprints, route)
+    };
+
+    // Why a job failed, where the window words it itself; Other: Error() as the video module put it.
+    enum class VideoJobProblem
+    {
+        None,
+        NoModel,      // the frames need the model and none is loaded
+        ModelChanged, // the model was changed or ejected while the job ran
+        OtherModel,   // the job was started with another model (or other settings) than the one loaded
+        Other,
     };
 
     enum class VideoJobState
@@ -103,6 +117,7 @@ namespace srup_app
         virtual VideoJobProgress Progress() const = 0;
         virtual VideoJobInfo const& Info() const = 0;
         virtual std::string Error() const = 0; // UTF-8, when Failed
+        virtual VideoJobProblem Problem() const = 0;
 
         // The output as far as it may be read now (for the player's "after" side); grows while the job runs.
         virtual std::shared_ptr<FrameSource> OpenOutput() = 0;
@@ -120,6 +135,8 @@ namespace srup_app
         virtual bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) = 0;
         // The output size of `mode` for a source (the module's PlanOutput). False when the mode cannot make it.
         virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) = 0;
+        // The encoders that work here; probed once, by the first call (it loads the encoders: not at start).
+        virtual EncoderSupport Encoders() = 0;
         // Frames per second expected for such a job before it runs (0: no estimate).
         virtual double EstimatedFramesPerSecond(VideoFacts const& source, int32_t outWidth, int32_t outHeight) = 0;
 
@@ -130,8 +147,10 @@ namespace srup_app
         // The output of an unfinished job that is not running (as far as InspectJob found it whole).
         virtual std::shared_ptr<FrameSource> OpenUnfinished(VideoJobInfo const& job, std::string& error) = 0;
 
-        virtual std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error) = 0;
-        virtual std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error) = 0;
+        // Creating a job starts its frame function (the model's needs the engine's thread): call them off the UI thread.
+        // On failure `problem`, when given, says what the window can word itself (VideoJobProblem).
+        virtual std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error, VideoJobProblem* problem = nullptr) = 0;
+        virtual std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error, VideoJobProblem* problem = nullptr) = 0;
         // Reads a job file and looks at its output without changing either.
         virtual bool Inspect(std::wstring const& jobFile, VideoJobInfo& out, std::string& error) = 0;
         // The unfinished jobs' files, oldest first.

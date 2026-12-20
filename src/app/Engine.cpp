@@ -173,6 +173,28 @@ namespace srup_app
         m_wake.notify_one();
     }
 
+    bool Engine::CallBlocking(std::function<void(srup_engine*, uint64_t)> const& fn)
+    {
+        std::mutex done;
+        std::condition_variable ran;
+        bool finished = false;
+        {
+            std::lock_guard lock(m_mutex);
+            if (m_stop) return false;
+            m_tasks.push_back([this, &fn, &done, &ran, &finished] {
+                fn(m_engine, m_engine ? m_load : 0);
+                std::lock_guard l(done);
+                finished = true;
+                ran.notify_all();
+            });
+        }
+        m_wake.notify_one();
+        // The worker runs everything queued before it stops, so the task runs.
+        std::unique_lock l(done);
+        ran.wait(l, [&] { return finished; });
+        return true;
+    }
+
     void Engine::WorkerMain()
     {
         SetThreadDescription(GetCurrentThread(), L"SR Upscale engine");
@@ -238,6 +260,7 @@ namespace srup_app
         {
             m_api.srup_engine_destroy(m_engine);
             m_engine = nullptr;
+            ++m_load;
         }
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
         if (release && m_deviceUsed)
@@ -292,7 +315,10 @@ namespace srup_app
                 srup_status const status = m_api.srup_engine_load(&o, token, &engine);
                 result = CaptureError(m_api, status);
                 if (status == SRUP_OK)
+                {
                     m_engine = engine;
+                    ++m_load;
+                }
                 else
                     UnloadOnWorker(true); // the attempt's CUDA context
             }

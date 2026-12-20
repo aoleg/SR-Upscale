@@ -5,6 +5,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "EngineBridge.h"
 #include "MemoryCheck.h"
 
 #include <filesystem>
@@ -23,6 +24,7 @@ namespace winrt::SRUpscale::implementation
         Closed([this](auto const&, auto const&) {
             m_closing = true;
             StopVideosForClose(); // a video job writes what it has in hand and stays to be continued
+            m_videoEngine->store(nullptr);
             SetTaskbarIdentity(false);
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
             m_composer.reset();
@@ -59,6 +61,8 @@ namespace winrt::SRUpscale::implementation
             RefreshGpus();
             auto dispatcher = DispatcherQueue();
             m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
+            SetEngineBridge(Ctx().engine); // the video module's frame function calls the engine by name
+            m_videoEngine->store(m_engine.get());
             m_composer = std::make_unique<SerialWorker>();
             LoadColorModels();
             OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());

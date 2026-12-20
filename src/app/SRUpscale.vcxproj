@@ -152,6 +152,7 @@
     <ClInclude Include="VideoJob.h" />
     <ClInclude Include="FakeVideo.h" />
     <ClInclude Include="ModuleVideo.h" />
+    <ClInclude Include="EngineBridge.h" />
     <ClInclude Include="VideoOptions.h" />
     <ClInclude Include="VideoPlayer.h" />
     <ClInclude Include="Pickers.h" />
@@ -224,6 +225,9 @@
     <ClCompile Include="VideoJob.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FakeVideo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ModuleVideo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <!-- The video module's frame function and the engine functions it calls by name (EngineBridge.h); srup.h then declares plain functions. -->
+    <ClCompile Include="EngineBridge.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>SRUP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\video\F0Processor.cpp" Condition="'$(SrupHaveVideoModule)' == 'true'"><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>SRUP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
     <ClCompile Include="VideoOptions.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VideoPlayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

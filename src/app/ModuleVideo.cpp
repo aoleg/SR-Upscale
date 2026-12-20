@@ -5,16 +5,24 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <cmath>
 #include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
+#include <thread>
 
+#include "video/F0Processor.h"
 #include "video/FFmpegRuntime.h"
 #include "video/Job.h"
 #include "video/Modes.h"
 #include "video/Reader.h"
+#include "video/Resample.h"
+#include "video/Writer.h"
 
 namespace srup_app
 {
@@ -65,6 +73,34 @@ namespace srup_app
             }
         }
 
+        sv::EncodeSettings EncodeOf(ResolvedVideo const& r)
+        {
+            sv::EncodeSettings e;
+            e.codec = r.codec == VideoCodec::H265 ? sv::Codec::H265 : sv::Codec::H264;
+            e.bitDepth = r.bitDepth;
+            e.encoder = r.encoder == VideoEncoder::Windows ? sv::Encoder::Windows : r.encoder == VideoEncoder::Nvidia ? sv::Encoder::Nvidia : sv::Encoder::Auto;
+            e.container = r.container == VideoContainer::Mkv ? sv::Container::Mkv : sv::Container::Mp4;
+            switch (r.quality)
+            {
+            case VideoQuality::Small: e.quality = sv::Quality::Compact; break;
+            case VideoQuality::Balanced: e.quality = sv::Quality::Standard; break;
+            case VideoQuality::Highest: e.quality = sv::Quality::Maximum; break;
+            default: e.quality = sv::Quality::High; break;
+            }
+            return e;
+        }
+
+        VideoQuality QualityOf(sv::Quality q)
+        {
+            switch (q)
+            {
+            case sv::Quality::Compact: return VideoQuality::Small;
+            case sv::Quality::Standard: return VideoQuality::Balanced;
+            case sv::Quality::Maximum: return VideoQuality::Highest;
+            default: return VideoQuality::High;
+            }
+        }
+
         VideoFacts FactsOf(sv::SourceInfo const& s)
         {
             VideoFacts f;
@@ -87,6 +123,31 @@ namespace srup_app
                 if (st.kind == sv::StreamKind::Subtitle && !st.copiesToMp4) f.streams.mp4CannotHoldSubtitles = true;
             }
             return f;
+        }
+
+        VideoJobInfo InfoOf(sv::JobDescription const& d)
+        {
+            VideoJobInfo info;
+            info.jobFile = d.jobFile;
+            info.partialPath = d.partialPath;
+            info.spec.source = d.spec.source;
+            info.spec.output = d.spec.output;
+            info.spec.mode = ModeOf(d.spec.mode);
+            info.spec.copyAudio = d.spec.copyAudio;
+            info.spec.overwrite = d.spec.overwrite;
+            info.spec.encode.ok = true;
+            info.spec.encode.codec = d.spec.encode.codec == sv::Codec::H265 ? VideoCodec::H265 : VideoCodec::H264;
+            info.spec.encode.bitDepth = d.spec.encode.bitDepth;
+            info.spec.encode.encoder = d.spec.encode.encoder == sv::Encoder::Windows ? VideoEncoder::Windows : VideoEncoder::Nvidia;
+            info.spec.encode.container = d.spec.encode.container == sv::Container::Mkv ? VideoContainer::Mkv : VideoContainer::Mp4;
+            info.spec.encode.quality = QualityOf(d.spec.encode.quality);
+            info.source = FactsOf(d.source);
+            info.outWidth = d.plan.width;
+            info.outHeight = d.plan.height;
+            info.framesDone = d.framesDone;
+            info.resumedBefore = d.resumedBefore;
+            info.frameFunction = d.processorIdentity;
+            return info;
         }
 
         // ---- the frame source ------------------------------------------------------------------------------------
@@ -117,17 +178,21 @@ namespace srup_app
             ReadResult Next(VideoFrame& out) override
             {
                 sv::Frame f;
-                ReadResult const r = ResultOf(m_reader->Next(f).code);
-                if (r == ReadResult::Ok) return Convert(f, out);
-                return r;
+                sv::Status s;
+                if (FollowRename(f, s)) {}
+                else s = m_reader->Next(f);
+                return Hand(s, f, out);
             }
 
             ReadResult Seek(int64_t pts, VideoFrame& out) override
             {
-                sv::Frame f;
-                ReadResult const r = ResultOf(m_reader->Seek(pts - m_offset, sv::SeekMode::Shown, f).code);
-                if (r == ReadResult::Ok) return Convert(f, out);
-                return r;
+                sv::Frame f, unused;
+                sv::Status s;
+                FollowRename(unused, s);
+                m_pendingEnd = false;
+                m_pending = {};
+                s = m_reader->Seek(pts - m_offset, sv::SeekMode::Shown, f);
+                return Hand(s, f, out);
             }
 
             int64_t ReadableUntil() const override
@@ -135,6 +200,7 @@ namespace srup_app
                 if (!m_options.readableUntilSeconds) return INT64_MAX;
                 bool growing = false;
                 double const seconds = m_options.readableUntilSeconds(growing);
+                if (!std::isfinite(seconds)) return INT64_MAX;
                 if (seconds < 0) return kNoPts;
                 return m_info.timeBase.FromSeconds(seconds + 1e-6);
             }
@@ -148,10 +214,52 @@ namespace srup_app
             }
 
         private:
-            ReadResult Convert(sv::Frame const& f, VideoFrame& out)
+            // A job's output is renamed when the job finishes, and its partial file is finalised: from then on the
+            // final file is read, after the last frame handed out (that next frame is kept for the Next that asked).
+            // True when it answered the Next itself (`f` and `s` set).
+            bool FollowRename(sv::Frame& f, sv::Status& s)
             {
+                if (!m_switched && m_options.finished && m_options.finished())
+                {
+                    sv::ReaderOptions ro;
+                    ro.format = sv::PixelFormat::Bgra32;
+                    std::unique_ptr<sv::Reader> reader;
+                    if (sv::Reader::Open(m_options.finalPath, ro, reader))
+                    {
+                        m_switched = true;
+                        m_reader = std::move(reader);
+                        if (m_lastPts != sv::kNoTimestamp)
+                        {
+                            sv::Frame next;
+                            sv::Status const r = m_reader->Seek(m_lastPts + 1, sv::SeekMode::AtOrAfter, next);
+                            if (r) m_pending = std::move(next);
+                            else if (r.code == sv::Code::EndOfStream) m_pendingEnd = true;
+                        }
+                    }
+                }
+                if (!m_pending.Empty())
+                {
+                    f = std::move(m_pending);
+                    m_pending = {};
+                    s = sv::Status::Success();
+                    return true;
+                }
+                if (m_pendingEnd)
+                {
+                    m_pendingEnd = false;
+                    s = sv::Status::Error(sv::Code::EndOfStream, "");
+                    return true;
+                }
+                return false;
+            }
+
+            ReadResult Hand(sv::Status const& s, sv::Frame const& f, VideoFrame& out)
+            {
+                ReadResult const r = ResultOf(s.code);
+                if (r != ReadResult::Ok) return r;
                 out.image = ImageOf(f);
                 if (!out.image) return ReadResult::Error;
+                m_lastPts = f.pts;
                 out.pts = f.pts + m_offset;
                 out.duration = f.duration;
                 return ReadResult::Ok;
@@ -161,6 +269,325 @@ namespace srup_app
             ModuleSourceOptions m_options;
             FrameSourceInfo m_info;
             int64_t m_offset = 0;
+            int64_t m_lastPts = sv::kNoTimestamp; // the file's own, of the last frame handed out
+            bool m_switched = false;
+            sv::Frame m_pending;
+            bool m_pendingEnd = false;
+        };
+
+        // ---- the frame functions -------------------------------------------------------------------------------
+
+        // Until the engine gives the model's timesteps (the route of HD, Full HD and non-square sources): each frame
+        // resampled to the output size.
+        class BicubicStandIn final : public sv::FrameProcessor
+        {
+        public:
+            sv::Status Begin(sv::SourceInfo const&, sv::OutputPlan const& plan, std::string& identity) override
+            {
+                m_plan = plan;
+                identity = "bicubic stand-in";
+                return sv::Status::Success();
+            }
+            sv::Status Process(sv::Frame const& in, sv::Frame& out, std::atomic<bool> const&) override
+            {
+                sv::Status const s = sv::ResampleBicubic(in, m_plan.width, m_plan.height, out);
+                if (s) out.color = in.color;
+                return s;
+            }
+
+        private:
+            sv::OutputPlan m_plan;
+        };
+
+        // F0, the model's frames, run on the app's engine: each call goes to the engine's thread in turn with the
+        // pictures' runs and the viewer's stills. A frame whose engine is not the one Begin saw (another model was
+        // loaded, or the model was ejected) fails, so that a file never mixes models.
+        class EngineF0 final : public sv::FrameProcessor
+        {
+        public:
+            EngineF0(VideoEngineCall call, sv::F0Settings settings) : m_call(std::move(call)), m_settings(std::move(settings)) {}
+
+            sv::Status Begin(sv::SourceInfo const& source, sv::OutputPlan const& plan, std::string& identity) override
+            {
+                sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
+                m_problem = VideoJobProblem::NoModel;
+                bool const ran = m_call && m_call([&](srup_engine* engine, uint64_t load) {
+                    if (!engine)
+                    {
+                        status = sv::Status::Error(sv::Code::Engine, "No model is loaded.");
+                        return;
+                    }
+                    m_problem = VideoJobProblem::None;
+                    m_f0 = std::make_unique<sv::F0Processor>(engine, m_settings);
+                    m_load = load;
+                    status = m_f0->Begin(source, plan, identity);
+                });
+                if (!ran) m_problem = VideoJobProblem::NoModel;
+                return status;
+            }
+
+            sv::Status Process(sv::Frame const& in, sv::Frame& out, std::atomic<bool> const& cancel) override
+            {
+                sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
+                bool const ran = m_call([&](srup_engine* engine, uint64_t load) {
+                    if (!engine || load != m_load || !m_f0)
+                    {
+                        m_problem = VideoJobProblem::ModelChanged;
+                        status = sv::Status::Error(sv::Code::Engine, "The model was changed or ejected while the video was made.");
+                        return;
+                    }
+                    status = m_f0->Process(in, out, cancel);
+                });
+                if (!ran) m_problem = VideoJobProblem::ModelChanged;
+                return status;
+            }
+
+            void End() override { m_f0.reset(); }
+
+            VideoJobProblem Problem() const { return m_problem; }
+
+        private:
+            VideoEngineCall m_call;
+            sv::F0Settings m_settings;
+            std::unique_ptr<sv::F0Processor> m_f0; // used on the engine's thread only
+            uint64_t m_load = 0;
+            std::atomic<VideoJobProblem> m_problem{VideoJobProblem::None};
+        };
+
+        // The number after `key` in an identity text ("Creativity 4", "overlap 0.250"), or false.
+        bool NumberAfter(std::string const& text, char const* key, double& out)
+        {
+            size_t const at = text.find(key);
+            if (at == std::string::npos) return false;
+            return sscanf_s(text.c_str() + at + std::strlen(key), "%lf", &out) == 1;
+        }
+
+        // THE SWITCH POINT for a new job's frame function. F0 runs the model where it can today: exact 2x and 4x of
+        // square-pixel sources. The scale-1 route (HD, Full HD, non-square sources) needs the model's timesteps,
+        // which the engine's C API does not give yet (engine session's chunk X2): those frames come from the stand-in
+        // until then, when this test becomes `true` and F0Settings::timesteps is filled from that call.
+        bool UseF0(sv::OutputPlan const& plan) { return !plan.resample && (plan.engineScale == 2 || plan.engineScale == 4); }
+
+        std::unique_ptr<sv::FrameProcessor> MakeProcessor(bool f0, VideoEngineCall const& engine, int32_t creativity, double overlap)
+        {
+            if (!f0 || !engine) return std::make_unique<BicubicStandIn>();
+            sv::F0Settings s;
+            s.creativity = std::clamp(creativity, 0, 8);
+            s.overlap = overlap;
+            return std::make_unique<EngineF0>(engine, std::move(s));
+        }
+
+        // A job continues with the frame function it was started with, with its Creativity and overlap; the model
+        // must be the same (the module checks the identity's fingerprints).
+        std::unique_ptr<sv::FrameProcessor> ProcessorFor(std::string const& identity, VideoEngineCall const& engine)
+        {
+            if (identity.rfind("F0", 0) != 0) return std::make_unique<BicubicStandIn>();
+            double creativity = 4, overlap = 0.25;
+            NumberAfter(identity, "Creativity ", creativity);
+            NumberAfter(identity, "overlap ", overlap);
+            return MakeProcessor(true, engine, int32_t(std::lround(creativity)), overlap);
+        }
+
+        VideoJobProblem ProblemOf(sv::Status const& s, sv::FrameProcessor const& processor)
+        {
+            if (s.code == sv::Code::CannotResume) return VideoJobProblem::OtherModel;
+            auto const* f0 = dynamic_cast<EngineF0 const*>(&processor);
+            if (f0 && f0->Problem() != VideoJobProblem::None) return f0->Problem();
+            return VideoJobProblem::Other;
+        }
+
+        // ---- the job ---------------------------------------------------------------------------------------------
+
+        // What the output's readers share with the job (they may outlive it).
+        struct OutputState
+        {
+            std::atomic<uint64_t> committedBytes{0};
+            std::atomic<double> committedSeconds{-1.0}; // on the source's time line; negative: nothing yet
+            std::atomic<bool> finished{false};
+        };
+
+        class ModuleJob final : public VideoJob
+        {
+        public:
+            ModuleJob(std::unique_ptr<sv::FrameProcessor> processor, std::unique_ptr<sv::Job> job, std::shared_ptr<std::atomic<double>> pixelRate)
+                : m_processor(std::move(processor)), m_job(std::move(job)), m_pixelRate(std::move(pixelRate))
+            {
+                m_info = InfoOf(m_job->Description());
+                m_timeBase = m_job->Description().source.timeBase;
+                Note(m_job->Progress());
+            }
+
+            ~ModuleJob() override
+            {
+                Stop();
+                if (m_thread.joinable()) m_thread.join();
+            }
+
+            void Start() override
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_state == VideoJobState::Ready)
+                {
+                    m_state = VideoJobState::Running;
+                    m_thread = std::thread([this] { Work(); });
+                }
+                else if (m_state == VideoJobState::Paused)
+                {
+                    m_state = VideoJobState::Running;
+                    m_resume = true;
+                    m_changed.notify_all();
+                }
+            }
+
+            void Pause() override
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_state == VideoJobState::Running && !m_wantStop) m_job->RequestPause();
+            }
+
+            void Stop() override
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_state == VideoJobState::Ready)
+                {
+                    m_state = VideoJobState::Stopped; // never ran: the job file stays, to be continued
+                    m_changed.notify_all();
+                    return;
+                }
+                if (m_state != VideoJobState::Running && m_state != VideoJobState::Paused) return;
+                m_wantStop = true;
+                m_job->RequestStop();
+                m_changed.notify_all();
+            }
+
+            bool Wait(double seconds) override
+            {
+                std::unique_lock lock(m_mutex);
+                return m_changed.wait_for(lock, std::chrono::duration<double>(std::max(0.0, seconds)), [this] { return Idle(); });
+            }
+
+            VideoJobState State() const override
+            {
+                std::lock_guard lock(m_mutex);
+                return m_state;
+            }
+
+            VideoJobProgress Progress() const override
+            {
+                sv::JobProgress const p = m_job->Progress();
+                VideoJobProgress r;
+                r.framesDone = p.framesDone;
+                r.framesTotal = p.framesTotal;
+                r.secondsDone = p.secondsDone;
+                r.secondsTotal = p.secondsTotal;
+                r.framesPerSecond = p.framesPerSecond;
+                r.outputPath = p.outputPath;
+                r.interrupted = p.interrupted;
+                r.finished = p.finished;
+                return r;
+            }
+
+            VideoJobInfo const& Info() const override { return m_info; }
+
+            std::string Error() const override
+            {
+                std::lock_guard lock(m_mutex);
+                return m_error;
+            }
+
+            VideoJobProblem Problem() const override
+            {
+                std::lock_guard lock(m_mutex);
+                return m_problem;
+            }
+
+            std::shared_ptr<FrameSource> OpenOutput() override
+            {
+                std::shared_ptr<OutputState> const out = m_out;
+                std::string error;
+                ModuleSourceOptions o;
+                o.originMicroseconds = m_info.source.startMicroseconds;
+                if (out->finished.load()) return OpenModuleSource(m_info.spec.output, o, error);
+                if (out->committedBytes.load() == 0) return nullptr; // nothing readable yet: ask again later
+                o.readableLength = [out] { return out->committedBytes.load(); };
+                o.readableUntilSeconds = [out](bool& growing) {
+                    bool const done = out->finished.load();
+                    growing = !done;
+                    return done ? std::numeric_limits<double>::infinity() : out->committedSeconds.load();
+                };
+                o.finalPath = m_info.spec.output;
+                o.finished = [out] { return out->finished.load(); };
+                return OpenModuleSource(m_info.partialPath, o, error);
+            }
+
+        private:
+            bool Idle() const
+            {
+                bool const ended = m_state == VideoJobState::Stopped || m_state == VideoJobState::Finished || m_state == VideoJobState::Failed;
+                return m_wantStop ? ended : (ended || m_state == VideoJobState::Paused || m_state == VideoJobState::Ready);
+            }
+
+            void Note(sv::JobProgress const& p)
+            {
+                m_out->committedBytes.store(p.committedBytes);
+                if (p.committedPts != sv::kNoTimestamp) m_out->committedSeconds.store(sv::ToSeconds(p.committedPts, m_timeBase));
+                if (p.framesPerSecond > 0 && m_info.outWidth > 0 && m_info.outHeight > 0)
+                    m_pixelRate->store(p.framesPerSecond * double(m_info.outWidth) * m_info.outHeight);
+            }
+
+            void Work()
+            {
+                SetThreadDescription(GetCurrentThread(), L"SR Upscale video job");
+                auto const onFrame = [this](sv::Frame const&, sv::Frame const&, sv::JobProgress const& p) { Note(p); };
+                for (;;)
+                {
+                    sv::Status const s = m_job->Run(onFrame);
+                    Note(m_job->Progress());
+                    std::unique_lock lock(m_mutex);
+                    if (s.code == sv::Code::Paused)
+                    {
+                        if (!m_wantStop)
+                        {
+                            m_state = VideoJobState::Paused;
+                            m_changed.notify_all();
+                            m_changed.wait(lock, [this] { return m_resume || m_wantStop; });
+                            m_resume = false;
+                        }
+                        continue; // goes on, or ends with Stopped (the stop was asked for)
+                    }
+                    if (s)
+                    {
+                        m_out->finished.store(true);
+                        m_state = VideoJobState::Finished;
+                    }
+                    else if (s.code == sv::Code::Stopped)
+                        m_state = VideoJobState::Stopped;
+                    else
+                    {
+                        m_state = VideoJobState::Failed;
+                        m_error = s.message.empty() ? std::string(sv::CodeName(s.code)) : s.message;
+                        m_problem = ProblemOf(s, *m_processor);
+                    }
+                    m_changed.notify_all();
+                    return;
+                }
+            }
+
+            std::unique_ptr<sv::FrameProcessor> m_processor; // outlives m_job (declared first, destroyed last)
+            std::unique_ptr<sv::Job> m_job;
+            std::shared_ptr<std::atomic<double>> m_pixelRate;
+            VideoJobInfo m_info;
+            sv::Rational m_timeBase;
+            std::shared_ptr<OutputState> m_out = std::make_shared<OutputState>();
+
+            mutable std::mutex m_mutex;
+            std::condition_variable m_changed;
+            VideoJobState m_state = VideoJobState::Ready;
+            bool m_wantStop = false;
+            bool m_resume = false;
+            std::string m_error;
+            VideoJobProblem m_problem = VideoJobProblem::None;
+            std::thread m_thread; // last
         };
 
         // ---- the backend ---------------------------------------------------------------------------------------------
@@ -168,9 +595,26 @@ namespace srup_app
         class ModuleBackend : public VideoBackend
         {
         public:
-            explicit ModuleBackend(std::wstring listFolder) : m_listFolder(std::move(listFolder)) {}
+            ModuleBackend(std::wstring listFolder, VideoEngineCall engine) : m_listFolder(std::move(listFolder)), m_engine(std::move(engine)) {}
 
-            bool NeedsModel() const override { return false; } // the frame function is the bicubic stand-in for now
+            bool NeedsModel() const override { return bool(m_engine); }
+
+            EncoderSupport Encoders() override
+            {
+                std::call_once(m_encodersOnce, [this] {
+                    char* fake = nullptr;
+                    size_t size = 0;
+                    if (_dupenv_s(&fake, &size, "SRUP_FAKE_ENCODERS") == 0 && fake)
+                    {
+                        std::free(fake);
+                        m_encoders = ProbeVideoEncoders(); // a test aid: the encoders it names
+                        return;
+                    }
+                    sv::EncoderAvailability a;
+                    if (sv::ProbeEncoders(a)) m_encoders = {a.nvidiaH264, a.nvidiaH265, a.nvidiaH265Main10, a.windowsH264};
+                });
+                return m_encoders;
+            }
 
             bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) override
             {
@@ -186,13 +630,15 @@ namespace srup_app
                     m_sources[path] = info;
                 }
                 out = FactsOf(info);
+                Encoders(); // here, on the thread pool, so that the window finds them known
                 return true;
             }
 
             bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) override
             {
                 sv::SourceInfo info;
-                if (!SourceOf(source.path, info)) return false;
+                std::string error;
+                if (!SourceOf(source.path, info, error)) return false;
                 sv::OutputPlan plan;
                 if (!sv::PlanOutput(info, ModeOf(mode), plan)) return false;
                 width = plan.width;
@@ -203,7 +649,7 @@ namespace srup_app
             double EstimatedFramesPerSecond(VideoFacts const&, int32_t outWidth, int32_t outHeight) override
             {
                 // Output pixels per second measured by the jobs of this session (none yet: no estimate).
-                double const rate = m_pixelsPerSecond.load();
+                double const rate = m_pixelRate->load();
                 return rate > 0 && outWidth > 0 && outHeight > 0 ? rate / (double(outWidth) * outHeight) : 0.0;
             }
 
@@ -239,16 +685,56 @@ namespace srup_app
                 return OpenModuleSource(d.partialPath, o, error);
             }
 
-            std::unique_ptr<VideoJob> Create(VideoJobSpec const&, std::string& error) override
+            std::unique_ptr<VideoJob> Create(VideoJobSpec const& spec, std::string& error, VideoJobProblem* problem = nullptr) override
             {
-                error = "Video jobs are not connected to the video module yet.";
-                return nullptr;
+                sv::SourceInfo info;
+                if (!SourceOf(spec.source, info, error)) return nullptr;
+                sv::OutputPlan plan;
+                sv::Status s = sv::PlanOutput(info, ModeOf(spec.mode), plan);
+                if (!s)
+                {
+                    error = s.message;
+                    return nullptr;
+                }
+                std::unique_ptr<sv::FrameProcessor> processor = MakeProcessor(UseF0(plan), m_engine, spec.creativity, spec.overlap);
+                sv::JobSpec js;
+                js.source = spec.source;
+                js.output = spec.output;
+                js.mode = ModeOf(spec.mode);
+                js.encode = EncodeOf(spec.encode);
+                js.copyAudio = spec.copyAudio;
+                js.unfinishedListFolder = m_listFolder;
+                js.overwrite = spec.overwrite;
+                std::unique_ptr<sv::Job> job;
+                s = sv::Job::Create(js, *processor, job); // starts the frame function (Begin), for its identity
+                if (!s)
+                {
+                    error = s.message;
+                    if (problem) *problem = ProblemOf(s, *processor);
+                    return nullptr;
+                }
+                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_pixelRate);
             }
 
-            std::unique_ptr<VideoJob> Resume(std::wstring const&, std::string& error) override
+            std::unique_ptr<VideoJob> Resume(std::wstring const& jobFile, std::string& error, VideoJobProblem* problem = nullptr) override
             {
-                error = "Video jobs are not connected to the video module yet.";
-                return nullptr;
+                sv::JobDescription d;
+                sv::Status s = sv::InspectJob(jobFile, d);
+                if (!s)
+                {
+                    error = s.message;
+                    return nullptr;
+                }
+                std::unique_ptr<sv::FrameProcessor> processor = ProcessorFor(d.processorIdentity, m_engine);
+                std::unique_ptr<sv::Job> job;
+                s = sv::Job::Resume(jobFile, *processor, job);
+                if (!s)
+                {
+                    error = s.message;
+                    if (problem) *problem = ProblemOf(s, *processor);
+                    return nullptr;
+                }
+                return std::make_unique<ModuleJob>(std::move(processor), std::move(job), m_pixelRate);
             }
 
             bool Inspect(std::wstring const& jobFile, VideoJobInfo& out, std::string& error) override
@@ -283,7 +769,7 @@ namespace srup_app
             }
 
         private:
-            bool SourceOf(std::wstring const& path, sv::SourceInfo& out)
+            bool SourceOf(std::wstring const& path, sv::SourceInfo& out, std::string& error)
             {
                 {
                     std::lock_guard lock(m_mutex);
@@ -294,47 +780,28 @@ namespace srup_app
                     }
                 }
                 VideoFacts facts;
-                std::string error;
                 if (!Probe(path, facts, error)) return false;
                 std::lock_guard lock(m_mutex);
                 out = m_sources[path];
                 return true;
             }
 
-            static VideoJobInfo InfoOf(sv::JobDescription const& d)
-            {
-                VideoJobInfo info;
-                info.jobFile = d.jobFile;
-                info.partialPath = d.partialPath;
-                info.spec.source = d.spec.source;
-                info.spec.output = d.spec.output;
-                info.spec.mode = ModeOf(d.spec.mode);
-                info.spec.copyAudio = d.spec.copyAudio;
-                info.spec.overwrite = d.spec.overwrite;
-                info.spec.encode.ok = true;
-                info.spec.encode.codec = d.spec.encode.codec == sv::Codec::H265 ? VideoCodec::H265 : VideoCodec::H264;
-                info.spec.encode.bitDepth = d.spec.encode.bitDepth;
-                info.spec.encode.encoder = d.spec.encode.encoder == sv::Encoder::Windows ? VideoEncoder::Windows : VideoEncoder::Nvidia;
-                info.spec.encode.container = d.spec.encode.container == sv::Container::Mkv ? VideoContainer::Mkv : VideoContainer::Mp4;
-                info.spec.encode.quality = VideoQuality(int(d.spec.encode.quality));
-                info.source = FactsOf(d.source);
-                info.outWidth = d.plan.width;
-                info.outHeight = d.plan.height;
-                info.framesDone = d.framesDone;
-                info.resumedBefore = d.resumedBefore;
-                return info;
-            }
-
             std::wstring m_listFolder;
+            VideoEngineCall m_engine;
             std::mutex m_mutex;
             std::map<std::wstring, sv::SourceInfo> m_sources; // what Probe found, by path (for PlanOutput)
-            std::atomic<double> m_pixelsPerSecond{0.0};
+            std::shared_ptr<std::atomic<double>> m_pixelRate = std::make_shared<std::atomic<double>>(0.0);
+            std::once_flag m_encodersOnce;
+            EncoderSupport m_encoders;
         };
     }
 
     bool VideoModuleBuiltIn() { return true; }
 
-    std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const& listFolder) { return std::make_unique<ModuleBackend>(listFolder); }
+    std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const& listFolder, VideoEngineCall engine)
+    {
+        return std::make_unique<ModuleBackend>(listFolder, std::move(engine));
+    }
 
     std::shared_ptr<FrameSource> OpenModuleSource(std::wstring const& path, ModuleSourceOptions const& options, std::string& error)
     {
@@ -357,7 +824,7 @@ namespace srup_app
 namespace srup_app
 {
     bool VideoModuleBuiltIn() { return false; }
-    std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const&) { return nullptr; }
+    std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const&, VideoEngineCall) { return nullptr; }
     std::shared_ptr<FrameSource> OpenModuleSource(std::wstring const&, ModuleSourceOptions const&, std::string& error)
     {
         error = "This build has no video module.";
