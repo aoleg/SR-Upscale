@@ -213,7 +213,7 @@ struct Arena {
 
 struct Colorizer::Impl {
     cudaStream_t stream = nullptr;
-    Gemm gemm;
+    Gemm gemm{0};  // linears and batched products (TN) only: no stream-K workspace
     float mean[3] = {0.485f, 0.456f, 0.406f}, std[3] = {0.229f, 0.224f, 0.225f};
     size_t weight_bytes = 0;
 

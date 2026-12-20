@@ -234,7 +234,7 @@ srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_he
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_apply: bad argument");
         const srup_colorize_apply_options opt = read_struct(o, default_apply());
         const int fw = opt.full_width ? opt.full_width : width, fh = opt.full_height ? opt.full_height : height;
-        if (opt.x < 0 || opt.y < 0 || opt.x + width > fw || opt.y + height > fh)
+        if (opt.x < 0 || opt.y < 0 || static_cast<int64_t>(opt.x) + width > fw || static_cast<int64_t>(opt.y) + height > fh)
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_apply: the rectangle is outside the picture");
         if (!(opt.strength >= 0.0f && opt.strength <= 2.0f))
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_apply: strength must be 0..2");
