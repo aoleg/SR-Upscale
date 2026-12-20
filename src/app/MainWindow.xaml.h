@@ -61,6 +61,7 @@ namespace winrt::SRUpscale::implementation
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
         winrt::fire_and_forget OpenSettings(bool downloads);
+        void OnDownloadModelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&) { OpenSettings(true); }
 
         // Keyboard accelerators
         void OnAcceleratorOpen(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);

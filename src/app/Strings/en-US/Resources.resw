@@ -79,6 +79,9 @@
   <data name="DownloadConnecting" xml:space="preserve"><value>{0}: connecting…</value></data>
   <data name="DownloadLabel.Text" xml:space="preserve"><value>Download</value></data>
   <data name="DownloadModelButton" xml:space="preserve"><value>Download a model</value></data>
+  <data name="DownloadModelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Download models</value></data>
+  <data name="DownloadModelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download models: the files offered, their sizes and the graphics memory each needs</value></data>
+  <data name="DownloadModelsButtonText.Text" xml:space="preserve"><value>Download models</value></data>
   <data name="DownloadModelsCommand" xml:space="preserve"><value>Download models...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
   <data name="DownloadNameFlash" xml:space="preserve"><value>Flash model</value></data>
