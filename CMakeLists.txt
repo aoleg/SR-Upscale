@@ -31,8 +31,12 @@ include(cmake/KernelCache.cmake)
 # libwebp for lossless WebP output
 include(cmake/libwebp.cmake)
 
+# FFmpeg (LGPL, shared, delay-loaded) for the video module
+include(cmake/ffmpeg.cmake)
+
 add_subdirectory(src/engine)
 add_subdirectory(src/dll)
+add_subdirectory(src/video)
 add_subdirectory(src/cli)
 
 # The deliverable folder, filled by the release preset: the command-line program and the licence texts at the top, the engine DLL in res\ beside the desktop application (src\app\build-app.cmd puts
@@ -71,4 +75,7 @@ if(SRUP_RELEASE_DIR)
 endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/apihost/CMakeLists.txt)
     add_subdirectory(tests/apihost)
+endif()
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/video/CMakeLists.txt)
+    add_subdirectory(tests/video)
 endif()

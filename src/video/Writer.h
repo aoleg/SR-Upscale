@@ -1,0 +1,159 @@
+// Encodes frames and writes the output file: the encoder through libavcodec (NVIDIA's h264_nvenc and hevc_nvenc,
+// Windows' h264_mf as the CPU fallback), the muxer (MP4 or MKV) writing into memory through custom I/O, and one append
+// to the file plus one flush to the device per second of video. Audio, subtitle and attachment packets of the source
+// are copied unchanged, in step with the video. Keyframe every two seconds, stream parameters repeated at every
+// keyframe, the source's timestamps kept. No temporary file, no two-pass statistics, no frame on disk.
+//
+// The job (Job.h) drives the writer; the app needs only the encoder settings, ProbeEncoders and ResolveContainer from
+// here. The writer is used by one thread; CommittedBytes and Stats may be read from any thread.
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "VideoTypes.h"
+
+struct AVPacket;
+
+namespace srup_video
+{
+    enum class Codec
+    {
+        H264,
+        H265, // NVIDIA encoder only
+    };
+
+    enum class Encoder
+    {
+        Auto,    // NVIDIA when it can be opened, else Windows (H.264 only)
+        Nvidia,  // NVENC on the graphics card
+        Windows, // Media Foundation's H.264 encoder on the CPU (or a hardware one Windows picks)
+    };
+
+    enum class Container
+    {
+        Auto, // MP4, or MKV when a stream to be copied cannot go into MP4 (ResolveContainer)
+        Mp4,
+        Mkv,
+    };
+
+    // Named quality levels, mapped per encoder and codec to its constant-quality scale so that a level looks alike on
+    // each (calibration: plan V6). High matches what the owner judged on the clip test (x264 CRF 18; NVENC H.264
+    // cq 20 to 21, H.265 cq 21 at preset P7).
+    enum class Quality
+    {
+        Compact,
+        Standard,
+        High,
+        Maximum,
+    };
+
+    struct EncodeSettings
+    {
+        Codec codec = Codec::H264;
+        int32_t bitDepth = 8; // 8, or 10 with H.265 on the NVIDIA encoder (the default when H.265 is chosen)
+        Encoder encoder = Encoder::Auto;
+        Container container = Container::Auto;
+        Quality quality = Quality::High;
+
+        bool operator==(EncodeSettings const& o) const = default;
+    };
+
+    // Which encoders open on this machine, found by opening each once on a small picture (about half a second in
+    // all; the NVIDIA ones create a short-lived encoder session on the graphics card).
+    struct EncoderAvailability
+    {
+        bool nvidiaH264 = false;
+        bool nvidiaH265 = false;
+        bool nvidiaH265Main10 = false;
+        bool windowsH264 = false;
+        std::string detail; // why an encoder is missing, one line each (for the log)
+    };
+    Status ProbeEncoders(EncoderAvailability& out);
+
+    // MP4 unless a stream that would be copied (audio, subtitles) cannot be held by MP4; Mp4 and Mkv are kept as asked.
+    Container ResolveContainer(Container asked, SourceInfo const& source);
+    // ".mp4" or ".mkv"
+    wchar_t const* ExtensionFor(Container c);
+    // The source streams the writer copies into this container: audio and subtitles it can hold as they are, plus
+    // attachments in MKV. Streams it cannot hold are left out (and named in `left`, for a message).
+    std::vector<int32_t> StreamsToCopy(SourceInfo const& source, Container c, std::vector<int32_t>* left = nullptr);
+
+    // What the writer did to the disk, counted by its own I/O layer: every write and flush goes through it.
+    struct WriterIoStats
+    {
+        uint64_t writes = 0;       // appends to the file (one per piece, plus the header and the trailer)
+        uint64_t flushes = 0;      // flushes to the device (FlushFileBuffers)
+        uint64_t bytesWritten = 0; // all bytes handed to the file system, rewrites at the end included
+        uint64_t seeks = 0;        // writes not at the end of the file (MP4 finalisation, MKV cues and header)
+        uint64_t pieces = 0;       // whole pieces (MP4 fragments or MKV clusters) written
+    };
+
+    struct WriterOptions
+    {
+        std::wstring path;                  // the file written (the job gives the .partial name)
+        Container container = Container::Mp4; // resolved: Mp4 or Mkv
+        EncodeSettings encode;
+
+        int32_t width = 0;                  // of the frames given to WriteVideo, even
+        int32_t height = 0;
+        Rational sampleAspect{1, 1};
+        ColorInfo color;                    // tags written into the stream (and the conversion's target matrix)
+        int32_t rotation = 0;               // display rotation copied from the source (0, 90, 180, 270)
+        Rational timeBase;                  // of the frames' timestamps: the source's video time base
+        Rational frameRate;                 // average rate, for the encoder's rate control and the keyframe interval
+
+        // Streams to copy and where they come from: the source as the Reader opened it (Info()), with copyStreams
+        // as StreamsToCopy gives them. Chapters and the file's metadata are copied from the same file.
+        SourceInfo const* source = nullptr;
+        std::vector<int32_t> copyStreams;
+
+        double pieceSeconds = 1.0;    // one append and one flush per this much video
+        double keyframeSeconds = 2.0; // largest distance between keyframes
+
+        // Resume (Job.h does this): the file exists, ends with its last whole piece and is appended to. MP4 pieces
+        // are then plain fragments with frag_discont and the next fragment number; the file stays fragmented.
+        bool append = false;
+        int32_t nextFragmentIndex = 1;
+        // Uninterrupted MP4: written as fragments while running (hybrid_fragmented) and turned into an ordinary MP4
+        // by Finish. False after a resume, so the file stays plain fragmented MP4.
+        bool finalizeStandard = true;
+
+        // Test aid: force this encoder by FFmpeg's name ("h264_nvenc", "h264_mf", "libx264"...) instead of
+        // encode.encoder; empty = by the settings.
+        std::string encoderNameOverride;
+    };
+
+    class Writer
+    {
+    public:
+        virtual ~Writer() = default;
+
+        // Opens the encoder and the muxer and writes the file's header (MP4: delayed until the first piece, as AC-3
+        // and some other codecs require). Code::EncoderMissing when the asked encoder cannot be opened (Encoder::Auto
+        // falls back to Windows first).
+        static Status Open(WriterOptions const& options, std::unique_ptr<Writer>& out);
+
+        // One frame, in any PixelFormat (converted to the encoder's format here), at the size given in the options,
+        // pts in options.timeBase and strictly increasing.
+        virtual Status WriteVideo(Frame const& frame) = 0;
+        // One packet of a stream listed in copyStreams, as the Reader's PacketFn hands it; held back until the video
+        // has reached its time, so the file stays interleaved.
+        virtual Status CopyPacket(AVPacket const* packet, int32_t sourceStream) = 0;
+
+        // Drains the encoder, writes everything as whole pieces, finalises the file (MP4 with finalizeStandard: an
+        // ordinary MP4; MKV: cues and duration) and closes it.
+        virtual Status Finish() = 0;
+        // Pause or quit: drains the encoder, writes everything held as whole pieces and closes the file without
+        // finalising it, so that a resume can append. The frames given so far are all in the file afterwards.
+        virtual Status Suspend() = 0;
+
+        // Bytes from the start of the file that are on disk and flushed, ending with a whole piece: what a reader of the
+        // growing file may read. Any thread.
+        virtual uint64_t CommittedBytes() const = 0;
+        virtual WriterIoStats Stats() const = 0; // any thread
+        virtual std::string EncoderName() const = 0; // FFmpeg's name of the encoder opened ("h264_nvenc")
+        virtual int64_t LastVideoPts() const = 0; // of the last frame in a written piece; kNoTimestamp before
+    };
+}
