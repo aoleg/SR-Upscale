@@ -3,12 +3,13 @@
 // Pause keeps the job in memory; Stop (also when the window closes) writes what is in hand and leaves the job to be
 // continued, also after a restart, when unfinished jobs come back as paused items with Continue and Discard.
 //
-// Until the video module is connected the backend is the fake one (FakeVideo.h): it reads only test videos.
+// The backend is the video module (ModuleVideo.h) when the build has it, else the test one (FakeVideo.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
 #include "FakeVideo.h"
+#include "ModuleVideo.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -77,7 +78,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupVideo()
     {
         if (m_videoBackend) return;
-        m_videoBackend = std::shared_ptr<VideoBackend>(MakeFakeVideoBackend(Ctx().homeDir));
+        // The video module when this build has it; SRUP_VIDEO_BACKEND=fake (or a build without it): the test backend.
+        wchar_t choice[16] = {};
+        bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
+        if (!fake) m_videoBackend = std::shared_ptr<VideoBackend>(MakeModuleVideoBackend(Ctx().homeDir));
+        if (!m_videoBackend) m_videoBackend = std::shared_ptr<VideoBackend>(MakeFakeVideoBackend(Ctx().homeDir));
         std::vector<uint64_t> restored;
         for (std::wstring const& jobFile : m_videoBackend->ListUnfinished())
         {
@@ -225,7 +230,10 @@ namespace winrt::SRUpscale::implementation
             if (m_videoBackend->Inspect(item->video.jobFile, info, error) && info.framesDone > 0) s.after = m_videoBackend->OpenUnfinished(info, error);
         }
         else if (item->state == ItemState::Saved && !item->outputPath.empty())
-            s.after = m_videoBackend->OpenFinished(item->outputPath, error);
+        {
+            auto f = m_videoFacts.find(id);
+            s.after = m_videoBackend->OpenFinished(item->outputPath, f == m_videoFacts.end() ? 0 : f->second.startMicroseconds, error);
+        }
         if (!reopen || id != m_playerItem || !m_player) return;
         double const position = m_player->PositionSeconds();
         double const divider = m_divider ? m_divider->Position() : 0.5;

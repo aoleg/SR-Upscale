@@ -33,6 +33,7 @@ namespace srup_app
         double durationSeconds = 0;
         int64_t frameCount = 0; // estimate
         bool hasAudio = false;
+        int64_t startMicroseconds = 0; // the source's time origin: a job's output starts there on the source's time line
         SourceStreams streams;  // what an MP4 cannot hold (VideoOptions.h: ResolveVideo)
     };
 
@@ -125,7 +126,7 @@ namespace srup_app
         // The source's frames, for the player.
         virtual std::shared_ptr<FrameSource> OpenSource(std::wstring const& path, std::string& error) = 0;
         // A finished output, for the player.
-        virtual std::shared_ptr<FrameSource> OpenFinished(std::wstring const& path, std::string& error) = 0;
+        virtual std::shared_ptr<FrameSource> OpenFinished(std::wstring const& path, int64_t originMicroseconds, std::string& error) = 0;
         // The output of an unfinished job that is not running (as far as InspectJob found it whole).
         virtual std::shared_ptr<FrameSource> OpenUnfinished(VideoJobInfo const& job, std::string& error) = 0;
 

@@ -570,7 +570,7 @@ namespace srup_app
                 return std::make_shared<NumberedSource>(v.width, v.height, v.frames, v.rate, 1, false);
             }
 
-            std::shared_ptr<FrameSource> OpenFinished(std::wstring const& path, std::string& error) override
+            std::shared_ptr<FrameSource> OpenFinished(std::wstring const& path, int64_t, std::string& error) override
             {
                 Keys k;
                 FakeVideoSpec v;

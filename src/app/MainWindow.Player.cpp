@@ -9,6 +9,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "ModuleVideo.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -416,6 +417,37 @@ namespace winrt::SRUpscale::implementation
             after = std::make_shared<NumberedSource>(1280, 720, 250, 25, 1, true);
             name = L"numbered";
         }
+        else if (DWORD const a = GetFileAttributesW(spec.substr(0, spec.find(L'|')).c_str()); a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            // Two video files through the video module: a source and an upscaled copy of it (an output as the job
+            // writes it), the copy readable up to SRUP_PLAYER_GROW's moving end when that is set.
+            size_t const bar = spec.find(L'|');
+            name = spec.substr(0, bar);
+            std::string e;
+            sources.before = OpenModuleSource(name, {}, e);
+            if (sources.before && bar != std::wstring::npos)
+            {
+                ModuleSourceOptions o;
+                n = GetEnvironmentVariableW(L"SRUP_PLAYER_GROW", buffer, DWORD(std::size(buffer)));
+                double from = 0, rate = 0;
+                if (n > 0 && n < std::size(buffer) && swscanf_s(buffer, L"%lf,%lf", &from, &rate) == 2)
+                {
+                    double const start = NowSeconds(), end = sources.before->Info().StartSeconds() + sources.before->Info().DurationSeconds();
+                    o.readableUntilSeconds = [from, rate, start, end](bool& growing) {
+                        double const at = from + rate * (NowSeconds() - start);
+                        growing = at < end;
+                        return std::min(at, end);
+                    };
+                }
+                sources.after = OpenModuleSource(spec.substr(bar + 1), o, e);
+                if (!sources.after) sources.before = nullptr;
+            }
+            if (!sources.before)
+            {
+                ShowMessage(StrF(L"PlayerTestFailed", {std::wstring(e.begin(), e.end())}), InfoBarSeverity::Error);
+                return;
+            }
+        }
         else
         {
             size_t const bar = spec.find(L'|');
@@ -438,7 +470,7 @@ namespace winrt::SRUpscale::implementation
                 after = out;
             }
         }
-        sources.after = after;
+        if (after) sources.after = after;
         n = GetEnvironmentVariableW(L"SRUP_PLAYER_GROW", buffer, DWORD(std::size(buffer)));
         double from = 0, rate = 0;
         if (after && n > 0 && n < std::size(buffer) && swscanf_s(buffer, L"%lf,%lf", &from, &rate) == 2)

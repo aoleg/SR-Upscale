@@ -21,6 +21,18 @@
     <SrupIncludeDir Condition="'$(SrupIncludeDir)' == ''">$(MSBuildThisFileDirectory)..\..\include\</SrupIncludeDir>
     <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release\bin\</SrupBinDir>
   </PropertyGroup>
+  <!-- The video module (src/video), linked statically when build.cmd has built it: srup_video.lib and the import
+       libraries it makes for FFmpeg, in the engine's build folder; FFmpeg's DLLs from the package build.cmd fetched.
+       The DLLs are delay-loaded (they load with the first video opened) and copied beside the application. Without
+       the module the application builds as before, its video items on the test backend. Engine.local.props may set
+       SrupVideoBuildDir and SrupFFmpegBinDir. -->
+  <PropertyGroup>
+    <SrupVideoBuildDir Condition="'$(SrupVideoBuildDir)' == '' And '$(Configuration)' == 'Debug'">$(MSBuildThisFileDirectory)..\..\build\debug\</SrupVideoBuildDir>
+    <SrupVideoBuildDir Condition="'$(SrupVideoBuildDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release\</SrupVideoBuildDir>
+    <SrupFFmpegBinDir Condition="'$(SrupFFmpegBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\ffmpeg\bin\</SrupFFmpegBinDir>
+    <SrupFFmpegDlls>avutil-60.dll;swresample-6.dll;swscale-9.dll;avcodec-62.dll;avformat-62.dll;avfilter-11.dll</SrupFFmpegDlls>
+    <SrupHaveVideoModule Condition="Exists('$(SrupVideoBuildDir)src\video\srup_video.lib') And Exists('$(SrupFFmpegBinDir)avcodec-62.dll')">true</SrupHaveVideoModule>
+  </PropertyGroup>
   <Import Project="$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.props" Condition="Exists('$(PkgSdkBuildTools)Microsoft.Windows.SDK.BuildTools.props')" />
   <Import Project="$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.props" Condition="Exists('$(PkgMsix)Microsoft.Windows.SDK.BuildTools.MSIX.props')" />
   <Import Project="$(PkgBase)Microsoft.WindowsAppSDK.Base.props" Condition="Exists('$(PkgBase)Microsoft.WindowsAppSDK.Base.props')" />
@@ -95,6 +107,16 @@
       <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;gdi32.lib;advapi32.lib;shlwapi.lib;d3d11.lib;dxgi.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;propsys.lib;comctl32.lib;bcrypt.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(SrupHaveVideoModule)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>SRUP_HAVE_VIDEO_MODULE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(SrupVideoBuildDir)src\video\srup_video.lib;$(SrupVideoBuildDir)ffmpeg-lib\avutil.lib;$(SrupVideoBuildDir)ffmpeg-lib\swresample.lib;$(SrupVideoBuildDir)ffmpeg-lib\swscale.lib;$(SrupVideoBuildDir)ffmpeg-lib\avcodec.lib;$(SrupVideoBuildDir)ffmpeg-lib\avformat.lib;$(SrupVideoBuildDir)ffmpeg-lib\avfilter.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <DelayLoadDLLs>$(SrupFFmpegDlls);%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -129,6 +151,7 @@
     <ClInclude Include="TestSources.h" />
     <ClInclude Include="VideoJob.h" />
     <ClInclude Include="FakeVideo.h" />
+    <ClInclude Include="ModuleVideo.h" />
     <ClInclude Include="VideoOptions.h" />
     <ClInclude Include="VideoPlayer.h" />
     <ClInclude Include="Pickers.h" />
@@ -200,6 +223,7 @@
     <ClCompile Include="TestSources.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VideoJob.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FakeVideo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ModuleVideo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VideoOptions.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VideoPlayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -289,6 +313,18 @@
     </ItemGroup>
     <Message Importance="high" Condition="!Exists('$(SrupBinDir)srupengine.dll')" Text="SRUpscale: no engine in $(SrupBinDir); run build.cmd, or set SrupBinDir in Engine.local.props. The application will report the engine as missing." />
     <Copy Condition="Exists('$(SrupBinDir)srupengine.dll')" SourceFiles="@(SrupEngineFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- FFmpeg's DLLs beside the application (loaded only when a video is opened), its licence with the others. -->
+  <Target Name="SrupCopyFFmpeg" AfterTargets="Build" Condition="'$(SrupHaveVideoModule)' == 'true'">
+    <ItemGroup>
+      <SrupFFmpegName Include="$(SrupFFmpegDlls)" />
+      <SrupFFmpegFile Include="@(SrupFFmpegName->'$(SrupFFmpegBinDir)%(Identity)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupFFmpegFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy Condition="Exists('$(SrupFFmpegBinDir)..\LICENSE.txt')" SourceFiles="$(SrupFFmpegBinDir)..\LICENSE.txt" DestinationFiles="$(OutDir)licenses\FFmpeg-LICENSE.txt" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="SrupReportVideoModule" BeforeTargets="ClCompile">
+    <Message Importance="high" Condition="'$(SrupHaveVideoModule)' != 'true'" Text="SRUpscale: no video module in $(SrupVideoBuildDir) or no FFmpeg in $(SrupFFmpegBinDir); run build.cmd. Video items will use the test backend." />
   </Target>
   <!-- The colour models for Restore colors (ColorRestore.h) go into color\ beside the application, which looks for them
        there; build-app.cmd then mirrors them into RELEASE\res\color\ with the rest. -->
