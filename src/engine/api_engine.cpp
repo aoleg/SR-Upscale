@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -104,10 +105,21 @@ void wait_for_release(CancelFlag cancel = nullptr) {
     g_release_thread = nullptr;
 }
 
+// A program that ends right after a failed load (srupscale-cli) must not tear the CUDA runtime down while the release
+// thread still frees device memory: that crashed at exit. Exit handlers run in the reverse order of registration, and
+// this one is registered after the runtime has started (a load has used it), so it runs before the runtime's own.
+// In the DLL it runs at its unload, which cannot come while the thread runs (the thread holds a reference to the
+// module), and at process exit the thread has already been stopped.
+void wait_for_release_at_exit() {
+    if (g_release_thread) WaitForSingleObject(g_release_thread, INFINITE);
+}
+
 void release_in_background(Releases ups) {
     ups.erase(std::remove_if(ups.begin(), ups.end(), [](const auto& u) { return !u.first; }), ups.end());
     if (ups.empty()) return;
     wait_for_release();
+    static std::once_flag at_exit;
+    std::call_once(at_exit, [] { std::atexit(wait_for_release_at_exit); });
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&release_thread),
                            &self)) {
