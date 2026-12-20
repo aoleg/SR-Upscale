@@ -230,6 +230,7 @@ $sr = "D:\SR Upscale"
 - **Only part of the picture previews:** the view holds more tiles than Preview tiles at most (64 by default); the nearest ones are computed. Click elsewhere or zoom in to preview another part, or raise the setting in Settings > Engine.
 - **1x is missing:** the art0123 checkpoints have no 1x; use an official one.
 - **A folder's images are skipped:** they end in `_upscaled` or carry a record. Use Include them in the queue.
+- **SR Upscale closed unexpectedly:** the next start says so, and `SRUpscale.log` beside `SRUpscale.exe` holds what is known: the error and the program part it happened in, also when Windows ended the program itself. Include its last lines when you report the problem.
 - **"Windows cannot open … as an image":** install the codec (HEIF, AVIF or Raw Image Extension) from the Microsoft Store, or convert the file.
 
 ## What it writes and sends
@@ -237,8 +238,8 @@ $sr = "D:\SR Upscale"
 - **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
 - **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
-- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
-- **Removing it:** delete the folder.
+- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. `SRUpscale.log` beside the settings holds only what is known about crashes: the time, the versions, the error and the program part it happened in, with paths in error messages left out. It stays on your PC and is kept under 256 KB. While a window is open it keeps a small hidden `SRUpscale-<number>.running` file there, removed when the window closes. When the folder cannot be written, both go to `%LOCALAPPDATA%\SR Upscale`.
+- **Removing it:** delete the folder (and `%LOCALAPPDATA%\SR Upscale`, if it exists).
 
 ## Licence
 
