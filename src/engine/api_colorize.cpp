@@ -38,6 +38,7 @@ srup_colorize_options default_options() {
     o.size = sizeof o;
     o.tone = SRUP_COLORIZE_TONE;
     o.local = -1;
+    o.local_batch = 0;
     return o;
 }
 
@@ -196,7 +197,28 @@ srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
         std::unique_lock<std::mutex> lk(m->busy, std::try_to_lock);
         if (!lk.owns_lock()) return api_fail(SRUP_E_BUSY, "srup_colorize_predict: the model is busy");
         DeviceScope scope(m->model->device());
-        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, opt.tone, local, ab);
+        if (opt.local_batch < 0 || opt.local_batch > 9)
+            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: local_batch must be 0 to 9");
+        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, opt.tone, local, ab, nullptr,
+                          opt.local_batch == 0 ? 9 : opt.local_batch);
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_colorize_get_last(srup_colorize_model* m, srup_colorize_last* out) {
+    return api_guard([&] {
+        if (!m || !m->model || !size_ok(out)) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_get_last: bad argument");
+        std::lock_guard<std::mutex> lk(m->busy);
+        const Colorizer::LastRun& r = m->model->last();
+        srup_colorize_last l{};
+        l.size = sizeof l;
+        l.local = r.local ? 1 : 0;
+        l.local_batch = r.local ? r.batch : 0;
+        l.local_fallback = r.fallback ? 1 : 0;
+        l.free_before = r.free_before;
+        l.free_low = r.free_low;
+        l.working_bytes = r.working;
+        write_struct(out, l);
         return SRUP_OK;
     });
 }

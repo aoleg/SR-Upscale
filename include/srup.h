@@ -497,9 +497,17 @@ typedef struct srup_colorize_options {
        -1 = when the model was trained for it and the picture is at least 16 pixels each way (the default),
        0 = never, 1 = always (SRUP_E_UNSUPPORTED_SETTING for a model not trained for it). */
     int32_t local;
+    /* The local pass's tiles per network run. The engine picks 9, 3 or 1 at each prediction, the largest whose
+       working memory (about 0.3, 0.9 and 2.6 GiB at the input size 512, plus 27 bytes per picture pixel) fits in the
+       card's free dedicated memory with 384 MiB + 5% of the card to spare beyond the engine's margin; it frees that
+       memory again before returning, so between predictions only the weights and the global pass's 0.3 GiB stay.
+       If not even 1 fits, the global pass runs alone and its chroma is resized to the picture's size (see
+       srup_colorize_get_last); it never spills into system memory. 0 = that choice (the default); 1..9 = at most
+       that many (tests). */
+    int32_t local_batch;
 } srup_colorize_options;
 #define SRUP_COLORIZE_TONE 0.5f
-/* input_size 0, tone SRUP_COLORIZE_TONE, local -1 */
+/* input_size 0, tone SRUP_COLORIZE_TONE, local -1, local_batch 0 */
 SRUP_API void srup_colorize_options_init(srup_colorize_options* o);
 
 /* The size of the chroma srup_colorize_predict gives for this picture and these options: the input size squared, or
@@ -513,6 +521,19 @@ SRUP_API srup_status srup_colorize_chroma_size(const srup_colorize_model* m, con
    length in floats. Thread-safe for different models; one call at a time per model. */
 SRUP_API srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
                                            const srup_colorize_options* o, float* ab, size_t ab_count);
+
+/* What the model's last srup_colorize_predict did (set size = sizeof before the call). */
+typedef struct srup_colorize_last {
+    uint32_t size;
+    int32_t local;          /* 1: the local pass ran */
+    int32_t local_batch;    /* its tiles per network run (9, 3 or 1); 0 without it */
+    int32_t local_fallback; /* 1: the local pass was due but did not fit in free GPU memory: the global pass ran, its
+                               chroma resized to the picture (the record should say "local": 0) */
+    uint64_t free_before;   /* dedicated GPU memory free when it started */
+    uint64_t free_low;      /* the same with the local pass's working memory held (0: not measured) */
+    uint64_t working_bytes; /* the colouriser's working memory on the card, at most (weights not included) */
+} srup_colorize_last;
+SRUP_API srup_status srup_colorize_get_last(srup_colorize_model* m, srup_colorize_last* out);
 
 typedef struct srup_colorize_apply_options {
     uint32_t size;

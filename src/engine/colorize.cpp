@@ -33,6 +33,7 @@
 #include "gemm.h"
 #include "kernels.h"
 #include "parallel.h"
+#include "api_memory.h"
 #include "safetensors.h"
 
 namespace srup {
@@ -165,6 +166,51 @@ struct DecLayer {
 
 }  // namespace
 
+// A piece of an arena, with the part of DeviceBuffer's interface the network uses.
+struct Span {
+    char* p = nullptr;
+    size_t n = 0;
+    void* get() const { return p; }
+    template <typename T>
+    T* as() const {
+        return reinterpret_cast<T*>(p);
+    }
+    size_t bytes() const { return n; }
+};
+
+// One device allocation cut into spans: reset(), add() each span, then commit() allocates (when it needs more than it
+// holds) and places them. One allocation makes the size of a layout known before anything is allocated, and lets
+// the whole be written (made resident) and freed at once.
+struct Arena {
+    DeviceBuffer buf;
+    std::vector<std::pair<Span*, size_t>> list;
+    size_t total = 0;
+    static size_t round(size_t b) { return (b + 255) / 256 * 256; }
+    void reset() {
+        list.clear();
+        total = 0;
+    }
+    void add(Span& s, size_t bytes) {
+        list.emplace_back(&s, bytes);
+        total += round(bytes);
+    }
+    // more device memory a commit() would take (the old block is freed before the new one is allocated)
+    size_t extra() const { return total > buf.bytes() ? total - buf.bytes() : 0; }
+    void commit() {
+        if (buf.bytes() < total) buf.alloc(total);
+        size_t off = 0;
+        for (auto& [s, b] : list) {
+            s->p = buf.as<char>() + off;
+            s->n = b;
+            off += round(b);
+        }
+    }
+    void release() {
+        buf.free();
+        for (auto& [s, b] : list) *s = Span{};
+    }
+};
+
 struct Colorizer::Impl {
     cudaStream_t stream = nullptr;
     Gemm gemm;
@@ -181,12 +227,25 @@ struct Colorizer::Impl {
     DeviceBuffer dn_g, dn_b, mlp_wt[3], mlp_b[3];
     DeviceBuffer refine_w, refine_b;
 
-    // scratch for one input size and up to cap images at once (the local pass's tiles run as one batch)
+    // Scratch for one input size and up to cap images at once (the local pass's tiles run as one batch): the
+    // network's in one arena, the picture-size buffers in another.
     int sh = 0, sw = 0, cap = 0;
     int nb = 1;  // the images the network runs on now (in8, xn in; ab out: nb blocks one after another)
-    DeviceBuffer rgb8, in8, xn, xs, xs2, tmp, hid, hook3, cat[3], dout[3], shufc, lastc, pos[3], src[3], srcpos[3], kb,
-        vb, part, lpart, epart, lum, lum_q, lum_sorted, sort_temp, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
-    size_t scratch = 0;
+    Arena net, pic;
+    Span in8, xn, xs, xs2, tmp, hid, hook3, cat[3], dout[3], shufc, lastc, src[3], srcpos[3], kb, vb, part, lpart, epart,
+        lum, lum_q, lum_sorted, sort_temp, qo, qq, qv, att, tq, qh, emb, mm, G, ab;
+    DeviceBuffer pos[3];  // the sine positions of the input size (made once per size)
+    // the picture (8-bit RGB) and the local pass's picture-size planes: L* (tone-mapped in place), the windowed sums,
+    // the global chroma, the result
+    Span rgb8, full_l, acc, wsum, abg, lut, ab_full;
+    size_t scratch_peak = 0;
+    size_t held() const {
+        size_t p = net.buf.bytes() + pic.buf.bytes();
+        for (const DeviceBuffer& b : pos) p += b.bytes();
+        return p;
+    }
+    const void* graph_key = nullptr;  // the network arena the graphs were captured with
+    int graph_key_S = 0, graph_key_cap = 0;
 
     // The network after the input step as one CUDA graph per batch size (1, and the local pass's tiles): captured at
     // the second run of a size (the first runs eagerly and loads every kernel), launched from then on; captured
@@ -204,24 +263,19 @@ struct Colorizer::Impl {
         }
     }
 
-    // graph_buffer: the captured network reads or writes it (a new allocation needs a new capture); the input
-    // picture and the local pass's full-size planes are used outside the graph.
-    DeviceBuffer& take(DeviceBuffer& b, size_t bytes, bool graph_buffer = true) {
-        if (b.bytes() < bytes) {
-            scratch += bytes - b.bytes();
-            b.alloc(bytes);
-            if (graph_buffer) drop_graph();
-        }
-        return b;
-    }
-    // the local pass (picture size): L* (tone-mapped in place), the windowed sums, the global chroma, the result
-    DeviceBuffer full_l, acc, wsum, abg, lut, ab_full;
-
     void load(const SafeTensors& st);
+    // The network arena's layout for S_h x S_w and `images` at once (not allocated), then the allocation.
+    void net_layout(int S_h, int S_w, int images);
     void prepare(int S_h, int S_w, int images);
+    // The picture arena's layout: the picture, and with `local` the local pass's planes.
+    void pic_layout(int width, int height, bool local);
+    void commit_pic() {
+        pic.commit();
+        scratch_peak = std::max(scratch_peak, held());
+    }
     void run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings);
     void run_local(const uint8_t* rgb, int width, int height, float tone, float* ab_host);
-    int local_batch = 9;  // the local pass's tiles per network run: 9, or 3 or 1 (SRUP_COLORIZE_LOCAL_BATCH, tests)
+    int local_batch = 9;  // the local pass's tiles per network run: 9, 3 or 1 (Colorizer::predict chooses)
     void net_pass(const std::function<void(int)>& mark);
     void network(const std::function<void(int)>& mark);
     std::map<std::string, std::vector<float>>* dump = nullptr;
@@ -423,14 +477,14 @@ static int enc_split(size_t rows, int C) {
     return sp;
 }
 
-void Colorizer::Impl::prepare(int S_h, int S_w, int images) {
+void Colorizer::Impl::net_layout(int S_h, int S_w, int images) {
     const size_t b16 = sizeof(bf16), f32 = sizeof(float);
-    images = std::max(images, cap);
     const size_t P1 = static_cast<size_t>(S_h) * S_w;
     const size_t P = P1 * images;  // over the batch
     const size_t P0 = P / 16;      // stage 0 pixels
     const size_t NQ = static_cast<size_t>(kQueries) * images;
-    take(rgb8, 1, false);
+    net.reset();
+    const auto take = [&](Span& s, size_t bytes) { net.add(s, bytes); };
     take(in8, P * 8 * b16);
     take(lum, P1 * f32);
     take(lum_q, P1 * f32);
@@ -451,13 +505,6 @@ void Colorizer::Impl::prepare(int S_h, int S_w, int images) {
     }
     take(shufc, shuf);
     take(lastc, P0 * 4096 * b16);
-    if (S_h != sh || S_w != sw) {
-        drop_graph();
-        for (int l = 0; l < 3; ++l) {
-            const int h = S_h / (16 >> l), w = S_w / (16 >> l);
-            pos[l] = up16(sine_positions(h, w));
-        }
-    }
     for (int l = 0; l < 3; ++l) {
         const size_t hw = P / (256 >> (2 * l));
         take(src[l], hw * kHidden * b16);
@@ -495,9 +542,38 @@ void Colorizer::Impl::prepare(int S_h, int S_w, int images) {
     take(mm, images * 2 * kHidden * f32);
     take(G, 2 * P * f32);
     take(ab, 2 * P * f32);
+}
+
+void Colorizer::Impl::prepare(int S_h, int S_w, int images) {
+    if (S_h != sh || S_w != sw) {
+        drop_graph();
+        for (int l = 0; l < 3; ++l) {
+            const int h = S_h / (16 >> l), w = S_w / (16 >> l);
+            pos[l] = up16(sine_positions(h, w));
+        }
+    }
+    net_layout(S_h, S_w, images);
+    net.commit();
+    // the graphs hold the spans' addresses: captured again when the arena or the layout changed
+    if (net.buf.get() != graph_key || S_h != graph_key_S || images != graph_key_cap) drop_graph();
+    graph_key = net.buf.get(), graph_key_S = S_h, graph_key_cap = images;
     sh = S_h;
     sw = S_w;
     cap = images;
+    scratch_peak = std::max(scratch_peak, held());
+}
+
+void Colorizer::Impl::pic_layout(int width, int height, bool local) {
+    const size_t n = static_cast<size_t>(width) * height, f32 = sizeof(float);
+    pic.reset();
+    pic.add(rgb8, n * 3);
+    if (!local) return;
+    pic.add(full_l, n * f32);
+    pic.add(acc, 2 * n * f32);
+    pic.add(wsum, n * f32);
+    pic.add(ab_full, 2 * n * f32);
+    pic.add(abg, 2 * static_cast<size_t>(kColorizeMaxInput) * kColorizeMaxInput * f32);
+    pic.add(lut, 1024 * f32);
 }
 
 void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone, float* ab_host, float* timings) {
@@ -513,7 +589,8 @@ void Colorizer::Impl::run(const uint8_t* rgb, int width, int height, float tone,
     };
     nb = 1;
     const size_t bytes = static_cast<size_t>(width) * height * 3;
-    take(rgb8, bytes, false);
+    pic_layout(width, height, false);
+    commit_pic();
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, bytes, cudaMemcpyHostToDevice, s));
     tick("start");
     CzInputScratch sc;
@@ -582,14 +659,7 @@ void Colorizer::Impl::net_pass(const std::function<void(int)>& mark) {
 void Colorizer::Impl::run_local(const uint8_t* rgb, int width, int height, float tone, float* ab_host) {
     const cudaStream_t s = stream;
     const size_t n = static_cast<size_t>(width) * height;
-    const size_t f32 = sizeof(float);
-    take(rgb8, n * 3, false);
-    take(full_l, n * f32, false);
-    take(acc, 2 * n * f32, false);
-    take(wsum, n * f32, false);
-    take(ab_full, 2 * n * f32, false);
-    take(abg, 2 * static_cast<size_t>(sh) * sw * f32, false);
-    take(lut, 1024 * f32, false);
+    const size_t f32 = sizeof(float);  // the arenas are committed (Colorizer::predict)
     SRUP_CUDA(cudaMemcpyAsync(rgb8.get(), rgb, n * 3, cudaMemcpyHostToDevice, s));
     tick("start");
     const int P = sh * sw;
@@ -836,21 +906,46 @@ Colorizer::Colorizer(const std::filesystem::path& path, int device) : impl_(std:
     description_ = meta_value(st, "description");
     local_pass_ = meta_value(st, "local_pass") == "1";
     if (name_.empty()) name_ = id_;
+    GrowthGate gate(device);  // no upscaler allocates meanwhile (and the weights' figure counts only these)
     const size_t before = mem_stats().current;
     impl_->load(st);
     impl_->weight_bytes = mem_stats().current - before;
     SRUP_CUDA(cudaStreamCreateWithFlags(&impl_->stream, cudaStreamNonBlocking));
+    note_held();
+    // the working memory kept between predictions goes when the upscaler needs room (trim_others)
+    trim_id_ = register_trim(device_, [this] {
+        int prev = 0;
+        cudaGetDevice(&prev);
+        cudaSetDevice(device_);
+        cudaStreamSynchronize(impl_->stream);
+        impl_->drop_graph();  // instantiated graphs hold device memory of their own
+        impl_->net.release();
+        impl_->pic.release();
+        impl_->cap = 0;
+        impl_->graph_key = nullptr;
+        note_held();
+        cudaSetDevice(prev);
+    });
+}
+
+// What it holds between calls, counted as another component's for the upscaler's memory figures (add_other_bytes).
+void Colorizer::note_held() {
+    const long long now = static_cast<long long>(impl_->weight_bytes + impl_->held());
+    add_other_bytes(device_, now - noted_);
+    noted_ = now;
 }
 
 Colorizer::~Colorizer() {
+    if (trim_id_) unregister_trim(device_, trim_id_);
     if (impl_ && impl_->stream) {
         cudaStreamSynchronize(impl_->stream);
         cudaStreamDestroy(impl_->stream);
     }
+    add_other_bytes(device_, -noted_);
 }
 
 size_t Colorizer::weight_bytes() const { return impl_->weight_bytes; }
-size_t Colorizer::scratch_bytes() const { return impl_->scratch; }
+size_t Colorizer::scratch_bytes() const { return impl_->scratch_peak; }
 bool Colorizer::used_graph() const { return impl_->graph_used; }
 
 bool Colorizer::local_pass() const { return local_pass_; }
@@ -860,30 +955,131 @@ void Colorizer::chroma_size(int width, int height, int size, bool local, int* ou
     *out_height = local ? height : size;
 }
 
+namespace {
+// Headroom the local pass's batch choice leaves in dedicated memory, beyond the engine's margin
+// (device_margin_bytes): 384 MiB plus 5% of the card. Windows lowers a process's budget by up to about 1 GiB once
+// memory near it is written, and other programs may take memory meanwhile; the batch is a speed choice, so it errs
+// on the side of the smaller one.
+size_t local_headroom(size_t total) { return device_margin_bytes() + (size_t{384} << 20) + total / 20; }
+
+// Bilinear resize (align_corners false, as colorize_apply) of planar a*b* from S x S to width x height.
+void resize_ab(const float* in, int S, float* out, int width, int height) {
+    const auto index = [](int dst, float scale, int n, int& i0, int& i1, float& lam) {
+        float v = scale * (static_cast<float>(dst) + 0.5f) - 0.5f;
+        if (v < 0) v = 0;
+        i0 = static_cast<int>(v);
+        i1 = i0 < n - 1 ? i0 + 1 : i0;
+        lam = v - static_cast<float>(i0);
+    };
+    const float sx = static_cast<float>(S) / width, sy = static_cast<float>(S) / height;
+    for (int k = 0; k < 2; ++k) {
+        const float* p = in + static_cast<size_t>(k) * S * S;
+        float* q = out + static_cast<size_t>(k) * width * height;
+        for (int y = 0; y < height; ++y) {
+            int y0, y1;
+            float ly;
+            index(y, sy, S, y0, y1, ly);
+            for (int x = 0; x < width; ++x) {
+                int x0, x1;
+                float lx;
+                index(x, sx, S, x0, x1, lx);
+                q[static_cast<size_t>(y) * width + x] =
+                    (1 - ly) * ((1 - lx) * p[y0 * S + x0] + lx * p[y0 * S + x1]) +
+                    ly * ((1 - lx) * p[y1 * S + x0] + lx * p[y1 * S + x1]);
+            }
+        }
+    }
+}
+}  // namespace
+
 void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, float tone, bool local, float* ab,
-                        float* timings) {
+                        float* timings, int max_batch) {
     SRUP_REQUIRE(rgb && ab && width > 0 && height > 0, "colorize: bad picture");
     SRUP_REQUIRE(size >= 64 && size <= kColorizeMaxInput && size % 32 == 0,
                  "colorize: the input size must be a multiple of 32 from 64 to " + std::to_string(kColorizeMaxInput));
     SRUP_REQUIRE(tone >= 0.0f && tone <= 1.0f, "colorize: the tone matching is 0 to 1");
-    if (local) {
-        const int lb = std::atoi(env_value("SRUP_COLORIZE_LOCAL_BATCH").c_str());
-        impl_->local_batch = lb == 1 || lb == 3 ? lb : 9;
-    }
-    impl_->prepare(size, size, local ? impl_->local_batch : 1);
-    impl_->dump = dump_;
-    impl_->fine = fine_;
-    if (local) {
-        SRUP_REQUIRE(local_pass_, "colorize: this colour model was not trained for the local pass");
-        SRUP_REQUIRE(width >= kColorizeLocalMin && height >= kColorizeLocalMin,
-                     "colorize: the local pass needs a picture of at least " + std::to_string(kColorizeLocalMin) +
-                         " pixels each way");
-        impl_->timing_marks = false;
-        impl_->run_local(rgb, width, height, tone, ab);
+    Impl& m = *impl_;
+    m.dump = dump_;
+    m.fine = fine_;
+    m.scratch_peak = m.held();
+    last_ = LastRun{};
+    // No upscaler on this card checks or grows its memory meanwhile (it waits, about 10 to 150 ms); what stays held
+    // afterwards is counted as another component's memory for its figures.
+    GrowthGate gate(device_);
+    struct Noted {
+        Colorizer* c;
+        ~Noted() { c->note_held(); }
+    } noted{this};
+    SpillGuard spill_guard;  // an allocation over the dedicated-memory budget fails instead of spilling
+    if (!local) {
+        m.prepare(size, size, 1);
+        m.timing_marks = timings != nullptr;
+        m.run(rgb, width, height, tone, ab, timings);
+        last_.working = m.scratch_peak;
         return;
     }
-    impl_->timing_marks = timings != nullptr;
-    impl_->run(rgb, width, height, tone, ab, timings);
+    SRUP_REQUIRE(local_pass_, "colorize: this colour model was not trained for the local pass");
+    SRUP_REQUIRE(width >= kColorizeLocalMin && height >= kColorizeLocalMin,
+                 "colorize: the local pass needs a picture of at least " + std::to_string(kColorizeLocalMin) +
+                     " pixels each way");
+    m.timing_marks = false;
+    // The tiles' batch: the largest of 9, 3 and 1 (at most max_batch, or SRUP_COLORIZE_LOCAL_BATCH for tests) whose
+    // working memory fits in dedicated memory with local_headroom() to spare. Its memory is allocated and written
+    // (made resident), and the budget read once: over it (another program took memory, or the budget moved), the
+    // next smaller batch. The memory stays for the next prediction (about 45 ms faster than allocating it again),
+    // counted as another component's for the upscaler, which has it freed before its own memory grows
+    // (trim_others). When even batch 1 does not fit: the global pass alone, its chroma resized to the picture
+    // (last().fallback).
+    int cap_b = max_batch >= 1 && max_batch <= 9 ? max_batch : 9;
+    if (const int e = std::atoi(env_value("SRUP_COLORIZE_LOCAL_BATCH").c_str()); e >= 1 && e <= 9) cap_b = std::min(cap_b, e);
+    size_t free_b = 0, total = 0;
+    SRUP_CUDA(cudaMemGetInfo(&free_b, &total));
+    last_.free_before = free_b;
+    const bool checks = memory_checks_enabled();
+    const size_t headroom = local_headroom(total);
+    for (const int b : {9, 3, 1}) {
+        if (b > cap_b) continue;
+        // what this batch needs beyond what is held (a growing arena frees its block first)
+        m.net_layout(size, size, b);
+        m.pic_layout(width, height, true);
+        const size_t need = m.net.extra() + m.pic.extra();
+        if (checks && need + headroom > free_b) continue;
+        try {
+            m.prepare(size, size, b);
+            m.pic_layout(width, height, true);
+            m.commit_pic();
+            // write it all, then read the budget: Windows counts written memory only
+            SRUP_CUDA(cudaMemsetAsync(m.net.buf.get(), 0, m.net.buf.bytes(), m.stream));
+            SRUP_CUDA(cudaMemsetAsync(m.pic.buf.get(), 0, m.pic.buf.bytes(), m.stream));
+            SRUP_CUDA(cudaStreamSynchronize(m.stream));
+            const size_t low = dedicated_free_bytes();
+            last_.free_low = low;
+            if (checks && low < device_margin_bytes())
+                throw DeviceOutOfMemory("colorize: batch " + std::to_string(b) + " leaves too little dedicated memory",
+                                        need, low);
+            m.local_batch = b;
+            m.run_local(rgb, width, height, tone, ab);
+            last_.local = true;
+            last_.batch = b;
+            last_.working = m.scratch_peak;
+            // kept for the next prediction (counted as another component's memory, given back when the upscaler
+            // needs room: trim_others)
+            return;
+        } catch (const DeviceOutOfMemory&) {
+            (void)cudaGetLastError();
+            m.net.release();
+            m.pic.release();
+            m.cap = 0;
+        }
+    }
+    // the global pass alone, resized to the picture
+    std::vector<float> small(2 * static_cast<size_t>(size) * size);
+    m.prepare(size, size, 1);
+    m.run(rgb, width, height, tone, small.data(), nullptr);
+    m.pic.release();
+    resize_ab(small.data(), size, ab, width, height);
+    last_.fallback = true;
+    last_.working = m.scratch_peak;
 }
 
 // ---- applying the chroma (CPU) --------------------------------------------------------------------------------------
