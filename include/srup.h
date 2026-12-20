@@ -483,8 +483,15 @@ SRUP_API srup_status srup_colorize_model_get_info(const srup_colorize_model* m, 
 typedef struct srup_colorize_options {
     uint32_t size;
     int32_t input_size; /* 0 = SRUP_COLORIZE_INPUT; else a multiple of 32 from 64 to SRUP_COLORIZE_MAX_INPUT */
+    /* Tone matching of the network's input, 0..1: how far the squashed picture's lightness moves towards the tone
+       distribution of colour photographs before the network sees it (each value's rank in the picture's own
+       distribution mapped through the target's), so that dark or flat scans are judged like ordinary photographs.
+       0 = the lightness as it is; SRUP_COLORIZE_TONE (half way) is the default. The chroma still goes on the
+       picture's own lightness: the output's tone never changes. */
+    float tone;
 } srup_colorize_options;
-SRUP_API void srup_colorize_options_init(srup_colorize_options* o); /* input_size 0 */
+#define SRUP_COLORIZE_TONE 0.5f
+SRUP_API void srup_colorize_options_init(srup_colorize_options* o); /* input_size 0, tone SRUP_COLORIZE_TONE */
 
 /* Predicts the chroma of the picture (only its lightness is used, so a colour picture is coloured anew). ab receives
    2 * S * S floats (S = the input size): the a* plane, then the b* plane, rows of S, CIELAB units (about -100..100);

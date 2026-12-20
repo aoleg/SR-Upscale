@@ -36,6 +36,7 @@ srup_colorize_model_info default_info() {
 srup_colorize_options default_options() {
     srup_colorize_options o{};
     o.size = sizeof o;
+    o.tone = SRUP_COLORIZE_TONE;
     return o;
 }
 
@@ -149,10 +150,12 @@ srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: input_size must be a multiple of 32 from 64 to 1024");
         if (ab_count < 2 * static_cast<size_t>(S) * S)
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: ab needs 2 * input_size^2 floats");
+        if (!(opt.tone >= 0.0f && opt.tone <= 1.0f))
+            return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_predict: tone must be 0 to 1");
         std::unique_lock<std::mutex> lk(m->busy, std::try_to_lock);
         if (!lk.owns_lock()) return api_fail(SRUP_E_BUSY, "srup_colorize_predict: the model is busy");
         DeviceScope scope(m->model->device());
-        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, ab);
+        m->model->predict(img->img.rgb.data(), img->img.width, img->img.height, S, opt.tone, ab);
         return SRUP_OK;
     });
 }
