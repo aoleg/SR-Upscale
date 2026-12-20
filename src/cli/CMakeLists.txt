@@ -1,5 +1,5 @@
-add_executable(srupscale main.cpp video_cmd.cpp video_f0.cpp srupscale.rc)
-target_link_libraries(srupscale PRIVATE srup_engine srup_video)
+add_executable(srupscale main.cpp video_cmd.cpp video_models.cpp srupscale.rc)
+target_link_libraries(srupscale PRIVATE srup_engine srup_video srup_video_f0)
 set_target_properties(srupscale PROPERTIES OUTPUT_NAME srupscale-cli RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(MSVC)
     # Only for the C++ source: CMake passes compile options to the resource compiler too, which knows none of these.

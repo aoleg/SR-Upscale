@@ -13,7 +13,8 @@
 #include "video/Job.h"
 #include "video/Reader.h"
 #include "video/Resample.h"
-#include "video_f0.h"
+#include "video/F0Processor.h"
+#include "video_models.h"
 
 using namespace srup_video;
 
@@ -170,7 +171,6 @@ int cmd_video(const std::vector<std::string>& args) {
         return usage_error("--transformer and --vae are needed (or --bicubic for the stand-in)");
     if (a.creativity < 0 || a.creativity > 8) return usage_error("--creativity is 0 to 8");
     if (a.int8 != "fused" && a.int8 != "dequant") return usage_error("--int8 is fused or dequant");
-    std::unique_ptr<Job> job;
     std::wstring jobFile = JobFileFor(spec.output);
     bool exists = GetFileAttributesW(jobFile.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (exists && !a.resume) {
@@ -186,26 +186,34 @@ int cmd_video(const std::vector<std::string>& args) {
     // The frame function: the model through the engine (F0), or the bicubic stand-in. The models load before the job
     // is created or resumed, so that a load that fails leaves no files behind.
     BicubicStandIn standIn;
-    F0Processor f0;
+    std::unique_ptr<F0Processor> f0;
+    std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> engine(nullptr, srup_engine_destroy);
     FrameProcessor* processor = &standIn;
     if (!a.bicubic) {
-        F0Options fo;
-        fo.transformer = wide(a.transformer);
-        fo.vae = wide(a.vae);
-        fo.creativity = a.creativity;
-        fo.device = a.gpu;
-        fo.int8 = a.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+        VideoModelOptions mo;
+        mo.transformer = wide(a.transformer);
+        mo.vae = wide(a.vae);
+        mo.device = a.gpu;
+        mo.int8 = a.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+        F0Settings fs;
+        fs.creativity = a.creativity;
+        fs.engineNote = "INT8 path " + a.int8 + ", attention default";
+        std::string loaded;
+        srup_engine* e = nullptr;
         auto t0 = std::chrono::steady_clock::now();
-        s = f0.Load(fo, nullptr);
+        s = LoadVideoModels(mo, &e, fs.timesteps, loaded);
         if (!s) {
             std::fprintf(stderr, "error: %s\n", s.message.c_str());
             return 1;
         }
+        engine.reset(e);
         if (!a.quiet)
             std::printf("models loaded in %.1f s: %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
-                        f0.Describe().c_str());
-        processor = &f0;
+                        loaded.c_str());
+        f0 = std::make_unique<F0Processor>(e, fs);
+        processor = f0.get();
     }
+    std::unique_ptr<Job> job; // after the frame function and the engine: destroyed before them
     s = exists ? Job::Resume(jobFile, *processor, job) : Job::Create(spec, *processor, job);
     if (!s) {
         std::fprintf(stderr, "error: %s\n", s.message.c_str());

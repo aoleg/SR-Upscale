@@ -324,6 +324,7 @@ namespace srup_video
                 sws_freeContext(sws_);
                 sws_ = nullptr;
             }
+            swsMatrix_ = swsSrcRange_ = swsDstRange_ = -1; // the next converter is set up again (Restart)
             demux_.Close();
             st_ = nullptr;
         }

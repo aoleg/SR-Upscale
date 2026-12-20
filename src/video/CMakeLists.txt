@@ -16,3 +16,9 @@ target_link_libraries(srup_video PUBLIC srup_ffmpeg)
 if(MSVC)
     target_compile_options(srup_video PRIVATE /W4 /utf-8 /permissive-)
 endif()
+
+# F0, the frame function through the engine's C API (F0Processor.h): compiled into each program that uses it, with
+# that program's way of linking the engine, and not into srup_video, which does not depend on the engine.
+add_library(srup_video_f0 INTERFACE)
+target_sources(srup_video_f0 INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/F0Processor.cpp)
+target_link_libraries(srup_video_f0 INTERFACE srup_video)

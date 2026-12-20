@@ -262,6 +262,8 @@ namespace srup_video
                 {
                     p.committedBytes = writer_->CommittedBytes();
                     p.io = writer_->Stats();
+                    p.committedPts = writer_->LastVideoPts();
+                    if (p.committedPts == kNoTimestamp && desc_.resumedBefore) p.committedPts = desc_.lastPts;
                 }
                 return p;
             }

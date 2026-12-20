@@ -90,6 +90,7 @@ namespace srup_video
         double framesPerSecond = 0.0; // over the last 30 frames of this session
         int64_t lastPts = kNoTimestamp; // last frame made, in the source's time base
         uint64_t committedBytes = 0;  // the output may be read up to here (ReaderOptions::readableLength)
+        int64_t committedPts = kNoTimestamp; // source time base: the last frame that part holds (kNoTimestamp: none)
         std::wstring outputPath;      // the file being written (the .partial name; the final name once Finished)
         bool interrupted = false;     // resumed at least once: ends plain fragmented (offer the rewrite at 100 %)
         bool finished = false;

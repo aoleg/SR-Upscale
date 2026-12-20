@@ -87,18 +87,23 @@ namespace srup_video
         bool IsMf(std::string const& n) { return n.find("_mf") != std::string::npos; }
 
         // The constant-quality value of each level, per encoder family (calibration: plan V6).
+        // Quality levels (Compact, Standard, High, Maximum). Matched by VMAF against a lossless reference (a 20 s
+        // 720x432 clip at 2x, 2026-12-20): NVENC H.264 cq 26/23/20/17 scored 98.3/99.0/99.4/99.6 at 2.7/3.9/5.8/
+        // 8.7 Mbit/s; NVENC H.265 10-bit cq 27/24/21/17 the same at about 20 % less; Media Foundation H.264 needs
+        // quality 82/91/98/100 for 98.3/99.0/99.3/99.4 at 4.9/7.0/8.4/10.3 Mbit/s (it cannot reach NVENC's
+        // Maximum).
         int QualityValue(std::string const& encoder, Codec codec, Quality q)
         {
             int i = int(q);
             if (IsNvenc(encoder))
             {
                 static int const h264[] = {26, 23, 20, 17};
-                static int const h265[] = {28, 25, 21, 18};
+                static int const h265[] = {27, 24, 21, 17};
                 return codec == Codec::H265 ? h265[i] : h264[i];
             }
             if (IsMf(encoder))
             {
-                static int const mf[] = {60, 70, 80, 90};
+                static int const mf[] = {82, 91, 98, 100};
                 return mf[i];
             }
             static int const qscale[] = {8, 5, 3, 2}; // test encoders (mpeg4)
@@ -588,7 +593,24 @@ namespace srup_video
                 }
                 why += (why.empty() ? "" : "; ") + w;
             }
-            if (!enc_) return Status::Error(Code::EncoderMissing, "No encoder could be opened (" + why + ").");
+            if (!enc_)
+            {
+                std::string m;
+                if (candidates.empty())
+                    m = why;
+                else if (!opt_.encoderNameOverride.empty())
+                    m = "The encoder " + opt_.encoderNameOverride + " cannot be opened (" + why + ").";
+                else if (opt_.encode.codec == Codec::H265)
+                    m = "H.265 needs the NVIDIA video encoder, which cannot be opened on this computer (" + why +
+                        "); choose H.264, which can also use the Windows encoder.";
+                else if (opt_.encode.encoder == Encoder::Nvidia)
+                    m = "The NVIDIA video encoder cannot be opened on this computer (" + why + "); choose Auto or Windows.";
+                else if (opt_.encode.encoder == Encoder::Windows)
+                    m = "The Windows H.264 encoder cannot be opened (" + why + ").";
+                else
+                    m = "Neither the NVIDIA nor the Windows H.264 encoder can be opened (" + why + ").";
+                return Status::Error(Code::EncoderMissing, m);
+            }
 
             // Stream parameters before every keyframe, so a resumed part (a new encoder) carries its own. Only for the
             // codecs whose parameters are in-band units (another codec's extradata is no packet prefix).
