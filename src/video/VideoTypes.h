@@ -33,6 +33,7 @@ namespace srup_video
         Decode,
         Encode,
         Mux,
+        Engine,         // the frame function failed (the model, its device, or its memory); the message says how
         SourceChanged,  // resume: the source is not the file the job was started on
         CannotResume,   // resume: the output or the job file does not allow an exact continuation
         Internal,

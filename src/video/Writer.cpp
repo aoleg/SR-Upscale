@@ -195,10 +195,17 @@ namespace srup_video
                 av_opt_set_int(c->priv_data, "forced-idr", 1, 0);
                 c->bit_rate = 0;
                 c->max_b_frames = 3;
+                // NVENC takes the profile from its own option (AVCodecContext::profile alone left H.264 at Main).
                 if (s.encode.codec == Codec::H265)
+                {
                     c->profile = bitDepth == 10 ? AV_PROFILE_HEVC_MAIN_10 : AV_PROFILE_HEVC_MAIN;
+                    av_opt_set(c->priv_data, "profile", bitDepth == 10 ? "main10" : "main", 0);
+                }
                 else
+                {
                     c->profile = AV_PROFILE_H264_HIGH;
+                    av_opt_set(c->priv_data, "profile", "high", 0);
+                }
             }
             else if (IsMf(name))
             {
@@ -442,7 +449,8 @@ namespace srup_video
             Status WriteCopiesUpTo(int64_t ts, AVRational tb, bool all);
             Status Cut();
             void Release();
-            void Align(AVPacket* p); // MP4 append: see WriterOptions::trackShift
+            void Align(AVPacket* p); // notes the stream as written; MP4 append: see WriterOptions::trackShift
+            bool FirstPieceReady() const;
 
             WriterOptions opt_;
             FileSink sink_;
@@ -470,12 +478,31 @@ namespace srup_video
             bool closed_ = false;
             Status failed_;
             std::vector<int64_t> align_; // per output stream; kNoTimestamp until its first packet
+            std::vector<bool> wrote_;    // per output stream: a packet was written this session
+            bool headerOut_ = false;     // MP4: the muxer's moov is out (the first flush writes only the moov)
         };
+
+        // MP4: the moov is written with the first piece, and its edit lists come from each track's first packet; a
+        // track with no packet by then would read back as starting at 0. So the first piece waits for a packet of
+        // every audio track, for up to a minute of video. Subtitle tracks need no wait (the muxer starts a mov_text
+        // track with an empty sample at 0 by itself).
+        bool WriterImpl::FirstPieceReady() const
+        {
+            if (opt_.container != Container::Mp4 || headerOut_ || opt_.append) return true;
+            if (prefixPts_ != kNoTimestamp && av_compare_ts(prefixPts_, encTimeBase_, 60, AVRational{1, 1}) >= 0) return true;
+            for (auto const& c : copies_)
+                if (c.out->codecpar->codec_type == AVMEDIA_TYPE_AUDIO &&
+                    (size_t(c.out->index) >= wrote_.size() || !wrote_[size_t(c.out->index)]))
+                    return false;
+            return true;
+        }
 
         void WriterImpl::Align(AVPacket* p)
         {
-            if (!opt_.append || opt_.container != Container::Mp4) return;
             size_t s = size_t(p->stream_index);
+            if (wrote_.size() <= s) wrote_.resize(s + 1, false);
+            wrote_[s] = true;
+            if (!opt_.append || opt_.container != Container::Mp4) return;
             if (align_.size() <= s) align_.resize(s + 1, kNoTimestamp);
             if (align_[s] == kNoTimestamp)
             {
@@ -563,8 +590,10 @@ namespace srup_video
             }
             if (!enc_) return Status::Error(Code::EncoderMissing, "No encoder could be opened (" + why + ").");
 
-            // Stream parameters before every keyframe, so a resumed part (a new encoder) carries its own.
-            if (AVBitStreamFilter const* f = av_bsf_get_by_name("dump_extra"))
+            // Stream parameters before every keyframe, so a resumed part (a new encoder) carries its own. Only for the
+            // codecs whose parameters are in-band units (another codec's extradata is no packet prefix).
+            bool inBand = enc_->codec_id == AV_CODEC_ID_H264 || enc_->codec_id == AV_CODEC_ID_HEVC || enc_->codec_id == AV_CODEC_ID_MPEG4;
+            if (AVBitStreamFilter const* f = inBand ? av_bsf_get_by_name("dump_extra") : nullptr)
             {
                 if (av_bsf_alloc(f, &bsf_) >= 0)
                 {
@@ -603,6 +632,12 @@ namespace srup_video
                 if (!out) return Status::Error(Code::Internal, "Out of memory.");
                 avcodec_parameters_copy(out->codecpar, in->codecpar);
                 out->codecpar->codec_tag = 0;
+                // MP4 append: the muxer starts a mov_text track it has seen no sample of with an empty sample at 0,
+                // which in an appended session would put a blank cue at the start of the timeline. The session's own
+                // moov is dropped (the file keeps its first header), so the track is declared as another subtitle
+                // codec that the muxer passes through as it is; the samples are copied unchanged either way.
+                if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
+                    out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
                 out->time_base = in->time_base;
                 out->disposition = in->disposition;
                 av_dict_copy(&out->metadata, in->metadata, 0);
@@ -836,7 +871,8 @@ namespace srup_video
                 prefixPts_ = fed_.front();
                 fed_.pop_front();
             }
-            if (ahead_.empty() && prefixPts_ != kNoTimestamp && prefixPts_ - lastCutPts_ >= pieceTicks_) return Cut();
+            if (ahead_.empty() && prefixPts_ != kNoTimestamp && prefixPts_ - lastCutPts_ >= pieceTicks_ && FirstPieceReady())
+                return Cut();
             return Status::Success();
         }
 
@@ -872,7 +908,13 @@ namespace srup_video
         {
             Status s = WriteCopiesUpTo(prefixPts_, encTimeBase_, false);
             if (!s) return s;
-            int r = av_write_frame(oc_, nullptr); // ends the fragment or cluster
+            int r = 0;
+            if (opt_.container == Container::Mp4 && !headerOut_)
+            {
+                r = av_write_frame(oc_, nullptr); // delay_moov: the first flush writes only the moov
+                headerOut_ = true;
+            }
+            if (r >= 0) r = av_write_frame(oc_, nullptr); // ends the fragment or cluster
             if (r < 0)
             {
                 Status e = sink_.Error();

@@ -13,6 +13,7 @@
 #include "video/Job.h"
 #include "video/Reader.h"
 #include "video/Resample.h"
+#include "video_f0.h"
 
 using namespace srup_video;
 
@@ -64,7 +65,8 @@ BOOL WINAPI on_ctrl(DWORD type) {
 struct VideoArgs {
     std::string in, out;
     std::string mode, codec = "h264", encoder = "auto", quality = "high", encoder_name, list_folder;
-    int bits = 0;
+    std::string transformer, vae, int8 = "fused";
+    int bits = 0, creativity = 4, gpu = 0;
     bool resume = false, overwrite = false, no_audio = false, bicubic = false, rewrite = false, quiet = false;
     long long stop_after = -1;
 };
@@ -75,7 +77,9 @@ int usage_error(const std::string& m) {
                  "usage: srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
                  "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume]\n"
                  "                    [--overwrite] [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet]\n"
-                 "                    [--stop-after <frames>] [--encoder-name <FFmpeg encoder>]\n");
+                 "                    [--stop-after <frames>] [--encoder-name <FFmpeg encoder>]\n"
+                 "                    --transformer <file> --vae <file> [--creativity 0..8] [--gpu N] [--int8 fused|dequant]\n"
+                 "                    (or --bicubic: a bicubic stand-in for the model, no GPU)\n");
     return 2;
 }
 
@@ -105,6 +109,11 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--quality") { if (!value(a.quality)) return usage_error("--quality needs a value"); }
         else if (k == "--encoder-name") { if (!value(a.encoder_name)) return usage_error("--encoder-name needs a value"); }
         else if (k == "--list-folder") { if (!value(a.list_folder)) return usage_error("--list-folder needs a value"); }
+        else if (k == "--transformer") { if (!value(a.transformer)) return usage_error("--transformer needs a value"); }
+        else if (k == "--vae") { if (!value(a.vae)) return usage_error("--vae needs a value"); }
+        else if (k == "--int8") { if (!value(a.int8)) return usage_error("--int8 needs a value"); }
+        else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); a.creativity = std::atoi(v.c_str()); }
+        else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); a.gpu = std::atoi(v.c_str()); }
         else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); a.bits = std::atoi(v.c_str()); }
         else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); a.stop_after = std::atoll(v.c_str()); }
         else if (k == "--resume") a.resume = true;
@@ -157,8 +166,10 @@ int cmd_video(const std::vector<std::string>& args) {
         return 1;
     }
 
-    BicubicStandIn standIn;
-    FrameProcessor& processor = standIn; // the model's frame function follows (plan F0); --bicubic will keep this one
+    if (!a.bicubic && (a.transformer.empty() || a.vae.empty()))
+        return usage_error("--transformer and --vae are needed (or --bicubic for the stand-in)");
+    if (a.creativity < 0 || a.creativity > 8) return usage_error("--creativity is 0 to 8");
+    if (a.int8 != "fused" && a.int8 != "dequant") return usage_error("--int8 is fused or dequant");
     std::unique_ptr<Job> job;
     std::wstring jobFile = JobFileFor(spec.output);
     bool exists = GetFileAttributesW(jobFile.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -171,7 +182,31 @@ int cmd_video(const std::vector<std::string>& args) {
         if (!a.quiet) std::printf("%s is finished already (there is no unfinished job for it)\n", a.out.c_str());
         return 0;
     }
-    s = exists ? Job::Resume(jobFile, processor, job) : Job::Create(spec, processor, job);
+
+    // The frame function: the model through the engine (F0), or the bicubic stand-in. The models load before the job
+    // is created or resumed, so that a load that fails leaves no files behind.
+    BicubicStandIn standIn;
+    F0Processor f0;
+    FrameProcessor* processor = &standIn;
+    if (!a.bicubic) {
+        F0Options fo;
+        fo.transformer = wide(a.transformer);
+        fo.vae = wide(a.vae);
+        fo.creativity = a.creativity;
+        fo.device = a.gpu;
+        fo.int8 = a.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+        auto t0 = std::chrono::steady_clock::now();
+        s = f0.Load(fo, nullptr);
+        if (!s) {
+            std::fprintf(stderr, "error: %s\n", s.message.c_str());
+            return 1;
+        }
+        if (!a.quiet)
+            std::printf("models loaded in %.1f s: %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+                        f0.Describe().c_str());
+        processor = &f0;
+    }
+    s = exists ? Job::Resume(jobFile, *processor, job) : Job::Create(spec, *processor, job);
     if (!s) {
         std::fprintf(stderr, "error: %s\n", s.message.c_str());
         return 1;
@@ -179,9 +214,9 @@ int cmd_video(const std::vector<std::string>& args) {
     const JobDescription& d = job->Description();
     if (!a.quiet) {
         std::printf("%s\n", FFmpegDescription().c_str());
-        std::printf("%s %s: %dx%d -> %dx%d (%s), encoder %s, frames made by the bicubic stand-in\n", exists ? "resuming" : "starting",
-                    a.out.c_str(), d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode),
-                    d.encoderName.c_str());
+        std::printf("%s %s: %dx%d -> %dx%d (%s), encoder %s\nframes: %s\n", exists ? "resuming" : "starting", a.out.c_str(),
+                    d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode), d.encoderName.c_str(),
+                    d.processorIdentity.c_str());
         if (exists) std::printf("the output holds %.2f s (%lld frames)\n", d.secondsDone, static_cast<long long>(d.framesDone));
     }
 

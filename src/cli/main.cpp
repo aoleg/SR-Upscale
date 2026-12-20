@@ -1354,7 +1354,9 @@ void usage() {
         "                    makes a video in one of the four output modes, audio and subtitles copied; the output is written\n"
         "                    about once a second and named <name>.partial.<ext> until it is finished; after Ctrl+C or a crash\n"
         "                    --resume continues where it stopped (an MP4 then ends fragmented; --rewrite makes it standard).\n"
-        "                    Frames are made by a bicubic stand-in for now.\n");
+        "                    --transformer <file> --vae <file> [--creativity 0..8] [--gpu N] [--int8 fused|dequant]: the model makes\n"
+        "                    each frame as one picture (exact 2x and 4x at that scale; other sizes resampled, then scale 1);\n"
+        "                    --bicubic: a bicubic stand-in, no GPU.\n");
 }
 
 }  // namespace

@@ -104,6 +104,7 @@ namespace srup_video
         case Code::Decode: return "decode error";
         case Code::Encode: return "encode error";
         case Code::Mux: return "container error";
+        case Code::Engine: return "frame function error";
         case Code::SourceChanged: return "source changed";
         case Code::CannotResume: return "cannot resume";
         case Code::Internal: return "internal error";
