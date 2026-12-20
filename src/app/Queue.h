@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ResultNames.h"
 #include "Settings.h"
 
 namespace srup_app
@@ -48,10 +49,6 @@ namespace srup_app
     // Answers "does this file carry an SR Upscale record?" (section 6.1).
     using RecordProbe = std::function<bool(std::wstring const& path)>;
 
-    // A file name (with or without folder) whose stem ends in "_<suffix>" or "_<suffix>_<n>", ignoring case:
-    // the name of an earlier result. An empty suffix matches nothing.
-    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix);
-
     // Lower-case extensions with the dot (".jpg"); Windows decides which types it can decode.
     using ExtensionSet = std::set<std::wstring>;
     bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions);
@@ -66,10 +63,6 @@ namespace srup_app
         std::vector<std::wstring> copies;    // subfolders "<X>_<suffix>" beside their "<X>": tree copies, not scanned
         bool hadFolder = false;
     };
-
-    // In a folder holding `names` (its subfolders), whether the subfolder `name` is a tree copy of one beside it:
-    // "<X>_<suffix>" while "<X>" is there too. Such a folder is not scanned as a source.
-    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix);
 
     // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
     // results skipped, tree copies beside their sources left out; files given together are skipped by the same rule;
