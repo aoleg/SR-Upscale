@@ -1,4 +1,4 @@
-// A dropped or opened upscaled PNG (UI design 6.2): its record restores the settings, its original is looked for
+// A dropped or opened upscaled PNG, JPEG or WebP (UI design 6.2): its record restores the settings, its original is looked for
 // beside it, and the message offers Undo and "Use as source".
 #include "pch.h"
 #include "MainWindow.xaml.h"
@@ -15,10 +15,14 @@ namespace winrt::SRUpscale::implementation
 
     namespace
     {
-        bool IsPngPath(std::wstring const& path)
+        // A file type that can carry the parameter record: PNG, JPEG or WebP.
+        bool IsRecordTypePath(std::wstring const& path)
         {
             size_t const dot = path.find_last_of(L'.');
-            return dot != std::wstring::npos && _wcsicmp(path.c_str() + dot, L".png") == 0;
+            if (dot == std::wstring::npos) return false;
+            wchar_t const* ext = path.c_str() + dot;
+            return _wcsicmp(ext, L".png") == 0 || _wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0 ||
+                   _wcsicmp(ext, L".webp") == 0;
         }
 
         std::wstring FileNameOnly(std::wstring const& path)
@@ -37,16 +41,16 @@ namespace winrt::SRUpscale::implementation
         }
     }
 
-    // On a worker thread: the record of a single PNG, if it has one; the original looked for by name and hash.
+    // On a worker thread: the record of a single PNG, JPEG or WebP, if it has one; the original looked for by name and hash.
     DroppedResult ReadDroppedResult(std::wstring const& path)
     {
         DroppedResult d;
         d.path = path;
         EngineApi const& api = Ctx().engine;
-        if (!api.srup_png_read_record || !IsPngPath(path)) return d;
+        if (!api.srup_image_read_record || !IsRecordTypePath(path)) return d;
         srup_record_state state = SRUP_RECORD_NONE;
         srup_record* record = nullptr;
-        if (api.srup_png_read_record(path.c_str(), &state, &record) != SRUP_OK) return d;
+        if (api.srup_image_read_record(path.c_str(), &state, &record) != SRUP_OK) return d;
         d.state = state;
         if (record)
         {
@@ -60,10 +64,10 @@ namespace winrt::SRUpscale::implementation
     bool HasResultRecord(std::wstring const& path)
     {
         EngineApi const& api = Ctx().engine;
-        if (!api.srup_png_read_record || !IsPngPath(path)) return false;
+        if (!api.srup_image_read_record || !IsRecordTypePath(path)) return false;
         srup_record_state state = SRUP_RECORD_NONE;
         srup_record* record = nullptr;
-        if (api.srup_png_read_record(path.c_str(), &state, &record) != SRUP_OK) return false;
+        if (api.srup_image_read_record(path.c_str(), &state, &record) != SRUP_OK) return false;
         if (record) api.srup_record_destroy(record);
         return state == SRUP_RECORD_VALID || state == SRUP_RECORD_NEWER; // a damaged record makes an ordinary image
     }
@@ -130,13 +134,31 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(Str(L"MsgRestoreAfterRun"), InfoBarSeverity::Informational);
             return;
         }
+        if (m_scanPending)
+        {
+            // The model list is not in yet (a result opened at start-up): the recorded model could not be matched, so
+            // the restore waits for OnModelsScanned instead of reporting the model as not installed.
+            m_restoreAfterScan = id;
+            return;
+        }
+        m_restoreAfterScan = 0;
         DroppedResult const& d = found->second;
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
         m_restoreUndo = {s.options, s.overlap, s.model, true};
         int64_t const seed = s.options.seed;
+        UpscaleOptions const before = s.options;
         s.options = r.options;
+        // A result of Auto (training buckets): the mode and its settings; the ordinary Scale, Creativity and Sharpen
+        // (not used in the mode) stay as they were, for when the mode is left.
+        if (r.automatic)
+        {
+            s.options.scale = before.scale;
+            s.options.creativity = before.creativity;
+            s.options.sharpen = before.sharpen;
+            s.options.sharpenMethod = before.sharpenMethod;
+        }
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
@@ -225,6 +247,12 @@ namespace winrt::SRUpscale::implementation
         m_work.erase(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
+        // The row keeps its id but not its picture: the viewer decodes the new source instead of keeping the original.
+        if (id == m_imageId)
+        {
+            m_image = nullptr;
+            m_imageId = 0;
+        }
         MessageBar().IsOpen(false);
         RefreshQueueRows();
         ShowItem(id);

@@ -87,7 +87,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -186,6 +186,8 @@ namespace winrt::SRUpscale::implementation
         SeedBox().Value(static_cast<double>(o.seed));
         SharpenMethodCombo().SelectedIndex(static_cast<int32_t>(o.sharpenMethod));
         ColorFixCombo().SelectedIndex(static_cast<int32_t>(o.colorFix));
+        // Restore colors: the drop-down lists Auto, Always, Never.
+        ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);
@@ -198,6 +200,90 @@ namespace winrt::SRUpscale::implementation
         UpdateScaleButtons();
         SyncValueControls();
         UpdateResizeUi();
+        UpdateColorUi();
+    }
+
+    // ---- Restore colors ----------------------------------------------------------------------------------------
+
+    // The colour models of res\color\, loaded on the CPU (a millisecond or two each) once the engine is there.
+    void MainWindow::LoadColorModels()
+    {
+        auto models = std::make_shared<ColorModels>();
+        models->Load(Ctx().engine, Ctx().exeDir + L"color\\");
+        m_colorModels = models;
+        // The colorizers of res\colorize\, listed from their files; each loads on the card at its first use, and is
+        // freed whenever the upscaler's cards are released (before the upscaler loads, on Eject, on closing).
+        auto colorizers = std::make_shared<Colorizers>();
+        colorizers->Scan(Ctx().engine, Ctx().exeDir + L"colorize\\");
+        m_colorizers = colorizers;
+        if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
+        UpdateColorUi();
+    }
+
+    // The group's controls: the model list (disabled while it has one entry), Keep tint only while the mode is on,
+    // and the whole group off with a note when there is no colour model.
+    void MainWindow::UpdateColorUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto const& o = Ctx().settings.options;
+        size_t const count = m_colorModels ? m_colorModels->Entries().size() : 0;
+        size_t const colorizers = m_colorizers ? m_colorizers->Entries().size() : 0;
+        // The entries: the colour models, then the colorizers after a heading that cannot be chosen (without a
+        // graphics card they are listed but off). The files' descriptions name the model: not shown.
+        struct Row
+        {
+            hstring text;
+            std::string id;
+            bool enabled;
+        };
+        std::vector<Row> rows;
+        if (count > 0)
+            for (auto const& e : m_colorModels->Entries()) rows.push_back({to_hstring(e.name), e.id, true});
+        if (colorizers > 0)
+        {
+            bool const gpu = ColorizeDevice() >= 0;
+            rows.push_back({gpu ? Str(L"ColorizeHeading") : Str(L"ColorizeHeadingNoGpu"), std::string(), false});
+            for (auto const& e : m_colorizers->Entries()) rows.push_back({StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu});
+        }
+        // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
+        // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
+        std::wstring key;
+        for (auto const& r : rows) key += std::wstring(r.text) + (r.enabled ? L"|1|" : L"|0|");
+        if (key != m_colorListKey)
+        {
+            m_colorListKey = key;
+            ColorModelCombo().Items().Clear();
+            m_colorModelIds.clear();
+            for (auto const& r : rows)
+            {
+                ComboBoxItem item;
+                item.Content(box_value(r.text));
+                item.IsEnabled(r.enabled);
+                ColorModelCombo().Items().Append(item);
+                m_colorModelIds.push_back(r.id);
+            }
+        }
+        std::string const colorizer = SelectedColorizer();
+        std::string const chosen = !colorizer.empty() ? colorizer
+                                   : count > 0      ? m_colorModels->Find(o.colorModel)->id
+                                                    : std::string();
+        int32_t selected = -1;
+        for (size_t i = 0; i < m_colorModelIds.size(); ++i)
+            if (!chosen.empty() && m_colorModelIds[i] == chosen) selected = int32_t(i);
+        if (ColorModelCombo().SelectedIndex() != selected) ColorModelCombo().SelectedIndex(selected);
+        bool const on = o.colorRestore != ColorRestoreMode::Never;
+        // Before the engine has loaded the list is not known yet: the controls stay usable and keep their settings.
+        bool const none = m_colorModels && count == 0 && colorizers == 0;
+        ColorRestoreCombo().IsEnabled(!none);
+        ColorModelCombo().IsEnabled(count + colorizers > 1 && on);
+        KeepTintSlider().IsEnabled(on && !none);
+        KeepTintValueBox().IsEnabled(on && !none);
+        ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
+        // Always with a colorizer colours every picture anew from its lightness, colour photos included.
+        bool const recolorAll = o.colorRestore == ColorRestoreMode::Always && !colorizer.empty();
+        ColorizeAlwaysNote().Visibility(recolorAll ? Visibility::Visible : Visibility::Collapsed);
+        m_loading = was;
     }
 
     // Puts the current option values into both the sliders and the value boxes beside them, without re-entering the handlers.
@@ -206,21 +292,39 @@ namespace winrt::SRUpscale::implementation
         bool const was = m_loading;
         m_loading = true;
         auto const& o = Ctx().settings.options;
-        CreativitySlider().Value(o.creativity);
-        CreativityValueBox().Value(o.creativity);
+        // Auto (training buckets): the mode's own Creativity, and Sharpen off (shown as 0, greyed out).
+        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        int32_t const creativity = automatic ? o.buckets.creativity : o.creativity;
+        CreativitySlider().Value(creativity);
+        CreativityValueBox().Value(creativity);
         FidelitySlider().Value(o.fidelity);
         FidelityValueBox().Value(o.fidelity);
-        SharpenSlider().Value(o.sharpen);
-        SharpenValueBox().Value(o.sharpen);
+        SharpenSlider().Value(automatic ? 0.0 : o.sharpen);
+        SharpenValueBox().Value(automatic ? 0.0 : o.sharpen);
+        SharpenSlider().IsEnabled(!automatic);
+        SharpenValueBox().IsEnabled(!automatic);
+        SharpenMethodCombo().IsEnabled(!automatic);
+        SharpenAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        KeepTintSlider().Value(o.keepTint);
+        KeepTintValueBox().Value(o.keepTint);
         m_loading = was;
     }
 
+    // The scale buttons: the selected one, and those the model can do. Auto (training buckets) sets the scale of each
+    // picture itself: the buttons are greyed out with a note.
     void MainWindow::UpdateScaleButtons()
     {
-        int32_t sc = Ctx().settings.options.scale;
-        Scale1Button().IsChecked(sc == 1);
-        Scale2Button().IsChecked(sc == 2);
-        Scale4Button().IsChecked(sc == 4);
+        auto const& o = Ctx().settings.options;
+        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        int32_t const sc = o.scale;
+        ModelFile const* m = SelectedModel();
+        Scale1Button().IsChecked(!automatic && sc == 1);
+        Scale2Button().IsChecked(!automatic && sc == 2);
+        Scale4Button().IsChecked(!automatic && sc == 4);
+        Scale1Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 1)));
+        Scale2Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 2)));
+        Scale4Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 4)));
+        ScaleAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
     }
 
     void MainWindow::OnScaleClick(IInspectable const& sender, RoutedEventArgs const&)
@@ -240,9 +344,11 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         auto slider = sender.as<Slider>();
         double v = e.NewValue();
-        if (slider == CreativitySlider()) o.creativity = static_cast<int32_t>(std::lround(v));
+        if (slider == CreativitySlider())
+            (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
-        else if (slider == SharpenSlider()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+        else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
         else OnPostOptionsChanged();
@@ -257,9 +363,11 @@ namespace winrt::SRUpscale::implementation
         double const v = e.NewValue();
         if (std::isfinite(v))
         {
-            if (box == CreativityValueBox()) o.creativity = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
+            if (box == CreativityValueBox())
+                (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
-            else if (box == SharpenValueBox()) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+            else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
+            else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         }
         // Posted, so the box finishes its own update before it is given the corrected value.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {
@@ -277,7 +385,7 @@ namespace winrt::SRUpscale::implementation
     {
         double const pane = OptionsColumn().ActualWidth();
         double need = 0.0;
-        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo()})
+        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo(), ColorRestoreCombo(), ColorModelCombo()})
         {
             double const comboWidth = combo.ActualWidth();
             if (comboWidth <= 0.0) continue;
@@ -432,11 +540,39 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         if (combo == SharpenMethodCombo()) o.sharpenMethod = static_cast<SharpenMethod>(i);
         else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
-        else if (combo == ResizeModeCombo()) o.resize.mode = static_cast<ResizeMode>(i);
+        else if (combo == ColorRestoreCombo() || combo == ColorModelCombo())
+        {
+            if (combo == ColorRestoreCombo())
+                o.colorRestore = i == 0 ? ColorRestoreMode::Auto : i == 1 ? ColorRestoreMode::Always : ColorRestoreMode::Never;
+            else if (size_t(i) < m_colorModelIds.size() && !m_colorModelIds[size_t(i)].empty())
+                o.colorModel = m_colorModelIds[size_t(i)];
+            UpdateColorUi();
+            // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
+            if (m_colorizers && (o.colorRestore == ColorRestoreMode::Never || SelectedColorizer().empty()))
+                [](std::shared_ptr<Colorizers> colorizers) -> fire_and_forget {
+                    co_await resume_background();
+                    colorizers->Release();
+                }(m_colorizers);
+            EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
+            OnPostOptionsChanged(true);
+            return;
+        }
+        else if (combo == ResizeModeCombo())
+        {
+            bool const was = o.resize.mode == ResizeMode::Auto;
+            o.resize.mode = static_cast<ResizeMode>(i);
+            // Entering or leaving Auto: its Creativity and Sharpen off, or the ordinary values back.
+            if (was != (o.resize.mode == ResizeMode::Auto))
+            {
+                UpdateScaleButtons();
+                SyncValueControls();
+                OnPostOptionsChanged();
+            }
+        }
         else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
         else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
         UpdateResizeUi();
-        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged();
+        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged(true);
         else OnJobOptionsChanged();
     }
 
@@ -459,7 +595,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateResizeUi()
     {
         auto const& r = Ctx().settings.options.resize;
-        bool none = r.mode == ResizeMode::None;
+        auto const& b = Ctx().settings.options.buckets;
+        bool const automatic = r.mode == ResizeMode::Auto;
+        bool none = r.mode == ResizeMode::None || automatic; // Auto: the width, height, fit and condition do not apply
         bool side = r.mode == ResizeMode::LongestSide || r.mode == ResizeMode::ShortestSide;
         // Fields that do not apply are hidden (UI design 3.3).
         ResizeWidthBox().Visibility(r.mode == ResizeMode::Width || r.mode == ResizeMode::WidthAndHeight || side ? Visibility::Visible : Visibility::Collapsed);
@@ -477,8 +615,13 @@ namespace winrt::SRUpscale::implementation
         case ResizeMode::WidthAndHeight: state = StrF(L"ResizeStateBoth", {std::to_wstring(r.width), std::to_wstring(r.height)}); break;
         case ResizeMode::LongestSide: state = StrF(L"ResizeStateLongest", {std::to_wstring(r.width)}); break;
         case ResizeMode::ShortestSide: state = StrF(L"ResizeStateShortest", {std::to_wstring(r.width)}); break;
+        case ResizeMode::Auto: state = StrF(L"ResizeStateAuto", {std::to_wstring(b.resolution)}); break;
         }
         ResizeStateText().Text(state);
+        ResizeAutoSummary().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        if (automatic)
+            ResizeAutoSummary().Text(StrF(L"ResizeAutoSummary", {std::wstring(Str(b.trainer == Trainer::Musubi ? L"TrainerMusubi/Content" : L"TrainerAiToolkit/Content")),
+                                                                  std::to_wstring(b.resolution)}));
         UpdateSizesText();
     }
 
@@ -534,7 +677,8 @@ namespace winrt::SRUpscale::implementation
         if (!failure.empty()) ShowMessage(failure, InfoBarSeverity::Error);
         Ctx().Save();
         RefreshModelList();
-        OnJobOptionsChanged(); // overlap and the engine choices make the tiles too
+        UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
+        OnJobOptionsChanged(); // overlap, the engine choices and the bucket settings make the tiles too
     }
 
     void MainWindow::OnAcceleratorOpen(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)

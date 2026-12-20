@@ -28,6 +28,7 @@ add_executable(srup_unit_cpu
     ${SRUP_ROOT}/src/engine/json.cpp
     ${SRUP_ROOT}/src/engine/record_json.cpp
     ${SRUP_ROOT}/src/engine/metadata.cpp
+    ${SRUP_ROOT}/src/engine/record_xmp.cpp
     # app sources that need no WinRT (compiled the way SRUpscale.vcxproj compiles them)
     ${SRUP_ROOT}/src/app/Settings.cpp
     ${SRUP_ROOT}/src/app/Gpus.cpp

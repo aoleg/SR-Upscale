@@ -397,9 +397,85 @@ project repositories or installation directories.
    limitations under the License.
 ```
 
+## libwebp
+
+Source: https://github.com/webmproject/libwebp (submodule `third_party/libwebp`, release v1.6.0). Used to write lossless WebP results; built from the submodule unmodified and linked statically into the engine (`srupengine.dll` and `srupscale-cli.exe`).
+
+```
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### libwebp PATENTS
+
+```
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
+```
+
 ## NVIDIA CUDA Runtime
 
 This program statically links the NVIDIA CUDA Runtime library (cudart_static). Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rights reserved. This library is redistributed under the terms of the NVIDIA CUDA Toolkit End User License Agreement: https://docs.nvidia.com/cuda/eula/index.html
+
+## Colour-restoration models
+
+The colour-restoration models in `res\color` are used by Restore colors in the desktop application and by `srupscale-cli color`. Faded prints (`faded-prints-1.safetensors`) was trained partly on photographs by Aurel Manea, from the Aurel Manea archive, whose terms allow free use except selling; so were the three looks fine-tuned from it (`kodachrome-1`, `print-film-1` and `stock-photo-1`). Faded prints 2 (`faded-prints-2.safetensors`) uses none of his photographs.
+
+The models' weights contain no pictures.
+
+## DDColor (colourisation models)
+
+Source: https://github.com/piddnad/DDColor (commit 2adb63f), "DDColor: Towards Photo-Realistic Image Colorization via Dual Decoders", Xiaoyang Kang, Tao Yang, Wenqi Ouyang, Peiran Ren, Lingzhi Li and Xuansong Xie, ICCV 2023. Copyright the DDColor authors; licensed under the Apache License, Version 2.0 (the text is reproduced in full under comfy-kitchen above).
+
+The colouriser of `srupscale-cli colorize` and of the engine's colourisation interface (`src/engine/colorize.*`) is a new implementation, in C++ and CUDA, of DDColor's network architecture (ConvNeXt-L encoder, U-Net pixel decoder, multi-scale colour decoder); no DDColor source code is included. Its colour models are DDColor's released weights (the "artistic" and the ModelScope weights), changed by converting them to safetensors, folding their spectral normalisations into plain weights and storing the matrices in BF16; models fine-tuned from them by this project carry the same notice. The weights contain no pictures. No colorizer weights ship with the release for now; the notice covers the implementation and any weights used with it.
 
 ## Desktop application (SR Upscale)
 

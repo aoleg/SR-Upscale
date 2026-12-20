@@ -1,9 +1,13 @@
 #pragma once
 #include "MainWindow.g.h"
 
+#include "ColorRestore.h"
+#include "Colorize.h"
 #include "Compose.h"
+#include "Buckets.h"
 #include "Divider.h"
 #include "Downloader.h"
+#include "Grey.h"
 #include "Engine.h"
 #include "Gpus.h"
 #include "ImageDecode.h"
@@ -14,6 +18,7 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "TreeCopy.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
 
@@ -206,14 +211,75 @@ namespace winrt::SRUpscale::implementation
             std::wstring preparingKey;
             std::vector<std::function<void(bool)>> waiters;
             std::wstring error;
+            // Auto (training buckets): what the decoded source gave; with `skipped` there is no job.
+            bool automatic = false;
+            bool skipped = false;
+            srup_app::PixelSize sourceSize;
+            srup_app::InputPlan plan;
+            srup_app::BwMeasure bw;
+            srup_app::PictureMeasures measures;
+            // Restore colors: every colour model's estimate of `input` (ColorRestore.h); made with the job when the
+            // mode is not Never, otherwise when the mode is turned on.
+            srup_app::ColorEstimates colors;
+            bool colorPredicting = false;
+            // Colorize (Colorize.h): the chroma of `input` by each colorizer used on it (the selected one's made with the
+            // job, another's when it is chosen), and the black-and-white measure Auto weighs (negative: not measured).
+            srup_app::ChromaMaps chroma;
+            double bwResidue = -1;
+            bool colorizing = false;
+        };
+        // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
+        struct ColorizePrepared
+        {
+            double residue = -1;
+            srup_app::ChromaMaps chroma;
+        };
+        // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
+        struct AutoPrepared
+        {
+            bool skipped = false;
+            srup_app::PixelSize sourceSize;
+            srup_app::InputPlan plan;
+            srup_app::BwMeasure bw;
+            srup_app::PictureMeasures measures;
         };
         std::wstring JobKey() const;
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
-                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error);
+                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
+                           std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors,
+                           std::shared_ptr<ColorizePrepared const> colorize);
+        // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
+        // controls, the estimate of a prepared file made in the background when it is missing, and the operations
+        // after the model for one file (its colour transform included).
+        void LoadColorModels();
+        void UpdateColorUi();
+        void EnsureColorEstimate(uint64_t id);
+        // The estimate of `w`'s input by the selected colour model, or nullptr (also when a colorizer is selected).
+        srup_app::ColorEstimate const* SelectedColor(ItemWork const& w) const;
+        // Colorize: the selected colorizer's id ("" when the selection is a colour restoration model), the card it runs
+        // on (-1: none, the control is off), and whether `w` has what the selection needs (estimate or chroma).
+        std::string SelectedColorizer() const;
+        int32_t ColorizeDevice() const;
+        bool ColorReady(ItemWork const& w) const;
+        srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
+        // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
+        int32_t PlannedTiles(srup_app::PixelSize source) const;
+        // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
+        bool CurrentGrid(srup_grid& grid) const;
+        // Auto with a copy of the folder tree: a line in the copy's report (Report.h).
+        void AppendReport(uint64_t id, char const* status, std::wstring const& note);
+        static std::wstring AutoDetail(srup_app::InputPlan const& plan);
         void DropStaleJobs();
         void StartRun();
+        // Copy of the folder tree: refuses a run that would write inside a source tree (false, message shown), marks
+        // the files whose result is already there as done and those with a taken result name as not upscaled, and
+        // leaves in `ids` the files to upscale. `notice` gets what to tell about it.
+        bool PlanTreeCopyRun(std::vector<uint64_t>& ids, std::wstring& notice);
+        std::wstring ResultPathFor(srup_app::QueueItem const& item, std::set<std::wstring>& reserved) const;
+        void CopySidecarsLater(std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work);
+        void ReportSidecars(uint64_t id, srup_app::SidecarCopy const& copy);
         void PumpRun();
         void PrepareAhead(uint64_t id);
         void ReadRunSizes();
@@ -232,22 +298,28 @@ namespace winrt::SRUpscale::implementation
         void RefreshRow(uint64_t id);
         ITaskbarList3* Taskbar();
         bool SaveResult(uint64_t id); // true when its PNG is being written
-        void WriteResult(uint64_t id, std::wstring const& path, bool saveAs);
-        void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs);
+        // format: the file type to write (automatic saves: the one set in Settings; Save as: the one chosen).
+        void WriteResult(uint64_t id, std::wstring const& path, srup_app::OutputFormat format, bool saveAs);
+        void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs,
+                             srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;
         void SyncAfter();
-        void ResyncAfter();
+        // keepShown: the old side stays until the new patches cover it; recolor: first the instant answer from
+        // m_afterPlain (PostRecolor), then the exact patches.
+        void ResyncAfter(bool keepShown = false, bool recolor = false);
+        void PostRecolor();
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
+        void ComposeAfter(uint64_t id, std::vector<srup_rect> changed); // several tiles at once
         void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
-        void OnPostOptionsChanged();
+        void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();
         void StopPreview();
         void UpdatePreview();
-        int32_t TilesUnderView(std::vector<int32_t>* wanted);
+        int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t limit = INT32_MAX);
 
-        // A dropped upscaled PNG (MainWindow.Restore.cpp).
+        // A dropped upscaled picture (MainWindow.Restore.cpp).
         void OnResultDropped(DroppedResult d);
         void ApplyDroppedSettings(uint64_t id);
         void UndoRestore();
@@ -300,6 +372,10 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
         std::unique_ptr<srup_app::Engine> m_engine; // set once srupengine.dll has loaded
         std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
+        std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
+        std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
+        std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for its heading)
+        std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)
         bool m_closing = false;
         std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();
         srup_app::ModelCatalog m_catalog;
@@ -337,14 +413,19 @@ namespace winrt::SRUpscale::implementation
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
-        size_t m_runSaved = 0, m_runFailed = 0;
+        size_t m_runSaved = 0, m_runFailed = 0, m_runSkipped = 0;
+        std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
+        std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
+        std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
         int32_t m_tilesSinceMark = 0; // tiles seen since m_lastTileAt (the time per tile is measured over one tile per card)
         std::set<std::wstring> m_reserved; // output names given in this run
+        std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run
         std::set<uint64_t> m_writesPending;
         uint64_t m_writeCounter = 0;
         winrt::com_ptr<ITaskbarList3> m_taskbar;
         std::unordered_map<uint64_t, DroppedResult> m_dropped; // rows made from a dropped result, with its record
+        uint64_t m_restoreAfterScan = 0; // a dropped result whose settings wait for the model list (0 = none)
         struct RestoreUndo
         {
             srup_app::UpscaleOptions options;
@@ -356,6 +437,11 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
         std::wstring m_afterSignature;
+        std::wstring m_afterBase; // its part before the operations: same file, same job, same displayed size
+        // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
+        // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
+        std::shared_ptr<srup_app::HostImage> m_afterPlain;
+        std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;

@@ -1,20 +1,28 @@
 // Upscaling (UI design 3.4, 5.3 and 6): the job of each file, Upscale and Cancel with progress and time left, the
 // tiles under the viewport computed on demand, the viewer's "after" side composed as tiles finish, and the result
-// written as a PNG with its parameter record.
+// written as a PNG with its parameter record, or as a JPEG or lossless WebP (without one); beside the image, in one
+// folder, or in a copy of the folder tree with the sidecar files (TreeCopy.h); black-and-white sources as greyscale
+// (Grey.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "Buckets.h"
+#include "Measures.h"
+#include "Grey.h"
 #include "ImageInfo.h"
 #include "MemoryCheck.h"
+#include "Report.h"
 
 #include "Pickers.h"
 
 #include <shlobj.h>
 
+#include <atomic>
 #include <charconv>
 #include <filesystem>
 #include <random>
+#include <thread>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -59,18 +67,25 @@ namespace winrt::SRUpscale::implementation
             case ResizeMode::WidthAndHeight: return "width_and_height";
             case ResizeMode::LongestSide: return "longest_side";
             case ResizeMode::ShortestSide: return "shortest_side";
+            case ResizeMode::Auto: return "auto";
             default: return "none";
             }
         }
 
+        std::string Pair(uint32_t a, uint32_t b) { return "[" + std::to_string(a) + ", " + std::to_string(b) + "]"; }
+
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
-        std::string OptionsJson(UpscaleOptions const& o, PixelSize input)
+        std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& colorJson,
+                                std::string const& colorizeJson)
         {
+            bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
-                            Number(o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
-                            (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"resize\": {\"mode\": \"" +
+                            Number(automatic ? 0.0 : o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
+                            (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\", \"color_restore\": " +
+                            colorJson + (colorizeJson.empty() ? std::string() : ", \"colorize\": " + colorizeJson) + ", \"resize\": {\"mode\": \"" +
                             ResizeKey(o.resize.mode) + "\"";
-            if (o.resize.mode != ResizeMode::None)
+            if (automatic) return j.substr(0, j.rfind("\"mode\"")) + AutoRecordFields(o.buckets, *plan) + "}}";
+            if (o.resize.mode != ResizeMode::None && o.resize.mode != ResizeMode::Auto)
             {
                 auto const& r = o.resize;
                 j += ", \"width\": " + std::to_string(r.width) + ", \"height\": " + std::to_string(r.height) + ", \"fit\": \"" +
@@ -109,10 +124,19 @@ namespace winrt::SRUpscale::implementation
         auto const& s = Ctx().settings;
         auto const& o = s.options;
         auto const& r = o.resize;
-        std::wstring k = s.model + L"|" + std::to_wstring(o.scale) + L"|" + std::to_wstring(o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
+        bool const automatic = r.mode == ResizeMode::Auto;
+        // Auto: the scale comes from each picture's placement and the mode has its own Creativity.
+        std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.scale)) + L"|" +
+                         std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode));
-        if (r.mode != ResizeMode::None)
+        if (automatic)
+        {
+            auto const& b = o.buckets;
+            k += L"," + std::to_wstring(int(b.trainer)) + L"," + std::to_wstring(b.resolution) + L"," + std::to_wstring(int(b.tooSmall)) + L"," +
+                 std::to_wstring(b.minimumTier) + L"," + std::to_wstring(int(b.faithful)) + L"," + std::to_wstring(b.slider);
+        }
+        else if (r.mode != ResizeMode::None)
             k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
                  std::to_wstring(int(r.condition));
         return k;
@@ -141,6 +165,12 @@ namespace winrt::SRUpscale::implementation
             if (then) then(true);
             return;
         }
+        if (w.skipped && w.key == key && !w.preparing)
+        {
+            if (then) then(false);
+            return;
+        }
+        w.skipped = false;
         if (then) w.waiters.push_back(std::move(then));
         if (w.preparing && w.preparingKey == key) return;
         w.preparing = true;
@@ -151,7 +181,8 @@ namespace winrt::SRUpscale::implementation
         srup_job_settings js{};
         Ctx().engine.srup_job_settings_init(&js);
         js.scale = s.options.scale;
-        js.creativity = s.options.creativity;
+        bool const automatic = s.options.resize.mode == ResizeMode::Auto;
+        js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
         js.overlap = s.overlap;
         js.attention = JobAttention();
         int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
@@ -163,15 +194,67 @@ namespace winrt::SRUpscale::implementation
         }
         js.seed = seed;
         EngineImage source = w.source;
+        // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
+        // every model's, so that a change of model needs no new one.
+        std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
+        int32_t const colorThreads = Ctx().settings.threadCount;
+        // Colorize: the black-and-white measure whenever the mode is on, and the selected colorizer's chroma.
+        std::string const colorizeId = s.options.colorRestore != ColorRestoreMode::Never ? SelectedColorizer() : std::string();
+        int32_t const colorizeDevice = ColorizeDevice();
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
-           EngineImage source, srup_job_settings js, ResizeSettings resize) -> fire_and_forget {
+           EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
+           int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice) -> fire_and_forget {
             co_await resume_background();
+            ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
             EngineError error;
             if (!source) source = LoadEngineImage(api, path, error);
             EngineImage input;
             std::shared_ptr<EngineJob> job;
-            if (source)
+            std::shared_ptr<AutoPrepared> automatic;
+            if (source && resize.mode == ResizeMode::Auto)
+            {
+                // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
+                // measurement, the placement, the print-screen score and (for a source at least as large as its
+                // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
+                automatic = std::make_shared<AutoPrepared>();
+                int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
+                PixelSize const size{uint32_t(sw), uint32_t(sh)};
+                automatic->sourceSize = size;
+                uint8_t const* rgb = api.srup_image_rgb8(source.get());
+                std::vector<uint8_t> flattened;
+                uint32_t aw = 0, ah = 0;
+                std::vector<uint8_t> alpha;
+                if (ReadAlpha(path, aw, ah, alpha) && aw == size.w && ah == size.h)
+                {
+                    flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
+                    OverWhite(flattened.data(), alpha.data(), alpha.size());
+                    rgb = flattened.data();
+                }
+                automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
+                InputPlan const placed = PlanInput(size, options);
+                if (!placed.skipped)
+                    automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
+                automatic->plan = PlanInput(size, options, automatic->measures);
+                InputPlan const& plan = automatic->plan;
+                if (plan.skipped) automatic->skipped = true;
+                else
+                {
+                    CropBox const& box = plan.placement.crop;
+                    if (plan.input.w == uint32_t(box.width) && plan.input.h == uint32_t(box.height) && box.left == 0 && box.top == 0 &&
+                        plan.input == size && flattened.empty())
+                        input = source;
+                    else
+                    {
+                        auto const pixels = ResampleBox8(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
+                        input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
+                                                      size_t(plan.input.w) * 3, error);
+                    }
+                    js.scale = plan.scale;
+                    if (input) job = EngineJob::Create(api, input, js, error);
+                }
+            }
+            else if (source)
             {
                 PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
                 PixelSize const in = PreResize(size, resize);
@@ -184,14 +267,30 @@ namespace winrt::SRUpscale::implementation
                 }
                 if (input) job = EngineJob::Create(api, input, js, error);
             }
+            std::shared_ptr<ColorEstimates> colors;
+            if (colorModels && job)
+            {
+                colors = std::make_shared<ColorEstimates>();
+                colorModels->PredictAll(input.get(), colorThreads, *colors);
+            }
+            std::shared_ptr<ColorizePrepared> colorize;
+            if (options.colorRestore != ColorRestoreMode::Never && job)
+            {
+                colorize = std::make_shared<ColorizePrepared>();
+                int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                colorize->residue = automatic ? automatic->bw.residue : MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                if (colorizers && !colorizeId.empty())
+                    if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
+            }
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error);
+                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
             });
-        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options.resize);
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
-                                   int64_t seed, EngineError const& error)
+                                   int64_t seed, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic,
+                                   std::shared_ptr<ColorEstimates const> colors, std::shared_ptr<ColorizePrepared const> colorize)
     {
         if (m_closing) return;
         auto it = m_work.find(id);
@@ -204,16 +303,33 @@ namespace winrt::SRUpscale::implementation
         auto waiters = std::move(w.waiters);
         w.waiters.clear();
         bool const ok = job != nullptr;
+        w.automatic = automatic != nullptr;
+        w.skipped = automatic && automatic->skipped;
+        if (automatic)
+        {
+            w.sourceSize = automatic->sourceSize;
+            w.plan = automatic->plan;
+            w.bw = automatic->bw;
+            w.measures = automatic->measures;
+        }
+        if (w.skipped)
+        {
+            w.error = StrF(L"SkippedTooSmall", {std::to_wstring(automatic->plan.placement.tier)});
+            w.key = key; // what the settings make of it: a later Prepare with the same settings answers at once
+        }
         if (ok)
         {
             w.input = input;
             w.job = job;
             w.key = key;
             w.seed = seed;
+            w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
+            w.chroma = colorize ? colorize->chroma : ChromaMaps{};
+            w.bwResidue = colorize ? colorize->residue : -1.0;
             item->tileCount = job->Grid().tile_count;
             item->tileDone = job->TilesDone();
         }
-        else
+        else if (!w.skipped)
         {
             w.error = error.message.empty() ? std::wstring(Str(L"ErrorUnreadable")) : std::wstring(to_hstring(error.message));
         }
@@ -223,6 +339,10 @@ namespace winrt::SRUpscale::implementation
         {
             SyncAfter();
             UpdateSeedUsed();
+        }
+        if (w.automatic && id == m_current)
+        {
+            UpdateSizesText(); // the measured recipe and the model's output of this picture, or why it is skipped
         }
     }
 
@@ -282,14 +402,31 @@ namespace winrt::SRUpscale::implementation
         std::vector<uint64_t> ids;
         for (auto const& item : m_queue.Items())
             if (!item.viewOnly &&
-                (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded))
+                (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded ||
+                 item.state == ItemState::Skipped))
                 ids.push_back(item.id);
         if (ids.empty() && m_queue.Find(m_current) && !CurrentViewOnly()) ids.push_back(m_current);
         if (ids.empty()) return;
+        // Copy of the folder tree: results already there are done (resume), taken names are not upscaled, and a copy
+        // that would land in a source tree stops the run before anything happens.
+        std::wstring treeNotice;
+        m_treeSources.reset();
+        if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && Ctx().settings.saveAutomatically)
+        {
+            if (!PlanTreeCopyRun(ids, treeNotice)) return;
+            if (ids.empty())
+            {
+                RefreshQueueRows();
+                UpdateQueueSummary();
+                ShowMessage(hstring(treeNotice), InfoBarSeverity::Informational);
+                return;
+            }
+        }
 
         StopPreview();
         DropStaleJobs();
         MessageBar().IsOpen(false);
+        if (!treeNotice.empty()) ShowMessage(hstring(treeNotice), InfoBarSeverity::Informational);
         m_running = true;
         ++m_runGeneration;
         m_runIds = std::move(ids);
@@ -298,6 +435,10 @@ namespace winrt::SRUpscale::implementation
         m_runItem = 0;
         m_runSaved = 0;
         m_runFailed = 0;
+        m_runSkipped = 0;
+        m_reportsFailed.clear();
+        m_scanNote.clear();
+        m_reportSkipped.clear();
         m_reserved.clear();
         m_runStart = std::chrono::steady_clock::now();
         for (uint64_t id : m_runIds)
@@ -305,12 +446,11 @@ namespace winrt::SRUpscale::implementation
             {
                 item->state = ItemState::Waiting;
                 item->error.clear();
+                item->doneEarlier = false;
                 if (item->tileCount == 0 || !m_work.count(id) || !m_work[id].job)
                 {
                     auto known = m_sizeById.find(id);
-                    item->tileCount = known == m_sizeById.end()
-                                          ? 0
-                                          : TileCountFor(PreResize(known->second, Ctx().settings.options.resize), Ctx().settings.options.scale, Ctx().settings.overlap);
+                    item->tileCount = known == m_sizeById.end() ? 0 : PlannedTiles(known->second);
                     item->tileDone = 0;
                 }
             }
@@ -334,6 +474,130 @@ namespace winrt::SRUpscale::implementation
             if (ok) PumpRun();
             else FinishRun(false);
         });
+    }
+
+    bool MainWindow::PlanTreeCopyRun(std::vector<uint64_t>& ids, std::wstring& notice)
+    {
+        auto const& s = Ctx().settings;
+        // Every source tree of the run, each once: no copy may land in any of them.
+        std::vector<std::wstring> roots;
+        for (uint64_t id : ids)
+        {
+            QueueItem const* item = m_queue.Find(id);
+            if (!item || item->pasted) continue;
+            std::wstring root = SourceRootOf(*item);
+            if (std::none_of(roots.begin(), roots.end(), [&](std::wstring const& r) { return SamePath(r, root); })) roots.push_back(std::move(root));
+        }
+        TreeCopyRefusal const refusal = CheckTreeCopy(roots, s);
+        if (refusal.problem != TreeCopyProblem::None)
+        {
+            hstring text;
+            switch (refusal.problem)
+            {
+            case TreeCopyProblem::NoFolderName: text = StrF(L"TreeCopyRefusedNoName", {refusal.sourceRoot}); break;
+            case TreeCopyProblem::Same: text = StrF(L"TreeCopyRefusedSame", {refusal.sourceRoot, refusal.copyRoot}); break;
+            case TreeCopyProblem::Inside: text = StrF(L"TreeCopyRefusedInside", {refusal.sourceRoot, refusal.copyRoot, refusal.otherRoot}); break;
+            default: text = StrF(L"TreeCopyRefusedContains", {refusal.sourceRoot, refusal.copyRoot, refusal.otherRoot}); break;
+            }
+            ShowMessage(text, InfoBarSeverity::Error);
+            return false;
+        }
+        m_treeSources = std::make_unique<FolderFiles>(m_extensions);
+        FolderFiles targets;
+        std::vector<TreeCopyStep> const steps = PlanTreeCopy(m_queue.Items(), ids, s, *m_treeSources, targets);
+        std::set<uint64_t> notRun;
+        std::vector<std::pair<uint64_t, std::vector<std::wstring>>> fill;
+        size_t done = 0, taken = 0;
+        for (auto const& step : steps)
+        {
+            QueueItem* item = m_queue.Find(step.id);
+            if (!item || step.action == TreeCopyAction::Run) continue;
+            notRun.insert(step.id);
+            if (step.action == TreeCopyAction::Done)
+            {
+                item->state = ItemState::Saved;
+                item->outputPath = step.target;
+                item->doneEarlier = true;
+                item->error.clear();
+                item->resultKey.clear();
+                item->tileDone = item->tileCount = 0;
+                if (!step.missingSidecars.empty()) fill.emplace_back(step.id, step.missingSidecars);
+                ++done;
+            }
+            else
+            {
+                // Same folder: the other file's name says it; across folders (two trees merged under one chosen
+                // folder) its path does.
+                std::filesystem::path const first(step.firstSource), mine(item->path);
+                std::wstring const who = SamePath(first.parent_path().wstring(), mine.parent_path().wstring()) ? first.filename().wstring() : step.firstSource;
+                item->state = ItemState::Failed;
+                item->error = StrF(L"ErrorSameResultName", {who, FileNameOf(step.target)});
+                ++taken;
+            }
+        }
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](uint64_t id) { return notRun.count(id) != 0; }), ids.end());
+        if (done > 0) notice = ids.empty() ? std::wstring(StrF(L"MsgTreeCopyAllDone", {std::to_wstring(done)}))
+                                           : std::wstring(StrF(L"MsgTreeCopyResumed", {std::to_wstring(done)}));
+        if (taken > 0)
+        {
+            if (!notice.empty()) notice += L" ";
+            notice += StrF(L"MsgTreeCopyTaken", {std::to_wstring(taken)});
+        }
+        if (!fill.empty()) CopySidecarsLater(std::move(fill));
+        return true;
+    }
+
+    // Where an automatic save goes: the copy of the folder tree (never numbered), or beside the image or in the
+    // output folder (numbered, never over an existing file).
+    std::wstring MainWindow::ResultPathFor(QueueItem const& item, std::set<std::wstring>& reserved) const
+    {
+        auto const& s = Ctx().settings;
+        if (s.outputLocation == OutputLocation::TreeCopy && !item.pasted)
+            if (std::wstring target = TreeCopyTarget(item, s); !target.empty()) return target;
+        return OutputPathFor(item, s, FileExists, reserved);
+    }
+
+    // The sidecars a finished picture's copy lacks (resume), copied on a worker thread.
+    void MainWindow::CopySidecarsLater(std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work)
+    {
+        std::vector<std::wstring> dirs;
+        for (auto const& [id, list] : work)
+        {
+            QueueItem const* item = m_queue.Find(id);
+            dirs.push_back(item ? std::filesystem::path(item->outputPath).parent_path().wstring() : std::wstring());
+        }
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher,
+           std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work, std::vector<std::wstring> dirs) -> fire_and_forget {
+            co_await resume_background();
+            auto results = std::make_shared<std::vector<std::pair<uint64_t, SidecarCopy>>>();
+            for (size_t i = 0; i < work.size(); ++i)
+                if (!dirs[i].empty()) results->emplace_back(work[i].first, CopySidecars(work[i].second, dirs[i]));
+            dispatcher.TryEnqueue([weak, results] {
+                if (auto self = weak.get())
+                    for (auto const& r : *results) self->ReportSidecars(r.first, r.second);
+            });
+        }(get_weak(), DispatcherQueue(), std::move(work), std::move(dirs));
+    }
+
+    // A sidecar that could not be copied is noted on its file; the result stays.
+    void MainWindow::ReportSidecars(uint64_t id, SidecarCopy const& copy)
+    {
+        if (copy.Ok() || m_closing) return;
+        QueueItem* item = m_queue.Find(id);
+        if (!item || item->state != ItemState::Saved) return;
+        std::wstring note;
+        for (auto const& name : copy.vanished)
+        {
+            if (!note.empty()) note += L"; ";
+            note += StrF(L"SidecarVanished", {name});
+        }
+        for (auto const& [name, code] : copy.failed)
+        {
+            if (!note.empty()) note += L"; ";
+            note += StrF(L"SidecarFailed", {name, std::to_wstring(code)});
+        }
+        item->error = note;
+        RefreshRow(id);
     }
 
     // Moves the run on (RunPipeline decides the order): decodes ahead while there is room, starts the next file when
@@ -397,11 +661,22 @@ namespace winrt::SRUpscale::implementation
                 if (item && item->state == ItemState::Decoding)
                 {
                     if (ok) item->state = ItemState::Decoded;
+                    else if (self->m_work[id].skipped)
+                    {
+                        // Auto: too small for the minimum tier. Not a failure: listed in the report.
+                        item->state = ItemState::Skipped;
+                        item->error = self->m_work[id].error;
+                        item->tileCount = item->tileDone = 0;
+                        ++self->m_runSkipped;
+                        self->AppendReport(id, "skipped", item->error);
+                        self->UpdateRunProgress();
+                    }
                     else
                     {
                         item->state = ItemState::Failed;
                         item->error = self->m_work[id].error;
                         ++self->m_runFailed;
+                        self->AppendReport(id, "failed", item->error);
                     }
                     self->RefreshRow(id);
                 }
@@ -427,12 +702,11 @@ namespace winrt::SRUpscale::implementation
             dispatcher.TryEnqueue([weak, sizes = std::move(sizes), generation] {
                 auto self = weak.get();
                 if (!self) return;
-                auto const& s = Ctx().settings;
                 for (auto const& [id, size] : sizes)
                 {
                     self->m_sizeById.try_emplace(id, size);
                     QueueItem* item = self->m_queue.Find(id);
-                    if (item && item->tileCount == 0 && size.w) item->tileCount = TileCountFor(PreResize(size, s.options.resize), s.options.scale, s.overlap);
+                    if (item && item->tileCount == 0 && size.w) item->tileCount = self->PlannedTiles(size);
                 }
                 if (self->m_running && generation == self->m_runGeneration) self->UpdateRunProgress();
             });
@@ -526,7 +800,7 @@ namespace winrt::SRUpscale::implementation
         if (e.Ok())
         {
             RefreshModelMemory();
-            if (id == m_current && Ctx().settings.options.colorFix == ColorFix::AdaIN) ResyncAfter(); // exact statistics now
+            if (id == m_current && Ctx().settings.options.colorFix == ColorFix::AdaIN) ResyncAfter(true); // exact statistics now
             m_pipeline.RunEnded(id, true, SaveResult(id));
             return PumpRun(); // the PNG is written behind while the next file runs
         }
@@ -546,6 +820,7 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(Str(L"MsgHostMemory"), InfoBarSeverity::Error);
         }
         else item->error = e.noModel ? std::wstring(Str(L"ErrorNoModel")) : std::wstring(to_hstring(e.message));
+        AppendReport(id, "failed", item->error);
         RefreshRow(id);
         if (e.noModel || e.status == SRUP_E_DEVICE_LOST || e.status == SRUP_E_DEVICE_OUT_OF_MEMORY || e.status == SRUP_E_HOST_OUT_OF_MEMORY)
         {
@@ -604,9 +879,11 @@ namespace winrt::SRUpscale::implementation
         if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
         else
         {
-            size_t const total = m_runIds.size();
-            RunStatusText().Text(m_runFailed ? StrF(L"RunStatusDoneFailed", {std::to_wstring(total - m_runFailed), std::to_wstring(total)})
-                                             : StrF(L"RunStatusDone", {std::to_wstring(total)}));
+            size_t const total = m_runIds.size() - m_runSkipped;
+            hstring status = m_runFailed ? StrF(L"RunStatusDoneFailed", {std::to_wstring(total - m_runFailed), std::to_wstring(total)})
+                                         : StrF(L"RunStatusDone", {std::to_wstring(total)});
+            if (m_runSkipped) status = StrF(L"RunStatusSkipped", {std::wstring(status), std::to_wstring(m_runSkipped)});
+            RunStatusText().Text(status);
             // The taskbar button flashes when a run ends while the window is in the background (UI design 9).
             if (GetForegroundWindow() != m_hwnd)
             {
@@ -616,6 +893,103 @@ namespace winrt::SRUpscale::implementation
         }
         m_runIds.clear();
         RequestPreview();
+    }
+
+    // ---- Auto (training buckets) -------------------------------------------------------------------------------
+
+    int32_t MainWindow::PlannedTiles(PixelSize source) const
+    {
+        auto const& s = Ctx().settings;
+        InputPlan const plan = PlanInput(source, s.options);
+        if (plan.skipped || plan.input.w == 0) return 0;
+        return TileCountFor(plan.input, plan.scale, s.overlap);
+    }
+
+    bool MainWindow::CurrentGrid(srup_grid& grid) const
+    {
+        auto it = m_work.find(m_current);
+        if (it != m_work.end() && it->second.job && it->second.key == JobKey())
+        {
+            grid = it->second.job->Grid();
+            return true;
+        }
+        auto known = m_sizeById.find(m_current);
+        if (known == m_sizeById.end() || known->second.w == 0 || !Ctx().engine.srup_grid_compute) return false;
+        auto const& s = Ctx().settings;
+        InputPlan const plan = PlanInput(known->second, s.options);
+        if (plan.skipped || plan.input.w == 0) return false;
+        return Ctx().engine.srup_grid_compute(int32_t(plan.input.w), int32_t(plan.input.h), plan.scale, s.overlap, &grid) == SRUP_OK;
+    }
+
+    // "1152 x 768, faithful" or "832 x 1024 at tier 768, cheap": the tier is named when it is not the one set.
+    std::wstring MainWindow::AutoDetail(InputPlan const& plan)
+    {
+        Placement const& p = plan.placement;
+        std::wstring const size = std::to_wstring(p.bucket.w) + L" x " + std::to_wstring(p.bucket.h);
+        std::wstring const recipe = std::wstring(Str(plan.choice.recipe == Recipe::Cheap ? L"RecipeCheap"
+                                                     : plan.choice.recipe == Recipe::X4  ? L"RecipeX4"
+                                                                                         : L"RecipeFaithful"));
+        if (p.tier != Ctx().settings.options.buckets.resolution)
+            return std::wstring(StrF(L"AutoDetailTier", {size, std::to_wstring(p.tier), recipe}));
+        return std::wstring(StrF(L"AutoDetail", {size, recipe}));
+    }
+
+    // One line in the report of the copy the picture belongs to (Report.h): only in Auto with a copy of the folder
+    // tree, for the pictures of a run.
+    void MainWindow::AppendReport(uint64_t id, char const* status, std::wstring const& note)
+    {
+        auto const& s = Ctx().settings;
+        if (s.options.resize.mode != ResizeMode::Auto || s.outputLocation != OutputLocation::TreeCopy || !s.saveAutomatically) return;
+        QueueItem const* item = m_queue.Find(id);
+        if (!item || item->pasted || item->viewOnly) return;
+        std::wstring const copyRoot = TreeCopyRootFor(SourceRootOf(*item), s);
+        if (copyRoot.empty()) return;
+        ReportFacts f;
+        std::wstring const name = std::filesystem::path(item->path).filename().wstring();
+        f.source = ToUtf8(item->relativeDir.empty() ? name : item->relativeDir + L"\\" + name);
+        if (std::string_view(status) == "saved" && item->outputPath.size() > copyRoot.size() + 1 &&
+            _wcsnicmp(item->outputPath.c_str(), copyRoot.c_str(), copyRoot.size()) == 0)
+            f.result = ToUtf8(item->outputPath.substr(copyRoot.size() + 1));
+        f.status = status;
+        f.note = ToUtf8(note);
+        f.settings = s.options.buckets;
+        if (auto it = m_work.find(id); it != m_work.end() && it->second.automatic)
+        {
+            ItemWork const& w = it->second;
+            f.sourceSize = w.sourceSize;
+            f.plan = w.plan;
+            f.tiles = w.job ? w.job->Grid().tile_count : 0;
+            f.bwMeasured = true;
+            f.bwResidue = w.bw.residue;
+            f.blackAndWhite = w.bw.blackAndWhite;
+            f.measures = w.measures;
+            ColorEstimate const* color = SelectedColor(w);
+            if (s.options.colorRestore != ColorRestoreMode::Never && color)
+            {
+                f.colorMeasured = true;
+                f.colorWeight = ColorWeight(s.options.colorRestore, *color);
+                f.colorChange = color->transform.change;
+            }
+            else if (s.options.colorRestore != ColorRestoreMode::Never && ColorReady(w)) // a colorizer: no change measured
+            {
+                f.colorMeasured = true;
+                f.colorWeight = ColorizeWeight(s.options.colorRestore, w.bwResidue);
+            }
+            if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
+        }
+        std::wstring const report = copyRoot + L"\\" + kReportFileName;
+        // The copy's top folder may not exist yet (a skipped first picture).
+        // A picture skipped as too small is skipped again on every resume: listed once.
+        if (f.status == "skipped")
+        {
+            auto known = m_reportSkipped.find(report);
+            if (known == m_reportSkipped.end()) known = m_reportSkipped.emplace(report, ReportSourcesWith(report, "skipped")).first;
+            if (!known->second.insert(f.source).second) return;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(copyRoot, ec);
+        if (!AppendReportRow(report, MakeReportRow(f)) && m_reportsFailed.insert(report).second)
+            ShowMessage(StrF(L"MsgReportFailed", {report}), InfoBarSeverity::Warning);
     }
 
     // ---- progress ----------------------------------------------------------------------------------------------
@@ -686,24 +1060,32 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateRunEstimate()
     {
         if (m_running) return;
+        // A note from the last scan (tree copies left out) comes first.
+        auto show = [this](std::wstring const& text) {
+            RunStatusText().Text(m_scanNote.empty() ? text : text.empty() ? m_scanNote : m_scanNote + L" " + text);
+        };
         if (CurrentViewOnly())
         {
-            RunStatusText().Text(L""); // a result shown on its own is not upscaled
+            show(L""); // a result shown on its own is not upscaled
             return;
         }
         auto known = m_sizeById.find(m_current);
         if (known == m_sizeById.end() || known->second.w == 0)
         {
-            RunStatusText().Text(L"");
+            show(L"");
             return;
         }
         auto const& s = Ctx().settings;
-        int32_t const tiles = TileCountFor(PreResize(known->second, s.options.resize), s.options.scale, s.overlap);
-        if (tiles <= 0)
+        srup_grid grid{};
+        grid.size = sizeof(grid);
+        if (!CurrentGrid(grid) || grid.tile_count <= 0)
         {
-            RunStatusText().Text(L"");
+            auto it = m_work.find(m_current);
+            // Auto: a picture too small for the minimum tier says so instead of an estimate.
+            show(it != m_work.end() && it->second.skipped && it->second.key == JobKey() ? it->second.error : std::wstring());
             return;
         }
+        int32_t const tiles = grid.tile_count;
         int32_t left = tiles;
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
             left = tiles - it->second.job->TilesDone();
@@ -713,25 +1095,21 @@ namespace winrt::SRUpscale::implementation
                             : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left)}))
                                       : count;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
-        srup_grid grid{};
-        grid.size = sizeof(grid);
-        PixelSize const input = PreResize(known->second, s.options.resize);
         srup_memory_estimate estimate;
         if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
-            Ctx().engine.srup_grid_compute(int32_t(input.w), int32_t(input.h), s.options.scale, s.overlap, &grid) == SRUP_OK &&
             EstimateMemory(Ctx().engine, SelectedModel()->info, m_catalog.vae.info, s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT, JobAttention(), &grid,
                            estimate))
         {
             uint64_t const available = AvailableHostMemory();
             if (available && estimate.host_job > available) text += L" " + std::wstring(StrF(L"HostMemoryWarning", {FormatBytes(estimate.host_job), FormatBytes(available)}));
         }
-        RunStatusText().Text(text);
+        show(text);
     }
 
     void MainWindow::UpdateUpscaleUi()
     {
         UpscaleButtonText().Text(m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
-        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButton/AutomationProperties/Name"));
+        Automation::AutomationProperties::SetName(UpscaleButton(), m_running ? Str(L"CancelButtonText") : Str(L"UpscaleButtonText/Text"));
         bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly; });
         UpscaleButton().IsEnabled(m_running || (m_engine && anyToRun));
         SaveAsButton().IsEnabled(CanSaveCurrent());
@@ -757,8 +1135,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the result --------------------------------------------------------------------------------------------
 
-    // The result, composed with the operations, written as a PNG with its record and the source's metadata on a
-    // worker thread (UI design 6). With saving automatically off the file waits for Save as.
+    // The result, composed with the operations, written in the format set in Settings (a PNG with its record) with the
+    // source's metadata on a worker thread (UI design 6). With saving automatically off the file waits for Save as.
     bool MainWindow::SaveResult(uint64_t id)
     {
         QueueItem* item = m_queue.Find(id);
@@ -773,41 +1151,107 @@ namespace winrt::SRUpscale::implementation
             UpdateUpscaleUi();
             return false;
         }
-        std::wstring const path = OutputPathFor(*item, Ctx().settings, FileExists, m_reserved);
+        std::wstring const path = ResultPathFor(*item, m_reserved);
         item->state = ItemState::Saving;
         if (m_running) m_runWrites.insert(id);
         RefreshRow(id);
         UpdateRunProgress();
-        WriteResult(id, path, false);
+        WriteResult(id, path, Ctx().settings.outputFormat, false);
         return true;
     }
 
-    void MainWindow::WriteResult(uint64_t id, std::wstring const& path, bool saveAs)
+    void MainWindow::WriteResult(uint64_t id, std::wstring const& path, OutputFormat format, bool saveAs)
     {
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
         if (!item || !w.job) return;
         // The folder of a mirrored subfolder may not exist yet.
-        if (size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos) SHCreateDirectoryExW(nullptr, path.substr(0, slash).c_str(), nullptr);
+        if (size_t slash = path.find_last_of(L"\\/"); slash != std::wstring::npos)
+        {
+            std::wstring const dir = path.substr(0, slash);
+            SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+            // SHCreateDirectoryExW stops at MAX_PATH; a deeper folder (copy of a folder tree) is made level by level.
+            if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES)
+            {
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+            }
+        }
         auto const& o = Ctx().settings.options;
-        PostOptions post = PostOptionsFrom(o);
+        PostOptions post = PostFor(id, true);
         EngineApi const& api = Ctx().engine;
         PixelSize const sourceSize{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
         PixelSize const inputSize{uint32_t(w.job->Grid().width), uint32_t(w.job->Grid().height)};
-        std::string const options = OptionsJson(o, inputSize);
+        // Auto (training buckets): the model's output is resampled to the bucket, exactly, before anything else is done
+        // with it; the black-and-white measurement was made when the picture was prepared.
+        bool const automatic = w.automatic && o.resize.mode == ResizeMode::Auto;
+        PixelSize const bucket = automatic ? w.plan.result : PixelSize{};
+        int8_t const knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
+        ColorModels::Entry const* colorModel = m_colorModels ? m_colorModels->Find(o.colorModel) : nullptr;
+        ColorEstimate const* color = SelectedColor(w);
+        std::string const colorizer = SelectedColorizer();
+        std::string const colorJson = ColorRecordJson(o.colorRestore,
+                                                      !colorizer.empty() ? colorizer : color ? color->modelId : colorModel ? colorModel->id : o.colorModel,
+                                                      post.color.Active() ? post.color.weight : 0.0, o.keepTint);
+        // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
+        std::string const colorizeJson = post.color.Active() && post.color.colorize
+                                             ? ColorizeRecordJson(colorizer, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
+                                                                  *post.color.chroma)
+                                             : std::string();
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson, colorizeJson);
         std::string const name = ToUtf8(FileNameOf(item->path));
+        int32_t const jpegQuality = Ctx().settings.jpegQuality;
+        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale;
+        // Copy of the folder tree: the source's sidecars go beside its result once it is written (not with Save as).
+        std::vector<std::wstring> sidecars;
+        if (!saveAs && Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted)
+        {
+            if (!m_treeSources) m_treeSources = std::make_unique<FolderFiles>(m_extensions);
+            sidecars = m_treeSources->SidecarsOf(item->path);
+        }
         uint64_t const pendingId = ++m_writeCounter;
         m_writesPending.insert(pendingId);
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
-           std::wstring key, bool saveAs) -> fire_and_forget {
+           std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
+           PixelSize bucket, int8_t knownBw) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             std::vector<uint8_t> rgb;
             if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
             EngineError e = ComposeResult(*job, post, rgb);
+            int32_t width = job->Grid().output_width, height = job->Grid().output_height;
+            if (e.Ok() && bucket.w > 0)
+            {
+                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
+                {
+                    rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
+                    width = int32_t(bucket.w);
+                    height = int32_t(bucket.h);
+                }
+                // The result is exactly the bucket, or nothing is written.
+                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
+                {
+                    e.status = SRUP_E_INTERNAL;
+                    e.message = "the result is not the size of its bucket";
+                }
+            }
+            // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
+            // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
+            std::vector<uint8_t> grey;
+            if (e.Ok() && greyAsGrey)
+            {
+                srup_image const* const src = source.get();
+                int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
+                if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
+                {
+                    LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
+                    rgb.clear();
+                    rgb.shrink_to_fit();
+                }
+            }
             srup_record* record = nullptr;
-            if (e.Ok())
+            if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
             {
                 srup_record_extra x{};
                 api.srup_record_extra_init(&x);
@@ -822,29 +1266,39 @@ namespace winrt::SRUpscale::implementation
             }
             if (e.Ok())
             {
-                srup_png_write_options pw{};
-                api.srup_png_write_options_init(&pw);
+                srup_image_write_options pw{};
+                api.srup_image_write_options_init(&pw);
                 pw.path = path.c_str();
-                pw.width = job->Grid().output_width;
-                pw.height = job->Grid().output_height;
-                pw.format = SRUP_FORMAT_RGB8;
-                pw.pixels = rgb.data();
-                pw.stride = size_t(pw.width) * 3;
+                pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
+                               : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
+                                                              : SRUP_FILE_TYPE_PNG;
+                pw.jpeg_quality = jpegQuality;
+                pw.width = width;
+                pw.height = height;
+                pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
+                pw.pixels = grey.empty() ? rgb.data() : grey.data();
+                pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
                 pw.record = record;
                 pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
                 pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
-                e = CaptureError(api, api.srup_png_write(&pw));
+                e = CaptureError(api, api.srup_image_write(&pw));
             }
             if (record) api.srup_record_destroy(record);
             rgb.clear();
             rgb.shrink_to_fit();
+            grey.clear();
+            grey.shrink_to_fit();
+            SidecarCopy copied;
+            if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs);
+                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
-        }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, saveAs);
+        }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
+          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw);
     }
 
-    void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs)
+    void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
+                                     SidecarCopy const& sidecars)
     {
         m_writesPending.erase(pendingId);
         if (m_closing) return;
@@ -868,17 +1322,24 @@ namespace winrt::SRUpscale::implementation
             if (ofRun) PumpRun();
             return;
         }
+        auto work = m_work.find(id);
         if (e.Ok())
         {
             item->state = ItemState::Saved;
             item->outputPath = path;
             item->resultKey = key;
+            item->doneEarlier = false;
+            item->error.clear();
+            item->detail = work != m_work.end() && work->second.automatic ? AutoDetail(work->second.plan) : std::wstring();
+            ReportSidecars(id, sidecars);
+            if (ofRun) AppendReport(id, "saved", item->error);
         }
         else
         {
             item->state = ItemState::Failed;
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
             ++m_runFailed;
+            if (ofRun) AppendReport(id, "failed", item->error);
         }
         RefreshRow(id);
         UpdateRunProgress();
@@ -909,7 +1370,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
         std::set<std::wstring> none;
-        std::wstring const automatic = OutputPathFor(*item, Ctx().settings, FileExists, none);
+        std::wstring const automatic = ResultPathFor(*item, none);
         std::wstring suggested = FileNameOf(automatic);
         auto& s = Ctx().settings;
         // The last folder chosen; before that, where the result would be saved automatically. A pasted picture has
@@ -922,10 +1383,175 @@ namespace winrt::SRUpscale::implementation
             if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures))) folder = pictures;
             CoTaskMemFree(pictures);
         }
-        std::wstring path = PickSaveFile(m_hwnd, std::wstring(Str(L"SaveAsTitle")), {{std::wstring(Str(L"FilterPng")), L"*.png"}}, folder, suggested, L"png");
+        // The three types (in the order of OutputFormat), the one set in Settings selected; the extension of the chosen
+        // name decides what is written.
+        std::vector<FileFilter> const filters = {{std::wstring(Str(L"FilterPng")), L"*.png"},
+                                                 {std::wstring(Str(L"FilterJpeg")), L"*.jpg;*.jpeg"},
+                                                 {std::wstring(Str(L"FilterWebp")), L"*.webp"}};
+        std::wstring path = PickSaveFile(m_hwnd, std::wstring(Str(L"SaveAsTitle")), filters, folder, suggested,
+                                         std::wstring(OutputExtension(s.outputFormat) + 1), unsigned(s.outputFormat) + 1);
         if (path.empty()) return;
+        OutputFormat format = s.outputFormat;
+        if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
-        WriteResult(m_current, path, true);
+        WriteResult(m_current, path, format, true);
+    }
+
+    // ---- Restore colors ----------------------------------------------------------------------------------------
+
+    // The operations after the model for one file: the settings', plus its colour transform when Restore colors is on.
+    // Without an estimate yet, the transform is left off and one is asked for (the view is composed again when it
+    // comes); `wait` makes it here and now instead (writing, copying: about 30-65 ms on the CPU).
+    PostOptions MainWindow::PostFor(uint64_t id, bool wait)
+    {
+        auto const& o = Ctx().settings.options;
+        PostOptions post = PostOptionsFrom(o);
+        if (o.colorRestore == ColorRestoreMode::Never) return post;
+        auto it = m_work.find(id);
+        if (it == m_work.end()) return post;
+        ItemWork& w = it->second;
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
+        {
+            // Colorize: the chroma of the picture by the selected colorizer, made when it was prepared or now.
+            int32_t const device = ColorizeDevice();
+            if (device < 0) return post;
+            auto chroma = w.chroma.find(colorizer);
+            if (chroma == w.chroma.end())
+            {
+                if (!wait || !w.input)
+                {
+                    EnsureColorEstimate(id);
+                    return post;
+                }
+                ChromaMap made = m_colorizers->Predict(colorizer, device, w.input.get());
+                if (!made) return post;
+                chroma = w.chroma.emplace(colorizer, std::move(made)).first;
+            }
+            if (w.bwResidue < 0 && w.input)
+            {
+                EngineApi const& api = Ctx().engine;
+                int32_t const iw = api.srup_image_width(w.input.get()), ih = api.srup_image_height(w.input.get());
+                w.bwResidue = MeasureBlackAndWhite(api.srup_image_rgb8(w.input.get()), iw, ih, size_t(iw) * 3).residue;
+            }
+            post.color.colorize = Ctx().engine.srup_colorize_apply;
+            post.color.chroma = chroma->second;
+            post.color.weight = ColorizeWeight(o.colorRestore, w.bwResidue);
+            post.color.keepTint = o.keepTint;
+            return post;
+        }
+        if (!m_colorModels) return post;
+        ColorModels::Entry const* model = m_colorModels->Find(o.colorModel);
+        if (!model) return post;
+        ColorEstimate const* color = FindEstimate(w.colors, model->id);
+        if (!color)
+        {
+            if (!wait || !w.input)
+            {
+                EnsureColorEstimate(id);
+                return post;
+            }
+            m_colorModels->PredictAll(w.input.get(), Ctx().settings.threadCount, w.colors);
+            color = FindEstimate(w.colors, model->id);
+            if (!color) return post;
+        }
+        post.color.apply = Ctx().engine.srup_color_apply;
+        post.color.transform = color->transform;
+        post.color.weight = ColorWeight(o.colorRestore, *color);
+        post.color.keepTint = o.keepTint;
+        return post;
+    }
+
+    std::string MainWindow::SelectedColorizer() const
+    {
+        std::string const& id = Ctx().settings.options.colorModel;
+        return m_colorizers && m_colorizers->Find(id) ? id : std::string();
+    }
+
+    // The first of the cards the upscaler uses; -1 without one (the colorizers need a graphics card).
+    int32_t MainWindow::ColorizeDevice() const
+    {
+        GpuChoice const gpus = ChosenGpus();
+        return gpus.devices.empty() ? -1 : gpus.devices.front();
+    }
+
+    bool MainWindow::ColorReady(ItemWork const& w) const
+    {
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty()) return w.chroma.count(colorizer) > 0;
+        return SelectedColor(w) != nullptr;
+    }
+
+    srup_app::ColorEstimate const* MainWindow::SelectedColor(ItemWork const& w) const
+    {
+        if (!SelectedColorizer().empty()) return nullptr;
+        ColorModels::Entry const* model = m_colorModels ? m_colorModels->Find(Ctx().settings.options.colorModel) : nullptr;
+        return model ? FindEstimate(w.colors, model->id) : nullptr;
+    }
+
+    // Makes the colour estimates of a prepared file in the background (every model's), when Restore colors is on and
+    // the file has none for the selected model.
+    void MainWindow::EnsureColorEstimate(uint64_t id)
+    {
+        auto const& o = Ctx().settings.options;
+        if (o.colorRestore == ColorRestoreMode::Never) return;
+        if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
+        {
+            // Colorize: the selected colorizer's chroma, on the card in the background (its first use loads it).
+            auto it = m_work.find(id);
+            int32_t const device = ColorizeDevice();
+            if (it == m_work.end() || !it->second.input || it->second.colorizing || it->second.chroma.count(colorizer) || device < 0) return;
+            ItemWork& w = it->second;
+            w.colorizing = true;
+            [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Colorizers> colorizers,
+               std::string colorizer, int32_t device, double residue, EngineImage input) -> fire_and_forget {
+                co_await resume_background();
+                ChromaMap chroma = colorizers->Predict(colorizer, device, input.get());
+                if (residue < 0)
+                {
+                    EngineApi const& api = Ctx().engine;
+                    int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                    residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                }
+                dispatcher.TryEnqueue([weak, id, input, chroma, colorizer, residue] {
+                    auto self = weak.get();
+                    if (!self || self->m_closing) return;
+                    auto it = self->m_work.find(id);
+                    if (it == self->m_work.end()) return;
+                    ItemWork& w = it->second;
+                    w.colorizing = false;
+                    if (w.input != input) return; // prepared again meanwhile: its own chroma comes with it
+                    if (w.bwResidue < 0) w.bwResidue = residue;
+                    if (chroma) w.chroma.try_emplace(colorizer, chroma);
+                    if (id == self->m_current) self->SyncAfter();
+                    // Another colorizer chosen while this one ran: its chroma now.
+                    if (chroma || self->SelectedColorizer() != colorizer) self->EnsureColorEstimate(id);
+                });
+            }(get_weak(), DispatcherQueue(), id, m_colorizers, colorizer, device, w.bwResidue, w.input);
+            return;
+        }
+        if (!m_colorModels) return;
+        auto it = m_work.find(id);
+        if (it == m_work.end() || !it->second.input || it->second.colorPredicting) return;
+        ItemWork& w = it->second;
+        ColorModels::Entry const* model = m_colorModels->Find(o.colorModel);
+        if (!model || FindEstimate(w.colors, model->id)) return;
+        w.colorPredicting = true;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id,
+           std::shared_ptr<ColorModels const> models, ColorEstimates have, int32_t threads, EngineImage input) -> fire_and_forget {
+            co_await resume_background();
+            auto made = std::make_shared<ColorEstimates>(std::move(have));
+            models->PredictAll(input.get(), threads, *made);
+            dispatcher.TryEnqueue([weak, id, input, made] {
+                auto self = weak.get();
+                if (!self || self->m_closing) return;
+                auto it = self->m_work.find(id);
+                if (it == self->m_work.end()) return;
+                ItemWork& w = it->second;
+                w.colorPredicting = false;
+                if (w.input != input) return; // prepared again meanwhile: its own estimates come with it
+                for (auto const& [modelId, e] : *made) w.colors.try_emplace(modelId, e);
+                if (id == self->m_current) self->SyncAfter();
+            });
+        }(get_weak(), DispatcherQueue(), id, m_colorModels, w.colors, Ctx().settings.threadCount, w.input);
     }
 
     // ---- the viewer's "after" side -----------------------------------------------------------------------------
@@ -935,7 +1561,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_renderer || m_closing) return;
         auto const& o = Ctx().settings.options;
-        std::wstring signature;
+        std::wstring signature, base;
         ItemWork const* work = nullptr;
         QueueItem const* item = m_queue.Find(m_current);
         if (m_image && item && HasImage(m_view))
@@ -944,44 +1570,100 @@ namespace winrt::SRUpscale::implementation
             signature = std::to_wstring(m_current) + L"|" + std::to_wstring(int64_t(m_view.imageW)) + L"x" + std::to_wstring(int64_t(m_view.imageH)) + L"|";
             if (work) signature += work->key + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(work->job.get()));
             else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
+            base = signature;
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(o.sharpen) + L"," +
-                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix));
+                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
+                         std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
+            if (work && ColorReady(*work)) signature += L",c";
         }
         if (signature == m_afterSignature) return;
+        // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
+        bool const keep = work && !base.empty() && base == m_afterBase;
+        // Only Restore colors or Sharpen changed: the side before them is still good, and recoloured at once.
+        std::wstring const plainKey = base.empty() ? std::wstring() : base + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
+        bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
+        m_plainKey = o.colorRestore != ColorRestoreMode::Never ? plainKey : std::wstring(); // what the patches from now on keep
         m_afterSignature = signature;
-        ResyncAfter();
+        m_afterBase = base;
+        ResyncAfter(keep, recolor);
     }
 
-    void MainWindow::ResyncAfter()
+    void MainWindow::ResyncAfter(bool keepShown, bool recolor)
     {
         ++*m_afterGeneration;
         if (m_composer) m_composer->Clear();
-        m_after = nullptr;
         m_afterStats = std::make_shared<ColorStats>();
-        if (m_renderer) m_renderer->SetAfter(nullptr);
-        RequestRender();
+        if (!keepShown || !m_after)
+        {
+            m_after = nullptr;
+            m_afterPlain = nullptr;
+            if (m_renderer) m_renderer->SetAfter(nullptr);
+            RequestRender();
+        }
         if (!m_image || !HasImage(m_view)) return;
         QueueItem const* item = m_queue.Find(m_current);
         if (!item) return;
         auto it = m_work.find(m_current);
         if (it != m_work.end() && it->second.job && it->second.key == JobKey())
         {
-            // Every tile present, nearest the middle of the view first.
+            if (recolor) PostRecolor();
+            // Every tile present, nearest the middle of the view first, several at once.
             auto const& job = it->second.job;
             srup_grid const& g = job->Grid();
             std::vector<int32_t> order(size_t(g.tile_count));
             Ctx().engine.srup_grid_order_nearest(&g, g.output_width / 2, g.output_height / 2, order.data(), g.tile_count);
+            std::vector<srup_rect> changed;
             for (int32_t index : order)
             {
                 if (!job->TileDone(index)) continue;
                 srup_tile_info info{};
                 info.size = sizeof(info);
                 Ctx().engine.srup_grid_tile(&g, index, 0, &info);
-                ComposeAfter(m_current, info.visible);
+                changed.push_back(info.visible);
             }
+            ComposeAfter(m_current, std::move(changed));
             return;
         }
         if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
+    }
+
+    // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown,
+    // over the part in view (all of it when that is small: a few milliseconds), without Sharpen; the exact patches
+    // follow on the same compositor thread, so they always land after it.
+    void MainWindow::PostRecolor()
+    {
+        if (!m_composer || !m_afterPlain || !m_after) return;
+        HostImage const& plain = *m_afterPlain;
+        if (plain.w != m_after->Width() || plain.h != m_after->Height() || plain.w == 0 || plain.h == 0) return;
+        uint32_t x0 = 0, y0 = 0, x1 = plain.w, y1 = plain.h;
+        if (uint64_t(plain.w) * plain.h > 4'000'000 && m_view.zoom > 0)
+        {
+            auto clampTo = [](double v, uint32_t hi) { return uint32_t(std::clamp(v, 0.0, double(hi))); };
+            x0 = clampTo(std::floor(-m_view.ox / m_view.zoom), plain.w);
+            y0 = clampTo(std::floor(-m_view.oy / m_view.zoom), plain.h);
+            x1 = clampTo(std::ceil((m_view.viewW - m_view.ox) / m_view.zoom), plain.w);
+            y1 = clampTo(std::ceil((m_view.viewH - m_view.oy) / m_view.zoom), plain.h);
+            if (x1 <= x0 || y1 <= y0) return;
+        }
+        auto patch = std::make_shared<AfterPatch>();
+        patch->x = x0;
+        patch->y = y0;
+        patch->w = x1 - x0;
+        patch->h = y1 - y0;
+        std::vector<uint8_t> pixels(size_t(patch->w) * patch->h * 4);
+        for (uint32_t y = 0; y < patch->h; ++y)
+            std::memcpy(pixels.data() + size_t(y) * patch->w * 4, plain.Row(y0 + y) + size_t(x0) * 4, size_t(patch->w) * 4);
+        ColorStep const color = PostFor(m_current).color;
+        uint64_t const generation = m_afterGeneration->load();
+        uint32_t const plainW = plain.w, plainH = plain.h;
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), patch, pixels = std::move(pixels), color, generation,
+                          current = m_afterGeneration, plainW, plainH] {
+            if (current->load() != generation) return;
+            RecolorPlain(color, pixels.data(), size_t(patch->w) * 4, int32_t(plainW), int32_t(plainH), *patch);
+            dispatcher.TryEnqueue([weak, patch, generation] {
+                if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
+            });
+        });
     }
 
     // A finished file whose tiles were given back is shown from its saved PNG.
@@ -997,6 +1679,16 @@ namespace winrt::SRUpscale::implementation
             pyramid->levels.emplace_back();
             if (DecodeImage(path, cancelled, pyramid->levels[0]) != DecodeResult::Ok) co_return;
             // Shown reduced: the level that matches the displayed size; otherwise it must be the displayed size.
+            // Auto (training buckets): the result is the bucket, which the display matches within a few per cent; it
+            // is brought to the displayed size exactly (a larger result is still reduced by levels below).
+            if (HostImage& l0 = pyramid->levels[0]; (l0.w != w || l0.h != h) && w > 0 && h > 0 && l0.w * 10 <= w * 11 && w * 10 <= l0.w * 11)
+            {
+                auto px = ResampleBox8(l0.px.get(), int32_t(l0.w), int32_t(l0.h), l0.stride, 4, {0, 0, int32_t(l0.w), int32_t(l0.h)}, int32_t(w), int32_t(h));
+                HostImage fitted;
+                if (!fitted.Allocate(w, h)) co_return;
+                for (uint32_t y = 0; y < h; ++y) std::memcpy(fitted.Row(y), px.data() + size_t(y) * w * 4, size_t(w) * 4);
+                l0 = std::move(fitted);
+            }
             if (!BuildPyramid(*pyramid, 512, cancelled)) co_return;
             while (!pyramid->levels.empty() && pyramid->levels[0].w > w + 1) pyramid->levels.erase(pyramid->levels.begin());
             if (pyramid->levels.empty()) co_return;
@@ -1011,28 +1703,48 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.
-    void MainWindow::ComposeAfter(uint64_t id, srup_rect changed)
+    void MainWindow::ComposeAfter(uint64_t id, srup_rect changed) { ComposeAfter(id, std::vector<srup_rect>{changed}); }
+
+    // Several areas in one task of the compositor thread, up to the thread count of them at once (each patch's
+    // operations keep their own threads: measured faster than one thread per patch). The task as a whole keeps its
+    // place in the order: a tile that finishes later is composed after it, so an older patch never lands over a
+    // newer one.
+    void MainWindow::ComposeAfter(uint64_t id, std::vector<srup_rect> changed)
     {
-        if (!m_composer || id != m_current) return;
+        if (!m_composer || id != m_current || changed.empty()) return;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
         SyncAfter(); // a job that has just been made, or a preview's first tile
-        PostOptions post = PostOptionsFrom(Ctx().settings.options);
+        PostOptions post = PostFor(id);
         uint64_t const generation = m_afterGeneration->load();
         double const reduction = m_shownReduction;
-        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed, post, reduction, generation,
-                          current = m_afterGeneration, stats = m_afterStats]() mutable {
+        int32_t const threads = Ctx().settings.threadCount;
+        bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while Restore colors is on
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
+                          generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain]() mutable {
             if (current->load() != generation) return;
             if (post.colorFix == ColorFix::AdaIN)
             {
                 if (!stats->valid) *stats = MeasureColorStats(*job); // the tiles present so far: approximate until complete
                 post.stats = *stats;
             }
-            auto patch = std::make_shared<AfterPatch>();
-            if (!ComposePatch(*job, changed, post, reduction, *patch).Ok() || current->load() != generation) return;
-            dispatcher.TryEnqueue([weak, patch, generation] {
-                if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
-            });
+            size_t const n = std::min(changed.size(), size_t(std::max(1, threads)));
+            std::atomic<size_t> next{0};
+            auto work = [&] {
+                for (size_t i; (i = next.fetch_add(1)) < changed.size();)
+                {
+                    if (current->load() != generation) return;
+                    auto patch = std::make_shared<AfterPatch>();
+                    if (!ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok() || current->load() != generation) continue;
+                    dispatcher.TryEnqueue([weak, patch, generation] {
+                        if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
+                    });
+                }
+            };
+            std::vector<std::thread> helpers;
+            for (size_t t = 1; t < n; ++t) helpers.emplace_back(work);
+            work();
+            for (auto& t : helpers) t.join();
         });
     }
 
@@ -1045,21 +1757,39 @@ namespace winrt::SRUpscale::implementation
             auto pyramid = std::make_shared<ImagePyramid>();
             if (!AllocatePyramid(*pyramid, w, h, 512)) return;
             m_after = pyramid;
+            m_afterPlain = nullptr;
             m_renderer->SetAfter(m_after);
         }
         HostImage& level = m_after->levels[0];
         if (patch.x + patch.w > level.w || patch.y + patch.h > level.h) return;
         for (uint32_t y = 0; y < patch.h; ++y)
             std::memcpy(level.Row(patch.y + y) + size_t(patch.x) * 4, patch.bgra.data() + size_t(y) * patch.w * 4, size_t(patch.w) * 4);
+        if (!patch.plain.empty())
+        {
+            if (!m_afterPlain || m_afterPlain->w != level.w || m_afterPlain->h != level.h)
+            {
+                auto plain = std::make_shared<HostImage>();
+                m_afterPlain = plain->AllocateClear(level.w, level.h) ? plain : nullptr;
+            }
+            if (m_afterPlain)
+                for (uint32_t y = 0; y < patch.h; ++y)
+                    std::memcpy(m_afterPlain->Row(patch.y + y) + size_t(patch.x) * 4, patch.plain.data() + size_t(y) * patch.w * 4, size_t(patch.w) * 4);
+        }
         UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         m_renderer->InvalidateAfter(patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         RequestRender();
     }
 
-    // Operations changed (Fidelity, Color fix, Sharpen): reapplied at once to the tiles held, with no GPU
-    // pass, a moment after the last change so that a slider being dragged does not restart the work each step.
-    void MainWindow::OnPostOptionsChanged()
+    // Operations changed (Fidelity, Color fix, Sharpen, Restore colors): reapplied at once to the tiles held, with no
+    // GPU pass; for a slider, a moment after the last change so that a drag does not restart the work each step.
+    void MainWindow::OnPostOptionsChanged(bool now)
     {
+        if (now)
+        {
+            if (m_afterTimer) m_afterTimer.Stop();
+            SyncAfter();
+            return;
+        }
         if (!m_afterTimer)
         {
             m_afterTimer = DispatcherQueue().CreateTimer();
@@ -1086,8 +1816,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- tiles on demand (UI design 5.3) -----------------------------------------------------------------------
 
-    // The tiles under the viewport are computed when there are no more than the cap of them, nearest the click
-    // first. Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
+    // The tiles under the viewport are computed, nearest the click first: all of them, or the cap's worth nearest
+    // the click when more show. Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
     void MainWindow::RequestPreview()
     {
         if (m_closing) return;
@@ -1142,14 +1872,13 @@ namespace winrt::SRUpscale::implementation
             // The job first; preparing takes the decode and the pre-resize, off the UI thread.
             auto known = m_sizeById.find(id);
             if (known == m_sizeById.end() || known->second.w == 0) return;
-            if (TilesUnderView(nullptr) > Ctx().settings.tileCap) return; // nothing will be computed: no need for a job yet
             PrepareJob(id, [this, id](bool ok) {
                 if (ok && id == m_current) UpdatePreview();
             });
             return;
         }
         std::vector<int32_t> wanted;
-        if (TilesUnderView(&wanted) > Ctx().settings.tileCap) wanted.clear();
+        TilesUnderView(&wanted, Ctx().settings.tileCap);
         auto const& job = it->second.job;
         if (wanted.empty())
         {
@@ -1187,16 +1916,15 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The tiles of the current job that the viewport shows and that are not computed yet, nearest the focus point
-    // first; returns how many tiles the viewport shows in all (computed or not).
-    int32_t MainWindow::TilesUnderView(std::vector<int32_t>* wanted)
+    // first, among the `limit` shown tiles nearest it; returns how many tiles the viewport shows in all (computed or
+    // not).
+    int32_t MainWindow::TilesUnderView(std::vector<int32_t>* wanted, int32_t limit)
     {
         auto known = m_sizeById.find(m_current);
         if (known == m_sizeById.end() || known->second.w == 0 || !HasImage(m_view) || m_shownReduction <= 0) return 0;
-        auto const& s = Ctx().settings;
-        PixelSize const in = PreResize(known->second, s.options.resize);
         srup_grid g{};
         g.size = sizeof(g);
-        if (Ctx().engine.srup_grid_compute(int32_t(in.w), int32_t(in.h), s.options.scale, s.overlap, &g) != SRUP_OK) return 0;
+        if (!CurrentGrid(g)) return 0;
         // The visible part of the displayed image, in output pixels.
         double const z = m_view.zoom * m_shownReduction;
         double const x0 = std::max(0.0, -m_view.ox / z), y0 = std::max(0.0, -m_view.oy / z);
@@ -1221,7 +1949,7 @@ namespace winrt::SRUpscale::implementation
             srup_rect const& v = info.visible;
             if (v.x >= x1 || v.x + v.width <= x0 || v.y >= y1 || v.y + v.height <= y0) continue;
             ++shown;
-            if (wanted && !(job && job->TileDone(index))) wanted->push_back(index);
+            if (wanted && shown <= limit && !(job && job->TileDone(index))) wanted->push_back(index);
         }
         return shown;
     }

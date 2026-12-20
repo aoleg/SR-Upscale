@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 2 /* 2: engines on several devices */
+#define SRUP_API_VERSION 2 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -94,7 +94,8 @@ typedef enum srup_int8_path {
 typedef enum srup_pixel_format {
     SRUP_FORMAT_RGB8 = 1,   /* 3 bytes per pixel; v -> uint8(min(max(v * 255, 0), 255)), truncating like the reference */
     SRUP_FORMAT_BGRA8 = 2,  /* 4 bytes per pixel, same conversion, alpha 255 */
-    SRUP_FORMAT_RGB_F32 = 3 /* 12 bytes per pixel, float32 in [0, 1] */
+    SRUP_FORMAT_RGB_F32 = 3, /* 12 bytes per pixel, float32 in [0, 1] */
+    SRUP_FORMAT_GRAY8 = 4    /* 1 byte per pixel, grey (sRGB tone curve); srup_image_write only */
 } srup_pixel_format;
 
 /* ---- cancellation ---------------------------------------------------------------------------------------------- */
@@ -382,6 +383,173 @@ SRUP_API void srup_run_options_init(srup_run_options* o);
    different devices can differ slightly in their pixels (other kernels per GPU architecture). */
 SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);
 
+/* ---- colour restoration ---------------------------------------------------------------------------------------- */
+/* For faded colour prints: a small model judges the whole picture once and returns one colour transform (three
+   curves, a matrix and an offset), which is then applied to every pixel of the result in float; it changes colour
+   and tone, never detail. Independent of the upscaling engine: a model may be loaded with no engine, on a GPU or on
+   the CPU. The prediction takes a few milliseconds; applying it is plain arithmetic, cheap enough to repeat whenever
+   a setting changes. */
+
+typedef struct srup_color_model srup_color_model;
+
+/* Loads a colour-restoration model (safetensors with metadata srup.kind "color-restore", about 1 MiB). device: a CUDA
+   device index, or -1 for the CPU. A model on a device must be destroyed before srup_device_release(device).
+   SRUP_E_UNSUPPORTED_FILE for another kind of file. */
+SRUP_API srup_status srup_color_model_load(const wchar_t* path, int32_t device, srup_color_model** out);
+SRUP_API void srup_color_model_destroy(srup_color_model* m);
+
+typedef struct srup_color_model_info {
+    uint32_t size;
+    char id[64];      /* "faded-prints-1" */
+    char name[64];    /* for menus: "Faded prints" (UTF-8) */
+    float kept_tint;  /* share of the original's tint the model already keeps (0.25: a quarter) */
+    int32_t device;   /* as loaded; -1 = CPU */
+} srup_color_model_info;
+SRUP_API void srup_color_model_info_init(srup_color_model_info* info);
+SRUP_API srup_status srup_color_model_get_info(const srup_color_model* m, srup_color_model_info* out);
+
+#define SRUP_COLOR_KNOTS 40
+typedef struct srup_color_transform {
+    uint32_t size;
+    /* Per channel R, G, B: input density D = -log10(linear) at knots k * dmax / (SRUP_COLOR_KNOTS - 1) maps to
+       curve[c][k] (linear between knots); then D' = matrix * D + offset, and the output is 10^-max(D', 0). */
+    float curve[3][SRUP_COLOR_KNOTS];
+    float dmax;
+    float matrix[9]; /* row-major */
+    float offset[3];
+    /* What the engine measured on the picture: */
+    float change;      /* mean CIE76 colour difference the transform makes (faded prints about 10-30, clean 0-4) */
+    float residual;    /* mean chroma left after each tone's own tint (about 0 for black-and-white and toned prints) */
+    float auto_weight; /* 0..1: the weight Auto uses: 0 for monochrome pictures and for those surely not in need (no
+                          cast, or a slight one that may be the look of the period), 1 for sure fades, and the share
+                          of the correction matching the rule's certainty in between */
+    /* The measures Auto weighs (added after auto_weight; a caller with an older, shorter struct gets them cut off): */
+    float chroma_out;  /* mean CIELAB chroma of the transformed picture */
+    float white;       /* L* of the picture's lightest 1% (99th percentile) */
+    float tone_shift;  /* difference of the mean a*b* of the darkest and the lightest third */
+    float auto_score;  /* log-odds that the picture needs correcting: weight 0 below -1.1 (25%), 1 above +1.1 (75%) */
+} srup_color_transform;
+SRUP_API void srup_color_transform_init(srup_color_transform* t); /* the identity, auto_weight 0 */
+
+/* Judges the picture (all of it, whatever its size) and fills *out. Thread-safe for different models; one call at a
+   time per model. */
+SRUP_API srup_status srup_color_predict(srup_color_model* m, const srup_image* img, srup_color_transform* out);
+
+typedef struct srup_color_apply_options {
+    uint32_t size;
+    float weight;     /* 0..1: share of the correction (1 = the model's; Auto passes the transform's auto_weight) */
+    float keep_tint;  /* 0..1: share of the original's tint (CIELAB a*, b*) given back, lightness corrected anyway */
+} srup_color_apply_options;
+SRUP_API void srup_color_apply_options_init(srup_color_apply_options* o); /* weight 1, keep_tint 0 */
+/* Applies the transform in place to interleaved float RGB (sRGB, 0..1; values outside are clamped), `pixels` pixels
+   of 3 floats. Pixel by pixel, so tiles or rows may be done separately and in any order. weight 1 with keep_tint 0
+   is the transform itself; otherwise the original and the corrected pixel are mixed in CIELAB. Uses several CPU
+   threads; no GPU. */
+SRUP_API srup_status srup_color_apply(const srup_color_transform* t, const srup_color_apply_options* o, float* rgb,
+                                      size_t pixels);
+
+/* ---- colourisation --------------------------------------------------------------------------------------------- */
+/* For black-and-white photographs: a learned colouriser looks at the whole picture once, its lightness squashed to
+   input_size x input_size (512; whatever the picture's size and shape), and predicts the CIELAB a* and b* chroma at
+   that size. The chroma is then resized bilinearly to the output and put with the output's own lightness, so detail
+   and tone never change, and one prediction serves the source, the upscaled result and any patch of either.
+   Independent of the upscaling engine. The network needs a CUDA device (about 0.45 GiB of weights and 0.4 GiB of
+   scratch at 512); the prediction takes a few milliseconds there. Applying the chroma is plain arithmetic on the CPU,
+   cheap enough to repeat whenever a setting changes. */
+
+typedef struct srup_colorize_model srup_colorize_model;
+
+#define SRUP_COLORIZE_INPUT 512      /* the input size the models are trained for, and the default */
+#define SRUP_COLORIZE_MAX_INPUT 1024 /* largest input size accepted */
+
+/* Loads a colour model (safetensors with metadata srup.kind "colorize", about 450 MiB). device: a CUDA device index
+   (the CPU is not supported: SRUP_E_UNSUPPORTED_SETTING for -1). A model must be destroyed before
+   srup_device_release(device). SRUP_E_UNSUPPORTED_FILE for another kind of file. */
+SRUP_API srup_status srup_colorize_model_load(const wchar_t* path, int32_t device, srup_colorize_model** out);
+SRUP_API void srup_colorize_model_destroy(srup_colorize_model* m);
+
+typedef struct srup_colorize_model_info {
+    uint32_t size;
+    char id[64];           /* "ddcolor-artistic" */
+    char name[64];         /* for menus (UTF-8) */
+    char description[256]; /* one line about the model's colours and origin (UTF-8), may be empty */
+    int32_t device;
+    int32_t input_size;    /* SRUP_COLORIZE_INPUT */
+    uint64_t weight_bytes; /* device memory the weights hold */
+    int32_t local_pass;    /* 1: trained for the hinted local pass (the file's metadata local_pass = "1") */
+} srup_colorize_model_info;
+SRUP_API void srup_colorize_model_info_init(srup_colorize_model_info* info);
+SRUP_API srup_status srup_colorize_model_get_info(const srup_colorize_model* m, srup_colorize_model_info* out);
+
+typedef struct srup_colorize_options {
+    uint32_t size;
+    int32_t input_size; /* 0 = SRUP_COLORIZE_INPUT; else a multiple of 32 from 64 to SRUP_COLORIZE_MAX_INPUT */
+    /* Tone matching of the network's input, 0..1: how far the squashed picture's lightness moves towards the tone
+       distribution of colour photographs before the network sees it (each value's rank in the picture's own
+       distribution mapped through the target's), so that dark or flat scans are judged like ordinary photographs.
+       0 = the lightness as it is; SRUP_COLORIZE_TONE (half way) is the default. The chroma still goes on the
+       picture's own lightness: the output's tone never changes. */
+    float tone;
+    /* The hinted local pass: after the whole-picture prediction, 3 x 3 overlapping tiles of half the picture's width
+       and height are coloured again, each given the whole picture's colours for its area as a hint, and blended:
+       objects get consistent colours, small ones their own. Ten network runs instead of one, and the chroma comes
+       at the picture's own size (srup_colorize_chroma_size). Only for models trained for it (info.local_pass).
+       -1 = when the model was trained for it and the picture is at least 16 pixels each way (the default),
+       0 = never, 1 = always (SRUP_E_UNSUPPORTED_SETTING for a model not trained for it). */
+    int32_t local;
+    /* The local pass's tiles per network run. The engine picks 9, 3 or 1 at each prediction, the largest whose
+       working memory (about 0.3, 0.9 and 2.6 GiB at the input size 512, plus 27 bytes per picture pixel) fits in the
+       card's free dedicated memory with 384 MiB + 5% of the card to spare beyond the engine's margin; it frees that
+       memory again before returning, so between predictions only the weights and the global pass's 0.3 GiB stay.
+       If not even 1 fits, the global pass runs alone and its chroma is resized to the picture's size (see
+       srup_colorize_get_last); it never spills into system memory. 0 = that choice (the default); 1..9 = at most
+       that many (tests). */
+    int32_t local_batch;
+} srup_colorize_options;
+#define SRUP_COLORIZE_TONE 0.5f
+/* input_size 0, tone SRUP_COLORIZE_TONE, local -1, local_batch 0 */
+SRUP_API void srup_colorize_options_init(srup_colorize_options* o);
+
+/* The size of the chroma srup_colorize_predict gives for this picture and these options: the input size squared, or
+   with the local pass the picture's own width and height. */
+SRUP_API srup_status srup_colorize_chroma_size(const srup_colorize_model* m, const srup_image* img,
+                                               const srup_colorize_options* o, int32_t* width, int32_t* height);
+
+/* Predicts the chroma of the picture (only its lightness is used, so a colour picture is coloured anew). ab receives
+   2 * w * h floats (w x h from srup_colorize_chroma_size: S x S, S the input size, or the picture's size with the
+   local pass): the a* plane, then the b* plane, rows of w, CIELAB units (about -100..100); ab_count is the buffer's
+   length in floats. Thread-safe for different models; one call at a time per model. */
+SRUP_API srup_status srup_colorize_predict(srup_colorize_model* m, const srup_image* img,
+                                           const srup_colorize_options* o, float* ab, size_t ab_count);
+
+/* What the model's last srup_colorize_predict did (set size = sizeof before the call). */
+typedef struct srup_colorize_last {
+    uint32_t size;
+    int32_t local;          /* 1: the local pass ran */
+    int32_t local_batch;    /* its tiles per network run (9, 3 or 1); 0 without it */
+    int32_t local_fallback; /* 1: the local pass was due but did not fit in free GPU memory: the global pass ran, its
+                               chroma resized to the picture (the record should say "local": 0) */
+    uint64_t free_before;   /* dedicated GPU memory free when it started */
+    uint64_t free_low;      /* the same with the local pass's working memory held (0: not measured) */
+    uint64_t working_bytes; /* the colouriser's working memory on the card, at most (weights not included) */
+} srup_colorize_last;
+SRUP_API srup_status srup_colorize_get_last(srup_colorize_model* m, srup_colorize_last* out);
+
+typedef struct srup_colorize_apply_options {
+    uint32_t size;
+    float strength;     /* chroma scale: 1 = the model's colours, 0 = grey, above 1 more saturated (up to 2) */
+    /* The buffer is the rectangle at (x, y) of a picture full_width x full_height (0 = the buffer's own size), so
+       patches and tiles get the same pixels as the whole picture. */
+    int32_t x, y, full_width, full_height;
+} srup_colorize_apply_options;
+SRUP_API void srup_colorize_apply_options_init(srup_colorize_apply_options* o); /* strength 1, the whole picture */
+/* Colours interleaved float RGB (sRGB, 0..1; values outside are clamped) in place: each pixel keeps its CIELAB
+   lightness and takes the chroma ab (ab_width x ab_height planes, as srup_colorize_predict writes them) resized
+   bilinearly to full_width x full_height (pixel centres aligned, edges clamped). Uses several CPU threads; no GPU. */
+SRUP_API srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_height,
+                                         const srup_colorize_apply_options* o, float* rgb, int32_t width,
+                                         int32_t height);
+
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 
 typedef struct srup_record srup_record;
@@ -406,7 +574,8 @@ SRUP_API srup_status srup_job_record(const srup_job* job, const srup_record_extr
 SRUP_API const char* srup_record_json(const srup_record* r); /* the whole document, UTF-8 */
 SRUP_API int32_t srup_record_version_major(const srup_record* r);
 SRUP_API int32_t srup_record_version_minor(const srup_record* r);
-SRUP_API const char* srup_record_software(const srup_record* r); /* the PNG's "Software" text, or "" */
+/* the file's "Software" text (a PNG's tEXt chunk, srup:Software in a JPEG's or WebP's XMP), or "" */
+SRUP_API const char* srup_record_software(const srup_record* r);
 SRUP_API void srup_record_destroy(srup_record* r);
 
 #define SRUP_WRITE_OVERWRITE 0x1u
@@ -436,6 +605,59 @@ SRUP_API srup_status srup_png_write(const srup_png_write_options* o);
 /* Reads chunk headers up to the first IDAT; pixels are not decoded. *out is NULL unless the state is VALID or
    NEWER. A damaged record is SRUP_OK with state DAMAGED. */
 SRUP_API srup_status srup_png_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
+/* The record of a PNG, JPEG or WebP result, told apart by the file's first bytes (not its extension); any other
+   file is SRUP_E_UNSUPPORTED_FILE. Pixels are not decoded: a PNG is read as srup_png_read_record reads it; a JPEG's
+   segment headers are read up to the first SOS and a WebP's chunk headers, and the record is taken from the XMP
+   packet (the first APP1 XMP segment; the first "XMP " chunk, at most 16 MiB). There it is the element
+   srup:Record in the namespace "http://ns.sr-upscale.invalid/record/1.0/", holding the same JSON as a PNG's
+   record, with srup:Software beside it. States and ownership as srup_png_read_record; a file without the
+   namespace has state NONE. */
+SRUP_API srup_status srup_image_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
+
+/* ---- writing a result as PNG, JPEG or WebP ---------------------------------------------------------------------- */
+
+typedef enum srup_file_type {
+    SRUP_FILE_TYPE_PNG = 0,  /* exactly what srup_png_write writes */
+    SRUP_FILE_TYPE_JPEG = 1, /* baseline JPEG, Y'CbCr 4:4:4 (no chroma subsampling), JFIF */
+    SRUP_FILE_TYPE_WEBP = 2  /* lossless WebP: decoding gives back the same RGB bytes */
+} srup_file_type;
+
+#define SRUP_JPEG_QUALITY_DEFAULT 95
+
+typedef struct srup_image_write_options {
+    uint32_t size;
+    const wchar_t* path;      /* written as given; the extension is not checked against file_type */
+    srup_file_type file_type; /* default SRUP_FILE_TYPE_PNG */
+    int32_t width, height;    /* WebP: at most 16383 x 16383; JPEG: at most 65535 x 65535 */
+    /* RGB8, BGRA8 (alpha dropped) or GRAY8. GRAY8 makes a greyscale file: PNG colour type 0 at 8 bits, a JPEG
+       with one component; WebP has no grey mode, so it stores R = G = B (decoding gives the grey value in all
+       three). */
+    srup_pixel_format format;
+    const void* pixels;
+    size_t stride;
+    uint32_t flags; /* SRUP_WRITE_* */
+    /* May be NULL: no record. PNG: as srup_png_write. JPEG and WebP: in the XMP packet (see srup_image_read_record),
+       merged into the source's packet as an rdf:Description of its own, or in a packet of its own when there is no
+       metadata source or it has no XMP; with no metadata source the file still carries the record. A JPEG holds
+       its packet in one APP1 segment: when the merged packet does not fit, the source's packet padding is dropped,
+       and if it still does not fit, the source's XMP is left out and the record kept (EXIF is unaffected). */
+    const srup_record* record;
+    /* Copy this source's metadata; NULL = none. PNG: as srup_png_write. JPEG and WebP: the EXIF block and the XMP
+       packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail; a record
+       of an earlier upscale in the source's XMP is removed, in all three types), as an
+       APP1 segment each (an EXIF block over 65527 bytes or an XMP packet over 65504 bytes, which one segment cannot
+       hold, is left out) or as the EXIF and XMP chunks of an extended WebP file; text chunks and JPEG comments are
+       not copied. */
+    const srup_image* metadata_source;
+    int32_t jpeg_quality; /* JPEG only: 1..100, Windows' encoder quality; 0 = SRUP_JPEG_QUALITY_DEFAULT */
+} srup_image_write_options;
+SRUP_API void srup_image_write_options_init(srup_image_write_options* o);
+/* 8-bit sRGB pixels in the chosen file type. No colour profile is written: PNG is tagged sRGB as srup_png_write
+   does, JPEG and WebP without a profile are read as sRGB. Written to a temporary file in the same folder and
+   renamed; an existing file is SRUP_E_EXISTS unless SRUP_WRITE_OVERWRITE is set. SRUP_E_UNSUPPORTED_SETTING for a
+   size the file type cannot hold, SRUP_E_NOT_FOUND when the folder does not exist, SRUP_E_IO when it cannot be
+   written. */
+SRUP_API srup_status srup_image_write(const srup_image_write_options* o);
 
 #ifdef __cplusplus
 }

@@ -13,10 +13,14 @@ namespace srup_app
     enum class Theme { System = 0, Dark = 1, Light = 2 };
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
-    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5 };
+    // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
+    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6 };
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
-    enum class OutputLocation { BesideImage = 0, Folder = 1 };
+    enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
+    enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
+    // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
+    enum class ColorRestoreMode { Never = 0, Auto = 1, Always = 2 };
 
     struct WindowPlacement
     {
@@ -35,6 +39,25 @@ namespace srup_app
         ResizeCondition condition = ResizeCondition::OnlyIfLarger;
     };
 
+    // "Auto (training buckets)" (Settings > Advanced; Buckets.h): the trainer whose buckets are used, the target tier and the
+    // lowest one, what a source too small for x2 gets, the size of the faithful recipe, the slider of the choice between
+    // the cheap and the faithful recipe, and the mode's own Creativity.
+    enum class Trainer { AiToolkit = 0, Musubi = 1 };
+    enum class TooSmall { LowerTier = 0, X4ThenLowerTier = 1 };
+    enum class FaithfulSize { Reduced = 0, Full = 1 };
+
+    struct BucketSettings
+    {
+        Trainer trainer = Trainer::AiToolkit;
+        int32_t resolution = 1024;  // the target tier: 2048, 1536, 1280, 1024, 768 or 512
+        TooSmall tooSmall = TooSmall::LowerTier;
+        int32_t minimumTier = 512;  // a tier of the ladder, not above the resolution
+        FaithfulSize faithful = FaithfulSize::Reduced;
+        int32_t slider = 1;         // 0 faster .. 2 more faithful
+        int32_t creativity = 1;     // 0..8, used instead of the ordinary Creativity in this mode
+        bool operator==(BucketSettings const&) const = default;
+    };
+
     // Options that change pixels and travel in the parameter record (with the engine choices).
     struct UpscaleOptions
     {
@@ -45,7 +68,11 @@ namespace srup_app
         double sharpen = 0.20;   // 0..2, step 0.05
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
+        ColorRestoreMode colorRestore = ColorRestoreMode::Never;
+        std::string colorModel;  // the colour model's id ("faded-prints-1"); empty = the first one found
+        double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         ResizeSettings resize;
+        BucketSettings buckets; // with resize.mode Auto
     };
 
     struct Settings
@@ -67,13 +94,21 @@ namespace srup_app
         OutputLocation outputLocation = OutputLocation::BesideImage;
         std::wstring suffix = L"upscaled";
         std::wstring outputFolder;
+        OutputFormat outputFormat = OutputFormat::Png;
+        int32_t jpegQuality = 95;               // 1..100, JPEG only
+        std::wstring treeCopyFolder;            // where a copy of a folder tree goes; empty = beside the source folder
+        bool saveGreyAsGreyscale = false;       // a black-and-white source gives a one-channel result (Grey.h)
 
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
         double overlap = 0.25;      // 0.05..0.75, step 0.05
-        int32_t tileCap = 16;       // on-demand preview tiles under the viewport, at most
+        int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
+        // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
+        // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
+        // file yet (a later "Advanced" setting).
+        int32_t threadCount = 8;
         // The graphics cards the engine uses: card UUIDs (32 lowercase hex characters each), at most 8, in the order
         // chosen. Empty = the default, CUDA device 0 (Gpus.h resolves it against the cards present).
         std::vector<std::string> gpus;
@@ -99,6 +134,9 @@ namespace srup_app
     // in the same folder and renames it over the old one; returns false on failure.
     Settings LoadSettings(std::wstring const& path);
     bool SaveSettings(std::wstring const& path, Settings const& s);
+
+    // The extension a result of this format gets: ".png", ".jpg" or ".webp".
+    wchar_t const* OutputExtension(OutputFormat f);
 
     // Small helpers shared with the rest of the application.
     std::string ToUtf8(std::wstring_view w);

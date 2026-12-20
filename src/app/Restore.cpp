@@ -289,6 +289,29 @@ namespace srup_app
                                                       : SharpenMethod::Bilateral;
         std::string const fix = StringOr(root.Path({"options", "color_fix"}), "none");
         o.colorFix = fix == "wavelet" ? ColorFix::Wavelet : fix == "adain" ? ColorFix::AdaIN : ColorFix::None;
+        // Restore colors (ColorRestore.h). A record made before it, or with it off, restores Never.
+        if (JsonValue const* cr = root.Path({"options", "color_restore"}); cr && cr->type == JsonValue::Type::Object)
+        {
+            std::string const mode = StringOr(cr->Find("mode"), "never");
+            o.colorRestore = mode == "auto" ? ColorRestoreMode::Auto : mode == "always" ? ColorRestoreMode::Always : ColorRestoreMode::Never;
+            if (o.colorRestore != ColorRestoreMode::Never)
+            {
+                o.colorModel = StringOr(cr->Find("model"));
+                o.keepTint = NumberOr(cr->Find("keep_tint"), 0.0);
+                if (JsonValue const* w = cr->Find("weight"); w && w->type == JsonValue::Type::Number && std::isfinite(w->number))
+                    r.colorWeight = std::clamp(w->number, 0.0, 1.0);
+            }
+        }
+        // Colorize as the command line records it, with no Restore colors of its own: the colorizer, always applied.
+        if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->type == JsonValue::Type::Object && o.colorRestore == ColorRestoreMode::Never)
+        {
+            if (std::string const model = StringOr(cz->Find("model")); !model.empty())
+            {
+                o.colorRestore = ColorRestoreMode::Always;
+                o.colorModel = model;
+                o.keepTint = 0.0;
+            }
+        }
         if (JsonValue const* rs = root.Path({"options", "resize"}))
         {
             std::string const mode = StringOr(rs->Find("mode"), "none");
@@ -297,6 +320,7 @@ namespace srup_app
                             : mode == "width_and_height" ? ResizeMode::WidthAndHeight
                             : mode == "longest_side"     ? ResizeMode::LongestSide
                             : mode == "shortest_side"    ? ResizeMode::ShortestSide
+                            : mode == "auto"             ? ResizeMode::Auto
                                                          : ResizeMode::None;
             o.resize.width = int32_t(IntIn(NumberOr(rs->Find("width"), o.resize.width), INT32_MIN, INT32_MAX));
             o.resize.height = int32_t(IntIn(NumberOr(rs->Find("height"), o.resize.height), INT32_MIN, INT32_MAX));
@@ -304,6 +328,19 @@ namespace srup_app
             o.resize.fit = fit == "stretch" ? FitMode::Stretch : fit == "crop" ? FitMode::Crop : FitMode::Proportional;
             std::string const cond = StringOr(rs->Find("condition"), "only_if_larger");
             o.resize.condition = cond == "always" ? ResizeCondition::Always : cond == "only_if_smaller" ? ResizeCondition::OnlyIfSmaller : ResizeCondition::OnlyIfLarger;
+            if (o.resize.mode == ResizeMode::Auto)
+            {
+                // Auto (training buckets): the mode's settings; the picture's own placement is information only.
+                auto& b = o.buckets;
+                b.trainer = StringOr(rs->Find("trainer"), "ai_toolkit") == "musubi_tuner" ? Trainer::Musubi : Trainer::AiToolkit;
+                b.resolution = int32_t(IntIn(NumberOr(rs->Find("resolution"), b.resolution), INT32_MIN, INT32_MAX));
+                b.tooSmall = StringOr(rs->Find("too_small"), "lower_tier") == "x4_then_lower_tier" ? TooSmall::X4ThenLowerTier : TooSmall::LowerTier;
+                b.minimumTier = int32_t(IntIn(NumberOr(rs->Find("minimum_tier"), b.minimumTier), INT32_MIN, INT32_MAX));
+                b.faithful = StringOr(rs->Find("faithful"), "reduced") == "full" ? FaithfulSize::Full : FaithfulSize::Reduced;
+                b.slider = int32_t(IntIn(NumberOr(rs->Find("slider"), b.slider), INT32_MIN, INT32_MAX));
+                b.creativity = int32_t(IntIn(NumberOr(rs->Find("creativity"), double(o.creativity)), INT32_MIN, INT32_MAX));
+                r.automatic = true;
+            }
         }
         r.sourceName = StringOr(root.Path({"source", "name"}));
         r.sourceSha256 = StringOr(root.Path({"source", "sha256"}));

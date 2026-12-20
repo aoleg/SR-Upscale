@@ -148,6 +148,11 @@ namespace srup_app
         // Eject (UI design 3.2): cancels everything queued or running, then frees the model's GPU memory and the
         // CUDA context. Jobs keep their tiles. `done` runs when the memory is free.
         void Eject(std::function<void()> done = {});
+        // Runs around every release of the devices, on the engine thread: it must free whatever else holds memory on
+        // them (the colorizer, Colorize.h) and then call the function it is given, which releases them. Set once,
+        // right after construction.
+        using ReleaseGuard = std::function<void(std::function<void()> const& release)>;
+        void SetReleaseGuard(ReleaseGuard guard) { m_releaseGuard = std::move(guard); }
         // Frees the scratch memory kept between runs (the next run allocates it again).
         void Trim();
         // The model's memory now, after the calls queued before it.
@@ -184,6 +189,7 @@ namespace srup_app
         srup_engine* m_engine = nullptr;
         std::vector<int32_t> m_devices;
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
+        ReleaseGuard m_releaseGuard;
 
         State m_uiState = State::Empty;
         std::thread m_worker; // last: started when everything above exists

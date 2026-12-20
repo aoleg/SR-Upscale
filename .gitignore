@@ -21,6 +21,8 @@ models/
 *.safetensors
 *.sft
 *.gguf
+# except the built-in colour-restoration model (about 1 MiB, ours)
+!assets/color/*.safetensors
 
 # Python reference environment and caches
 .venv/

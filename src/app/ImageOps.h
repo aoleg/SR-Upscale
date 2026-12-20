@@ -1,11 +1,15 @@
 // The application's own image operations (UI design 3.3 and 5.3): the pre-resize before the engine, and after the
-// model Color fix, Fidelity and Sharpen. Plain C++, testable on its own; each call may use several threads.
+// model Color fix, Fidelity, Restore colors and Sharpen. Plain C++, testable on its own; each call may use several threads.
 //
 // Order after the model: Color fix (towards the original's colours), Fidelity (mix with the original enlarged by the
-// engine's per-tile bicubic), Sharpen. Images are interleaved RGB float in [0, 1].
+// engine's per-tile bicubic), Restore colors (the colour model's transform, ColorRestore.h), Sharpen. Images are
+// interleaved RGB float in [0, 1].
 #pragma once
 
+#include <srup.h>
+
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "Settings.h"
@@ -30,6 +34,46 @@ namespace srup_app
         double sourceMean[3]{}, sourceStd[3]{};
     };
 
+    // Restore colors: the picture's colour transform, applied pixel by pixel by the engine (srup_color_apply); or,
+    // with a colorizer chosen instead (Colorize.h), the picture's predicted chroma laid on the result's own lightness
+    // (srup_colorize_apply).
+    using ColorApplyFn = srup_status (*)(const srup_color_transform*, const srup_color_apply_options*, float*, size_t);
+    using ColorizeApplyFn = decltype(&srup_colorize_apply);
+    // The chroma a colorizer predicted for one picture (srup_colorize_predict): a* then b*, width x height each, 512 x
+    // 512 or, with the hinted local pass, the picture's own size.
+    struct ChromaPlanes
+    {
+        std::vector<float> ab;
+        int32_t width = 0;
+        int32_t height = 0;
+        bool local = false;         // made with the local pass
+        int32_t localBatch = 0;     // its tiles per network run (9, 3 or 1), as the engine chose from free GPU memory
+        bool localSkipped = false;  // the local pass was due but did not fit in free GPU memory: the global pass ran
+    };
+    struct ColorStep
+    {
+        ColorApplyFn apply = nullptr; // the engine's srup_color_apply; nullptr = off
+        srup_color_transform transform{};
+        ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
+        std::shared_ptr<ChromaPlanes const> chroma;      // for a colorizer
+        double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
+        double keepTint = 0;          // 0..1 (Keep tone)
+        bool Active() const
+        {
+            return weight > 0 && (colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
+        }
+    };
+
+    // Where an image being processed lies in the whole picture (the colorizer's chroma is stretched over the whole
+    // picture): its top-left corner and the picture's size; a size of 0 means the image is the whole picture.
+    struct ImagePlace
+    {
+        int32_t x = 0, y = 0, fullWidth = 0, fullHeight = 0;
+    };
+
+    // The Restore colors step alone, on interleaved float RGB (0..1) in place.
+    void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
+
     struct PostOptions
     {
         double fidelity = 0;   // 0..1: 0 the upscaled image only, 1 the original enlarged
@@ -37,8 +81,9 @@ namespace srup_app
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
         ColorStats stats;      // for AdaIN
+        ColorStep color;       // Restore colors; per picture, so PostOptionsFrom leaves it off
 
-        bool IsIdentity() const { return fidelity <= 0 && sharpen <= 0 && colorFix == ColorFix::None; }
+        bool IsIdentity() const { return fidelity <= 0 && sharpen <= 0 && colorFix == ColorFix::None && !color.Active(); }
         bool NeedsBicubic() const { return fidelity > 0 || colorFix == ColorFix::Wavelet; }
     };
 
@@ -48,8 +93,11 @@ namespace srup_app
     int32_t OperationsMargin(PostOptions const& post);
 
     // Applies the operations to `image` in place. `bicubic` is the original enlarged, same size (needed when
-    // NeedsBicubic(); otherwise ignored). Pixels beyond the image edge repeat the edge.
-    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic);
+    // NeedsBicubic(); otherwise ignored). Pixels beyond the image edge repeat the edge. `beforeColor`, when given,
+    // receives the image as it is before Restore colors and Sharpen (the viewer recolours it at once on a change).
+    // `place`: where the image lies in the whole picture.
+    void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr,
+                         ImagePlace const& place = {});
 
     // Where `covered` is 0, takes the nearest covered pixel of the row, else of the column: keeps the filters from
     // reading undefined pixels next to tiles not computed yet. All zero leaves the image as it is.

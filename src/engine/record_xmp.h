@@ -1,0 +1,46 @@
+// The parameter record in an XMP packet, for JPEG and WebP results (a PNG keeps it in its own iTXt chunk).
+//
+// The record's JSON text is the content of an element srup:Record, and the "Software" text that of srup:Software, in
+// an rdf:Description of their own, under a private namespace:
+//
+//   <rdf:Description rdf:about="" xmlns:srup="http://ns.sr-upscale.invalid/record/1.0/">
+//    <srup:Record>{ ...the JSON, XML-escaped... }</srup:Record>
+//    <srup:Software>SR Upscale 1.2.3</srup:Software>
+//   </rdf:Description>
+//
+// The namespace's host is under .invalid, a top-level domain reserved never to exist (RFC 2606): the name can belong
+// to no one else. The Description goes into the source's packet (before its closing RDF tag), or into a minimal
+// packet when the source has none. Readers find the namespace by its URI, whatever prefix a later tool gave it, and
+// take the property as an element or as an attribute.
+#pragma once
+
+#include <string>
+
+namespace srup {
+
+inline constexpr const char* kRecordXmpNamespace = "http://ns.sr-upscale.invalid/record/1.0/";
+
+// Removes the record's properties (srup:Record, srup:Software, under any prefix bound to the namespace) from a
+// packet, and a Description left empty by that; "" when no Description is left at all (a packet that held only a
+// record). A packet without them is returned unchanged, byte for byte.
+std::string xmp_without_record(const std::string& xmp);
+
+// `source_xmp` (already without a record) with the record added; a minimal packet when `source_xmp` is empty or has
+// no closing RDF tag to put it before.
+std::string xmp_with_record(const std::string& source_xmp, const std::string& json, const std::string& software);
+std::string xmp_minimal_record(const std::string& json, const std::string& software);
+
+// The packet with the white-space padding before its closing "<?xpacket end" cut to one line break (the padding is
+// room for editing in place; a JPEG segment has a size limit).
+std::string xmp_without_padding(const std::string& xmp);
+
+// False when the text holds a control character (other than tab, line feed and carriage return) that XML 1.0 cannot
+// carry, not even as a character reference.
+bool xml_can_carry(const std::string& s);
+
+enum class XmpRecord { None, Found, Damaged };
+// Looks for the record in a packet. Found: *json and *software set (software may be empty). Damaged: *why says
+// what is wrong (an unclosed element, a bad character reference).
+XmpRecord xmp_find_record(const std::string& xmp, std::string* json, std::string* software, std::string* why);
+
+}  // namespace srup

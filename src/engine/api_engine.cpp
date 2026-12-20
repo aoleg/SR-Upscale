@@ -368,6 +368,8 @@ void load_slot(EngineSlot& s, const LoadPlan& p, LoadMonitor* monitor) {
     select_device(s.device);
     // Dedicated memory first: refuse at once instead of loading weights the driver would put in system RAM.
     SRUP_CUDA(cudaFree(nullptr));  // the CUDA context, so that the free figure is the process's own
+    GrowthGate gate(s.device);  // no colouriser allocates meanwhile (and s.weights counts only these models)
+    trim_others(s.device);      // a colouriser's cached working memory goes first
     require_dedicated(p.weights + load_extra_bytes(p.fused), device_margin_bytes());
     SpillGuard spill_guard;
     const size_t before = mem_stats(s.device).current;
@@ -492,14 +494,21 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
     const bool fused = e.int8 == 1;
     // Per device, on this thread before any tile: the memory check (the scratch arena and tile buffers, unless already
     // held: refuse at once instead of spilling), the settings and the tile buffers.
-    for (auto& sp : e.slots) {
-        EngineSlot& sl = *sp;
+    // Each device's growth gate is held from its check until its first tile is computed (its working memory is
+    // allocated by then), so that a colouriser on the same card does not take the memory meanwhile.
+    std::vector<std::unique_ptr<GrowthGate>> gates(e.slots.size());
+    for (size_t k = 0; k < e.slots.size(); ++k) {
+        EngineSlot& sl = *e.slots[k];
         try {
             select_device(sl.device);
+            gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
             const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
-            const uint64_t held = mem_stats(sl.device).current - sl.weights;
-            if (want > held + 64 * (1ull << 20)) require_dedicated(want - held, device_margin_bytes());
+            const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
+            if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
+                trim_others(sl.device);
+                require_dedicated(want - held, device_margin_bytes());
+            }
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
             sl.d_tile.ensure(kTileElems * 4);
@@ -556,6 +565,7 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
         res.device = sl.device;
         try {
             std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, current_cancel());
+            gates[static_cast<size_t>(w)]->release();
             bind_job(J, e, t, att_name);
             J.store(idx, std::move(px));
             sl.ran = true;
@@ -1023,12 +1033,18 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         }
         EngineSlot& sl = *e->slots[0];
         select_device(sl.device);
+        // held from the check until the first tile is computed (the working memory is allocated by then), so that a
+        // colouriser on the same card does not take the memory meanwhile
+        GrowthGate gate(sl.device);
         SpillGuard spill_guard;
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
             const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
-            const uint64_t held = mem_stats(sl.device).current - sl.weights;
-            if (want > held + 64 * (1ull << 20)) require_dedicated(want - held, device_margin_bytes());
+            const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
+            if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
+                trim_others(sl.device);
+                require_dedicated(want - held, device_margin_bytes());
+            }
         }
         try {
             sl.up->transformer()->set_attention(att);
@@ -1066,6 +1082,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                 res.visible = srup_rect{v.x, v.y, v.w, v.h};
                 res.device = sl.device;
                 std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, cf);
+                gate.release();
                 bind_job(J, *e, t, att_name);
                 J.store(idx, std::move(px));
                 sl.ran = true;

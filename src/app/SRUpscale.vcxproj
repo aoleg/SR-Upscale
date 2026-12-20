@@ -127,6 +127,13 @@
     <ClInclude Include="Settings.h" />
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Queue.h" />
+    <ClInclude Include="Grey.h" />
+    <ClInclude Include="TreeCopy.h" />
+    <ClInclude Include="Buckets.h" />
+    <ClInclude Include="Report.h" />
+    <ClInclude Include="ColorRestore.h" />
+    <ClInclude Include="Colorize.h" />
+    <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ImageInfo.h" />
     <ClInclude Include="ImageDecode.h" />
@@ -183,6 +190,13 @@
     <ClCompile Include="Pickers.cpp" />
     <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ColorRestore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageInfo.cpp" />
     <ClCompile Include="MainWindow.Shell.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -262,6 +276,21 @@
     </ItemGroup>
     <Message Importance="high" Condition="!Exists('$(SrupBinDir)srupengine.dll')" Text="SRUpscale: no engine in $(SrupBinDir); run build.cmd, or set SrupBinDir in Engine.local.props. The application will report the engine as missing." />
     <Copy Condition="Exists('$(SrupBinDir)srupengine.dll')" SourceFiles="@(SrupEngineFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The colour models for Restore colors (ColorRestore.h) go into color\ beside the application, which looks for them
+       there; build-app.cmd then mirrors them into RELEASE\res\color\ with the rest. -->
+  <Target Name="SrupCopyColorModels" AfterTargets="Build">
+    <ItemGroup>
+      <SrupColorModel Include="$(MSBuildThisFileDirectory)..\..\assets\color\*.safetensors" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupColorModel)" DestinationFolder="$(OutDir)color\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The colorizers (Colorize.h, 435 MiB each, git-ignored like every large model) go into colorize\ the same way. -->
+  <Target Name="SrupCopyColorizers" AfterTargets="Build">
+    <ItemGroup>
+      <SrupColorizer Include="$(MSBuildThisFileDirectory)..\..\assets\colorize\*.safetensors" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupColorizer)" DestinationFolder="$(OutDir)colorize\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

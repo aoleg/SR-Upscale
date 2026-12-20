@@ -49,6 +49,24 @@ EXPORTS
     srup_engine_reset_peak
     srup_run_options_init
     srup_engine_run
+    srup_color_model_load
+    srup_color_model_destroy
+    srup_color_model_info_init
+    srup_color_model_get_info
+    srup_color_transform_init
+    srup_color_predict
+    srup_color_apply_options_init
+    srup_color_apply
+    srup_colorize_model_load
+    srup_colorize_model_destroy
+    srup_colorize_model_info_init
+    srup_colorize_model_get_info
+    srup_colorize_options_init
+    srup_colorize_predict
+    srup_colorize_chroma_size
+    srup_colorize_get_last
+    srup_colorize_apply_options_init
+    srup_colorize_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json
@@ -59,3 +77,6 @@ EXPORTS
     srup_png_write_options_init
     srup_png_write
     srup_png_read_record
+    srup_image_read_record
+    srup_image_write_options_init
+    srup_image_write

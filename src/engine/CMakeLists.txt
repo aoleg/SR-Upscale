@@ -24,6 +24,7 @@ add_library(srup_engine STATIC
     dit.cpp
     dit_kernels.cu
     image_io.cpp
+    image_write.cpp
     upscaler.cpp
     upscale_kernels.cu
     w8a8.cpp
@@ -34,9 +35,16 @@ add_library(srup_engine STATIC
     api_memory.cpp
     api_query.cpp
     api_engine.cpp
+    api_color.cpp
+    api_colorize.cpp
+    color_restore.cpp
+    color_restore_kernels.cu
+    colorize.cpp
+    colorize_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp
+    record_xmp.cpp
     record_json.cpp
 )
 
@@ -99,6 +107,8 @@ srup_link_kernel_objects(srup_mea srup_engine)
 target_include_directories(srup_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include)
 target_include_directories(srup_engine PRIVATE ${CUTLASS_DIR}/include ${CUTLASS_DIR}/tools/util/include)
 target_link_libraries(srup_engine PUBLIC CUDA::cudart_static windowscodecs ole32 mscms bcrypt)
+# libwebp: its headers for image_write.cpp only (a static library passes the link on to the DLL and the CLI)
+target_link_libraries(srup_engine PRIVATE webp)
 target_compile_definitions(srup_engine PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SRUP_STATIC)
 # Test-only switches (the environment variable SRUP_TEST_NO_MEMORY_CHECK): on in the dev preset, never in a release.
 option(SRUP_TEST_SWITCHES "Compile the test-only environment switches into the engine" OFF)
