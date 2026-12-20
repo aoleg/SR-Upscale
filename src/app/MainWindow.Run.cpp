@@ -1195,7 +1195,8 @@ namespace winrt::SRUpscale::implementation
                                                       post.color.Active() ? post.color.weight : 0.0, o.keepTint);
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         std::string const colorizeJson = post.color.Active() && post.color.colorize
-                                             ? ColorizeRecordJson(colorizer, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)))
+                                             ? ColorizeRecordJson(colorizer, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
+                                                                  post.color.chroma->local)
                                              : std::string();
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, colorJson, colorizeJson);
         std::string const name = ToUtf8(FileNameOf(item->path));
@@ -1434,7 +1435,6 @@ namespace winrt::SRUpscale::implementation
             }
             post.color.colorize = Ctx().engine.srup_colorize_apply;
             post.color.chroma = chroma->second;
-            post.color.chromaSize = SRUP_COLORIZE_INPUT;
             post.color.weight = ColorizeWeight(o.colorRestore, w.bwResidue);
             post.color.keepTint = o.keepTint;
             return post;

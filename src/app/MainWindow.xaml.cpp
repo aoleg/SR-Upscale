@@ -280,6 +280,9 @@ namespace winrt::SRUpscale::implementation
         KeepTintSlider().IsEnabled(on && !none);
         KeepTintValueBox().IsEnabled(on && !none);
         ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
+        // Always with a colorizer colours every picture anew from its lightness, colour photos included.
+        bool const recolorAll = o.colorRestore == ColorRestoreMode::Always && !colorizer.empty();
+        ColorizeAlwaysNote().Visibility(recolorAll ? Visibility::Visible : Visibility::Collapsed);
         m_loading = was;
     }
 

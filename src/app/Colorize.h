@@ -3,7 +3,8 @@
 // mode gives them. Plain C++ with no WinRT dependency; the engine's functions come in through EngineApi.
 //
 // A colorizer looks at the whole picture the engine upscales (after the pre-resize), squashed to 512 x 512, and
-// predicts its chroma once (2 x 512 x 512 floats, a few milliseconds on the card). The upscaler works on the picture
+// predicts its chroma once (2 x 512 x 512 floats, about 10 ms on the card; a colorizer trained for the hinted local pass
+// colours 3 x 3 tiles again, about 90 ms, and its chroma comes at the picture's own size). The upscaler works on the picture
 // as it is; ApplyOperations (ImageOps.h) puts the chroma on the result in the place of Restore colors, after Fidelity
 // and before Sharpen, so a change of mode or of Keep tone is reapplied at once with no GPU work, and a change
 // of colorizer needs one new prediction and no new upscale. A colorizer and a colour restoration model share the
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "EngineApi.h"
+#include "ImageOps.h"
 #include "Settings.h"
 
 namespace srup_app
@@ -34,14 +36,15 @@ namespace srup_app
     // Never: 0; Always: 1; Auto: by `residue` as above (a negative residue, not measured: 0).
     double ColorizeWeight(ColorRestoreMode mode, double residue);
 
-    // The chroma a colorizer predicted for one picture: a* then b*, size x size each (srup_colorize_predict).
-    using ChromaMap = std::shared_ptr<std::vector<float> const>;
+    // The chroma a colorizer predicted for one picture (ImageOps.h).
+    using ChromaMap = std::shared_ptr<ChromaPlanes const>;
     using ChromaMaps = std::map<std::string, ChromaMap>; // by colorizer id
 
     // The record's "colorize" object, as the command line writes it: {"model": ..., "strength": ..., "tone": ...}, the
     // strength being the share of the predicted colours in the result (the weight, less Keep tone), the tone the tone
-    // matching of the network's input (srup_colorize_options.tone; the app predicts with the engine's default).
-    std::string ColorizeRecordJson(std::string const& modelId, double strength, double tone = SRUP_COLORIZE_TONE);
+    // matching of the network's input (srup_colorize_options.tone; the app predicts with the engine's default), "local"
+    // whether the hinted local pass ran (the app leaves it to the model: the engine's default).
+    std::string ColorizeRecordJson(std::string const& modelId, double strength, bool local, double tone = SRUP_COLORIZE_TONE);
 
     class Colorizers
     {

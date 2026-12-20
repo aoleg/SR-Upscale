@@ -39,16 +39,27 @@ namespace srup_app
     // (srup_colorize_apply).
     using ColorApplyFn = srup_status (*)(const srup_color_transform*, const srup_color_apply_options*, float*, size_t);
     using ColorizeApplyFn = decltype(&srup_colorize_apply);
+    // The chroma a colorizer predicted for one picture (srup_colorize_predict): a* then b*, width x height each, 512 x
+    // 512 or, with the hinted local pass, the picture's own size.
+    struct ChromaPlanes
+    {
+        std::vector<float> ab;
+        int32_t width = 0;
+        int32_t height = 0;
+        bool local = false; // made with the local pass
+    };
     struct ColorStep
     {
         ColorApplyFn apply = nullptr; // the engine's srup_color_apply; nullptr = off
         srup_color_transform transform{};
         ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
-        std::shared_ptr<std::vector<float> const> chroma; // a* then b* planes, chromaSize square each
-        int32_t chromaSize = 0;
+        std::shared_ptr<ChromaPlanes const> chroma;      // for a colorizer
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
-        bool Active() const { return weight > 0 && (colorize ? chroma && chromaSize > 0 : apply != nullptr); }
+        bool Active() const
+        {
+            return weight > 0 && (colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
+        }
     };
 
     // Where an image being processed lies in the whole picture (the colorizer's chroma is stretched over the whole

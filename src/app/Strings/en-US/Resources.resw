@@ -45,6 +45,7 @@
   <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreLabel.Text" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreNever.Content" xml:space="preserve"><value>Never</value></data>
+  <data name="ColorizeAlwaysNote.Text" xml:space="preserve"><value>Always also recolors color photos, replacing their own colors. Auto colors only black-and-white ones.</value></data>
   <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model was found in the res\color folder.</value></data>
   <data name="ColorizeHeading" xml:space="preserve"><value>Colorize black and white</value></data>
   <data name="ColorizeHeadingNoGpu" xml:space="preserve"><value>Colorize (needs a graphics card)</value></data>

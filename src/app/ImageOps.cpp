@@ -389,7 +389,7 @@ namespace srup_app
         co.y = place.y;
         co.full_width = place.fullWidth;
         co.full_height = place.fullHeight;
-        if (color.colorize(color.chroma->data(), color.chromaSize, color.chromaSize, &co, rgb, width, height) != SRUP_OK)
+        if (color.colorize(color.chroma->ab.data(), color.chroma->width, color.chroma->height, &co, rgb, width, height) != SRUP_OK)
         {
             if (!original.empty()) std::copy(original.begin(), original.end(), rgb);
             return;
