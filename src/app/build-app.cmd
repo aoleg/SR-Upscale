@@ -13,7 +13,7 @@ set "APPDIR=%~dp0"
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
-    echo vswhere.exe not found: install Visual Studio 2022 or newer, or its Build Tools, with the C++ desktop workload.
+    echo vswhere.exe not found: install Visual Studio 2026 or newer ^(toolset v145^), or its Build Tools, with the C++ desktop workload.
     exit /b 1
 )
 set "MSBUILD="
