@@ -3,6 +3,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "srup.h"
 #include "video/Modes.h"
@@ -14,7 +15,6 @@ struct VideoModelOptions {
 };
 
 // Loads the engine (synchronous; the GPU lock is the caller's business). `table` receives the Creativity presets and
-// the values baked into the transformer, read from the engine's own model description (the C API has no call for
-// them). `describe` names what was loaded.
+// the values baked into the transformer (srup_get_timesteps). `describe` names what was loaded.
 srup_video::Status LoadVideoModels(const VideoModelOptions& o, srup_engine** engine, srup_video::TimestepTable& table,
                                    std::string& describe);

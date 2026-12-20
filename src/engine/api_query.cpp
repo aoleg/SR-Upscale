@@ -270,6 +270,42 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
     });
 }
 
+srup_status srup_get_timesteps(const wchar_t* path, int32_t list, float* out, int32_t capacity, int32_t* count) {
+    return api_guard([&] {
+        if (!count) throw ApiError(SRUP_E_INVALID_ARGUMENT, "count is null");
+        *count = 0;
+        if (capacity < 0 || (!out && capacity != 0)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null with a capacity");
+        std::vector<float> values;
+        if (list == 1 || list == 2 || list == 4) {
+            values = creativity_timesteps(list);
+        } else if (list == SRUP_TIMESTEPS_BAKED) {
+            if (!path) throw ApiError(SRUP_E_INVALID_ARGUMENT, "path is null");
+            const std::filesystem::path p(path);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(p, ec))
+                throw ApiError(SRUP_E_NOT_FOUND, "no such file: " + utf8_from_wide(p.wstring()));
+            SafeTensors st;
+            try {
+                st.open(p);
+                values = require_transformer(st).timesteps;
+            } catch (const HostOutOfMemory&) {
+                throw;
+            } catch (const std::exception& e) {
+                throw ApiError(SRUP_E_UNSUPPORTED_FILE, e.what());
+            }
+        } else {
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "list " + std::to_string(list) + " (0 for the baked timesteps, 1, 2 or 4)");
+        }
+        *count = static_cast<int32_t>(values.size());
+        if (out) {
+            if (capacity < *count)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "capacity " + std::to_string(capacity) + " below " + std::to_string(*count));
+            std::copy(values.begin(), values.end(), out);
+        }
+        return SRUP_OK;
+    });
+}
+
 srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out) {
     return srup_grid_compute_ex(width, height, scale, overlap, SRUP_TILING_FITTED, out);
 }

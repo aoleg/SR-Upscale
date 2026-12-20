@@ -148,6 +148,17 @@ SRUP_API void srup_file_info_init(srup_file_info* info);
    (kind SRUP_FILE_UNKNOWN, reason filled); errors only when the file cannot be read. */
 SRUP_API srup_status srup_identify_file(const wchar_t* path, srup_file_info* out);
 
+/* Timesteps, for a caller that sets srup_job_settings.timestep itself (such as video mode's sizes between the
+   scales). list SRUP_TIMESTEPS_BAKED: the values baked into the transformer file at `path`, in the file's order, found
+   as srup_engine_load finds them (header metadata, then a config.json beside the file, then the built-in lists);
+   reads the header and about 3 MiB of data, loads no weights; SRUP_E_UNSUPPORTED_FILE if the file is not a usable
+   transformer. list 1, 2 or 4: the nine Creativity presets (creativity 0 to 8) at that scale, the same for every
+   model; path is not read and may be NULL. *count gets how many values there are; out may be NULL with capacity 0 to
+   ask for the count only; otherwise capacity must be at least *count (SRUP_E_INVALID_ARGUMENT, *count still set). */
+#define SRUP_TIMESTEPS_BAKED 0
+SRUP_API srup_status srup_get_timesteps(const wchar_t* path, int32_t list, float* out, int32_t capacity,
+                                        int32_t* count);
+
 /* How a picture is cut into tiles. */
 typedef enum srup_tiling {
     /* The default: tiles fitted to the picture. One tile size per job, width and height chosen separately from 896

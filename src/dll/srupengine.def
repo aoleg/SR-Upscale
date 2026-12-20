@@ -12,6 +12,7 @@ EXPORTS
     srup_cancel_destroy
     srup_file_info_init
     srup_identify_file
+    srup_get_timesteps
     srup_grid_compute
     srup_grid_compute_ex
     srup_grid_tile

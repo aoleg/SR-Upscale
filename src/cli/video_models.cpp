@@ -1,20 +1,32 @@
 #include "video_models.h"
 
-#include "model_info.h"
-#include "safetensors.h"
-
 using namespace srup_video;
+
+namespace {
+
+// One list of srup_get_timesteps (SRUP_TIMESTEPS_BAKED, 1, 2 or 4).
+Status timesteps(const std::wstring& path, int32_t list, std::vector<float>& out) {
+    int32_t n = 0;
+    srup_status s = srup_get_timesteps(path.c_str(), list, nullptr, 0, &n);
+    if (s == SRUP_OK) {
+        out.resize(static_cast<size_t>(n));
+        s = srup_get_timesteps(path.c_str(), list, out.data(), n, &n);
+    }
+    if (s == SRUP_OK) return Status::Success();
+    std::string m = std::string("The transformer cannot be used: ") + srup_status_name(s);
+    const char* detail = srup_last_error_message();
+    if (detail && *detail) m += " (" + std::string(detail) + ")";
+    return Status::Error(s == SRUP_E_NOT_FOUND ? Code::NotFound : Code::InvalidArgument, m);
+}
+
+}  // namespace
 
 Status LoadVideoModels(const VideoModelOptions& o, srup_engine** engine, TimestepTable& table, std::string& describe) {
     *engine = nullptr;
-    table.x1 = srup::creativity_timesteps(1);
-    table.x2 = srup::creativity_timesteps(2);
-    table.x4 = srup::creativity_timesteps(4);
-    try {
-        srup::SafeTensors st(o.transformer);
-        table.baked = srup::require_transformer(st).timesteps;
-    } catch (const std::exception& e) {
-        return Status::Error(Code::InvalidArgument, std::string("The transformer cannot be used: ") + e.what());
+    for (auto [list, v] : {std::pair{SRUP_TIMESTEPS_BAKED, &table.baked}, std::pair{1, &table.x1}, std::pair{2, &table.x2},
+                           std::pair{4, &table.x4}}) {
+        Status s = timesteps(o.transformer, list, *v);
+        if (!s) return s;
     }
     srup_engine_options eo;
     srup_engine_options_init(&eo);
