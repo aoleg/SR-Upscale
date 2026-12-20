@@ -25,8 +25,9 @@ namespace srup_app
     struct VideoFacts
     {
         std::wstring path;
-        int32_t width = 0;  // stored size
+        int32_t width = 0;  // size as shown: the stored size, turned for a source shown turned (`rotation`)
         int32_t height = 0;
+        int32_t rotation = 0; // clockwise turn the container asks for: 0, 90, 180, 270 (QuarterTurn)
         double displayAspect = 0; // 0: width / height
         double frameRate = 0;
         bool variableFrameRate = false;
@@ -87,6 +88,14 @@ namespace srup_app
 
     // The key the measured speed is kept under: the transformer's fingerprint, or "stand-in" without a model.
     std::string SpeedKeyOf(std::string const& identity);
+
+    // A source shown turned (a phone video held upright: the container asks for a clockwise turn of 90, 180 or 270
+    // degrees) is shown, sized and stilled upright in the app; the files keep their stored pixels and the turn.
+    inline bool QuarterTurn(int32_t rotation) { return rotation == 90 || rotation == 270; }
+    // Turns `width` x `height` pixels of `bytesPerPixel` clockwise by `rotation` (0, 90, 180, 270; anything else is
+    // taken as 0) into `dst`, which holds the turned size (height x width for a quarter turn).
+    void TurnPixels(uint8_t const* src, int32_t width, int32_t height, size_t srcStride, int32_t bytesPerPixel, int32_t rotation,
+                    uint8_t* dst, size_t dstStride);
 
     // Why a job failed, where the window words it itself; Other: Error() as the video module put it.
     enum class VideoJobProblem

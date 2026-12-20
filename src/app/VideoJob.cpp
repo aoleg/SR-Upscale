@@ -1,6 +1,7 @@
 #include "VideoJob.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace srup_app
 {
@@ -73,5 +74,34 @@ namespace srup_app
                 return true;
             }
         return false;
+    }
+}
+
+namespace srup_app
+{
+    void TurnPixels(uint8_t const* src, int32_t width, int32_t height, size_t srcStride, int32_t bytesPerPixel, int32_t rotation,
+                    uint8_t* dst, size_t dstStride)
+    {
+        size_t const bpp = size_t(bytesPerPixel);
+        if (rotation != 90 && rotation != 180 && rotation != 270)
+        {
+            for (int32_t y = 0; y < height; ++y) std::memcpy(dst + size_t(y) * dstStride, src + size_t(y) * srcStride, size_t(width) * bpp);
+            return;
+        }
+        int32_t const outW = QuarterTurn(rotation) ? height : width;
+        int32_t const outH = QuarterTurn(rotation) ? width : height;
+        for (int32_t y = 0; y < outH; ++y)
+        {
+            uint8_t* o = dst + size_t(y) * dstStride;
+            for (int32_t x = 0; x < outW; ++x, o += bpp)
+            {
+                // The stored pixel shown at (x, y) after the clockwise turn.
+                int32_t sx, sy;
+                if (rotation == 90) sx = y, sy = height - 1 - x;
+                else if (rotation == 270) sx = width - 1 - y, sy = x;
+                else sx = width - 1 - x, sy = height - 1 - y;
+                std::memcpy(o, src + size_t(sy) * srcStride + size_t(sx) * bpp, bpp);
+            }
+        }
     }
 }

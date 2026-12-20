@@ -42,14 +42,21 @@ namespace srup_app
             }
         }
 
-        // A Bgra32 frame (A = 255) as the viewer's picture.
-        std::shared_ptr<HostImage const> ImageOf(sv::Frame const& f)
+        // A Bgra32 frame (A = 255) as the viewer's picture, turned upright for a source shown turned.
+        std::shared_ptr<HostImage const> ImageOf(sv::Frame const& f, int32_t rotation)
         {
             if (f.Empty() || f.format != sv::PixelFormat::Bgra32 || f.width <= 0 || f.height <= 0) return nullptr;
             auto image = std::make_shared<HostImage>();
-            if (!image->Allocate(uint32_t(f.width), uint32_t(f.height))) return nullptr;
-            for (int32_t y = 0; y < f.height; ++y) std::memcpy(image->Row(uint32_t(y)), f.data[0] + ptrdiff_t(y) * f.stride[0], size_t(f.width) * 4);
+            bool const quarter = QuarterTurn(rotation);
+            if (!image->Allocate(uint32_t(quarter ? f.height : f.width), uint32_t(quarter ? f.width : f.height))) return nullptr;
+            TurnPixels(f.data[0], f.width, f.height, size_t(f.stride[0]), 4, rotation, image->Row(0), image->stride);
             return image;
+        }
+
+        // The app works with a turned source as shown: its sizes, those of its output, its frames and stills.
+        void Upright(int32_t rotation, int32_t& width, int32_t& height)
+        {
+            if (QuarterTurn(rotation)) std::swap(width, height);
         }
 
         sv::OutputMode ModeOf(VideoMode m)
@@ -108,7 +115,10 @@ namespace srup_app
             f.path = s.path;
             f.width = s.width;
             f.height = s.height;
+            f.rotation = s.rotation;
+            Upright(s.rotation, f.width, f.height);
             f.displayAspect = s.displayAspect.Valid() ? s.displayAspect.Value() : 0.0;
+            if (QuarterTurn(s.rotation) && f.displayAspect > 0) f.displayAspect = 1.0 / f.displayAspect;
             f.frameRate = s.frameRate.Value();
             f.variableFrameRate = s.variableFrameRate;
             f.durationSeconds = s.durationSeconds;
@@ -145,6 +155,7 @@ namespace srup_app
             info.source = FactsOf(d.source);
             info.outWidth = d.plan.width;
             info.outHeight = d.plan.height;
+            Upright(d.source.rotation, info.outWidth, info.outHeight);
             info.framesDone = d.framesDone;
             info.resumedBefore = d.resumedBefore;
             info.frameFunction = d.processorIdentity;
@@ -160,9 +171,13 @@ namespace srup_app
                 : m_reader(std::move(reader)), m_options(std::move(options))
             {
                 sv::SourceInfo const& s = m_reader->Info();
+                // An output carries its source's turn, so both sides of the player are turned alike.
+                m_rotation = s.rotation;
                 m_info.width = s.width;
                 m_info.height = s.height;
+                Upright(m_rotation, m_info.width, m_info.height);
                 m_info.displayAspect = s.displayAspect.Valid() ? s.displayAspect.Value() : 0.0;
+                if (QuarterTurn(m_rotation) && m_info.displayAspect > 0) m_info.displayAspect = 1.0 / m_info.displayAspect;
                 m_info.timeBase = {s.timeBase.num, s.timeBase.den};
                 m_info.frameRate = s.frameRate.Value();
                 m_info.variableFrameRate = s.variableFrameRate;
@@ -258,7 +273,7 @@ namespace srup_app
             {
                 ReadResult const r = ResultOf(s.code);
                 if (r != ReadResult::Ok) return r;
-                out.image = ImageOf(f);
+                out.image = ImageOf(f, m_rotation);
                 if (!out.image) return ReadResult::Error;
                 m_lastPts = f.pts;
                 out.pts = f.pts + m_offset;
@@ -269,6 +284,7 @@ namespace srup_app
             std::unique_ptr<sv::Reader> m_reader;
             ModuleSourceOptions m_options;
             FrameSourceInfo m_info;
+            int32_t m_rotation = 0;
             int64_t m_offset = 0;
             int64_t m_lastPts = sv::kNoTimestamp; // the file's own, of the last frame handed out
             bool m_switched = false;
@@ -696,6 +712,7 @@ namespace srup_app
                 if (!sv::PlanOutput(info, ModeOf(mode), plan)) return false;
                 width = plan.width;
                 height = plan.height;
+                Upright(info.rotation, width, height);
                 return true;
             }
 
@@ -742,7 +759,10 @@ namespace srup_app
                 sv::Frame resampled;
                 if (plan.resample)
                 {
-                    s = sv::ResampleBicubic(frame, plan.resampleWidth, plan.resampleHeight, resampled);
+                    // The frame comes from the player, upright: so is the size it is resampled to.
+                    int32_t rw = plan.resampleWidth, rh = plan.resampleHeight;
+                    Upright(info.rotation, rw, rh);
+                    s = sv::ResampleBicubic(frame, rw, rh, resampled);
                     if (!s)
                     {
                         error = s.message;
