@@ -21,4 +21,10 @@ namespace srup_video
     // The libraries' licence as avcodec_license() reports it ("LGPL version 3 or later"). Empty before a load.
     // LoadFFmpeg refuses libraries that report a GPL or nonfree licence.
     std::string FFmpegLicense();
+
+    // FFmpeg's own messages go to stderr from this level up (FFmpeg's AV_LOG_* values: 8 fatal, 16 error, 24 warning,
+    // 32 info). The default is 8: decoding right after a seek into an open GOP reports the missing reference pictures
+    // as errors, which is expected there; failures reach the caller as a Status anyway. Takes effect at once, or at
+    // the load when called before it.
+    void SetFFmpegLogLevel(int level);
 }

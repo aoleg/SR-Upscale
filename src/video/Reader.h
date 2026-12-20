@@ -52,8 +52,11 @@ namespace srup_video
 
         // For a file that is still being written (the job's output, for the player): returns how many bytes from the
         // start may be read now (Job::Progress().committedBytes). Reads never go past it; when the readable part is
-        // used up, Next returns Code::NotYet and can be called again later, when the length has grown. Null = the
-        // file is complete. Called from the reading thread only; it must be cheap and thread-safe on the caller's side.
+        // used up, Next returns Code::NotYet and can be called again later, when the length has grown. Every frame of
+        // the readable part is handed out before NotYet (with deinterlacing, all but the last, which needs the next
+        // one); a file being written therefore never ends with EndOfStream: the caller knows from the job when it is
+        // finished. Null = the file is complete. Called from the reading thread only; it must be cheap and
+        // thread-safe on the caller's side.
         std::function<uint64_t()> readableLength;
 
         std::vector<int32_t> copyStreams; // source stream indexes whose packets go to onPacket
