@@ -579,7 +579,7 @@ namespace winrt::SRUpscale::implementation
         void ApplyPaneGroupRule();
         void UpdatePaneSummaries();
         int m_queueKinds = 0; // srup_app::QueueKinds of the queue when the rule last looked
-        // The Creativity a new video job takes (one place, so that a pin for videos is one line: video plan 12.8).
+        // The Creativity a new video job takes: the one slider's value, full range, no pin (video plan 12.8, owner's decision).
         int32_t VideoCreativity() const;
         // The rewrites of finished MP4s running (RewriteVideo): closing the window cancels them.
         struct RewriteState
