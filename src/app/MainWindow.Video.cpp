@@ -925,6 +925,7 @@ namespace winrt::SRUpscale::implementation
             {
                 PauseVideoText().Text(label);
                 Automation::AutomationProperties::SetName(PauseVideoButton(), label);
+                ToolTipService::SetToolTip(PauseVideoButton(), box_value(Str(paused ? L"ContinueVideoTip" : L"PauseVideoTip")));
             }
             PauseVideoButton().IsEnabled(!m_videoStopping);
         }

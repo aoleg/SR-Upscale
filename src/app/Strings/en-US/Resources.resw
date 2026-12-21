@@ -21,11 +21,11 @@
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
-  <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4 when it is finished</value></data>
+  <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
   <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>
-  <data name="AfterInterruptedNote.Text" xml:space="preserve"><value>A video whose upscale was paused by closing the program, or stopped by a crash, is kept as a fragmented MP4. It plays in most players; some televisions and editors need a standard MP4. The rewrite copies the file once, without encoding it again. MKV files need no rewrite.</value></data>
-  <data name="AfterInterruptedRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>After a video that was interrupted</value></data>
-  <data name="AfterInterruptedRadios.Header" xml:space="preserve"><value>After a video that was interrupted</value></data>
+  <data name="AfterInterruptedNote.Text" xml:space="preserve"><value>An interrupted MP4 is saved as a fragmented MP4. Some TVs and editors need a standard MP4. Rewriting does not re-encode.</value></data>
+  <data name="AfterInterruptedRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>After an interrupted video</value></data>
+  <data name="AfterInterruptedRadios.Header" xml:space="preserve"><value>After an interrupted video</value></data>
   <data name="AfterLabelText.Text" xml:space="preserve"><value>After</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
@@ -33,7 +33,7 @@
   <data name="AutoDetailTier" xml:space="preserve"><value>{0} at tier {1}, {2}</value></data>
   <data name="BeforeLabelText.Text" xml:space="preserve"><value>Before</value></data>
   <data name="BucketsHeader.Text" xml:space="preserve"><value>Training buckets</value></data>
-  <data name="BucketsIntro.Text" xml:space="preserve"><value>These settings apply when “Resize before” is “Auto (training buckets)”.</value></data>
+  <data name="BucketsIntro.Text" xml:space="preserve"><value>Used when Resize before is Auto (training buckets).</value></data>
   <data name="CancelButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="ChooseFolderCommand" xml:space="preserve"><value>Choose folder...</value></data>
   <data name="ChooseVaeFolderCommand" xml:space="preserve"><value>Choose VAE folder...</value></data>
@@ -42,16 +42,19 @@
   <data name="ColorFixLabel.Text" xml:space="preserve"><value>Color fix</value></data>
   <data name="ColorFixNone.Content" xml:space="preserve"><value>None</value></data>
   <data name="ColorFixWavelet.Content" xml:space="preserve"><value>Wavelet</value></data>
+  <data name="ColorFixRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Pulls the result's colors toward the original's.</value></data>
   <data name="ColorModelCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color model</value></data>
   <data name="ColorModelLabel.Text" xml:space="preserve"><value>Color model</value></data>
+  <data name="ColorModelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Color correction for faded prints, or a colorizer for black-and-white pictures.</value></data>
   <data name="ColorRestoreAlways.Content" xml:space="preserve"><value>Always</value></data>
   <data name="ColorRestoreAuto.Content" xml:space="preserve"><value>Auto</value></data>
-  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Corrects the faded colors of old prints, or, with a colorizer as the color model, gives black-and-white pictures colors: Auto where the picture needs it, Always on every picture, Never.</value></data>
+  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed.</value></data>
   <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreLabel.Text" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreNever.Content" xml:space="preserve"><value>Never</value></data>
-  <data name="ColorizeAlwaysNote.Text" xml:space="preserve"><value>Always also recolors color photos, replacing their own colors. Auto colors only black-and-white ones.</value></data>
-  <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model was found in the res\color folder.</value></data>
+  <data name="ColorRestoreRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed.</value></data>
+  <data name="ColorizeAlwaysNote.Text" xml:space="preserve"><value>Always also recolors color photos. Auto colors only black-and-white ones.</value></data>
+  <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model in the res\color folder.</value></data>
   <data name="ColorizeHeading" xml:space="preserve"><value>Colorize black and white</value></data>
   <data name="ColorizeHeadingNoGpu" xml:space="preserve"><value>Colorize (needs a graphics card)</value></data>
   <data name="ColorizeItem" xml:space="preserve"><value>Colorize: {0}</value></data>
@@ -59,18 +62,20 @@
   <data name="ConditionOnlyIfLarger.Content" xml:space="preserve"><value>Only if larger</value></data>
   <data name="ConditionOnlyIfSmaller.Content" xml:space="preserve"><value>Only if smaller</value></data>
   <data name="ContinueVideo" xml:space="preserve"><value>Continue</value></data>
+  <data name="ContinueVideoTip" xml:space="preserve"><value>Continue the video from where it stopped</value></data>
   <data name="CopyStatus" xml:space="preserve"><value>Copying the result…</value></data>
-  <data name="CreateFolderFailedMessage" xml:space="preserve"><value>The program's models folder {0} does not exist and cannot be created: {1}. Choose a folder for the models elsewhere, or move SR Upscale to a folder you can write to.</value></data>
+  <data name="CreateFolderFailedMessage" xml:space="preserve"><value>Cannot create the models folder {0}: {1}. Choose another folder, or move SR Upscale to a folder you can write to.</value></data>
   <data name="CreateFolderFailedTitle" xml:space="preserve"><value>Models folder cannot be created</value></data>
   <data name="CreativityLabel.Text" xml:space="preserve"><value>Creativity</value></data>
-  <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much new fine detail the upscaler draws. Lower keeps the original look; higher adds pores, hair and texture, and also sharpens noise already in the picture.</value></data>
+  <data name="CreativityRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much new detail the model adds. Higher values also sharpen noise.</value></data>
+  <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much new detail the model adds. Higher values also sharpen noise.</value></data>
   <data name="CreativitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Creativity</value></data>
   <data name="CreativityValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Creativity value</value></data>
   <data name="DetailSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Detail and grain</value></data>
   <data name="DetailSliderFaithful.Text" xml:space="preserve"><value>More faithful</value></data>
   <data name="DetailSliderFaster.Text" xml:space="preserve"><value>Faster</value></data>
   <data name="DetailSliderHeader.Text" xml:space="preserve"><value>Detail and grain</value></data>
-  <data name="DetailSliderNote.Text" xml:space="preserve"><value>How much fine detail or grain makes a picture get the faithful recipe instead of the cheap one. A printed screen always gets the cheap one, which removes its dots.</value></data>
+  <data name="DetailSliderNote.Text" xml:space="preserve"><value>Toward More faithful, more pictures get the slower faithful recipe. Halftone prints always get the cheap one, which removes the dots.</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>New random seed</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>New random seed</value></data>
   <data name="DividerName" xml:space="preserve"><value>Before and after divider</value></data>
@@ -80,13 +85,13 @@
   <data name="DownloadChoicePlain" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="DownloadCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File to download</value></data>
   <data name="DownloadCombo.PlaceholderText" xml:space="preserve"><value>Choose a file</value></data>
-  <data name="DownloadComboNone" xml:space="preserve"><value>Every file offered for download is here</value></data>
+  <data name="DownloadComboNone" xml:space="preserve"><value>All models are downloaded</value></data>
   <data name="DownloadComboPlaceholder" xml:space="preserve"><value>Choose a file</value></data>
   <data name="DownloadConnecting" xml:space="preserve"><value>{0}: connecting…</value></data>
   <data name="DownloadLabel.Text" xml:space="preserve"><value>Download</value></data>
   <data name="DownloadModelButton" xml:space="preserve"><value>Download a model</value></data>
   <data name="DownloadModelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Download models</value></data>
-  <data name="DownloadModelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Download models: the files offered, their sizes and the graphics memory each needs</value></data>
+  <data name="DownloadModelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose models to download</value></data>
   <data name="DownloadModelsButtonText.Text" xml:space="preserve"><value>Download models</value></data>
   <data name="DownloadModelsCommand" xml:space="preserve"><value>Download models...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
@@ -97,13 +102,13 @@
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
   <data name="DownloadNameTaef1" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
-  <data name="DownloadNoteBf16" xml:space="preserve"><value>The full model at full precision. Suggested for cards with 16 GB or more.</value></data>
-  <data name="DownloadNoteColorize" xml:space="preserve"><value>For Restore colors: gives black-and-white photographs colours, on the graphics card. Listed under Color model once downloaded.</value></data>
-  <data name="DownloadNoteFlash" xml:space="preserve"><value>A lighter, faster model for quick jobs and video. For stills the full model keeps more detail.</value></data>
-  <data name="DownloadNoteInt8" xml:space="preserve"><value>The full model, made smaller. Suggested for cards with less than 16 GB.</value></data>
+  <data name="DownloadNoteBf16" xml:space="preserve"><value>Full precision. For cards with 16 GB or more.</value></data>
+  <data name="DownloadNoteColorize" xml:space="preserve"><value>Colorizes black-and-white photos. Choose it under Color model.</value></data>
+  <data name="DownloadNoteFlash" xml:space="preserve"><value>Faster, for quick jobs and video. Less detail than the full model.</value></data>
+  <data name="DownloadNoteInt8" xml:space="preserve"><value>Recommended. Needs less graphics memory.</value></data>
   <data name="DownloadNoteNeeds" xml:space="preserve"><value>The {0} ({1}) is downloaded with it.</value></data>
-  <data name="DownloadNoteTaef1" xml:space="preserve"><value>For Fast VAE (Settings, Engine): a tiny stand-in for the VAE, faster and a little less faithful.</value></data>
-  <data name="DownloadNoteVae" xml:space="preserve"><value>Every model needs it; it comes with the first model downloaded.</value></data>
+  <data name="DownloadNoteTaef1" xml:space="preserve"><value>For Fast VAE (Settings &gt; Engine): faster, slightly less faithful.</value></data>
+  <data name="DownloadNoteVae" xml:space="preserve"><value>Needed by every model. Comes with the first model.</value></data>
   <data name="DownloadPause" xml:space="preserve"><value>Pause</value></data>
   <data name="DownloadPaused" xml:space="preserve"><value>{0}: paused at {1} of {2}</value></data>
   <data name="DownloadProgress" xml:space="preserve"><value>{0}: {1} of {2}, {3}/s, about {4} left</value></data>
@@ -113,37 +118,39 @@
   <data name="DownloadRetry" xml:space="preserve"><value>Try again</value></data>
   <data name="DownloadStopped" xml:space="preserve"><value>{0}: stopped at {1} of {2}</value></data>
   <data name="DownloadVaeCommand" xml:space="preserve"><value>Download VAE ({0})...</value></data>
-  <data name="DownloadVerifying" xml:space="preserve"><value>{0}: checking the file, {1} %</value></data>
+  <data name="DownloadVerifying" xml:space="preserve"><value>{0}: verifying, {1} %</value></data>
   <data name="DropCaptionAdd" xml:space="preserve"><value>Add to queue</value></data>
   <data name="DropCaptionOpen" xml:space="preserve"><value>Open</value></data>
   <data name="EjectButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Eject model</value></data>
-  <data name="EjectButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Eject the model and free GPU and host memory</value></data>
-  <data name="EmptyHintText" xml:space="preserve"><value>Drop images or a folder anywhere on this window, or use Open.</value></data>
+  <data name="EjectButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Unload the model and free graphics and system memory</value></data>
+  <data name="EmptyHintText" xml:space="preserve"><value>Drop images, videos or folders here, or use Open.</value></data>
   <data name="EngineMissingMessage" xml:space="preserve"><value>srupengine.dll is not in the program folder. Copy the whole SR Upscale folder again.</value></data>
   <data name="EngineMissingTitle" xml:space="preserve"><value>Engine not found</value></data>
-  <data name="EngineNote.Text" xml:space="preserve"><value>With FlashAttention-2 off, the reference attention kernel is used. With fused INT8 kernels off, an INT8 checkpoint is expanded to BF16 when it loads. Changing these discards computed tiles.</value></data>
+  <data name="EngineNote.Text" xml:space="preserve"><value>FlashAttention-2 off: slower. Fused INT8 off: INT8 models need as much memory as BF16. A change discards computed tiles.</value></data>
   <data name="EngineSection.Text" xml:space="preserve"><value>Engine</value></data>
   <data name="EngineUnusableMessage" xml:space="preserve"><value>srupengine.dll could not be loaded ({0}). Copy the whole SR Upscale folder again.</value></data>
   <data name="EngineUnusableTitle" xml:space="preserve"><value>Engine cannot start</value></data>
-  <data name="EngineVersionMessage" xml:space="preserve"><value>This srupengine.dll has interface version {0}; this SR Upscale needs version {1}. Copy the whole SR Upscale folder again.</value></data>
+  <data name="EngineVersionMessage" xml:space="preserve"><value>srupengine.dll is version {0}; this SR Upscale needs {1}. Copy the whole SR Upscale folder again.</value></data>
   <data name="ErrorNoGraphicsMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
   <data name="ErrorNoHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ErrorNoModel" xml:space="preserve"><value>no model loaded</value></data>
-  <data name="ErrorSameResultName" xml:space="preserve"><value>not upscaled, because {0} gets the same result name ({1})</value></data>
+  <data name="ErrorSameResultName" xml:space="preserve"><value>not upscaled: {0} has the same result name ({1})</value></data>
   <data name="ErrorUnreadable" xml:space="preserve"><value>the image could not be read</value></data>
   <data name="ErrorWrite" xml:space="preserve"><value>could not be written: {0}</value></data>
   <data name="FaithfulCombo.Header" xml:space="preserve"><value>Faithful recipe</value></data>
   <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
-  <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
+  <data name="FaithfulNote.Text" xml:space="preserve"><value>Slightly reduced is about twice as fast. Full size gives the model the whole bucket.</value></data>
   <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
-  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about a quarter faster (a third with Flash) and needs about 0.8 GB less graphics memory. With the 4B model, results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. It always runs in BF16. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
+  <data name="FastVaeNote.Text" xml:space="preserve"><value>About a quarter faster and 0.8 GB less graphics memory. Results can be slightly darker (Color fix: Wavelet corrects it) and grainier. Downloads 10 MB on first use.</value></data>
   <data name="FastVaeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FastVaeSwitch.Header" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
-  <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 is the upscaled image only, 1 is the original enlarged with bicubic</value></data>
+  <data name="FidelityRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Blends in the enlarged original: 0 is the upscale only, 1 the original only.</value></data>
+  <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Blends in the enlarged original: 0 is the upscale only, 1 the original only.</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fidelity</value></data>
   <data name="FidelityValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fidelity value</value></data>
   <data name="FilesInParallelLabel.Text" xml:space="preserve"><value>Files in parallel</value></data>
+  <data name="ParallelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Files read ahead and saved in the background while one is upscaled.</value></data>
   <data name="FilterAllFiles" xml:space="preserve"><value>All files</value></data>
   <data name="FilterImages" xml:space="preserve"><value>Images</value></data>
   <data name="FilterImagesAndVideos" xml:space="preserve"><value>Images and videos</value></data>
@@ -158,14 +165,14 @@
   <data name="FitStretch.Content" xml:space="preserve"><value>Stretch</value></data>
   <data name="FlashAttentionSwitch.Header" xml:space="preserve"><value>FlashAttention-2</value></data>
   <data name="FlashAttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>FlashAttention-2</value></data>
-  <data name="FolderMissingMessage" xml:space="preserve"><value>The models folder {0} does not exist. If it is on a drive that is not connected, connect it; otherwise choose another folder.</value></data>
+  <data name="FolderMissingMessage" xml:space="preserve"><value>Models folder {0} not found. Connect its drive or choose another folder.</value></data>
   <data name="FolderMissingTitle" xml:space="preserve"><value>Models folder not found</value></data>
   <data name="FormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File format</value></data>
   <data name="FormatCombo.Header" xml:space="preserve"><value>File format</value></data>
   <data name="FormatJpeg.Content" xml:space="preserve"><value>JPEG</value></data>
-  <data name="FormatNoteJpeg" xml:space="preserve"><value>Smaller files, with full colour resolution (no chroma subsampling). The file stores the settings it was made with: opening it again restores them.</value></data>
-  <data name="FormatNotePng" xml:space="preserve"><value>Lossless. The file stores the settings it was made with: opening it again restores them.</value></data>
-  <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless and usually smaller than PNG, at most 16383 pixels on a side. The file stores the settings it was made with: opening it again restores them.</value></data>
+  <data name="FormatNoteJpeg" xml:space="preserve"><value>Smaller files, full color resolution. Opening a result restores its settings.</value></data>
+  <data name="FormatNotePng" xml:space="preserve"><value>Lossless. Opening a result restores its settings.</value></data>
+  <data name="FormatNoteWebp" xml:space="preserve"><value>Lossless, usually smaller than PNG, up to 16383 pixels a side. Opening a result restores its settings.</value></data>
   <data name="FormatPng.Content" xml:space="preserve"><value>PNG</value></data>
   <data name="FormatWebp.Content" xml:space="preserve"><value>WebP (lossless)</value></data>
   <data name="FrameBackButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Previous frame</value></data>
@@ -178,29 +185,31 @@
   <data name="GpuList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Graphics cards</value></data>
   <data name="GpuMemory" xml:space="preserve"><value>{0} GB</value></data>
   <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
-  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
-  <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
+  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles. Each card loads its own copy of the model.</value></data>
+  <data name="GreyNote.Text" xml:space="preserve"><value>Black-and-white and toned sources (such as sepia) are saved as greyscale: no tint, smaller files.</value></data>
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
   <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
-  <data name="SendToNote.Text" xml:space="preserve"><value>Select pictures or folders in Explorer, right-click, Send to, SR Upscale: they join the queue of the open window, or open one. Only this copy of SR Upscale is added.</value></data>
+  <data name="SendToNote.Text" xml:space="preserve"><value>In Explorer, right-click pictures or folders, then Send to &gt; SR Upscale to add them to the queue.</value></data>
   <data name="SendToSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
   <data name="SendToSwitch.Header" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
   <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="GreySwitch.Header" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
   <data name="IncludeSkippedButton.Content" xml:space="preserve"><value>Include them</value></data>
+  <data name="IncludeSkippedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add the skipped earlier results to the queue</value></data>
   <data name="Int8AttentionSwitch.Header" xml:space="preserve"><value>INT8 attention (approximate, faster)</value></data>
   <data name="Int8AttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>INT8 attention</value></data>
-  <data name="Int8FusedSwitch.Header" xml:space="preserve"><value>Fused INT8 kernels (INT8 checkpoints)</value></data>
+  <data name="Int8FusedSwitch.Header" xml:space="preserve"><value>Fused INT8 kernels (INT8 models)</value></data>
   <data name="Int8FusedSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fused INT8 kernels</value></data>
   <data name="JpegQualityBox.Header" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="JpegQualityBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>JPEG quality</value></data>
   <data name="KeepTintLabel.Text" xml:space="preserve"><value>Keep tone</value></data>
-  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 gives the new colors fully, 1 gives the original's tone back (a restored picture's brightness and contrast are corrected either way)</value></data>
+  <data name="KeepTintRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0 uses the new colors; 1 keeps the original's tone.</value></data>
+  <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 uses the new colors; 1 keeps the original's tone.</value></data>
   <data name="KeepTintSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tone</value></data>
   <data name="KeepTintValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep tone value</value></data>
   <data name="MinimumTierCombo.Header" xml:space="preserve"><value>Minimum tier</value></data>
-  <data name="MinimumTierNote.Text" xml:space="preserve"><value>A source too small even for this tier is skipped and listed in the report.</value></data>
+  <data name="MinimumTierNote.Text" xml:space="preserve"><value>Smaller sources are skipped and listed in the report.</value></data>
   <data name="ModelCombo.PlaceholderText" xml:space="preserve"><value>No model</value></data>
   <data name="ModelCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model checkpoint</value></data>
   <data name="ModelComboEmpty" xml:space="preserve"><value>No model: choose a folder or download</value></data>
@@ -208,11 +217,11 @@
   <data name="ModelComboPlaceholder" xml:space="preserve"><value>No model</value></data>
   <data name="ModelHeader.Text" xml:space="preserve"><value>Model</value></data>
   <data name="ModelList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Model files</value></data>
-  <data name="ModelListEmpty" xml:space="preserve"><value>No model files found. Put .safetensors files into the models folder, or choose another folder.</value></data>
-  <data name="ModelMemoryWarning" xml:space="preserve"><value>The graphics card may not have enough free memory: this model needs about {0}, {1} available.</value></data>
+  <data name="ModelListEmpty" xml:space="preserve"><value>No model files found. Download models or choose another folder.</value></data>
+  <data name="ModelMemoryWarning" xml:space="preserve"><value>May not fit: the model needs about {0} of graphics memory, {1} is free.</value></data>
   <data name="ModelGpuMissing" xml:space="preserve"><value>A graphics card you chose is not available or not supported.</value></data>
   <data name="ModelGpuUsing" xml:space="preserve"><value>Using {0}.</value></data>
-  <data name="ModelMemoryWarningCard" xml:space="preserve"><value>{2} may not have enough free memory: this model needs about {0} on each card, {1} available.</value></data>
+  <data name="ModelMemoryWarningCard" xml:space="preserve"><value>{2} may not fit the model: it needs about {0} per card, {1} is free.</value></data>
   <data name="ModelNone" xml:space="preserve"><value>no model</value></data>
   <data name="ModelProblemHostMemory" xml:space="preserve"><value>the system is out of memory</value></data>
   <data name="ModelProblemMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
@@ -243,49 +252,49 @@
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
   <data name="MsgCopyFailed" xml:space="preserve"><value>The result could not be copied: {0}</value></data>
-  <data name="MsgDeviceLost" xml:space="preserve"><value>The graphics card stopped responding, and the model was unloaded. Press Upscale to load it again.</value></data>
+  <data name="MsgDeviceLost" xml:space="preserve"><value>The graphics card stopped responding and the model was unloaded. Press Upscale to reload it.</value></data>
   <data name="MsgDownloadCannotWrite" xml:space="preserve"><value>The {0} cannot be saved in {1}: {2}.</value></data>
-  <data name="MsgDownloadDamaged" xml:space="preserve"><value>The downloaded {0} is damaged: its checksum does not match. The file was deleted.</value></data>
-  <data name="MsgDownloadDiskFull" xml:space="preserve"><value>Not enough disk space for the {0} in {1}: it needs {2}, and {3} is free.</value></data>
+  <data name="MsgDownloadDamaged" xml:space="preserve"><value>The downloaded {0} was damaged and deleted. Download it again.</value></data>
+  <data name="MsgDownloadDiskFull" xml:space="preserve"><value>Not enough disk space for the {0} in {1}: needs {2}, {3} free.</value></data>
   <data name="MsgDownloadDone" xml:space="preserve"><value>The {0} is downloaded.</value></data>
   <data name="MsgDownloadHttp" xml:space="preserve"><value>The server refused the download of the {0} ({1}).</value></data>
-  <data name="MsgDownloadNetwork" xml:space="preserve"><value>The download of the {0} stopped: {1}. It continues from where it stopped when you resume it.</value></data>
-  <data name="MsgEngineChoices" xml:space="preserve"><value> Made with attention {0} and INT8 path {1}; the engine settings here are kept.</value></data>
-  <data name="MsgHostMemory" xml:space="preserve"><value>The system is out of memory, so the graphics card was not used. Close programs or files that use a lot of memory, then try again.</value></data>
+  <data name="MsgDownloadNetwork" xml:space="preserve"><value>The download of the {0} stopped: {1}. Resume continues where it stopped.</value></data>
+  <data name="MsgEngineChoices" xml:space="preserve"><value> Made with attention {0} and INT8 {1}; your engine settings are kept.</value></data>
+  <data name="MsgHostMemory" xml:space="preserve"><value>The system is out of memory. Close programs that use a lot of memory, then try again.</value></data>
   <data name="MsgMissingMany" xml:space="preserve"><value>{0} items were not found.</value></data>
   <data name="MsgMissingOne" xml:space="preserve"><value>“{0}” was not found.</value></data>
   <data name="MsgModelLoadFailed" xml:space="preserve"><value>The model could not be loaded: {0}</value></data>
-  <data name="MsgModelNoMemory" xml:space="preserve"><value>Not enough free graphics memory to load the model: it needs about {0}, and {1} is available. Close programs that use the graphics card{2}, then press Upscale to try again.</value></data>
+  <data name="MsgModelNoMemory" xml:space="preserve"><value>Not enough graphics memory to load the model: needs about {0}, {1} free. Close programs that use the graphics card{2}, then press Upscale.</value></data>
   <data name="MsgModelNotInstalled" xml:space="preserve"><value> Made with {0}, which is not installed; using {1}.</value></data>
   <data name="MsgNoEngineYet" xml:space="preserve"><value>The engine is still starting.</value></data>
   <data name="MsgNoImagesInFolder" xml:space="preserve"><value>No images were found in “{0}”.</value></data>
-  <data name="MsgNoModelToRun" xml:space="preserve"><value>There is no model to upscale with. Choose the folder with the model files, or download a model: both are in the model list.</value></data>
+  <data name="MsgNoModelToRun" xml:space="preserve"><value>No model. Choose the models folder or download models from the model list.</value></data>
   <data name="MsgNotImageOne" xml:space="preserve"><value>Windows cannot open “{0}” as an image.</value></data>
-  <data name="MsgNotImagesMany" xml:space="preserve"><value>{0} files are not images Windows can open and were left out.</value></data>
-  <data name="MsgNothingToCopy" xml:space="preserve"><value>There is no result to copy yet. Upscale the picture first.</value></data>
+  <data name="MsgNotImagesMany" xml:space="preserve"><value>{0} files left out: not images Windows can open.</value></data>
+  <data name="MsgNothingToCopy" xml:space="preserve"><value>Nothing to copy yet. Upscale the picture first.</value></data>
   <data name="MsgNothingToOpen" xml:space="preserve"><value>Nothing here can be opened as an image.</value></data>
-  <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” holds only earlier results. Use “Include them” to upscale them again.</value></data>
+  <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” has only earlier results. Use “Include them” to upscale them again.</value></data>
   <data name="MsgPasteFailed" xml:space="preserve"><value>The picture could not be pasted: {0}</value></data>
   <data name="MsgDropFailed" xml:space="preserve"><value>The dropped files could not be added: {0}</value></data>
   <data name="MsgPreviewFailed" xml:space="preserve"><value>The preview could not be computed: {0}</value></data>
-  <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved as usual.</value></data>
+  <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved.</value></data>
   <data name="MsgRestoreAfterRun" xml:space="preserve"><value>Settings can be applied when the run ends.</value></data>
   <data name="MsgResultDuringRun" xml:space="preserve"><value>{0} is an SR Upscale result. Its settings can be applied when the run ends.</value></data>
   <data name="MsgResultNewer" xml:space="preserve"><value>{0} was made by a newer version of SR Upscale; its settings are not applied.</value></data>
   <data name="MsgResultRestored" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}.</value></data>
-  <data name="MsgResultRestoredAlone" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}; its original was not found beside it, so the picture is shown as it is.</value></data>
-  <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough free graphics memory to upscale: it needs about {0}, and {1} is available. Close programs that use the graphics card, then press Upscale again.</value></data>
+  <data name="MsgResultRestoredAlone" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}; the original was not found.</value></data>
+  <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough graphics memory to upscale: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
   <data name="MsgSaveFailed" xml:space="preserve"><value>{0} could not be saved: {1}</value></data>
   <data name="MsgSavedAs" xml:space="preserve"><value>Saved as {0}</value></data>
-  <data name="MsgTilingFitted" xml:space="preserve"><value> It was made with fitted tiles: Tiles is set to them (Settings, Advanced).</value></data>
-  <data name="MsgTilingGrid1024" xml:space="preserve"><value> It was made with the 1024 grid of earlier versions: Tiles is set to it (Settings, Advanced).</value></data>
-  <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already in the copy of the folder tree: nothing to upscale. Delete a result to upscale its picture again.</value></data>
-  <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files are already in the copy of the folder tree and count as done; the others are upscaled now.</value></data>
-  <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files are not upscaled because another file of their folder gets the same result name (see the queue).</value></data>
-  <data name="MsgTryInt8" xml:space="preserve"><value>, or choose the INT8 model, which needs less</value></data>
-  <data name="NoModelMessage" xml:space="preserve"><value>Choose the folder where your model files are, or download a model. The INT8 model needs less graphics memory and is suggested for cards with less than 16 GB.</value></data>
+  <data name="MsgTilingFitted" xml:space="preserve"><value> Tiles set to Fitted (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
+  <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
+  <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files skipped: another file in their folder has the same result name (see the queue).</value></data>
+  <data name="MsgTryInt8" xml:space="preserve"><value>, or choose the INT8 model</value></data>
+  <data name="NoModelMessage" xml:space="preserve"><value>Choose the models folder or download models. INT8 weights recommended.</value></data>
   <data name="NoModelTitle" xml:space="preserve"><value>No model found</value></data>
-  <data name="NoVaeMessage" xml:space="preserve"><value>The model needs its VAE file. Choose the folder it is in, or download it, with the links under the model box.</value></data>
+  <data name="NoVaeMessage" xml:space="preserve"><value>The model needs its VAE file. Choose its folder or download it.</value></data>
   <data name="NoticesHeader.Text" xml:space="preserve"><value>Third-party notices</value></data>
   <data name="NoticesMissing" xml:space="preserve"><value>THIRD_PARTY_NOTICES.md is missing from the program folder.</value></data>
   <data name="OpenButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open images</value></data>
@@ -309,12 +318,14 @@
   <data name="OverlapLabel.Text" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap value</value></data>
-  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Drag, or use the Left and Right arrow keys, to resize the options pane. Double-click to reset.</value></data>
+  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Drag to resize. Double-click to reset.</value></data>
   <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Options pane width</value></data>
-  <data name="ParallelBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Files decoded ahead and written behind while the GPU works on one file</value></data>
+  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Drag to resize. Double-click to reset.</value></data>
+  <data name="ParallelBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Files read ahead and saved in the background while one is upscaled.</value></data>
   <data name="ParallelBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Files in parallel</value></data>
   <data name="PastedName" xml:space="preserve"><value>Pasted image {0}</value></data>
   <data name="PauseVideo" xml:space="preserve"><value>Pause</value></data>
+  <data name="PauseVideoTip" xml:space="preserve"><value>Pause the video. It can continue later, even after a restart.</value></data>
   <data name="PickModelsFolderTitle" xml:space="preserve"><value>Models folder</value></data>
   <data name="PickOutputFolderTitle" xml:space="preserve"><value>Output folder</value></data>
   <data name="PickTreeCopyFolderTitle" xml:space="preserve"><value>Where the copy of the folder tree goes</value></data>
@@ -327,8 +338,8 @@
   <data name="PlayerPlayName" xml:space="preserve"><value>Play</value></data>
   <data name="PlayerPosition" xml:space="preserve"><value>Frame {0}   {1} / {2}</value></data>
   <data name="PlayerProcessedAll" xml:space="preserve"><value>The whole video is processed</value></data>
-  <data name="PlayerProcessedNone" xml:space="preserve"><value>Nothing is processed yet: each frame shown is upscaled on its own</value></data>
-  <data name="PlayerProcessedUpTo" xml:space="preserve"><value>Processed up to {0}; frames after that are upscaled on their own when shown</value></data>
+  <data name="PlayerProcessedNone" xml:space="preserve"><value>Nothing processed yet; shown frames are upscaled one at a time</value></data>
+  <data name="PlayerProcessedUpTo" xml:space="preserve"><value>Processed up to {0}; later frames are upscaled one at a time when shown</value></data>
   <data name="PlayerTestFailed" xml:space="preserve"><value>The test video could not be opened: {0}</value></data>
   <data name="QueueClearItem.Text" xml:space="preserve"><value>Clear all</value></data>
   <data name="QueueContinueItem.Text" xml:space="preserve"><value>Continue</value></data>
@@ -376,7 +387,9 @@
   <data name="ResizeExpander.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize before upscaling</value></data>
   <data name="ResizeFitCombo.Header" xml:space="preserve"><value>Fit</value></data>
   <data name="ResizeFitCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fit mode</value></data>
+  <data name="ResizeFitCombo.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Proportional keeps the shape, Stretch fills the size, Crop fills it and trims the edges.</value></data>
   <data name="ResizeHeader.Text" xml:space="preserve"><value>Resize before</value></data>
+  <data name="ResizeHeader.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Resize the source before it is upscaled</value></data>
   <data name="ResizeHeight.Content" xml:space="preserve"><value>Height</value></data>
   <data name="ResizeHeightBox.Header" xml:space="preserve"><value>Height</value></data>
   <data name="ResizeHeightBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Target height in pixels</value></data>
@@ -386,7 +399,7 @@
   <data name="ResizeNone.Content" xml:space="preserve"><value>None</value></data>
   <data name="ResizeResult" xml:space="preserve"><value>{0}, resized to {1}, upscaled to {2}</value></data>
   <data name="ResizeResultAuto" xml:space="preserve"><value>Crop {0}, into the model {1}, result {2}</value></data>
-  <data name="ResizeResultNoImage" xml:space="preserve"><value>Open an image to see the resulting sizes.</value></data>
+  <data name="ResizeResultNoImage" xml:space="preserve"><value>Open an image to see the sizes.</value></data>
   <data name="ResizeResultUnchanged" xml:space="preserve"><value>{0}, not resized, upscaled to {1}</value></data>
   <data name="ResizeShortestSide.Content" xml:space="preserve"><value>Shortest side</value></data>
   <data name="ResizeSideHeader" xml:space="preserve"><value>Size</value></data>
@@ -402,9 +415,11 @@
   <data name="ResizeWidthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Target width in pixels</value></data>
   <data name="ResizeWidthHeader" xml:space="preserve"><value>Width</value></data>
   <data name="ResolutionCombo.Header" xml:space="preserve"><value>Resolution</value></data>
-  <data name="ResolutionNote.Text" xml:space="preserve"><value>The tier each picture aims for. A source too small for it goes to a lower tier.</value></data>
+  <data name="ResolutionNote.Text" xml:space="preserve"><value>Target tier. Smaller sources go to a lower tier.</value></data>
   <data name="RowContinueButton.Content" xml:space="preserve"><value>Continue</value></data>
+  <data name="RowContinueButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Continue this video from where it stopped</value></data>
   <data name="RowDiscardButton.Content" xml:space="preserve"><value>Discard</value></data>
+  <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Delete the unfinished video</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
@@ -423,24 +438,27 @@
   <data name="RunStatusVideoFailed" xml:space="preserve"><value>{0}: {1}</value></data>
   <data name="RunStatusVideoPaused" xml:space="preserve"><value>{0}: paused at frame {1} of {2}</value></data>
   <data name="RunStatusVideoStart" xml:space="preserve"><value>{0}: starting</value></data>
-  <data name="RunStatusVideoStopped" xml:space="preserve"><value>{0}: stopped at frame {1} of {2}. Continue goes on from there, also after a restart.</value></data>
+  <data name="RunStatusVideoStopped" xml:space="preserve"><value>{0}: stopped at frame {1} of {2}. Continue resumes it, even after a restart.</value></data>
   <data name="RunStatusVideoStopping" xml:space="preserve"><value>{0}: stopping; it can be continued later</value></data>
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as</value></data>
-  <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the shown result as (Ctrl+S)</value></data>
+  <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the shown result to a file (Ctrl+S)</value></data>
   <data name="SaveAsButtonText.Text" xml:space="preserve"><value>Save as</value></data>
   <data name="SaveAsTitle" xml:space="preserve"><value>Save the upscaled image</value></data>
   <data name="SaveAutoSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="SaveAutoSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="SaveAutoSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save automatically</value></data>
   <data name="SaveAutomaticallyLabel.Text" xml:space="preserve"><value>Save automatically</value></data>
+  <data name="SaveAutoRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save each result when it is done, as set in Settings &gt; Output. Off: use Save as.</value></data>
   <data name="Scale1Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 1x</value></data>
   <data name="Scale2Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 2x</value></data>
   <data name="Scale4Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 4x</value></data>
   <data name="ScaleAutoNote.Text" xml:space="preserve"><value>Set for each picture by Auto (training buckets).</value></data>
   <data name="ScaleLabel.Text" xml:space="preserve"><value>Scale</value></data>
+  <data name="ScaleRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>1x keeps the size and restores detail. 2x and 4x enlarge.</value></data>
   <data name="ScaleSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale</value></data>
-  <data name="SeedBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>A whole number, or -1 for a new random seed on each upscale</value></data>
+  <data name="SeedBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>The same seed and settings give the same result. -1: a new seed each time.</value></data>
   <data name="SeedBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Seed</value></data>
+  <data name="SeedBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>The same seed and settings give the same result. -1: a new seed each time.</value></data>
   <data name="SeedLabel.Text" xml:space="preserve"><value>Seed</value></data>
   <data name="SeedUsed" xml:space="preserve"><value>Seed used: {0}</value></data>
   <data name="SettingsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings</value></data>
@@ -453,6 +471,7 @@
   <data name="SharpenDeconvolution.Content" xml:space="preserve"><value>Deconvolution</value></data>
   <data name="SharpenHighPass.Content" xml:space="preserve"><value>High pass</value></data>
   <data name="SharpenLabel.Text" xml:space="preserve"><value>Sharpen</value></data>
+  <data name="SharpenRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Sharpens the result. 0 is off.</value></data>
   <data name="SharpenMethodCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen method</value></data>
   <data name="SharpenMethodLabel.Text" xml:space="preserve"><value>Method</value></data>
   <data name="SharpenSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen amount</value></data>
@@ -481,31 +500,31 @@
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Follow the Windows theme</value></data>
   <data name="TierItem" xml:space="preserve"><value>{0} px</value></data>
   <data name="TileCapBox.Header" xml:space="preserve"><value>Preview tiles at most</value></data>
-  <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
+  <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Maximum preview tiles</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
   <data name="VaePrecisionCombo.Header" xml:space="preserve"><value>VAE precision</value></data>
   <data name="VaePrecisionCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>VAE precision</value></data>
   <data name="VaePrecisionFp16.Content" xml:space="preserve"><value>FP16 (faster, default)</value></data>
-  <data name="VaePrecisionBf16.Content" xml:space="preserve"><value>BF16 (as before)</value></data>
-  <data name="VaePrecisionNote.Text" xml:space="preserve"><value>BF16 gives the same results as before FP16 became the default. A change loads the model again and discards computed tiles; an unfinished video continues only with the precision it was started with.</value></data>
-  <data name="MsgVaePrecision" xml:space="preserve"><value> It was made with the VAE in {0}: VAE precision is set to it (Settings &gt; Advanced).</value></data>
-  <data name="VideoOtherVaePrecision" xml:space="preserve"><value>Started with the VAE in {0}. Choose {0} in Settings &gt; Advanced to continue.</value></data>
+  <data name="VaePrecisionBf16.Content" xml:space="preserve"><value>BF16</value></data>
+  <data name="VaePrecisionNote.Text" xml:space="preserve"><value>A change reloads the model and discards computed tiles.</value></data>
+  <data name="MsgVaePrecision" xml:space="preserve"><value> VAE precision set to {0} (Settings &gt; Advanced) to match it.</value></data>
+  <data name="VideoOtherVaePrecision" xml:space="preserve"><value>Started with VAE precision {0}. Set it in Settings &gt; Advanced to continue.</value></data>
   <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
   <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
-  <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid (as earlier versions)</value></data>
-  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side, chosen for each picture: usually fewer or smaller tiles than the 1024 grid. The 1024 grid, with VAE precision BF16, gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.</value></data>
+  <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid</value></data>
+  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side. They speed up upscales by reducing the number of tiles per image.</value></data>
   <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
-  <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps a small source at the resolution set, with more detail made up by the model; otherwise it goes to a lower tier at x2.</value></data>
+  <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps small sources at the set resolution, with more invented detail. Lower tier uses x2.</value></data>
   <data name="TooSmallX4.Content" xml:space="preserve"><value>x4, then lower tier</value></data>
   <data name="TrainerAiToolkit.Content" xml:space="preserve"><value>AI Toolkit</value></data>
   <data name="TrainerCombo.Header" xml:space="preserve"><value>Trainer</value></data>
   <data name="TrainerMusubi.Content" xml:space="preserve"><value>Musubi Tuner</value></data>
-  <data name="TrainerNote.Text" xml:space="preserve"><value>Whose bucket sizes the pictures are cropped to. Pictures of every tier go into the same folder tree.</value></data>
-  <data name="TreeCopyExampleBeside" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes D:\Sets\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
-  <data name="TreeCopyExampleFolder" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes {2}\pick_{0}\bw\photo{1}, with photo.txt and the other files of its name. A result already there counts as done.</value></data>
+  <data name="TrainerNote.Text" xml:space="preserve"><value>Sets the bucket sizes the pictures are cropped to.</value></data>
+  <data name="TreeCopyExampleBeside" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes D:\Sets\pick_{0}\bw\photo{1}, with photo.txt and other files of the same name. Existing results are skipped.</value></data>
+  <data name="TreeCopyExampleFolder" xml:space="preserve"><value>D:\Sets\pick\bw\photo.jpg becomes {2}\pick_{0}\bw\photo{1}, with photo.txt and other files of the same name. Existing results are skipped.</value></data>
   <data name="TreeCopyFolderBeside.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Put the copy beside the source folder</value></data>
   <data name="TreeCopyFolderBeside.Content" xml:space="preserve"><value>Beside the folder</value></data>
   <data name="TreeCopyFolderBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Where the copy goes</value></data>
@@ -513,10 +532,10 @@
   <data name="TreeCopyFolderBox.PlaceholderText" xml:space="preserve"><value>Beside the source folder</value></data>
   <data name="TreeCopyFolderBrowse.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose where the copy goes</value></data>
   <data name="TreeCopyFolderBrowse.Content" xml:space="preserve"><value>Browse...</value></data>
-  <data name="TreeCopyRefusedContains" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, which contains {2}, a folder being upscaled. Choose where the copy goes in Settings &gt; Output.</value></data>
-  <data name="TreeCopyRefusedInside" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, inside {2}, which is being upscaled. Nothing is written inside a source folder: choose where the copy goes in Settings &gt; Output.</value></data>
-  <data name="TreeCopyRefusedNoName" xml:space="preserve"><value>Not started: {0} is a drive, and a copy of the folder tree needs a folder name. Add a folder inside it instead.</value></data>
-  <data name="TreeCopyRefusedSame" xml:space="preserve"><value>Not started: the copy of {0} would be {1}, which is itself a folder being upscaled.</value></data>
+  <data name="TreeCopyRefusedContains" xml:space="preserve"><value>Not started: the copy of {0} ({1}) would contain {2}, which is being upscaled. Choose another place in Settings &gt; Output.</value></data>
+  <data name="TreeCopyRefusedInside" xml:space="preserve"><value>Not started: the copy of {0} ({1}) would be inside {2}, which is being upscaled. Choose another place in Settings &gt; Output.</value></data>
+  <data name="TreeCopyRefusedNoName" xml:space="preserve"><value>Not started: {0} is a drive. Add a folder on it instead.</value></data>
+  <data name="TreeCopyRefusedSame" xml:space="preserve"><value>Not started: the copy of {0} ({1}) is itself being upscaled. Choose another place in Settings &gt; Output.</value></data>
   <data name="UndoButton" xml:space="preserve"><value>Undo</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Upscale</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>
@@ -543,11 +562,11 @@
   <data name="VideoCodecH265.Content" xml:space="preserve"><value>H.265 (HEVC)</value></data>
   <data name="VideoCodecNameH264" xml:space="preserve"><value>H.264, 8-bit</value></data>
   <data name="VideoCodecNameH265" xml:space="preserve"><value>H.265, {0}-bit</value></data>
-  <data name="VideoCodecNoteH264" xml:space="preserve"><value>H.264 plays almost everywhere. It is always 8-bit; 10-bit comes with H.265.</value></data>
-  <data name="VideoCodecNoteH265" xml:space="preserve"><value>H.265 gives smaller files at the same quality, and 10-bit avoids banding in skies and shadows. Older players and televisions may not play it. It is made by the NVIDIA encoder.</value></data>
-  <data name="VideoCodecNoteNoH265" xml:space="preserve"><value>H.265 needs the NVIDIA encoder, which did not start on this computer.</value></data>
-  <data name="VideoCodecNoteNoTenBit" xml:space="preserve"><value>H.265 gives smaller files at the same quality. This NVIDIA encoder makes 8-bit H.265 only.</value></data>
-  <data name="VideoAfterPictures" xml:space="preserve"><value>Pictures are being upscaled. The video can continue when they are done.</value></data>
+  <data name="VideoCodecNoteH264" xml:space="preserve"><value>Plays almost everywhere. 8-bit only.</value></data>
+  <data name="VideoCodecNoteH265" xml:space="preserve"><value>Smaller files; 10-bit avoids banding. Older players and TVs may not play it. Needs the NVIDIA encoder.</value></data>
+  <data name="VideoCodecNoteNoH265" xml:space="preserve"><value>H.265 needs the NVIDIA encoder, which is not available here.</value></data>
+  <data name="VideoCodecNoteNoTenBit" xml:space="preserve"><value>Smaller files. This NVIDIA encoder makes 8-bit only.</value></data>
+  <data name="VideoAfterPictures" xml:space="preserve"><value>The video continues after the pictures.</value></data>
   <data name="VideoContainerAutomatic" xml:space="preserve"><value>MP4 or MKV</value></data>
   <data name="VideoContainerMkv" xml:space="preserve"><value>MKV</value></data>
   <data name="VideoContainerMp4" xml:space="preserve"><value>MP4</value></data>
@@ -557,27 +576,28 @@
   <data name="VideoEncoderAuto" xml:space="preserve"><value>Automatic</value></data>
   <data name="VideoEncoderCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video encoder</value></data>
   <data name="VideoEncoderCombo.Header" xml:space="preserve"><value>Encoder</value></data>
-  <data name="VideoEncoderNoteAuto" xml:space="preserve"><value>Automatic uses the NVIDIA encoder, or the Windows H.264 encoder on the processor when the NVIDIA one cannot be used.</value></data>
-  <data name="VideoEncoderNoteMissing" xml:space="preserve"><value>The encoder chosen earlier ({0}) did not start on this computer.</value></data>
-  <data name="VideoEncoderNoteNone" xml:space="preserve"><value>No video encoder started on this computer, so videos cannot be upscaled.</value></data>
-  <data name="VideoEncoderNoteWindowsSize" xml:space="preserve"><value>Its files are about one and a half times the size of the NVIDIA encoder's at the same quality.</value></data>
-  <data name="VideoEncoderNoteWindowsH265" xml:space="preserve"><value>The Windows encoder makes H.264 only, so it cannot be chosen with H.265.</value></data>
+  <data name="VideoEncoderNoteAuto" xml:space="preserve"><value>NVIDIA if available, otherwise the Windows H.264 encoder.</value></data>
+  <data name="VideoEncoderNoteMissing" xml:space="preserve"><value>The chosen encoder ({0}) is not available here.</value></data>
+  <data name="VideoEncoderNoteNone" xml:space="preserve"><value>No video encoder available: videos cannot be upscaled.</value></data>
+  <data name="VideoEncoderNoteWindowsSize" xml:space="preserve"><value>Files are about 1.5 times larger than with NVIDIA.</value></data>
+  <data name="VideoEncoderNoteWindowsH265" xml:space="preserve"><value>The Windows encoder makes H.264 only.</value></data>
   <data name="VideoEncoderNvidia" xml:space="preserve"><value>NVIDIA</value></data>
   <data name="VideoEncoderWindows" xml:space="preserve"><value>Windows (CPU)</value></data>
   <data name="VideoEncodingLine" xml:space="preserve"><value>{0}, {1}, {2} encoder</value></data>
   <data name="VideoEncodingLink.Content" xml:space="preserve"><value>Change</value></data>
   <data name="VideoEncodingLink.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Change how videos are written</value></data>
+  <data name="VideoEncodingLink.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Change the codec, file format and encoder (Settings &gt; Video)</value></data>
   <data name="VideoEncodingNone" xml:space="preserve"><value>No video encoder works on this computer.</value></data>
   <data name="VideoFormatAuto.Content" xml:space="preserve"><value>Automatic</value></data>
   <data name="VideoFormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video file format</value></data>
   <data name="VideoFormatCombo.Header" xml:space="preserve"><value>File format</value></data>
   <data name="VideoFormatMkv.Content" xml:space="preserve"><value>MKV</value></data>
   <data name="VideoFormatMp4.Content" xml:space="preserve"><value>MP4</value></data>
-  <data name="VideoFormatNoteAuto" xml:space="preserve"><value>MP4, or MKV when the source has sound or subtitles that MP4 cannot hold.</value></data>
-  <data name="VideoFormatNoteMkv" xml:space="preserve"><value>MKV holds any sound and subtitles; some players and editors do not open it.</value></data>
+  <data name="VideoFormatNoteAuto" xml:space="preserve"><value>MP4, or MKV for sound or subtitles MP4 cannot hold.</value></data>
+  <data name="VideoFormatNoteMkv" xml:space="preserve"><value>Holds any sound and subtitles; some players and editors cannot open it.</value></data>
   <data name="VideoFormatNoteMp4" xml:space="preserve"><value>MP4 plays almost everywhere.</value></data>
-  <data name="VideoIntro.Text" xml:space="preserve"><value>How upscaled videos are written. The size (HD, Full HD, 2x or 4x) and the quality are chosen in the main window, in the Videos group.</value></data>
-  <data name="VideoJobKeeps" xml:space="preserve"><value>Its job keeps the size, the Creativity ({0}), the model ({1}) and the VAE precision ({2}) it was started with. Discard the job to choose again.</value></data>
+  <data name="VideoIntro.Text" xml:space="preserve"><value>How videos are encoded. Size and quality are set in the main window.</value></data>
+  <data name="VideoJobKeeps" xml:space="preserve"><value>This job keeps its size, Creativity ({0}), model ({1}) and VAE precision ({2}). Discard it to change them.</value></data>
   <data name="VideoMode2x" xml:space="preserve"><value>2x</value></data>
   <data name="VideoMode4x" xml:space="preserve"><value>4x</value></data>
   <data name="VideoModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video size</value></data>
@@ -585,35 +605,35 @@
   <data name="VideoModeHd" xml:space="preserve"><value>HD</value></data>
   <data name="VideoModeItem" xml:space="preserve"><value>{0}, {1} x {2}</value></data>
   <data name="VideoModeItemTooLarge" xml:space="preserve"><value>{0}, {1} x {2}: too large to encode</value></data>
-  <data name="VideoModeKept" xml:space="preserve"><value>Its job was started at this size, so it keeps it. Discard the job to choose another.</value></data>
+  <data name="VideoModeKept" xml:space="preserve"><value>Started at this size. Discard the job to change it.</value></data>
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>
   <data name="VideoNoEncoder" xml:space="preserve"><value>No video encoder works on this computer, so {0} cannot be made.</value></data>
   <data name="VideoNoModel" xml:space="preserve"><value>No model is loaded. Choose a model, then upscale the video again.</value></data>
-  <data name="VideoModelChanged" xml:space="preserve"><value>The model was changed or ejected while the video was being made. Load the model it was started with, then continue the video.</value></data>
-  <data name="VideoNoModelNamed" xml:space="preserve"><value>No model is loaded. Choose the model this video was started with ({0}), then continue the video.</value></data>
-  <data name="VideoModelChangedNamed" xml:space="preserve"><value>The model was changed or ejected while the video was being made. Choose the model it was started with ({0}), then continue the video.</value></data>
-  <data name="VideoOtherModelNamed" xml:space="preserve"><value>This video was started with another model ({0}). Choose that model, then continue the video.</value></data>
-  <data name="VideoOtherModel" xml:space="preserve"><value>This video was started with another model. Choose that model, then continue the video.</value></data>
-  <data name="VideoOtherRunning" xml:space="preserve"><value>Another video is being made. This one can continue when it is done.</value></data>
+  <data name="VideoModelChanged" xml:space="preserve"><value>The model changed during the video. Load the model it started with, then continue.</value></data>
+  <data name="VideoNoModelNamed" xml:space="preserve"><value>No model loaded. Choose the video's model ({0}), then continue.</value></data>
+  <data name="VideoModelChangedNamed" xml:space="preserve"><value>The model changed during the video. Choose its model ({0}), then continue.</value></data>
+  <data name="VideoOtherModelNamed" xml:space="preserve"><value>This video uses another model ({0}). Choose it, then continue.</value></data>
+  <data name="VideoOtherModel" xml:space="preserve"><value>This video uses another model. Choose it, then continue.</value></data>
+  <data name="VideoOtherRunning" xml:space="preserve"><value>Another video is running. This one continues after it.</value></data>
   <data name="VideoQualityBalanced.Content" xml:space="preserve"><value>Balanced</value></data>
   <data name="VideoQualityHigh.Content" xml:space="preserve"><value>High</value></data>
   <data name="VideoQualityHighest.Content" xml:space="preserve"><value>Highest</value></data>
   <data name="VideoQualityLabel.Text" xml:space="preserve"><value>Quality</value></data>
   <data name="VideoQualityNoteBalanced" xml:space="preserve"><value>Smaller files; the finest added detail may soften slightly.</value></data>
-  <data name="VideoQualityNoteHigh" xml:space="preserve"><value>Keeps the detail the upscale added. The suggested level.</value></data>
-  <data name="VideoQualityNoteHighest" xml:space="preserve"><value>For further editing: very close to the frames as upscaled, with much larger files.</value></data>
-  <data name="VideoQualityNoteSmall" xml:space="preserve"><value>The smallest files. Some of the detail the upscale added is softened.</value></data>
+  <data name="VideoQualityNoteHigh" xml:space="preserve"><value>Keeps the added detail. Recommended.</value></data>
+  <data name="VideoQualityNoteHighest" xml:space="preserve"><value>For editing: nearly lossless, much larger files.</value></data>
+  <data name="VideoQualityNoteSmall" xml:space="preserve"><value>Smallest files; some added detail is softened.</value></data>
   <data name="VideoQualityPaneCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video quality</value></data>
   <data name="VideoQualitySmall.Content" xml:space="preserve"><value>Small files</value></data>
-  <data name="VideoRewriteAsk" xml:space="preserve"><value>{0} was made in more than one session, so it is a fragmented MP4. Most players play it; some TVs and editors may not. Rewrite it as a standard MP4? It is copied once, not encoded again.</value></data>
+  <data name="VideoRewriteAsk" xml:space="preserve"><value>{0} is a fragmented MP4, which some TVs and editors cannot play. Rewrite it as a standard MP4? It is not re-encoded.</value></data>
   <data name="VideoRewriteFailed" xml:space="preserve"><value>{0} could not be rewritten: {1}</value></data>
   <data name="VideoRewriteNo" xml:space="preserve"><value>Leave as is</value></data>
   <data name="VideoRewriteYes" xml:space="preserve"><value>Rewrite as standard MP4</value></data>
   <data name="VideoRewriting" xml:space="preserve"><value>Rewriting {0} as a standard MP4...</value></data>
   <data name="VideoRewritten" xml:space="preserve"><value>{0} is now a standard MP4.</value></data>
   <data name="VideoSection.Text" xml:space="preserve"><value>Video</value></data>
-  <data name="VideoStillFailed" xml:space="preserve"><value>The upscaled side of this frame could not be made at the video's size.</value></data>
+  <data name="VideoStillFailed" xml:space="preserve"><value>This frame could not be upscaled at the video's size.</value></data>
   <data name="VideoStopButtonText" xml:space="preserve"><value>Stop</value></data>
   <data name="VideoUnreadableJob" xml:space="preserve"><value>An unfinished video job could not be read ({0}): {1}</value></data>
   <data name="VideoWrittenAs" xml:space="preserve"><value>Videos are written as {0} by the {1} encoder.</value></data>
@@ -623,7 +643,7 @@
   <data name="ViewerLoading" xml:space="preserve"><value>Reading {0}...</value></data>
   <data name="ViewerPanel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Image viewer</value></data>
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>
-  <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, an upscaled result shown as it is</value></data>
+  <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, upscaled result</value></data>
   <data name="ViewerSizes" xml:space="preserve"><value>{0}: {1} x {2} to {3} x {4}</value></data>
   <data name="ViewerSizesModel" xml:space="preserve"><value>{0}, model {1}</value></data>
   <data name="ViewerSizesVideoUnavailable" xml:space="preserve"><value>{0}: {1} x {2}; {3} is not possible for this video</value></data>
