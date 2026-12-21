@@ -126,6 +126,7 @@
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="Pickers.h" />
+    <ClInclude Include="CrashLog.h" />
     <ClInclude Include="Progress.h" />
     <ClInclude Include="Queue.h" />
     <ClInclude Include="ResultNames.h" />
@@ -191,6 +192,7 @@
     <ClCompile Include="AppContext.cpp" />
     <ClCompile Include="Pickers.cpp" />
     <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="CrashLog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Progress.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ResultNames.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
