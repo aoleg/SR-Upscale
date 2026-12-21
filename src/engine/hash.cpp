@@ -19,7 +19,11 @@ Sha256::Sha256() {
     check(BCryptOpenAlgorithmProvider(&a, BCRYPT_SHA256_ALGORITHM, nullptr, 0), "open");
     alg_ = a;
     BCRYPT_HASH_HANDLE h = nullptr;
-    check(BCryptCreateHash(a, &h, nullptr, 0, nullptr, 0, 0), "create");
+    if (const NTSTATUS s = BCryptCreateHash(a, &h, nullptr, 0, nullptr, 0, 0); s < 0) {
+        BCryptCloseAlgorithmProvider(a, 0);  // the destructor does not run for a constructor that throws
+        alg_ = nullptr;
+        check(s, "create");
+    }
     hash_ = h;
 }
 

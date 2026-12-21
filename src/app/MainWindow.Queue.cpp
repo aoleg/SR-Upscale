@@ -85,24 +85,45 @@ namespace winrt::SRUpscale::implementation
         e.Handled(true);
         auto weak = get_weak();
         auto deferral = e.GetDeferral();
-        auto items = co_await e.DataView().GetStorageItemsAsync();
+        // The source program can go away or offer items that are not files: a message, not a crash.
+        Windows::Foundation::Collections::IVectorView<Windows::Storage::IStorageItem> items{nullptr};
+        hstring failure;
+        try
+        {
+            items = co_await e.DataView().GetStorageItemsAsync();
+        }
+        catch (hresult_error const& ex)
+        {
+            failure = ex.message();
+        }
         deferral.Complete();
-        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        auto self = weak.get();
+        if (!self) co_return;
+        if (items) self->AddPaths(PathsOf(items));
+        else self->ShowMessage(StrF(L"MsgDropFailed", {failure}), InfoBarSeverity::Error);
     }
 
     fire_and_forget MainWindow::PasteFromClipboard()
     {
         // Files copied in Explorer are pasted like a drop. Pasting a picture itself (no file behind it) needs an
         // in-memory source and comes with the upscale flow (milestone 5).
-        auto content = Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
-        if (!content.Contains(StandardDataFormats::StorageItems()))
-        {
-            if (content.Contains(StandardDataFormats::Bitmap())) PastePicture(content);
-            co_return;
-        }
         auto weak = get_weak();
-        auto items = co_await content.GetStorageItemsAsync();
-        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        try
+        {
+            // Throws while another program has the clipboard open (clipboard managers, remote desktop).
+            auto content = Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
+            if (!content.Contains(StandardDataFormats::StorageItems()))
+            {
+                if (content.Contains(StandardDataFormats::Bitmap())) PastePicture(content);
+                co_return;
+            }
+            auto items = co_await content.GetStorageItemsAsync();
+            if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        }
+        catch (hresult_error const& ex)
+        {
+            if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgPasteFailed", {ex.message()}), InfoBarSeverity::Error);
+        }
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI

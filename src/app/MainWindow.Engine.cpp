@@ -493,7 +493,8 @@ namespace winrt::SRUpscale::implementation
         {
         case ModelState::NoEngine: text = Str(L"ModelStatusNoEngine"); break;
         case ModelState::Scanning: text = Str(L"ModelStatusScanning"); break;
-        case ModelState::Loading: text = StrF(L"ModelStatusLoading", {std::to_wstring(std::lround(m_loadProgress * 100))}); break;
+        // Rounded down: 100% only once it has loaded.
+        case ModelState::Loading: text = StrF(L"ModelStatusLoading", {std::to_wstring(int(std::floor(m_loadProgress * 100)))}); break;
         case ModelState::Loaded:
             text = LoadedStatusText();
             break;

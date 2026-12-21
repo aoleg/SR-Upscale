@@ -407,11 +407,16 @@ namespace srup_app
 
     std::wstring FindOriginal(std::wstring const& resultPath, std::string const& name, std::string const& sha256)
     {
-        if (name.empty() || name.find_first_of("\\/") != std::string::npos) return {};
+        // The name comes from the file's record, which anyone can write: a plain file name in the result's folder only
+        // (no folder, no parent, no drive or alternate data stream, no control characters).
+        if (name.empty() || name == "." || name == ".." || name.find_first_of("\\/:") != std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; }))
+            return {};
         size_t const slash = resultPath.find_last_of(L"\\/");
         std::wstring const folder = slash == std::wstring::npos ? std::wstring() : resultPath.substr(0, slash + 1);
         std::wstring const candidate = folder + FromUtf8(name);
-        if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES) return {};
+        DWORD const attributes = GetFileAttributesW(candidate.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
         if (!sha256.empty() && _stricmp(Sha256OfFile(candidate).c_str(), sha256.c_str()) != 0) return {};
         return candidate;
     }

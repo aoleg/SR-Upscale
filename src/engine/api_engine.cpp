@@ -294,7 +294,7 @@ void validate_settings(const srup_job_settings& s) {
     if (s.scale != 1 && s.scale != 2 && s.scale != 4) throw ApiError(SRUP_E_INVALID_ARGUMENT, "scale must be 1, 2 or 4");
     if (s.timestep <= 0.0f && (s.creativity < 0 || s.creativity > 8))
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "creativity must be 0..8");
-    if (!(s.overlap >= 0.0 && s.overlap < 1.0)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "overlap must lie in [0, 1)");
+    if (!(s.overlap > 0.0 && s.overlap < 1.0)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "overlap must lie in (0, 1)");
     if (s.attention < SRUP_ATTENTION_DEFAULT || s.attention > SRUP_ATTENTION_NAIVE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
@@ -603,7 +603,9 @@ srup_status srup_image_load(const wchar_t* path, srup_image** out) {
         *out = nullptr;
         std::vector<uint8_t> bytes;
         try {
-            bytes = read_file_bytes(path);
+            bytes = read_file_bytes(path, kMaxImageFileBytes);  // a larger file is refused before it is read and hashed
+        } catch (const FileTooLarge& ft) {
+            throw ApiError(SRUP_E_IMAGE_DECODE, ft.what());
         } catch (const FileError& fe) {
             const bool nf = fe.code() == ERROR_FILE_NOT_FOUND || fe.code() == ERROR_PATH_NOT_FOUND;
             throw ApiError(nf ? SRUP_E_NOT_FOUND : SRUP_E_IO, fe.what());

@@ -375,13 +375,18 @@ RgbImage read_rgb24(IWICBitmapSource* src) {
 
 }  // namespace
 
-std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path) {
+std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path, uint64_t max_bytes) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) throw FileError(GetLastError(), "cannot open " + utf8_from_wide(path.wstring()));
     LARGE_INTEGER size{};
     std::vector<uint8_t> data;
     bool ok = GetFileSizeEx(h, &size) != 0 && size.QuadPart >= 0 && size.QuadPart < (1ll << 40);
+    if (ok && static_cast<uint64_t>(size.QuadPart) > max_bytes) {
+        CloseHandle(h);
+        throw FileTooLarge(utf8_from_wide(path.filename().wstring()) + ": file larger than " +
+                           std::to_string((max_bytes + 1) >> 30) + " GiB");
+    }
     if (ok) {
         data.resize(static_cast<size_t>(size.QuadPart));
         size_t done = 0;
@@ -399,7 +404,7 @@ std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path) {
 }
 
 RgbImage load_image_srgb(const std::filesystem::path& path) {
-    const std::vector<uint8_t> bytes = read_file_bytes(path);
+    const std::vector<uint8_t> bytes = read_file_bytes(path, kMaxImageFileBytes);
     return load_image_srgb_memory(bytes.data(), bytes.size(), utf8_from_wide(path.filename().wstring()));
 }
 
@@ -408,7 +413,7 @@ RgbImage load_image_srgb_memory(const uint8_t* data, size_t size, const std::str
     IWICImagingFactory* f = factory();
     ComPtr<IWICStream> mem;
     hr_check(f->CreateStream(&mem), "stream");
-    SRUP_REQUIRE(size <= 0xffffffffu, "image: file larger than 4 GiB");
+    SRUP_REQUIRE(size <= kMaxImageFileBytes, "image: file larger than 4 GiB");
     hr_check(mem->InitializeFromMemory(const_cast<BYTE*>(data), static_cast<DWORD>(size)), "memory stream");
     ComPtr<IWICBitmapDecoder> dec;
     {
@@ -510,6 +515,7 @@ RgbImage load_image_srgb_memory(const uint8_t* data, size_t size, const std::str
             if (!ok) img.notes.push_back(fallback(why));
         }
     }
+    if (orientation <= 1) return img;  // most files: no copy of the whole image
     RgbImage out = apply_orientation(img, orientation);
     out.notes = std::move(img.notes);
     return out;

@@ -162,7 +162,7 @@ struct Opts {
     }
     std::string need(const std::string& k) const {
         auto it = named.find(k);
-        if (it == named.end()) throw std::runtime_error("missing option --" + k);
+        if (it == named.end()) throw UsageError("missing option --" + k);
         return it->second;
     }
 };
@@ -182,7 +182,7 @@ Opts parse_opts(const std::string& cmd, const std::vector<std::string>& args, co
             if (is_flag) {
                 o.named[k] = "1";
             } else {
-                if (i + 1 >= args.size()) throw std::runtime_error("option " + a + " needs a value");
+                if (i + 1 >= args.size()) throw UsageError("option " + a + " needs a value");
                 o.named[k] = args[++i];
             }
         } else {
@@ -190,6 +190,39 @@ Opts parse_opts(const std::string& cmd, const std::vector<std::string>& args, co
         }
     }
     return o;
+}
+
+// A number option taken whole and in range: "--scale 2.5", "--overlap 0.3abc" or "--seed x" is refused with the
+// option's name, where std::stoi and std::stod took what they could read (2, 0.3) or failed with "invalid stoi argument".
+long long int_opt(const Opts& o, const char* name, long long def, long long lo, long long hi) {
+    if (!o.has(name)) return def;
+    const std::string s = o.get(name);
+    long long v = 0;
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (r.ec != std::errc() || r.ptr != s.data() + s.size() || v < lo || v > hi)
+        throw UsageError("--" + std::string(name) + " takes a whole number from " + std::to_string(lo) + " to " +
+                             std::to_string(hi) + ", not \"" + s + "\"",
+                         false);
+    return v;
+}
+double real_opt(const Opts& o, const char* name, double def, double lo, double hi) {
+    if (!o.has(name)) return def;
+    const std::string s = o.get(name);
+    double v = 0;
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (r.ec != std::errc() || r.ptr != s.data() + s.size() || !(v >= lo && v <= hi)) {
+        char range[64];
+        std::snprintf(range, sizeof range, "a number from %g to %g", lo, hi);
+        throw UsageError("--" + std::string(name) + " takes " + range + ", not \"" + s + "\"", false);
+    }
+    return v;
+}
+
+// --overlap: the share of a tile shared with its neighbour, more than 0 and less than 1
+double overlap_opt(const Opts& o) {
+    const double v = real_opt(o, "overlap", 0.25, 0.0, 1.0);
+    if (!(v > 0.0 && v < 1.0)) throw UsageError("--overlap takes a number more than 0 and less than 1", false);
+    return v;
 }
 
 fs::path upath(const std::string& s) { return fs::path(wide_from_utf8(s)); }
@@ -252,7 +285,7 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
     SafeTensorsWriter dbg;
     if (o.has("dump")) vae.set_debug_dump(&dbg);
     DeviceBuffer mode(static_cast<size_t>(16) * (H / 8) * (W / 8) * 2), lq(static_cast<size_t>(16) * (H / 8) * (W / 8) * 4);
-    const int reps = std::stoi(o.get("reps", "1"));
+    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     const size_t resident = mem_stats().current;
     reset_peak();
     std::vector<double> times;
@@ -284,7 +317,7 @@ int cmd_vae_decode(const std::vector<std::string>& args) {
     Vae vae(upath(o.need("vae")));
     vae.set_profile(o.has("profile"));
     DeviceBuffer rgb(static_cast<size_t>(3) * 64 * h * w * 4);
-    const int reps = std::stoi(o.get("reps", "1"));
+    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     const size_t resident = mem_stats().current;
     reset_peak();
     std::vector<double> times;
@@ -359,7 +392,7 @@ int cmd_predict(const std::vector<std::string>& args) {
     const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
     float t = 0.f;
     if (o.has("t")) {
-        t = std::stof(o.get("t"));
+        t = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
     } else {
         SafeTensors st(upath(in));
         auto it = st.metadata().find("timestep");
@@ -376,7 +409,7 @@ int cmd_predict(const std::vector<std::string>& args) {
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
     const size_t n = static_cast<size_t>(16) * lh * lw;
     DeviceBuffer pred(n * 4), corr(n * 4);
-    const int reps = std::stoi(o.get("reps", "1"));
+    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     double best = 1e9;
     for (int r = 0; r < reps; ++r) {
         if (r == 1) tr.set_debug_dump(nullptr, {});
@@ -484,6 +517,13 @@ OutputType output_type(const std::string& path, const Opts& o) {
     return t;
 }
 
+// color and colorize write a PNG: another extension would name a file that is not what it says.
+void require_png_output(const std::string& path) {
+    std::wstring ext = fs::path(wide_from_utf8(path)).extension().wstring();
+    for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
+    if (ext != L".png") throw UsageError("the output must end in .png (this command writes PNG)", false);
+}
+
 // True when both paths name the same file: the same file on disk when both exist, else the same normalised path
 // (compared without regard to case, as Windows does).
 bool same_file(const fs::path& a, const fs::path& b) {
@@ -521,10 +561,10 @@ int cmd_upscale_identity(const std::vector<std::string>& args) {
         SRUP_CUDA(cudaSetDevice(gpus[0]));
     }
     UpscaleOptions uo;
-    uo.scale = std::stoi(o.get("scale", "4"));
-    uo.creativity = std::stoi(o.get("creativity", "4"));
-    if (o.has("t")) uo.t = std::stof(o.get("t"));
-    uo.overlap = std::stod(o.get("overlap", "0.25"));
+    uo.scale = static_cast<int>(int_opt(o, "scale", 4, 1, 4));
+    uo.creativity = static_cast<int>(int_opt(o, "creativity", 4, 0, 8));
+    if (o.has("t")) uo.t = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
+    uo.overlap = overlap_opt(o);
     uo.identity = o.has("identity");
     Stopwatch sw_all;
     Stopwatch sw;
@@ -643,9 +683,7 @@ std::string local_pass_text(const srup_colorize_last& l) {
 }
 
 int32_t local_batch_option(const Opts& o, const char* name) {
-    const int v = std::stoi(o.get(name, "0"));
-    if (v < 0 || v > 9) throw UsageError(std::string("--") + name + " is 0 (chosen from free GPU memory) to 9");
-    return v;
+    return static_cast<int32_t>(int_opt(o, name, 0, 0, 9));  // 0: chosen from free GPU memory
 }
 
 // --local / --colorize-local: "auto" (-1, the default: when the model was trained for it), 0 or 1
@@ -662,10 +700,8 @@ bool local_runs(int32_t local, const srup_colorize_model_info& info, int W, int 
 
 SourceChroma predict_source_chroma(const Opts& o, const srup_image* img, int device) {
     SourceChroma c;
-    c.strength = std::stof(o.get("colorize-strength", "1"));
-    SRUP_REQUIRE(c.strength >= 0.0f && c.strength <= 2.0f, "--colorize-strength is 0 to 2");
-    c.tone = std::stof(o.get("colorize-tone", "0.5"));
-    SRUP_REQUIRE(c.tone >= 0.0f && c.tone <= 1.0f, "--colorize-tone is 0 to 1");
+    c.strength = static_cast<float>(real_opt(o, "colorize-strength", 1.0, 0.0, 2.0));
+    c.tone = static_cast<float>(real_opt(o, "colorize-tone", 0.5, 0.0, 1.0));
     Stopwatch sw;
     srup_colorize_model* m = nullptr;
     api_check(srup_colorize_model_load(upath(o.get("colorize")).wstring().c_str(), device, &m), "load the colour model");
@@ -712,20 +748,24 @@ int cmd_upscale(const std::vector<std::string>& args) {
     }
     if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
         throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
-    SRUP_REQUIRE(o.positional.size() == 2, "upscale: give <input image> <output image>");
+    if (o.positional.size() != 2) throw UsageError("upscale: give <input image> <output image>");
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     const OutputType out_type = output_type(o.positional[1], o);  // before any work, so that a wrong name fails at once
+    if (const fs::path dir = upath(o.positional[1]).parent_path(); !dir.empty() && !fs::is_directory(dir))
+        throw UsageError("the output folder " + o.positional[1].substr(0, o.positional[1].find_last_of("\\/")) +
+                             " does not exist",
+                         false);
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     srup_job_settings js;
     srup_job_settings_init(&js);
-    js.scale = std::stoi(o.get("scale", "4"));
-    js.creativity = std::stoi(o.get("creativity", "4"));
-    if (o.has("t")) js.timestep = std::stof(o.get("t"));
-    js.overlap = std::stod(o.get("overlap", "0.25"));
+    js.scale = static_cast<int32_t>(int_opt(o, "scale", 4, 1, 4));
+    js.creativity = static_cast<int32_t>(int_opt(o, "creativity", 4, 0, 8));
+    if (o.has("t")) js.timestep = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
+    js.overlap = overlap_opt(o);
     js.attention = attention_enum(o.get("attention", default_attention()));
     js.exact_input = o.has("exact-input") ? 1 : 0;
-    js.seed = std::stoll(o.get("seed", "0"));
+    js.seed = int_opt(o, "seed", 0, INT64_MIN, INT64_MAX);
     {
         const std::string tl = o.get("tiling", "fitted");
         if (tl == "fitted") js.tiling = SRUP_TILING_FITTED;
@@ -756,6 +796,18 @@ int cmd_upscale(const std::vector<std::string>& args) {
     srup_job* job = nullptr;
     api_check(srup_job_create(img, &js, &job), "job");
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job_owner(job, srup_job_destroy);
+    {
+        srup_grid grid{};
+        grid.size = sizeof grid;
+        api_check(srup_job_get_grid(job, &grid), "grid");
+        const int32_t most = out_type.type == SRUP_FILE_TYPE_WEBP ? 16383 : out_type.type == SRUP_FILE_TYPE_JPEG ? 65535 : INT32_MAX;
+        if (grid.output_width > most || grid.output_height > most)
+            throw UsageError("the result would be " + std::to_string(grid.output_width) + " x " +
+                                 std::to_string(grid.output_height) + " pixels; a " +
+                                 (out_type.type == SRUP_FILE_TYPE_WEBP ? "WebP" : "JPEG") + " file holds at most " +
+                                 std::to_string(most) + " on a side (choose a smaller --scale or PNG output)",
+                             false);
+    }
     sw = Stopwatch();
     apply_gemm_option(o);
     srup_engine_options eo;
@@ -764,7 +816,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
     eo.transformer_path = tpath.c_str();
     eo.vae_path = vpath.c_str();
     const std::string int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
-    if (int8 != "fused" && int8 != "dequant") throw std::runtime_error("unknown INT8 path " + int8 + " (fused|dequant)");
+    if (int8 != "fused" && int8 != "dequant") throw UsageError("unknown INT8 path " + int8 + " (fused|dequant)", false);
     eo.int8 = int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
     eo.device = gpus[0];
     if (gpus.size() > 1) {
@@ -885,13 +937,13 @@ int cmd_upscale(const std::vector<std::string>& args) {
             x.source_sha256 = srup_image_sha256(img);
             std::string options;  // the colourisation is not part of the upscale: the record names it as an option
             if (o.has("colorize")) {
-                char buf[64];
-                char lb[64] = "";
-                if (chroma.local) std::snprintf(lb, sizeof lb, ", \"local_batch\": %d", chroma.last.local_batch);
-                if (chroma.last.local_fallback) std::snprintf(lb, sizeof lb, ", \"local_skipped\": \"memory\"");
-                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d%s", chroma.strength,
-                              chroma.tone, chroma.local ? 1 : 0, lb);
-                options = "{\"colorize\": {\"model\": \"" + json_escape(chroma.model_id) + "\", " + buf + "}}";
+                char buf[96];
+                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d", chroma.strength,
+                              chroma.tone, chroma.local ? 1 : 0);
+                std::string local;
+                if (chroma.local) local = ", \"local_batch\": " + std::to_string(chroma.last.local_batch);
+                if (chroma.last.local_fallback) local = ", \"local_skipped\": \"memory\"";
+                options = "{\"colorize\": {\"model\": \"" + json_escape(chroma.model_id) + "\", " + buf + local + "}}";
                 x.options_json = options.c_str();
             }
             api_check(srup_job_record(job, &x, &rec), "record");
@@ -1205,13 +1257,14 @@ int cmd_bicubic_tile(const std::vector<std::string>& args) {
     Opts o = parse_opts("bicubic-tile", args, {}, {"in", "scale", "overlap", "row", "col", "out"});
     RgbImage in = load_image_srgb(upath(o.need("in")));
     for (const std::string& note : in.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
-    const int scale = std::stoi(o.get("scale", "4"));
+    const int scale = static_cast<int>(int_opt(o, "scale", 4, 1, 4));
+    if (scale == 3) throw UsageError("--scale is 1, 2 or 4", false);
     const int lq = 1024 / scale;
-    const int stride = std::max(1, static_cast<int>(lq * (1.0 - std::stod(o.get("overlap", "0.25")))));
+    const int stride = std::max(1, static_cast<int>(lq * (1.0 - overlap_opt(o))));
     int Hp = 0, Wp = 0;
     auto padded = pad_to_min_tile(to_planar_f32(in), in.height, in.width, lq, Hp, Wp);
     auto tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);
-    const int r = std::stoi(o.get("row", "0")), c = std::stoi(o.get("col", "0"));
+    const int r = static_cast<int>(int_opt(o, "row", 0, 0, 100000)), c = static_cast<int>(int_opt(o, "col", 0, 0, 100000));
     SRUP_REQUIRE(r < static_cast<int>(tops.size()) && c < static_cast<int>(lefts.size()), "tile index out of range");
     std::vector<float> tile(static_cast<size_t>(3) * 1024 * 1024);
     bicubic_tile(padded.data(), Hp, Wp, tops[r], lefts[c], lq, 1024, tile.data());
@@ -1230,7 +1283,7 @@ int cmd_convrot_check(const std::vector<std::string>& args) {
     SRUP_REQUIRE(qi.precision == Precision::Int8ConvRot, "--int8 must be an INT8 ConvRot transformer file");
     SRUP_REQUIRE(bi.precision == Precision::BF16, "--bf16 must be a BF16 transformer file");
     SRUP_REQUIRE(qi.generation == bi.generation, "the two files are of different generations");
-    const double bar = std::stod(o.get("bar", "0.999"));
+    const double bar = real_opt(o, "bar", 0.999, 0.0, 1.0);
     std::FILE* out = nullptr;
     if (o.has("out") && _wfopen_s(&out, upath(o.get("out")).c_str(), L"w") != 0) out = nullptr;
     SRUP_REQUIRE(!o.has("out") || out, "convrot-check: cannot open the --out file");
@@ -1266,9 +1319,10 @@ int cmd_convrot_check(const std::vector<std::string>& args) {
 int cmd_color(const std::vector<std::string>& args) {
     const Opts o = parse_opts("color", args, {}, {"model", "gpu", "mode", "weight", "keep-tint", "json"});
     if (o.positional.size() != 2) throw UsageError("color needs <in> <out.png>");
+    require_png_output(o.positional[1]);
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
     const std::string gpu = o.get("gpu", "0");
-    const int device = gpu == "cpu" ? -1 : std::stoi(gpu);
+    const int device = gpu == "cpu" ? -1 : static_cast<int>(int_opt(o, "gpu", 0, 0, 63));
     const std::string mode = o.get("mode", "auto");
     if (mode != "auto" && mode != "always") throw UsageError("--mode is auto or always");
 
@@ -1295,8 +1349,8 @@ int cmd_color(const std::vector<std::string>& args) {
 
     srup_color_apply_options ao;
     srup_color_apply_options_init(&ao);
-    ao.weight = o.has("weight") ? std::stof(o.get("weight")) : mode == "auto" ? t.auto_weight : 1.0f;
-    ao.keep_tint = std::stof(o.get("keep-tint", "0"));
+    ao.weight = o.has("weight") ? static_cast<float>(real_opt(o, "weight", 1.0, 0.0, 1.0)) : mode == "auto" ? t.auto_weight : 1.0f;
+    ao.keep_tint = static_cast<float>(real_opt(o, "keep-tint", 0.0, 0.0, 1.0));
     const int W = srup_image_width(img), H = srup_image_height(img);
     const uint8_t* src = srup_image_rgb8(img);
     std::vector<float> f(static_cast<size_t>(W) * H * 3);
@@ -1379,7 +1433,7 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
     for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
     srup_colorize_apply_options ao;
     srup_colorize_apply_options_init(&ao);
-    ao.strength = std::stof(o.get("strength", "1"));
+    ao.strength = static_cast<float>(real_opt(o, "strength", 1.0, 0.0, 2.0));
     Stopwatch sw;
     api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
@@ -1402,11 +1456,12 @@ int cmd_colorize(const std::vector<std::string>& args) {
     const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "local", "local-batch", "dump", "reps", "dump-features",
                                                           "ab-in"});
     if (o.positional.size() != 2) throw UsageError("colorize needs <in> <out.png>");
+    require_png_output(o.positional[1]);
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
-    const int device = std::stoi(o.get("gpu", "0"));
-    const int S = std::stoi(o.get("input-size", "512"));
-    const int reps = std::max(1, std::stoi(o.get("reps", "1")));
-    const float tone = std::stof(o.get("tone", "0.5"));
+    const int device = static_cast<int>(int_opt(o, "gpu", 0, 0, 63));
+    const int S = static_cast<int>(int_opt(o, "input-size", 512, 1, 65535));
+    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
+    const float tone = static_cast<float>(real_opt(o, "tone", 0.5, 0.0, 1.0));
 
     srup_image* img = nullptr;
     api_check(srup_image_load(upath(o.positional[0]).wstring().c_str(), &img), "load the picture");
@@ -1446,7 +1501,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
 
     srup_colorize_apply_options ao;
     srup_colorize_apply_options_init(&ao);
-    ao.strength = std::stof(o.get("strength", "1"));
+    ao.strength = static_cast<float>(real_opt(o, "strength", 1.0, 0.0, 2.0));
     const uint8_t* src = srup_image_rgb8(img);
     std::vector<float> f(static_cast<size_t>(W) * H * 3);
     for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
@@ -1583,7 +1638,11 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) args.push_back(utf8_from_wide(argv[i]));
     if (args.empty()) {
         usage();
-        print_gpu();
+        try {
+            print_gpu();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "error: %s\n", e.what());
+        }
         return 0;
     }
     std::string cmd = args[0];
@@ -1621,8 +1680,11 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "wavelet") return cmd_wavelet(args);
         if (cmd == "na-bench") return cmd_na_bench(args);
         if (cmd == "w8a8-check") return cmd_w8a8_check(args);
-        usage();
-        return 2;
+        if (cmd == "help" || cmd == "--help" || cmd == "-h" || cmd == "/?") {
+            usage();
+            return 0;
+        }
+        throw UsageError("unknown command " + cmd);
     } catch (const UsageError& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         if (e.show_usage) usage();
