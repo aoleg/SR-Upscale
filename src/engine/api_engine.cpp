@@ -18,6 +18,7 @@
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
+#include "flash_pipeline.h"
 #include "hash.h"
 #include "image_io.h"
 #include "int8_attention.h"
@@ -231,6 +232,7 @@ srup_job_settings default_settings() {
     s.attention = SRUP_ATTENTION_DEFAULT;
     s.exact_input = 0;
     s.seed = 0;
+    s.whole_picture = 0;
     return s;
 }
 
@@ -308,6 +310,7 @@ void validate_settings(const srup_job_settings& s) {
     if (s.attention < SRUP_ATTENTION_DEFAULT || s.attention > SRUP_ATTENTION_NAIVE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
+    if (s.whole_picture != 0 && s.whole_picture != 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "whole_picture must be 0 or 1");
 }
 
 // Runs one tile through bicubic, encode, predict and decode; returns its BF16 pixels.
@@ -493,6 +496,60 @@ void load_slots_parallel(std::vector<std::unique_ptr<EngineSlot>>& slots, const 
     if (first) {
         release_slots(slots);
         rethrow_with_prefix(first, device_label(*slots[first_slot]));
+    }
+}
+
+// A whole-picture job (a Flash transformer, one device): the picture is its only tile, computed by flash_upscale.
+void run_whole(srup_engine& e, srup_job* job, const srup_run_options& o, float t, bool naive,
+               const std::string& att_name, CancelFlag cf) {
+    Job& J = *job->job;
+    const Grid& g = J.grid();
+    const srup_job_settings& s = J.settings();
+    if (J.has(0)) return;
+    if (o.next_tile) {
+        const int idx = o.next_tile(o.user, job);
+        if (idx < 0) return;
+        if (idx >= g.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "next_tile returned " + std::to_string(idx));
+    } else if (o.tiles) {
+        if (std::find(o.tiles, o.tiles + std::max(o.tile_count, 0), 0) == o.tiles + std::max(o.tile_count, 0)) return;
+    }
+    EngineSlot& sl = *e.slots[0];
+    select_device(sl.device);
+    GrowthGate gate(sl.device);  // as for tiles: held from the check until the picture is computed
+    SpillGuard spill_guard;
+    Transformer& tr = *sl.up->transformer();
+    const bool fused = e.int8 == 1;
+    {  // the arena at the size this picture needs and the picture buffers: refuse at once instead of spilling
+        const uint64_t want = flash_scratch_device_bytes(tr.info(), g.W, g.H, g.scale, tr.w8a8(),
+                                                         e.vinfo.vae_layout == SRUP_VAE_TAEF1) +
+                              (sl.ran ? 0 : run_extra_bytes(fused));
+        const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
+        if (want > held + 64 * (1ull << 20)) {
+            trim_others(sl.device);
+            require_dedicated(want - held, device_margin_bytes());
+        }
+    }
+    try {
+        tr.set_flash_naive_attention(naive);
+        sl.up->vae()->set_exact_input(s.exact_input != 0);
+        srup_tile_result res{};
+        res.size = sizeof res;
+        res.visible = srup_rect{0, 0, g.outW, g.outH};
+        res.device = sl.device;
+        std::unique_ptr<float[]> px(new float[static_cast<size_t>(3) * g.outW * g.outH]);
+        FlashTimes ft;
+        check_cancel(cf);
+        flash_upscale(tr, *sl.up->vae(), J.padded().data(), g.H, g.W, g.scale, t, px.get(), &ft);
+        res.bicubic_ms = 1e3 * ft.bicubic, res.encode_ms = 1e3 * ft.encode;
+        res.predict_ms = 1e3 * ft.predict, res.decode_ms = 1e3 * ft.decode;
+        gate.release();
+        bind_job(J, e, t, att_name);
+        J.store_whole(std::move(px));
+        sl.ran = true;
+        if (o.on_tile) o.on_tile(o.user, job, &res);
+    } catch (const CudaError& ce) {
+        if (is_sticky_cuda_error(ce.code())) sl.lost = true, e.lost = true;
+        throw;
     }
 }
 
@@ -704,14 +761,7 @@ srup_status srup_job_destroy(srup_job* job) {
 srup_status srup_job_get_grid(const srup_job* job, srup_grid* out) {
     return api_guard([&] {
         if (!job || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "job or out is null");
-        const Grid& g = job->job->grid();
-        srup_grid r{};
-        r.size = sizeof r;
-        r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
-        r.tile = kTileOut, r.input_tile = g.lq, r.stride = g.stride;
-        r.padded_width = g.Wp, r.padded_height = g.Hp, r.output_width = g.outW, r.output_height = g.outH;
-        r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
-        write_struct(out, r);
+        write_struct(out, grid_to_struct(job->job->grid()));
         return SRUP_OK;
     });
 }
@@ -818,6 +868,8 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         }
         e->tname = file_name_utf8(o.transformer_path);
         e->vname = file_name_utf8(o.vae_path);
+        // a Flash transformer runs the whole picture at once on one device: the first listed
+        if (e->tinfo.generation == SRUP_GEN_FLASH && e->slots.size() > 1) e->slots.resize(1);
         check_cancel(cf);
 
         require_system_commit();
@@ -1032,8 +1084,16 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         } catch (const std::exception& ex) {
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, ex.what());
         }
+        const bool flash = e->tinfo.generation == SRUP_GEN_FLASH;
+        if (g.whole != flash)
+            throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                           flash ? "a Flash transformer upscales the whole picture at once: the job must be a "
+                                   "whole-picture job (whole_picture)"
+                                 : "a whole-picture job needs a Flash transformer");
         std::string att_name;
-        const AttentionKind att = resolve_attention(s.attention, &att_name);
+        // Flash: neighbourhood attention only (the job's choice is ignored, except the naive test kernel)
+        const AttentionKind att = flash ? AttentionKind::Mea : resolve_attention(s.attention, &att_name);
+        if (flash) att_name = s.attention == SRUP_ATTENTION_NAIVE ? "neighbourhood-naive" : "neighbourhood";
         {
             std::lock_guard lk(J.binding_mutex);
             if (J.binding.bound && (J.binding.transformer_fp != e->tinfo.fingerprint ||
@@ -1042,6 +1102,10 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         }
 
         require_system_commit();
+        if (flash) {
+            run_whole(*e, job, o, t, s.attention == SRUP_ATTENTION_NAIVE, att_name, cf);
+            return SRUP_OK;
+        }
         if (e->slots.size() > 1) {
             run_on_devices(*e, job, o, t, att, att_name, cf);
             return SRUP_OK;

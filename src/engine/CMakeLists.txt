@@ -25,6 +25,9 @@ add_library(srup_engine STATIC
     taef1_kernels.cu
     dit.cpp
     dit_kernels.cu
+    na2d_attention.cu
+    flash_pipeline.cpp
+    flash_kernels.cu
     image_io.cpp
     image_write.cpp
     upscaler.cpp

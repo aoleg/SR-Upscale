@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "flash_pipeline.h"
 #include "int8_attention.h"
 #include "linear_backend.h"
 #include "w8a8.h"
@@ -50,6 +51,17 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
     const bool w8a8 = fused && t.precision == Precision::Int8ConvRot && have_w8a8() && t.convrot_group == 256;
     uint64_t b = D * kPatch * 2 + D * 2 + kPatch * D * 2 + kPatch * 2;  // embedding and output linears
     b += T * 2 * D * 2;                                                 // output modulation table
+    if (t.generation == 'F') {  // per-block widths, a fused qkv with its bias, the bridge; no fixed RoPE table
+        for (int i = 0; i < t.blocks; ++i) {
+            const uint64_t I = static_cast<uint64_t>(t.block_heads[i]) * kHeadDim, Fb = t.block_ff[i];
+            if (w8a8) b += (3 * I * D + 3 * I * 4) + (D * I + D * 4) + (Fb * D + Fb * 4) + (D * Fb + D * 4);
+            else b += (3 * I * D + D * I + Fb * D + D * Fb) * 2;
+            b += 3 * I * 2 + D * 2 + 2 * kHeadDim * 2;  // biases, query and key norms
+            b += T * D * 4 + T * 6 * D * 2;             // cross-attention bias and modulation tables
+        }
+        b += D * D * 2 + D * 4;  // the bridge
+        return b + (linear_backend() == LinearBackend::CutlassStreamK ? kGemmWorkspace : 0);
+    }
     b += static_cast<uint64_t>(kTokens) * 64 * 8;                       // RoPE table (float2)
     uint64_t blk = 0;
     if (w8a8) blk += (3 * D * D + 3 * D * 4) + (D * D + D * 4) + (F * D + F * 4) + (D * F + D * 4);
@@ -81,6 +93,27 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny) {
     return arena + tile + (tiny ? 0 : kGnScratch);
 }
 
+uint64_t flash_scratch_device_bytes(const TransformerInfo& t, int W, int H, int scale, bool w8a8, bool tiny) {
+    return flash_arena_bytes(t, H, W, scale, w8a8, tiny ? kTaeArena : kVaeArena) + flash_buffer_bytes(H, W, scale) +
+           (tiny ? 0 : kGnScratch);
+}
+
+const TransformerInfo& flash_official_info() {
+    static const TransformerInfo t = [] {
+        TransformerInfo i;
+        i.generation = 'F';
+        i.model_dim = 2560;
+        i.ff_dim = 8960;
+        i.heads = 20;
+        i.head_dim = kHeadDim;
+        i.blocks = kFlashBlocks;
+        i.block_heads.assign(kFlashBlocks, 20);
+        i.block_ff.assign(kFlashBlocks, 8960);
+        return i;
+    }();
+    return t;
+}
+
 uint64_t runtime_device_bytes(bool fused) { return fused ? kRuntimeFused : kRuntime; }
 uint64_t load_extra_bytes(bool fused) { return fused ? kLoadExtraFused : kLoadExtra; }
 uint64_t run_extra_bytes(bool fused) { return fused ? kRunExtraFused : kRunExtra; }
@@ -88,6 +121,7 @@ uint64_t device_margin_bytes() { return kDeviceMargin; }
 
 uint64_t job_host_bytes(const Grid& g) {
     const uint64_t input = 3ull * g.Wp * g.Hp * 4;
+    if (g.whole) return input + 3ull * g.outW * g.outH * 4;
     const uint64_t tiles = static_cast<uint64_t>(g.count()) * 3 * kTileOut * kTileOut * 2;
     return input + tiles;
 }

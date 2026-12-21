@@ -8,6 +8,7 @@
 
 #include "common.h"
 #include "srup.h"
+#include "tiling.h"
 
 namespace srup {
 
@@ -20,6 +21,11 @@ public:
 private:
     srup_status status_;
 };
+
+// The grid a caller's srup_grid describes (whole-picture or tiled; throws std::invalid_argument), and the struct of
+// a grid.
+Grid grid_from_struct(const srup_grid& g);
+srup_grid grid_to_struct(const Grid& g);
 
 // Records the message for srup_last_error_message on this thread and returns s.
 srup_status api_fail(srup_status s, const std::string& msg);

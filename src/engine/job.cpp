@@ -50,6 +50,33 @@ inline float tile_value(uint16_t b) {
     return (v + 1.0f) * 0.5f;
 }
 
+// The bicubic layer of a whole-picture job: PyTorch's CUDA upsample_bicubic2d (A = -0.75, align_corners = false,
+// scale factor s, as the reference's GPU interpolation), clamped to [0, 1]. Written with the CUDA kernel's operations;
+// the GPU may fuse some into multiply-adds, so a value can differ from the GPU's in its last bit.
+float cubic1(float x) {
+    const float A = -0.75f;
+    return ((A + 2) * x - (A + 3)) * x * x + 1;
+}
+float cubic2(float x) {
+    const float A = -0.75f;
+    return ((A * x - 5 * A) * x + 8 * A) * x - 4 * A;
+}
+struct Cubic {
+    int idx[4];
+    float w[4];
+};
+// the taps of output position o along a side of n input pixels at scale s
+Cubic cubic_at(int o, int n, int s) {
+    const float real = (1.0f / static_cast<float>(s)) * (static_cast<float>(o) + 0.5f) - 0.5f;
+    const int i = static_cast<int>(std::floor(real));
+    const float t = real - static_cast<float>(i);
+    const float u = 1.0f - t;
+    Cubic c;
+    c.w[0] = cubic2(t + 1.0f), c.w[1] = cubic1(t), c.w[2] = cubic1(u), c.w[3] = cubic2(u + 1.0f);
+    for (int k = 0; k < 4; ++k) c.idx[k] = std::min(std::max(i - 1 + k, 0), n - 1);
+    return c;
+}
+
 template <typename F>
 void parallel_for(int n, F&& fn) {
     const int nt = std::max(1, std::min<int>({static_cast<int>(std::thread::hardware_concurrency()), 16, n}));
@@ -103,25 +130,42 @@ int window_table_mismatches() {
 }
 
 Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s) {
-    grid_ = make_grid(W, H, s.scale, s.overlap);
+    grid_ = s.whole_picture ? make_grid_whole(W, H, s.scale) : make_grid(W, H, s.scale, s.overlap);
     // planar float32 v / 255 (as the reference's NumPy conversion), replicate-padded to at least one tile
     std::vector<float> planar(static_cast<size_t>(3) * W * H);
     const size_t n = static_cast<size_t>(W) * H;
     for (size_t i = 0; i < n; ++i)
         for (int c = 0; c < 3; ++c) planar[c * n + i] = static_cast<float>(rgb[i * 3 + c]) / 255.0f;
-    int Hp = 0, Wp = 0;
-    padded_ = pad_to_min_tile(std::move(planar), H, W, grid_.lq, Hp, Wp);
-    tiles_.resize(grid_.count());
+    if (grid_.whole) {
+        padded_ = std::move(planar);  // the whole picture is upscaled first and padded on the device
+    } else {
+        int Hp = 0, Wp = 0;
+        padded_ = pad_to_min_tile(std::move(planar), H, W, grid_.lq, Hp, Wp);
+        tiles_.resize(grid_.count());
+    }
 }
 
 bool Job::has(int i) const {
     std::shared_lock lk(m_);
+    if (grid_.whole) return i == 0 && whole_ != nullptr;
     return i >= 0 && i < static_cast<int>(tiles_.size()) && tiles_[i] != nullptr;
 }
 
 const uint16_t* Job::tile(int i) const {
     std::shared_lock lk(m_);
     return i >= 0 && i < static_cast<int>(tiles_.size()) ? tiles_[i].get() : nullptr;
+}
+
+const float* Job::whole() const {
+    std::shared_lock lk(m_);
+    return whole_.get();
+}
+
+void Job::store_whole(std::unique_ptr<float[]> px) {
+    std::unique_lock lk(m_);
+    if (whole_) return;  // immutable once stored
+    whole_ = std::move(px);
+    done_.fetch_add(1);
 }
 
 void Job::store(int i, std::unique_ptr<uint16_t[]> t) {
@@ -134,6 +178,21 @@ void Job::store(int i, std::unique_ptr<uint16_t[]> t) {
 void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const {
     if (i < 0 || i >= grid_.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
     const size_t px = format_bytes(fmt);
+    if (grid_.whole) {
+        if (!dst || stride < px * grid_.outW)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
+        const float* w = whole();
+        if (!w) throw ApiError(SRUP_E_TILES_MISSING, "the picture is not computed");
+        const size_t n = static_cast<size_t>(grid_.outW) * grid_.outH;
+        parallel_for(grid_.outH, [&](int y) {
+            uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<size_t>(y) * stride;
+            for (int x = 0; x < grid_.outW; ++x) {
+                const size_t o = static_cast<size_t>(y) * grid_.outW + x;
+                put_pixel(fmt, row, x, w[o], w[n + o], w[2 * n + o]);
+            }
+        });
+        return;
+    }
     if (!dst || stride < px * kTileOut) throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
     const uint16_t* t = tile(i);
     if (!t) throw ApiError(SRUP_E_TILES_MISSING, "tile " + std::to_string(i) + " is not computed");
@@ -165,6 +224,10 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown layer");
     const bool partial = o.mode == SRUP_BLEND_PARTIAL;
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
+    if (g.whole) {
+        blend_whole(o, r.x, r.y, r.w, r.h, partial, bicubic, cancel);
+        return;
+    }
 
     // tiles covering the region along each axis (output coordinates)
     auto covering = [](const std::vector<int>& pos, int scale, int a, int b) {
@@ -289,6 +352,65 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         });
         check_cancel(cancel);
     }
+}
+
+void Job::blend_whole(const srup_blend_options& o, int rx, int ry, int rw, int rh, bool partial, bool bicubic,
+                      CancelFlag cancel) const {
+    const Grid& g = grid_;
+    const float* w = whole();
+    // as for tiles: the bicubic layer of the final blend needs no computed picture, of the partial blend it does
+    if (!(bicubic ? (!partial || w) : w)) {
+        if (!partial) throw ApiError(SRUP_E_TILES_MISSING, "the picture is not computed");
+        if (o.coverage)
+            for (int y = 0; y < rh; ++y) std::memset(o.coverage + static_cast<size_t>(y) * o.coverage_stride, 0, rw);
+        return;
+    }
+    const size_t n = static_cast<size_t>(g.outW) * g.outH;
+    std::vector<Cubic> cx;
+    if (bicubic && g.scale != 1) {
+        cx.resize(rw);
+        for (int j = 0; j < rw; ++j) cx[j] = cubic_at(rx + j, g.W, g.scale);
+    }
+    const size_t plane = static_cast<size_t>(g.W) * g.H;
+    parallel_for(rh, [&](int k) {
+        if (cancel_requested(cancel)) return;
+        const int y = ry + k;
+        uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(k) * o.stride;
+        if (o.coverage) std::memset(o.coverage + static_cast<size_t>(k) * o.coverage_stride, 1, rw);
+        if (!bicubic) {
+            for (int j = 0; j < rw; ++j) {
+                const size_t e = static_cast<size_t>(y) * g.outW + rx + j;
+                put_pixel(o.format, row, j, w[e], w[n + e], w[2 * n + e]);
+            }
+            return;
+        }
+        auto clamp01 = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
+        if (g.scale == 1) {
+            for (int j = 0; j < rw; ++j) {
+                const size_t e = static_cast<size_t>(y) * g.W + rx + j;
+                put_pixel(o.format, row, j, clamp01(padded_[e]), clamp01(padded_[plane + e]),
+                          clamp01(padded_[2 * plane + e]));
+            }
+            return;
+        }
+        const Cubic cy = cubic_at(y, g.H, g.scale);
+        for (int j = 0; j < rw; ++j) {
+            const Cubic& c = cx[j];
+            float v[3];
+            for (int ch = 0; ch < 3; ++ch) {
+                const float* p = padded_.data() + ch * plane;
+                float co[4];
+                for (int a = 0; a < 4; ++a) {
+                    const float* src = p + static_cast<size_t>(cy.idx[a]) * g.W;
+                    co[a] = src[c.idx[0]] * c.w[0] + src[c.idx[1]] * c.w[1] + src[c.idx[2]] * c.w[2] +
+                            src[c.idx[3]] * c.w[3];
+                }
+                v[ch] = clamp01(co[0] * cy.w[0] + co[1] * cy.w[1] + co[2] * cy.w[2] + co[3] * cy.w[3]);
+            }
+            put_pixel(o.format, row, j, v[0], v[1], v[2]);
+        }
+    });
+    check_cancel(cancel);
 }
 
 }  // namespace srup

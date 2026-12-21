@@ -1,5 +1,6 @@
 #include "model_info.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -48,8 +49,54 @@ int count_blocks(const SafeTensors& st) {
     return static_cast<int>(idx.size());
 }
 
+// Flash: each block's head count and feed-forward width from its tensor shapes, and the bridge.
+bool identify_flash_blocks(const SafeTensors& st, TransformerInfo& t, std::string& why) {
+    if (t.blocks != kFlashBlocks) {
+        why = "a Flash transformer has " + std::to_string(kFlashBlocks) + " blocks, this one " +
+              std::to_string(t.blocks);
+        return false;
+    }
+    const int64_t D = t.model_dim, hd = t.head_dim;
+    auto shape_is = [](const TensorInfo* x, std::initializer_list<int64_t> s) {
+        return x && x->shape == std::vector<int64_t>(s);
+    };
+    const auto* bridge = st.find("bridge.weight");
+    const auto* bridge_bias = st.find("bridge_bias");
+    if (!shape_is(bridge, {D, D}) || !bridge_bias || bridge_bias->numel() != D) {
+        why = "the bridge is not a " + std::to_string(D) + " x " + std::to_string(D) + " linear with its bias";
+        return false;
+    }
+    t.ff_dim = 0;
+    for (int b = 0; b < t.blocks; ++b) {
+        const std::string p = "visual_transformer_blocks." + std::to_string(b) + ".";
+        const auto* qkv = st.find(p + "self_attention.qkv.weight");
+        const auto* out = st.find(p + "self_attention.out_layer.weight");
+        const auto* fin = st.find(p + "feed_forward.in_layer.weight");
+        const auto* fout = st.find(p + "feed_forward.out_layer.weight");
+        if (!qkv || !out || !fin || !fout || qkv->shape.size() != 2 || fin->shape.size() != 2) {
+            why = "block " + std::to_string(b) + " is missing its qkv, output or feed-forward linear";
+            return false;
+        }
+        const int64_t rows = qkv->shape[0], F = fin->shape[0];
+        if (qkv->shape[1] != D || rows <= 0 || rows % (3 * hd) != 0 || rows / (3 * hd) > t.heads ||
+            !shape_is(out, {D, rows / 3}) || fin->shape[1] != D || F <= 0 || F > INT32_MAX ||
+            !shape_is(fout, {D, F})) {
+            why = "block " + std::to_string(b) + " has linears of mismatched shapes";
+            return false;
+        }
+        t.block_heads.push_back(static_cast<int>(rows / (3 * hd)));
+        t.block_ff.push_back(static_cast<int>(F));
+        t.ff_dim = std::max(t.ff_dim, static_cast<int>(F));
+    }
+    return true;
+}
+
 bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string& why) {
-    const auto* q = st.find("visual_transformer_blocks.0.self_attention.to_query.weight");
+    // Flash (2B): a bridge linear and fused qkv linears in place of the query, key and value linears
+    const bool flash = st.has("bridge.weight") && st.has("visual_transformer_blocks.0.self_attention.qkv.weight");
+    const std::string lin0 =
+        std::string("visual_transformer_blocks.0.self_attention.") + (flash ? "qkv" : "to_query");
+    const auto* q = st.find(lin0 + ".weight");
     const auto* tet = st.find("time_embed_table");
     const auto* emb = st.find("visual_embeddings.in_layer.weight");
     const auto* out = st.find("out_layer.out_layer.weight");
@@ -79,7 +126,7 @@ bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string
         }
         return static_cast<int>(x->shape[axis]);
     };
-    t.model_dim = dim(q, 0);
+    t.model_dim = flash ? dim(q, 1) : dim(q, 0);
     t.time_dim = dim(tet, 1);
     const int num_t = dim(tet, 0);
     t.head_dim = dim(qn, 0);
@@ -95,11 +142,15 @@ bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string
         return false;
     }
     t.heads = t.model_dim / t.head_dim;
+    if (flash && !identify_flash_blocks(st, t, why)) return false;
 
     const auto* table = st.find("visual_transformer_blocks.0.visual_modulation_table");
     const auto* lin = st.find("visual_transformer_blocks.0.visual_modulation.out_layer.weight");
     if (table && table->shape.size() == 2 && table->shape[1] == 6 * t.model_dim && table->shape[0] == num_t) {
-        t.generation = 'B';
+        t.generation = flash ? 'F' : 'B';
+    } else if (flash) {
+        why = "a Flash transformer without block modulation tables";
+        return false;
     } else if (lin && lin->shape.size() == 2 && lin->shape[0] == 9 * t.model_dim && lin->shape[1] == t.time_dim) {
         t.generation = 'A';
     } else {
@@ -110,8 +161,8 @@ bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string
     if (q->dtype == DType::BF16) {
         t.precision = Precision::BF16;
     } else if (q->dtype == DType::I8) {
-        const std::string marker = "visual_transformer_blocks.0.self_attention.to_query.comfy_quant";
-        if (!st.has(marker) || !st.has("visual_transformer_blocks.0.self_attention.to_query.weight_scale")) {
+        const std::string marker = lin0 + ".comfy_quant";
+        if (!st.has(marker) || !st.has(lin0 + ".weight_scale")) {
             why = "INT8 weights without ConvRot scales";
             return false;
         }
@@ -305,12 +356,21 @@ std::string describe(const ModelInfo& info) {
         const auto& t = info.transformer;
         o << "kind:        transformer\n";
         o << "generation:  " << t.generation
-          << (t.generation == 'A' ? " (repack: modulation linears, computed at load)" : " (official: modulation tables)")
+          << (t.generation == 'A'   ? " (repack: modulation linears, computed at load)"
+              : t.generation == 'F' ? " (Flash 2B: neighbourhood attention, whole picture in one pass)"
+                                    : " (official: modulation tables)")
           << "\n";
         o << "precision:   " << (t.precision == Precision::BF16 ? "BF16" : "INT8 ConvRot (group 256)") << "\n";
         o << "shape:       " << t.blocks << " blocks, width " << t.model_dim << ", " << t.heads << " heads of "
           << t.head_dim << ", feed-forward " << t.ff_dim << ", time " << t.time_dim << ", latent "
           << t.in_channels << " channels\n";
+        if (t.generation == 'F') {
+            int min_h = t.heads, max_h = 0, min_f = t.ff_dim;
+            for (int h : t.block_heads) min_h = std::min(min_h, h), max_h = std::max(max_h, h);
+            for (int f : t.block_ff) min_f = std::min(min_f, f);
+            o << "blocks:      " << min_h << " to " << max_h << " heads, feed-forward " << min_f << " to " << t.ff_dim
+              << " (each block its own); bridge before block " << kFlashBridgeBlock << "\n";
+        }
         o << "timesteps:   " << t.timesteps.size() << " (" << t.timestep_source << "):";
         for (float x : t.timesteps) o << " " << x;
         o << "\n";
