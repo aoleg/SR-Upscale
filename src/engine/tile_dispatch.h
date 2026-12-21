@@ -1,10 +1,12 @@
 // Sharing the tiles of one run between several workers (one per GPU): the calling thread hands out tile indices,
-// each worker computes one tile at a time on a thread of its own and takes the next one when it is done.
+// each worker computes one tile at a time on a thread of its own and takes the next one when it is done; or, with
+// the pipeline hook, works on two tiles at a time and asks for the next one while they are in progress.
 // Plain C++ (no CUDA), so that the CPU unit tests can run it with fake workers.
 #pragma once
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -31,32 +33,43 @@ struct TileDispatchHooks {
     std::function<void(int worker, const std::atomic<int>& stop, const std::function<void()>& body)> worker_scope;
     // Computes and stores tile `index`; throws on an error or a cancel (it should watch `stop` as a cancel).
     std::function<R(int worker, int index)> compute;
+    // Optional, used instead of compute: a pipeline of tiles that starts with tile `first`. take() asks the calling
+    // thread for the next tile and returns it, or -1 for none now (the calling thread answers at once, so the worker
+    // may ask while it still holds tiles it has not reported); done(index, result) reports a tile computed and stored.
+    // On return every tile it took has been reported; it throws as compute does (its unreported tiles are then lost).
+    std::function<void(int worker, int first, const std::function<int()>& take,
+                       const std::function<void(int index, R result)>& done)>
+        pipeline;
 };
 
 // Runs a job's tiles on `workers` workers. Every index the calling thread receives from next() that the job does not
-// have and that is not in progress on a worker goes to the next idle worker; an index in progress or done is skipped
+// have and that is not in progress on a worker goes to the next idle worker, or to a pipelining worker that asks for
+// one (a request it cannot meet now is answered with -1); an index in progress or done is skipped
 // and next() asked again (after `max_skips` skips in a row, while tiles are in progress, it waits for one of them
 // first). Ends when next() returns -1 or every tile is held or in progress, once the tiles in progress are done.
 // The first exception (from a worker, its set-up or a hook on the calling thread) sets `stop` for the others and no
 // tile is handed out after it; all workers are joined and that exception is rethrown as the original object. A run
 // with no error polls once more after the join, so a cancel during the last tile still ends it with an error.
-// `finished` is called for every tile a worker computed, before that worker gets its next tile, unless a hook on the
-// calling thread threw.
+// `finished` is called for every tile a worker computed (without the pipeline hook: before that worker gets its next
+// tile), unless a hook on the calling thread threw.
 template <typename R>
 void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, int max_skips = 0) {
     if (workers < 1) throw std::invalid_argument("tile dispatch: no workers");
     if (max_skips <= 0) max_skips = 4 * total + 16;
 
+    constexpr int kSetupFailed = -1, kPipelineFailed = -2;
     struct Done {
         int worker = -1;
-        int index = -1;  // -1: the worker's set-up failed; it takes no more tiles
+        int index = -1;  // kSetupFailed: the worker takes no more tiles; kPipelineFailed: its tiles are lost
         std::optional<R> result;
         std::exception_ptr error;
     };
     std::mutex m;
     std::condition_variable cv_work, cv_done;
-    std::vector<int> task(static_cast<size_t>(workers), -1);  // guarded by m: the tile handed to a worker
-    bool quit = false;                                        // guarded by m
+    std::vector<std::deque<int>> task(static_cast<size_t>(workers));  // guarded by m: tiles handed to a worker
+    // guarded by m: a pipelining worker waits in take() for a tile (want), and the answer "none now" (none)
+    std::vector<char> want(static_cast<size_t>(workers), 0), none(static_cast<size_t>(workers), 0);
+    bool quit = false;  // guarded by m
     std::deque<Done> completed;                               // guarded by m
     std::atomic<int> stop{0};
 
@@ -72,22 +85,46 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
     auto post_error = [&](int w, int idx, std::exception_ptr e) {
         {
             std::lock_guard lk(m);
+            if (idx < 0) task[w].clear();  // tiles handed to it that it will not start
             completed.push_back(Done{w, idx, std::nullopt, std::move(e)});
             stop.store(1);
         }
         cv_done.notify_one();
     };
     auto worker_main = [&](int w) {
+        // A pipelining worker's request for its next tile: wakes the dispatcher and waits for a tile or "none now".
+        auto take = [&]() -> int {
+            std::unique_lock lk(m);
+            if (task[w].empty() && !quit) {
+                want[w] = 1;
+                cv_done.notify_one();
+                cv_work.wait(lk, [&] { return quit || !task[w].empty() || none[w]; });
+            }
+            want[w] = 0, none[w] = 0;
+            if (task[w].empty()) return -1;
+            const int i = task[w].front();
+            task[w].pop_front();
+            return i;
+        };
+        auto done = [&](int idx, R r) { post(Done{w, idx, std::optional<R>(std::move(r)), nullptr}); };
         try {
             h.worker_scope(w, stop, [&] {
                 for (;;) {
                     int idx = -1;
                     {
                         std::unique_lock lk(m);
-                        cv_work.wait(lk, [&] { return quit || task[w] >= 0; });
-                        if (task[w] < 0) return;  // quit
-                        idx = task[w];
-                        task[w] = -1;
+                        cv_work.wait(lk, [&] { return quit || !task[w].empty(); });
+                        if (task[w].empty()) return;  // quit
+                        idx = task[w].front();
+                        task[w].pop_front();
+                    }
+                    if (h.pipeline) {
+                        try {
+                            h.pipeline(w, idx, take, done);
+                        } catch (...) {
+                            post_error(w, kPipelineFailed, std::current_exception());
+                        }
+                        continue;
                     }
                     try {
                         R r = h.compute(w, idx);
@@ -99,7 +136,7 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                 }
             });
         } catch (...) {
-            post_error(w, -1, std::current_exception());
+            post_error(w, kSetupFailed, std::current_exception());
         }
     };
     auto stop_and_join = [&](std::vector<std::thread>& threads) {
@@ -114,7 +151,7 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
 
     // Everything the dispatcher allocates comes before the first thread starts; after that, any exception on this
     // thread sets `stop` and joins the workers before it leaves (a std::thread destroyed unjoined would terminate).
-    std::vector<int> assigned(static_cast<size_t>(workers), -1);  // the dispatcher's view: tile in progress per worker
+    std::vector<std::vector<int>> assigned(static_cast<size_t>(workers));  // the dispatcher's view: tiles per worker
     std::vector<char> dead(static_cast<size_t>(workers), 0);
     std::vector<char> in_flight(static_cast<size_t>(total > 0 ? total : 0), 0);
     std::vector<std::thread> threads;
@@ -162,17 +199,21 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
             if (!error && !exhausted && !stop.load()) {
                 try {
                     for (int w = 0; w < workers && !error && !exhausted && !stop.load(); ++w) {
-                        if (dead[w] || assigned[w] >= 0) continue;
+                        if (dead[w]) continue;
+                        if (!assigned[w].empty()) {  // busy: only a pipelining worker's request gets another tile
+                            std::lock_guard lk(m);
+                            if (!want[w] || none[w] || !task[w].empty()) continue;
+                        }
                         const int idx = pick();
                         if (idx == kExhausted) exhausted = true;
                         if (idx < 0) break;
                         bool handed = false;
                         {
                             std::lock_guard lk(m);
-                            if (!stop.load()) task[w] = idx, handed = true;  // a worker sets `stop` under m
+                            if (!stop.load()) task[w].push_back(idx), handed = true;  // a worker sets `stop` under m
                         }
                         if (!handed) break;  // nothing recorded for this tile: it was never handed out
-                        assigned[w] = idx;
+                        assigned[w].push_back(idx);
                         in_flight[idx] = 1;
                         ++n_in_flight;
                         cv_work.notify_all();
@@ -181,6 +222,15 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
                     fail_hook(std::current_exception());
                 }
             }
+            {  // every request still open gets "none now": the worker finishes the tiles it holds and reports them
+                bool answered = false;
+                {
+                    std::lock_guard lk(m);
+                    for (int w = 0; w < workers; ++w)
+                        if (want[w] && !none[w] && task[w].empty()) none[w] = 1, answered = true;
+                }
+                if (answered) cv_work.notify_all();
+            }
             bool any_alive = false;
             for (int w = 0; w < workers; ++w) any_alive = any_alive || !dead[w];
             if (n_in_flight == 0 && (error || exhausted || !any_alive || stop.load())) break;
@@ -188,25 +238,32 @@ void run_tile_dispatch(int workers, int total, const TileDispatchHooks<R>& h, in
             Done d;
             {
                 std::unique_lock lk(m);
-                cv_done.wait(lk, [&] { return !completed.empty(); });
+                auto asking = [&] {
+                    for (int w = 0; w < workers; ++w)
+                        if (want[w] && !none[w] && task[w].empty()) return true;
+                    return false;
+                };
+                cv_done.wait(lk, [&] { return !completed.empty() || asking(); });
+                if (completed.empty()) continue;  // a request: answer it
                 d = std::move(completed.front());
                 completed.pop_front();
             }
             const int w = d.worker;
-            if (assigned[w] >= 0) {
-                in_flight[assigned[w]] = 0;
-                --n_in_flight;
-                assigned[w] = -1;
-            }
-            if (d.index < 0) {
-                dead[w] = 1;
-                {
-                    std::lock_guard lk(m);
-                    task[w] = -1;  // a tile handed to it before its set-up failed
-                }
+            if (d.index < 0) {  // the worker's set-up or pipeline failed: none of its tiles will be reported
+                for (const int i : assigned[w]) in_flight[i] = 0;
+                n_in_flight -= static_cast<int>(assigned[w].size());
+                assigned[w].clear();
+                if (d.index == kSetupFailed) dead[w] = 1;
                 fail(d.error);
                 continue;
             }
+            for (size_t k = 0; k < assigned[w].size(); ++k)
+                if (assigned[w][k] == d.index) {
+                    in_flight[d.index] = 0;
+                    --n_in_flight;
+                    assigned[w].erase(assigned[w].begin() + static_cast<std::ptrdiff_t>(k));
+                    break;
+                }
             if (d.error) {
                 fail(d.error);
                 continue;

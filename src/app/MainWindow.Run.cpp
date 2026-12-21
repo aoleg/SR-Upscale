@@ -841,7 +841,7 @@ namespace winrt::SRUpscale::implementation
         Engine::RunCallbacks callbacks;
         callbacks.tile = [this, id](srup_tile_result const& t) { OnRunTile(id, t, true); };
         callbacks.done = [this, id, generation](EngineError const& e) { OnRunDone(id, generation, e); };
-        m_runRequest = m_engine->Run({w.job, std::move(order), nullptr}, std::move(callbacks));
+        m_runRequest = m_engine->Run({w.job, std::move(order), nullptr, Ctx().settings.tilePipeline}, std::move(callbacks));
     }
 
     // A tile stored in the job, from a run or a preview: progress, the measured time per tile, the viewer.
@@ -2104,7 +2104,7 @@ namespace winrt::SRUpscale::implementation
             else if (e.Ok())
                 RefreshModelMemory();
         };
-        m_previewRequest = m_engine->Run({job, {}, order}, std::move(callbacks));
+        m_previewRequest = m_engine->Run({job, {}, order, Ctx().settings.tilePipeline}, std::move(callbacks));
     }
 
     // The tiles of the current job that the viewport shows and that are not computed yet, nearest the focus point

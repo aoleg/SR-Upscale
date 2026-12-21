@@ -168,6 +168,10 @@
                 <ToggleSwitch x:Name="Int8FusedSwitch" x:Uid="Int8FusedSwitch" Toggled="OnEngineChanged" />
                 <TextBlock x:Uid="EngineNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The tile pipeline (srup_run_options.tile_pipeline): the same pixels; from the next run, no reload -->
+                <ToggleSwitch x:Name="TilePipelineSwitch" x:Uid="TilePipelineSwitch" Toggled="OnTilePipelineToggled" />
+                <TextBlock x:Uid="TilePipelineNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <ToggleSwitch x:Name="FastVaeSwitch" x:Uid="FastVaeSwitch" Toggled="OnFastVaeToggled" />
                 <TextBlock x:Uid="FastVaeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

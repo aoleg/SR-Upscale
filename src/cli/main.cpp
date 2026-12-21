@@ -291,6 +291,14 @@ VaePrecision vae_precision_opt(const Opts& o) {
     throw UsageError("--vae-precision takes fp16 or bf16", false);
 }
 
+// --tile-pipeline on|off (default on): srup_run_options.tile_pipeline
+int32_t tile_pipeline_opt(const Opts& o) {
+    const std::string p = o.get("tile-pipeline", "on");
+    if (p == "on") return 1;
+    if (p == "off") return 0;
+    throw UsageError("--tile-pipeline takes on or off", false);
+}
+
 // --check-finite: the count of values that are not finite in the VAE's tensors of the last pass
 void report_finite(Vae& vae, bool on) {
     if (on) std::printf("non-finite values in the VAE's tensors (%s): %llu\n", vae_precision_name(vae.precision()),
@@ -522,7 +530,7 @@ const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
                                                  "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
-                                                 "vae-precision"};
+                                                 "vae-precision", "tile-pipeline"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -946,6 +954,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     api_check(srup_engine_reset_peak(eng), "reset peak");
     srup_run_options ro;
     srup_run_options_init(&ro);
+    ro.tile_pipeline = tile_pipeline_opt(o);
     ro.user = &r.tt;
     ro.on_tile = [](void* user, srup_job*, const srup_tile_result* t) {
         auto* tt = static_cast<TileTotals*>(user);
@@ -1969,6 +1978,7 @@ void usage() {
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
+        "                    [--tile-pipeline on|off]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
@@ -1977,6 +1987,9 @@ void usage() {
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
         "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
         "      the XMP packet) unless --no-record.\n"
+        "      --tile-pipeline: on (the default) runs the transformer on one tile while the VAE decodes the tile before\n"
+        "      and encodes the tile after it: the same result, faster, for about 0.3 GiB more GPU memory (one stage at a\n"
+        "      time where that memory is not free); off runs one stage at a time.\n"
         "      --tiling: fitted cuts the picture into tiles of 896-1152 pixels; auto (the default) does too, but with\n"
         "      the Flash model takes the whole picture at once when the card is large enough (by its total memory) and\n"
         "      the picture within Flash's limits (input sides up to 2048, result sides up to 8192). whole asks for\n"

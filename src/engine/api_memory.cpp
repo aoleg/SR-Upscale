@@ -89,7 +89,7 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
 
 uint64_t vae_device_bytes(bool tiny) { return tiny ? kTaeDevice : kVaeDevice + kGemmWorkspace; }
 
-uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w, int tile_h) {
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w, int tile_h, bool pipeline) {
     // the transformer's lease of the arena, laid out as in Transformer::predict, for the 4B model (Flash's, with its
     // float32 residual, is about 15% larger, and both stay well below the VAE's at every tile size)
     const uint64_t L = static_cast<uint64_t>(tile_w / 16) * (tile_h / 16), D = 2560, F = 10240, heads = 20;
@@ -107,10 +107,12 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, i
     const uint64_t vae = tile_w == kTileOut && tile_h == kTileOut
                              ? base
                              : align256(base * static_cast<uint64_t>(tile_w) * tile_h / (1024ull * 1024));
-    const uint64_t arena = std::max(vae, tr);
+    // One stage at a time: one arena for both, by the larger lease. The tile pipeline runs them side by side, each in
+    // an arena of its own; there the transformer's counts as Flash's (up to 15% larger than the 4B's above).
+    const uint64_t arena = pipeline ? vae + tr * 115 / 100 : std::max(vae, tr);
     // per tile, allocated for the largest tile: bicubic input (float32 RGB), mode (BF16), scaled latent,
-    // prediction, corrected latent (float32), decoded tile (BF16 RGB)
-    return arena + tile_buffer_bytes() + (tiny ? 0 : kGnScratch);
+    // prediction, corrected latent (float32), decoded tile (BF16 RGB); two tiles' with the pipeline
+    return arena + tile_buffer_bytes() * (pipeline ? 2 : 1) + (tiny ? 0 : kGnScratch);
 }
 
 uint64_t whole_device_bytes(const TransformerInfo& t, int W, int H, int scale, bool fused, bool tiny) {

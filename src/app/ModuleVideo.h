@@ -27,6 +27,9 @@ namespace srup_app
     // False when there is no engine. Empty: the jobs have no engine (every frame comes from the bicubic stand-in).
     using VideoEngineCall = std::function<bool(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const&)>;
 
+    // srup_run_options.tile_pipeline for the frames of video jobs begun from now on (on by default).
+    void SetVideoTilePipeline(bool on);
+
     // The backend over the module; listFolder holds the list of unfinished jobs. Null without the module.
     std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const& listFolder, VideoEngineCall engine);
 

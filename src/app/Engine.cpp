@@ -361,6 +361,7 @@ namespace srup_app
                 RunContext context{[this](std::function<void()> fn) { PostToUi(std::move(fn)); }, request.order, shared};
                 srup_run_options o{};
                 m_api.srup_run_options_init(&o);
+                o.tile_pipeline = request.tilePipeline ? 1 : 0;
                 if (request.order)
                     o.next_tile = &RunContext::Next;
                 else if (!request.tiles.empty())

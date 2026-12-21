@@ -7,6 +7,7 @@
 #include "AppContext.h"
 #include "Buckets.h"
 #include "MemoryCheck.h"
+#include "ModuleVideo.h"
 #include "Pickers.h"
 #include "SendTo.h"
 #include "CrashLog.h"
@@ -69,6 +70,7 @@ namespace winrt::SRUpscale::implementation
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
         FastVaeSwitch().IsOn(s.fastVae);
+        TilePipelineSwitch().IsOn(s.tilePipeline);
         OverlapValueBox().NumberFormatter(MakeValueFormatter(2));
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
@@ -741,6 +743,14 @@ namespace winrt::SRUpscale::implementation
         s.flashAttention = FlashAttentionSwitch().IsOn();
         s.int8Attention = Int8AttentionSwitch().IsOn();
         s.int8Fused = Int8FusedSwitch().IsOn();
+    }
+
+    // The tile pipeline: from the next picture run, and from the next video job (SetVideoTilePipeline).
+    void SettingsDialog::OnTilePipelineToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.tilePipeline = TilePipelineSwitch().IsOn();
+        SetVideoTilePipeline(Ctx().settings.tilePipeline);
     }
 
     // TAEF1 instead of the VAE: downloaded the first time the switch is turned on; the model loads again with it once
