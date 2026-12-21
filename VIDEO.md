@@ -14,17 +14,18 @@ Per frame, on an RTX 5090, with the model loaded, measured on a 720 × 432 clip 
 
 | Output | 4B model (INT8) | Flash (INT8) |
 |---|---|---|
-| HD (1200 × 720) | 0.321 s | 0.241 s |
-| Full HD (1800 × 1080) | 0.551 s | 0.351 s |
+| HD (1200 × 720) | 0.303 s | 0.222 s |
+| Full HD (1800 × 1080) | 0.486 s | 0.329 s |
 
 The smaller Flash model is faster, but not by much: 25 to 35 % per frame. Most of the time doesn't go into the transformer anyway. A good part of each tile is the VAE, which takes the frame into the model's latent space and back, and with Flash it is more than half the tile time. So the bigger gains came from the optimizations:
 
 - **The VAE runs in FP16 and accumulates in FP16.** GeForce cards throttle tensor-core math that accumulates in FP32, and BF16 has no other kind. The VAE takes about a quarter less time, and checked against a float32 VAE it is closer to it than the BF16 reference. Before that, the same frames took 0.389 / 0.334 s (HD) and 0.620 / 0.501 s (Full HD).
 - **Fitted tiles.** Tiles of 896 to 1152 pixels, sized for the frame: a Full HD frame takes 2 tiles instead of 6 on the old 1024 grid.
-- **The next frame goes through the model while this one is blended.** The blend runs on the CPU; the graphics card no longer waits for it. With faster kernels, that took a frame from 0.356 / 0.302 s (HD) and 0.574 / 0.455 s (Full HD) in 0.3.2 to the figures above.
+- **The next frame goes through the model while this one is blended.** The blend runs on the CPU; the graphics card no longer waits for it. With faster kernels, that took a frame from 0.356 / 0.302 s (HD) and 0.574 / 0.455 s (Full HD) in 0.3.2 to 0.321 / 0.241 s and 0.551 / 0.351 s in 0.3.3.
+- **Tile stages overlap.** While the model works on one tile, the VAE decodes the tile before it and encodes the tile after it. That took another 6 to 8 % off each frame in 0.3.4, to the figures above.
 - **No frames on disk.** Frames go from the decoder through the model to the encoder in memory; the output file is written about once per second of video.
 
-Still, this is not real time and won't be. A ten-minute clip in Full HD at 25 frames per second is about an hour and a half with Flash and two and a quarter hours with the 4B model. Start it and go do something else.
+Still, this is not real time and won't be. A ten-minute clip in Full HD at 25 frames per second is about an hour and a half with Flash and two hours with the 4B model. Start it and go do something else.
 
 ## How to use
 
