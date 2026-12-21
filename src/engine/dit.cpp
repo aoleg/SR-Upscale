@@ -273,7 +273,10 @@ void Transformer::rope_for(int th, int tw, cudaStream_t s) {
     SRUP_REQUIRE(th > 0 && tw > 0 && static_cast<size_t>(th) * tw <= static_cast<size_t>(kMaxTokens),
                  "transformer: token grid too large");
     const std::vector<float> args = rope_angles(th, tw);
-    DeviceBuffer dargs = upload_vec(args);
+    // uploaded on the caller's stream: a copy on the legacy stream is not ordered before the table's kernel when
+    // the caller's stream does not synchronize with it (cudaStreamNonBlocking)
+    DeviceBuffer dargs(args.size() * sizeof(float));
+    SRUP_CUDA(cudaMemcpyAsync(dargs.get(), args.data(), args.size() * sizeof(float), cudaMemcpyHostToDevice, s));
     dit_rope_table(dargs.as<float>(), rope_.as<float2>(), args.size(), s);
     SRUP_CUDA(cudaStreamSynchronize(s));  // dargs is freed on return
     rope_h_ = th, rope_w_ = tw;
