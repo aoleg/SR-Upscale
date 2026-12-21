@@ -155,6 +155,8 @@ namespace winrt::SRUpscale::implementation
         void SetTaskbarIdentity(bool set);
         void SetWindowIcon(UINT dpi = 0);
         void OpenCommandLineFiles();
+        void StartForwarding(); // the window other starts of this copy hand their files to (SingleInstance.h)
+        static LRESULT CALLBACK ForwardProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
         void RestorePlacement();
         void RememberPlacement();
         void ApplyTheme(srup_app::Theme theme);
@@ -330,7 +332,9 @@ namespace winrt::SRUpscale::implementation
         void ShowMessage(winrt::hstring const& text, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity);
 
         // Files and queue (milestone 2)
-        winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths);
+        // A drop or an Open replaces the queue when nothing runs; with `append` (files another start handed over) and
+        // during a run the files join it.
+        winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths, bool append = false);
         winrt::fire_and_forget PasteFromClipboard();
         // Pictures through the clipboard (MainWindow.Clipboard.cpp).
         winrt::fire_and_forget CopyResult();
@@ -339,7 +343,7 @@ namespace winrt::SRUpscale::implementation
         void RemovePastedFiles();
         uint32_t m_pasteCounter = 0;
         std::set<std::wstring> m_pastedPaths; // pictures pasted in this session, as files in PasteFolder()
-        void ApplyPlan(srup_app::AddPlan&& plan, std::vector<std::wstring> const& paths);
+        void ApplyPlan(srup_app::AddPlan&& plan, std::vector<std::wstring> const& paths, bool append);
         void RefreshQueueRows();
         void UpdateQueueSummary();
         void ShowItem(uint64_t id);
@@ -367,6 +371,9 @@ namespace winrt::SRUpscale::implementation
         Windows::Foundation::Point ViewerPoint(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
 
         HWND m_hwnd{nullptr};
+        HWND m_forward{nullptr};                // message-only window that receives other starts' files
+        bool m_commandLineOpened = false;       // the files of the command line were added: forwarded ones go straight in
+        std::vector<std::wstring> m_forwardedEarly; // files handed over before that
         HICON m_iconSmall{nullptr};
         HICON m_iconBig{nullptr};
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};

@@ -85,9 +85,9 @@ namespace srup_app
         std::vector<QueueItem> const& Skipped() const { return m_skipped; }
         QueueItem* Find(uint64_t id);
 
-        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4). Files already in
-        // the queue are not added twice. Returns the ids added.
-        std::vector<uint64_t> Add(AddPlan&& plan, bool running);
+        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4) and for the files
+        // another start handed over (`append`). Files already in the queue are not added twice. Returns the ids added.
+        std::vector<uint64_t> Add(AddPlan&& plan, bool append);
         // "Include them": the skipped files join the queue as waiting files.
         std::vector<uint64_t> IncludeSkipped();
         bool Remove(uint64_t id);
