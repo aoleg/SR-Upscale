@@ -1057,7 +1057,8 @@ int cmd_window_table(const std::vector<std::string>& args) {
 int cmd_wavelet(const std::vector<std::string>& args) {
     Opts o = parse_opts("wavelet", args, {}, {"in", "scale", "blend", "out", "size", "reps"});
     if (o.has("size")) {
-        const int N = std::stoi(o.get("size")), n = N / 4, reps = std::stoi(o.get("reps", "3"));
+        const int N = static_cast<int>(int_opt(o, "size", 0, 4, 32768)), n = N / 4,
+                  reps = static_cast<int>(int_opt(o, "reps", 3, 1, 100000));
         std::vector<float> img(static_cast<size_t>(3) * n * n), sr(static_cast<size_t>(3) * N * N), ref(sr.size());
         uint32_t s = 12345;
         auto rnd = [&] { return (s = s * 1664525u + 1013904223u) / 4294967296.0f; };
@@ -1077,7 +1078,8 @@ int cmd_wavelet(const std::vector<std::string>& args) {
         return 0;
     }
     RgbImage in = load_image_srgb(upath(o.need("in")));
-    const int scale = std::stoi(o.need("scale"));
+    if (!o.has("scale")) throw UsageError("missing option --scale");
+    const int scale = static_cast<int>(int_opt(o, "scale", 0, 1, 4));
     const int H = in.height, W = in.width, OH = H * scale, OW = W * scale;
     std::vector<float> planar = to_planar_f32(in);
     SafeTensors st(upath(o.need("blend")));
@@ -1105,7 +1107,7 @@ int cmd_w8a8_check(const std::vector<std::string>& args) {
     SafeTensors st(upath(o.need("transformer")));
     const TransformerInfo ti = require_transformer(st);
     SRUP_REQUIRE(ti.precision == Precision::Int8ConvRot, "w8a8-check: not an INT8 ConvRot file");
-    const int M = std::stoi(o.get("tokens", "4096")), reps = std::stoi(o.get("reps", "5"));
+    const int M = static_cast<int>(int_opt(o, "tokens", 4096, 1, 1 << 20)), reps = static_cast<int>(int_opt(o, "reps", 5, 1, 100000));
     const int D = ti.model_dim;
     std::FILE* out = o.has("out") ? _wfopen(upath(o.get("out")).c_str(), L"w") : nullptr;
     if (out) std::fprintf(out, "layer\tN\tK\trel_l2\tms\tTOPS\n");
@@ -1213,8 +1215,9 @@ int cmd_w8a8_check(const std::vector<std::string>& args) {
 // (relative L2 and the share of outputs within 4 BF16 steps) and the time of each.
 int cmd_na_bench(const std::vector<std::string>& args) {
     Opts o = parse_opts("na-bench", args, {}, {"h", "w", "heads", "window", "reps"});
-    const int h = std::stoi(o.get("h", "56")), w = std::stoi(o.get("w", "56")), heads = std::stoi(o.get("heads", "20"));
-    const int win = std::stoi(o.get("window", "31")), reps = std::stoi(o.get("reps", "20"));
+    const int h = static_cast<int>(int_opt(o, "h", 56, 1, 1024)), w = static_cast<int>(int_opt(o, "w", 56, 1, 1024));
+    const int heads = static_cast<int>(int_opt(o, "heads", 20, 1, 64));
+    const int win = static_cast<int>(int_opt(o, "window", 31, 1, 255)), reps = static_cast<int>(int_opt(o, "reps", 20, 1, 100000));
     const int L = h * w, I = heads * 128;
     const size_t n = static_cast<size_t>(L) * 3 * I;
     std::vector<float> hq(n);
