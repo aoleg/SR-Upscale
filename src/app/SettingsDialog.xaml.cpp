@@ -7,6 +7,7 @@
 #include "AppContext.h"
 #include "Buckets.h"
 #include "Pickers.h"
+#include "SendTo.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -55,6 +56,7 @@ namespace winrt::SRUpscale::implementation
         OutputFolderBox().Text(s.outputFolder);
         TreeCopyFolderBox().Text(s.treeCopyFolder);
         GreySwitch().IsOn(s.saveGreyAsGreyscale);
+        SendToSwitch().IsOn(SendToIsThis(Ctx().launcherPath)); // not a stored setting: whether the shortcut is there
         FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
         JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
         JpegQualityBox().Value(s.jpegQuality);
@@ -392,6 +394,24 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
+    }
+
+    // Explorer's Send to menu (SendTo.h): the shortcut is made or removed at once; when that fails the switch goes back
+    // and the note says why.
+    void SettingsDialog::OnSendToToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        bool const on = SendToSwitch().IsOn();
+        std::wstring error;
+        if (SetSendTo(on, Ctx().launcherPath, error))
+        {
+            SendToNote().Text(Str(L"SendToNote/Text"));
+            return;
+        }
+        m_loading = true;
+        SendToSwitch().IsOn(!on);
+        m_loading = false;
+        SendToNote().Text(StrF(L"SendToFailed", {error}));
     }
 
     // ---- advanced: training buckets ------------------------------------------------------------------------------

@@ -104,7 +104,7 @@ namespace winrt::SRUpscale::implementation
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
     // thread. A newer add makes an unfinished scan stop and its result be dropped.
-    fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths)
+    fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
         auto weak = get_weak();
@@ -140,15 +140,15 @@ namespace winrt::SRUpscale::implementation
         auto plan = std::make_shared<AddPlan>(
             PlanAdd(paths, extensions, suffix, HasResultRecord, [generation, mine] { return generation->load() != mine; }));
         if (generation->load() != mine) co_return;
-        dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine] {
+        dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
             self->RunStatusText().Text(L"");
-            self->ApplyPlan(std::move(*plan), paths);
+            self->ApplyPlan(std::move(*plan), paths, append);
         });
     }
 
-    void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths)
+    void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths, bool append)
     {
         // At most one message: why nothing was added, or what was left out.
         if (plan.files.empty() && plan.skipped.empty())
@@ -178,8 +178,8 @@ namespace winrt::SRUpscale::implementation
         if (!plan.copies.empty())
             m_scanNote = plan.copies.size() == 1 ? std::wstring(StrF(L"StatusCopyLeftOut", {FileName(plan.copies.front())}))
                                                  : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));
-        bool const replacing = !m_running;
-        auto added = m_queue.Add(std::move(plan), m_running);
+        bool const replacing = !m_running && !append;
+        auto added = m_queue.Add(std::move(plan), !replacing);
         for (uint64_t id : added)
             if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
         if (replacing)
@@ -191,6 +191,7 @@ namespace winrt::SRUpscale::implementation
         }
         RefreshQueueRows();
         if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
+        else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
         UpdateQueueSummary();
         UpdateRunEstimate();
     }

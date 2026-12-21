@@ -129,6 +129,8 @@
     <ClInclude Include="Queue.h" />
     <ClInclude Include="Grey.h" />
     <ClInclude Include="TreeCopy.h" />
+    <ClInclude Include="SendTo.h" />
+    <ClInclude Include="SingleInstance.h" />
     <ClInclude Include="Buckets.h" />
     <ClInclude Include="Report.h" />
     <ClInclude Include="ColorRestore.h" />
@@ -192,6 +194,7 @@
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SendTo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ColorRestore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

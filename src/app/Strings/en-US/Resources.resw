@@ -143,6 +143,11 @@
   <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
   <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
+  <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
+  <data name="SendToNote.Text" xml:space="preserve"><value>Select pictures or folders in Explorer, right-click, Send to, SR Upscale: they join the queue of the open window, or open one. Only this copy of SR Upscale is added.</value></data>
+  <data name="SendToSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
+  <data name="SendToSwitch.Header" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
   <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="GreySwitch.Header" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
