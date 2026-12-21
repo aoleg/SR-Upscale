@@ -26,7 +26,7 @@ add_library(srup_engine STATIC
     dit.cpp
     dit_kernels.cu
     na2d_attention.cu
-    flash.cpp
+    flash_pipeline.cpp
     flash_kernels.cu
     image_io.cpp
     image_write.cpp

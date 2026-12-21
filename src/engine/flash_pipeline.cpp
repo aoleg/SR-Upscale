@@ -1,4 +1,4 @@
-#include "flash.h"
+#include "flash_pipeline.h"
 
 #include <algorithm>
 #include <cmath>

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "flash.h"
+#include "flash_pipeline.h"
 #include "srup.h"
 #include "test.h"
 

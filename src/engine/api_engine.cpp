@@ -18,7 +18,7 @@
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
-#include "flash.h"
+#include "flash_pipeline.h"
 #include "hash.h"
 #include "image_io.h"
 #include "int8_attention.h"
