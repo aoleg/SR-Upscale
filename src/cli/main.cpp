@@ -1,4 +1,5 @@
 // srupscale-cli: command-line front end of the SR Upscale engine.
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -12,7 +13,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <functional>
 #include <map>
+#include <set>
+
+#include <objbase.h>
+#include <shlwapi.h>
+#include <wincodec.h>
 
 #include "colorize.h"
 #include "common.h"
@@ -31,6 +38,8 @@
 #include "vae.h"
 #include "wavelet.h"
 #include "flash_kernels.h"
+
+#include "../app/ResultNames.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
@@ -486,11 +495,11 @@ int cmd_predict(const std::vector<std::string>& args) {
 
 // The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
 const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata", "colorize-after-run",
-                                                "colorize-keep-loaded"};
+                                                "colorize-keep-loaded", "recursive", "overwrite"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
-                                                 "colorize-local-batch", "tiling"};
+                                                 "colorize-local-batch", "tiling", "out-dir", "suffix", "type"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -622,11 +631,18 @@ int cmd_upscale_identity(const std::vector<std::string>& args) {
     return 0;
 }
 
+// An engine call that did not return SRUP_OK: its message, and its status for those that must tell them apart.
+struct ApiFailure : std::runtime_error {
+    srup_status status;
+    ApiFailure(const std::string& what, srup_status s) : std::runtime_error(what), status(s) {}
+};
+
 // Throws with the engine's message unless s is SRUP_OK.
 void api_check(srup_status s, const char* what) {
     if (s != SRUP_OK)
-        throw std::runtime_error(std::string(srup_last_error_message()[0] ? srup_last_error_message() : what) + " (" +
-                                 srup_status_name(s) + ")");
+        throw ApiFailure(std::string(srup_last_error_message()[0] ? srup_last_error_message() : what) + " (" +
+                             srup_status_name(s) + ")",
+                         s);
 }
 
 srup_attention attention_enum(const std::string& a) {
@@ -739,93 +755,95 @@ std::string json_escape(const std::string& s) {
     return r;
 }
 
-// upscale <in> <out.png|.jpg|.webp>: the whole pipeline, through the engine's C interface (as the application uses it)
-int cmd_upscale(const std::vector<std::string>& args) {
-    Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
-    if (o.has("identity")) {
-        if (o.has("colorize")) throw UsageError("--colorize does not go with --identity");
-        return cmd_upscale_identity(args);
-    }
-    if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
-        throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
-    if (o.positional.size() != 2) throw UsageError("upscale: give <input image> <output image>");
-    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
-    const OutputType out_type = output_type(o.positional[1], o);  // before any work, so that a wrong name fails at once
-    if (const fs::path dir = upath(o.positional[1]).parent_path(); !dir.empty() && !fs::is_directory(dir))
-        throw UsageError("the output folder " + o.positional[1].substr(0, o.positional[1].find_last_of("\\/")) +
-                             " does not exist",
-                         false);
-    api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
-    SetConsoleCtrlHandler(on_ctrl_c, TRUE);
-    srup_job_settings js;
-    srup_job_settings_init(&js);
-    js.scale = static_cast<int32_t>(int_opt(o, "scale", 4, 1, 4));
-    js.creativity = static_cast<int32_t>(int_opt(o, "creativity", 4, 0, 8));
-    if (o.has("t")) js.timestep = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
-    js.overlap = overlap_opt(o);
-    js.attention = attention_enum(o.get("attention", default_attention()));
-    js.exact_input = o.has("exact-input") ? 1 : 0;
-    js.seed = int_opt(o, "seed", 0, INT64_MIN, INT64_MAX);
+// What `upscale` sets once for any number of pictures: the job settings and the devices.
+struct UpscaleSetup {
+    srup_job_settings js{};
+    std::vector<int> gpus;
+    std::string int8;
+};
+
+UpscaleSetup upscale_setup(const Opts& o) {
+    UpscaleSetup s;
+    srup_job_settings_init(&s.js);
+    s.js.scale = static_cast<int32_t>(int_opt(o, "scale", 4, 1, 4));
+    s.js.creativity = static_cast<int32_t>(int_opt(o, "creativity", 4, 0, 8));
+    if (o.has("t")) s.js.timestep = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
+    s.js.overlap = overlap_opt(o);
+    s.js.attention = attention_enum(o.get("attention", default_attention()));
+    s.js.exact_input = o.has("exact-input") ? 1 : 0;
+    s.js.seed = int_opt(o, "seed", 0, INT64_MIN, INT64_MAX);
     {
         const std::string tl = o.get("tiling", "fitted");
-        if (tl == "fitted") js.tiling = SRUP_TILING_FITTED;
-        else if (tl == "grid1024") js.tiling = SRUP_TILING_GRID1024;
+        if (tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
+        else if (tl == "grid1024") s.js.tiling = SRUP_TILING_GRID1024;
         else throw UsageError("--tiling takes fitted or grid1024", false);
     }
-    Stopwatch sw_all;
+    s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
+    if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
+    return s;
+}
+
+// A picture read and its job made, before any model work.
+struct Prepared {
+    std::unique_ptr<srup_image, void (*)(srup_image*)> img{nullptr, srup_image_destroy};
+    std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job{nullptr, srup_job_destroy};
+    int W0 = 0, H0 = 0;
+    double t_load = 0;
+};
+
+// Reads `in` (its notes to stderr, after `note_prefix`) and makes its job; a result larger than the output type holds
+// is refused here, before the tiles are computed.
+Prepared prepare_picture(const std::string& in, const srup_job_settings& js, const OutputType& out_type,
+                         const std::string& note_prefix) {
+    Prepared p;
     Stopwatch sw;
     srup_image* img = nullptr;
-    api_check(srup_image_load(upath(o.positional[0]).c_str(), &img), "image");
-    std::unique_ptr<srup_image, void (*)(srup_image*)> img_owner(img, srup_image_destroy);
-    for (int i = 0; i < srup_image_note_count(img); ++i) std::fprintf(stderr, "note: %s\n", srup_image_note(img, i));
-    const int W0 = srup_image_width(img), H0 = srup_image_height(img);
-    const double t_load_img = sw.seconds();
-    // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
-    const std::vector<int> gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
-    SourceChroma chroma;
-    // --colorize-after-run (a test of the application's order): the chroma predicted after the upscale, with the
-    // upscaler and its working memory still on the card
-    const auto colorize_now = [&] {
-        chroma = predict_source_chroma(o, img, gpus[0]);
-        std::printf("colorize: colour model %s, chroma %dx%d from the source in %.1f ms (load %.2f s); %s\n",
-                    chroma.model_id.c_str(), chroma.aw, chroma.ah, chroma.predict_s * 1e3, chroma.load_s,
-                    local_pass_text(chroma.last).c_str());
-        std::fflush(stdout);
-    };
-    if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
+    api_check(srup_image_load(upath(in).c_str(), &img), "image");
+    p.img.reset(img);
+    for (int i = 0; i < srup_image_note_count(img); ++i)
+        std::fprintf(stderr, "note: %s%s\n", note_prefix.c_str(), srup_image_note(img, i));
+    p.W0 = srup_image_width(img), p.H0 = srup_image_height(img);
+    p.t_load = sw.seconds();
     srup_job* job = nullptr;
     api_check(srup_job_create(img, &js, &job), "job");
-    std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job_owner(job, srup_job_destroy);
-    {
-        srup_grid grid{};
-        grid.size = sizeof grid;
-        api_check(srup_job_get_grid(job, &grid), "grid");
-        const int32_t most = out_type.type == SRUP_FILE_TYPE_WEBP ? 16383 : out_type.type == SRUP_FILE_TYPE_JPEG ? 65535 : INT32_MAX;
-        if (grid.output_width > most || grid.output_height > most)
-            throw UsageError("the result would be " + std::to_string(grid.output_width) + " x " +
-                                 std::to_string(grid.output_height) + " pixels; a " +
-                                 (out_type.type == SRUP_FILE_TYPE_WEBP ? "WebP" : "JPEG") + " file holds at most " +
-                                 std::to_string(most) + " on a side (choose a smaller --scale or PNG output)",
-                             false);
-    }
-    sw = Stopwatch();
+    p.job.reset(job);
+    srup_grid grid{};
+    grid.size = sizeof grid;
+    api_check(srup_job_get_grid(job, &grid), "grid");
+    const int32_t most = out_type.type == SRUP_FILE_TYPE_WEBP ? 16383 : out_type.type == SRUP_FILE_TYPE_JPEG ? 65535 : INT32_MAX;
+    if (grid.output_width > most || grid.output_height > most)
+        throw UsageError("the result would be " + std::to_string(grid.output_width) + " x " +
+                             std::to_string(grid.output_height) + " pixels; a " +
+                             (out_type.type == SRUP_FILE_TYPE_WEBP ? "WebP" : "JPEG") + " file holds at most " +
+                             std::to_string(most) + " on a side (choose a smaller --scale or PNG output)",
+                         false);
+    return p;
+}
+
+struct LoadedEngine {
+    std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> eng{nullptr, srup_engine_destroy};
+    double t_load = 0;
+};
+
+// Loads both models on the devices of `s` and prints the "transformer:" line.
+LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
+    LoadedEngine le;
+    Stopwatch sw;
     apply_gemm_option(o);
     srup_engine_options eo;
     srup_engine_options_init(&eo);
     const std::wstring tpath = upath(o.need("transformer")).wstring(), vpath = upath(o.need("vae")).wstring();
     eo.transformer_path = tpath.c_str();
     eo.vae_path = vpath.c_str();
-    const std::string int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
-    if (int8 != "fused" && int8 != "dequant") throw UsageError("unknown INT8 path " + int8 + " (fused|dequant)", false);
-    eo.int8 = int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
-    eo.device = gpus[0];
-    if (gpus.size() > 1) {
-        eo.devices = gpus.data();
-        eo.device_count = static_cast<int32_t>(gpus.size());
+    eo.int8 = s.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+    eo.device = s.gpus[0];
+    if (s.gpus.size() > 1) {
+        eo.devices = s.gpus.data();
+        eo.device_count = static_cast<int32_t>(s.gpus.size());
     }
     srup_engine* eng = nullptr;
     api_check(srup_engine_load(&eo, g_ctrl_c, &eng), "engine");
-    std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> eng_owner(eng, srup_engine_destroy);
+    le.eng.reset(eng);
     srup_file_info tinfo;
     srup_file_info_init(&tinfo);
     api_check(srup_engine_get_file_info(eng, &tinfo, nullptr), "file info");
@@ -833,13 +851,13 @@ int cmd_upscale(const std::vector<std::string>& args) {
     mem0.size = sizeof mem0;
     api_check(srup_engine_get_memory(eng, &mem0), "memory");
     const char* label = tinfo.precision == SRUP_PRECISION_BF16 ? "BF16"
-                        : int8 == "dequant" ? "INT8 ConvRot, dequantized to BF16 at load"
-                                            : "INT8 ConvRot, W8A8 (INT8 weights resident)";
-    if (gpus.size() == 1) {
+                        : s.int8 == "dequant" ? "INT8 ConvRot, dequantized to BF16 at load"
+                                              : "INT8 ConvRot, W8A8 (INT8 weights resident)";
+    if (s.gpus.size() == 1) {
         std::printf("transformer: %s, engine weights and tables %.2f GiB\n", label, mem0.weights / 1073741824.0);
     } else {  // the figures are sums over the devices: say so, and give each device's share
         std::string each;
-        for (int32_t slot = 0; slot < static_cast<int32_t>(gpus.size()); ++slot) {
+        for (int32_t slot = 0; slot < static_cast<int32_t>(s.gpus.size()); ++slot) {
             int32_t dev = -1;
             srup_engine_memory dm{};
             dm.size = sizeof dm;
@@ -849,27 +867,43 @@ int cmd_upscale(const std::vector<std::string>& args) {
             each += buf;
         }
         std::printf("transformer: %s, engine weights and tables %.2f GiB on %zu GPUs (%s GiB)\n", label,
-                    mem0.weights / 1073741824.0, gpus.size(), each.c_str());
+                    mem0.weights / 1073741824.0, s.gpus.size(), each.c_str());
     }
     std::fflush(stdout);  // the models are loaded: visible at once also when the output goes to a file or pipe
-    const double t_load_models = sw.seconds();
+    le.t_load = sw.seconds();
+    return le;
+}
 
-    sw = Stopwatch();
-    api_check(srup_engine_reset_peak(eng), "reset peak");
+struct UpscaleResult {
+    int W = 0, H = 0;
     TileTotals tt;
+    double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0;
+    srup_engine_memory mem{};
+};
+
+// The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,
+// `chroma` holds the colour predicted before the engine loaded, or `colorize_now` predicts it after the run.
+UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, Prepared& p, const std::string& in,
+                              const std::string& out, const OutputType& out_type, SourceChroma& chroma,
+                              const std::function<void()>& colorize_now) {
+    UpscaleResult r;
+    srup_image* img = p.img.get();
+    srup_job* job = p.job.get();
+    Stopwatch sw;
+    api_check(srup_engine_reset_peak(eng), "reset peak");
     srup_run_options ro;
     srup_run_options_init(&ro);
-    ro.user = &tt;
-    ro.on_tile = [](void* user, srup_job*, const srup_tile_result* r) {
-        auto* t = static_cast<TileTotals*>(user);
-        t->bicubic += r->bicubic_ms, t->encode += r->encode_ms, t->predict += r->predict_ms, t->decode += r->decode_ms;
-        ++t->tiles;
-        auto& d = t->per_device[r->device];
+    ro.user = &r.tt;
+    ro.on_tile = [](void* user, srup_job*, const srup_tile_result* t) {
+        auto* tt = static_cast<TileTotals*>(user);
+        tt->bicubic += t->bicubic_ms, tt->encode += t->encode_ms, tt->predict += t->predict_ms, tt->decode += t->decode_ms;
+        ++tt->tiles;
+        auto& d = tt->per_device[t->device];
         ++d.first;
-        d.second += r->bicubic_ms + r->encode_ms + r->predict_ms + r->decode_ms;
+        d.second += t->bicubic_ms + t->encode_ms + t->predict_ms + t->decode_ms;
     };
     api_check(srup_engine_run(eng, job, &ro, g_ctrl_c), "run");
-    const double t_tiles = sw.seconds();
+    r.t_tiles = sw.seconds();
     if (o.has("colorize") && o.has("colorize-after-run")) colorize_now();
     if (chroma.kept) {  // the application's other order: predicted before the upscaler loaded, the model kept loaded
         srup_colorize_options co;
@@ -886,14 +920,14 @@ int cmd_upscale(const std::vector<std::string>& args) {
         std::printf("colorize again, the model kept loaded, after the upscale: %.1f ms; %s\n", sk.seconds() * 1e3,
                     local_pass_text(l).c_str());
     }
-    srup_engine_memory mem{};
-    mem.size = sizeof mem;
-    api_check(srup_engine_get_memory(eng, &mem), "memory");
+    r.mem.size = sizeof r.mem;
+    api_check(srup_engine_get_memory(eng, &r.mem), "memory");
 
     srup_grid g{};
     g.size = sizeof g;
     api_check(srup_job_get_grid(job, &g), "grid");
     const int H = g.output_height, W = g.output_width;
+    r.W = W, r.H = H;
     sw = Stopwatch();
     RgbImage res;
     res.width = W;
@@ -903,7 +937,6 @@ int cmd_upscale(const std::vector<std::string>& args) {
     srup_blend_options_init(&bo);
     bo.mode = SRUP_BLEND_FINAL;
     std::vector<float> fres;  // with --colorize: the result in float, colourised, then rounded to 8 bits
-    double t_colorize_apply = 0;
     if (o.has("colorize")) {
         fres.resize(static_cast<size_t>(3) * H * W);
         bo.format = SRUP_FORMAT_RGB_F32;
@@ -916,7 +949,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         ao.strength = chroma.strength;
         api_check(srup_colorize_apply(chroma.ab.data(), chroma.aw, chroma.ah, &ao, fres.data(), W, H),
                   "colorize apply");
-        t_colorize_apply = sa.seconds();
+        r.t_colorize_apply = sa.seconds();
         for (size_t i = 0; i < fres.size(); ++i)
             res.rgb[i] = static_cast<uint8_t>(std::min(std::max(fres[i] * 255.0f + 0.5f, 0.0f), 255.0f));
     } else {
@@ -925,7 +958,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         bo.stride = static_cast<size_t>(W) * 3;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
     }
-    const double t_blend = sw.seconds();
+    r.t_blend = sw.seconds();
     sw = Stopwatch();
     {  // the file, with the parameter record unless --no-record (then a PNG is byte-identical to earlier builds' output)
         srup_record* rec = nullptr;
@@ -933,7 +966,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
             srup_record_extra x;
             srup_record_extra_init(&x);
             x.app_version = srup_engine_version();
-            x.source_name = o.positional[0].c_str();  // the engine keeps the file name only
+            x.source_name = in.c_str();  // the engine keeps the file name only
             x.source_sha256 = srup_image_sha256(img);
             std::string options;  // the colourisation is not part of the upscale: the record names it as an option
             if (o.has("colorize")) {
@@ -949,7 +982,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
             api_check(srup_job_record(job, &x, &rec), "record");
         }
         std::unique_ptr<srup_record, void (*)(srup_record*)> rec_owner(rec, srup_record_destroy);
-        const std::wstring out_path = upath(o.positional[1]).wstring();
+        const std::wstring out_path = upath(out).wstring();
         srup_image_write_options po;
         srup_image_write_options_init(&po);
         po.path = out_path.c_str();
@@ -983,21 +1016,31 @@ int cmd_upscale(const std::vector<std::string>& args) {
         w.add_f32("image", {1, 3, H, W}, planar);
         w.write(upath(o.get("out-tensor")));
     }
-    const double t_save = sw.seconds();
+    r.t_save = sw.seconds();
+    return r;
+}
+
+// The single-picture report: sizes, the time of each step, per tile, and GPU memory.
+void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& p, const LoadedEngine& le,
+                          const UpscaleResult& r, const SourceChroma& chroma, double total_s) {
+    const srup_job_settings& js = s.js;
+    const TileTotals& tt = r.tt;
     const float t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
-    std::printf("%dx%d -> %dx%d, x%d, t=%f, %d tiles\n", W0, H0, W, H, js.scale, t, tt.tiles);
+    std::printf("%dx%d -> %dx%d, x%d, t=%f, %d tiles\n", p.W0, p.H0, r.W, r.H, js.scale, t, tt.tiles);
     std::printf("time: read %.2f s, load models %.2f s, tiles %.2f s (bicubic %.2f, encode %.2f, predict %.2f, decode %.2f), "
                 "blend %.2f s, write %.2f s, total %.2f s\n",
-                t_load_img, t_load_models, t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
-                tt.decode / 1e3, t_blend, t_save, sw_all.seconds());
+                p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
+                tt.decode / 1e3, r.t_blend, r.t_save, total_s);
     if (o.has("colorize"))
         std::printf("colorize: prediction %.1f ms, apply to %dx%d %.1f ms (in the blend time), strength %.2f, tone %.2f\n",
-                    chroma.predict_s * 1e3, W, H, t_colorize_apply * 1e3, chroma.strength, chroma.tone);
+                    chroma.predict_s * 1e3, r.W, r.H, r.t_colorize_apply * 1e3, chroma.strength, chroma.tone);
     if (tt.tiles > 0)
-        std::printf("per tile: %.3f s (encode %.0f ms, predict %.0f ms, decode %.0f ms)\n", t_tiles / tt.tiles,
+        std::printf("per tile: %.3f s (encode %.0f ms, predict %.0f ms, decode %.0f ms)\n", r.t_tiles / tt.tiles,
                     tt.encode / tt.tiles, tt.predict / tt.tiles, tt.decode / tt.tiles);
     const double gib = 1073741824.0;
-    if (gpus.size() > 1) {  // each device: its tiles and its own time per tile; the tiles' wall time
+    const srup_engine_memory& mem = r.mem;
+    if (s.gpus.size() > 1) {  // each device: its tiles and its own time per tile; the tiles' wall time
+        srup_engine* eng = le.eng.get();
         int32_t slots = 0;
         api_check(srup_engine_get_device_count(eng, &slots), "device count");
         for (int32_t slot = 0; slot < slots; ++slot) {
@@ -1013,17 +1056,297 @@ int cmd_upscale(const std::vector<std::string>& args) {
                         dev, n, n ? ms / 1e3 / n : 0.0, dm.peak / gib, dm.weights / gib,
                         (dm.peak - std::min(dm.peak, dm.weights)) / gib, (dm.device_total - dm.device_free) / gib);
         }
-        std::printf("tiles wall time %.2f s on %zu GPUs\n", t_tiles, gpus.size());
+        std::printf("tiles wall time %.2f s on %zu GPUs\n", r.t_tiles, s.gpus.size());
         std::printf("VRAM, summed over the %zu GPUs: engine peaks %.2f GiB = weights and tables %.2f + scratch %.2f; "
                     "devices in use %.2f GiB (all processes, CUDA contexts included)\n",
-                    gpus.size(), mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
+                    s.gpus.size(), mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
                     (mem.device_total - mem.device_free) / gib);
-        return 0;
+    } else {
+        std::printf("VRAM: engine peak %.2f GiB = weights and tables %.2f + scratch %.2f; device in use %.2f GiB "
+                    "(all processes, CUDA context included)\n",
+                    mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
+                    (mem.device_total - mem.device_free) / gib);
     }
-    std::printf("VRAM: engine peak %.2f GiB = weights and tables %.2f + scratch %.2f; device in use %.2f GiB "
-                "(all processes, CUDA context included)\n",
-                mem.peak / gib, mem.weights / gib, (mem.peak - std::min(mem.peak, mem.weights)) / gib,
-                (mem.device_total - mem.device_free) / gib);
+}
+
+// ---- upscale --out-dir: several pictures with the models loaded once ----
+
+// The lower-case extensions (".jpg") of every image decoder installed in Windows Imaging Component: the types a folder
+// is scanned for, as the application does (ImageInfo.cpp).
+std::set<std::wstring> decodable_extensions() {
+    std::set<std::wstring> set;
+    const HRESULT ci = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        IWICImagingFactory* factory = nullptr;
+        IEnumUnknown* en = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(factory->CreateComponentEnumerator(WICDecoder, WICComponentEnumerateDefault, &en))) {
+            IUnknown* unk = nullptr;
+            ULONG got = 0;
+            while (en->Next(1, &unk, &got) == S_OK && got == 1) {
+                IWICBitmapCodecInfo* info = nullptr;
+                UINT len = 0;
+                if (SUCCEEDED(unk->QueryInterface(IID_PPV_ARGS(&info))) &&
+                    SUCCEEDED(info->GetFileExtensions(0, nullptr, &len)) && len > 0) {
+                    std::wstring list(len, L'\0');
+                    if (SUCCEEDED(info->GetFileExtensions(len, list.data(), &len))) {
+                        list.resize(wcsnlen(list.c_str(), list.size()));
+                        size_t start = 0;
+                        while (start < list.size()) {
+                            const size_t comma = list.find(L',', start);
+                            std::wstring e = list.substr(start, comma == std::wstring::npos ? std::wstring::npos : comma - start);
+                            start = comma == std::wstring::npos ? list.size() : comma + 1;
+                            if (e.empty()) continue;
+                            if (e[0] != L'.') e.insert(e.begin(), L'.');
+                            set.insert(srup_app::LowerInvariant(e));
+                        }
+                    }
+                }
+                if (info) info->Release();
+                unk->Release();
+            }
+        }
+        if (en) en->Release();
+        if (factory) factory->Release();
+    }
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return set;
+}
+
+// A path as a key for comparing paths: absolute, normalised, lower case.
+std::wstring path_key(const fs::path& p) {
+    std::error_code ec;
+    fs::path a = fs::absolute(p, ec);
+    if (ec) a = p;
+    a = a.lexically_normal();
+    a.make_preferred();
+    std::wstring s = a.wstring();
+    while (s.size() > 3 && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+    return srup_app::LowerInvariant(s);
+}
+
+struct BatchItem {
+    fs::path in;
+    fs::path rel;  // the subfolder of a scanned folder it was found in ("" at the top)
+    fs::path out;
+};
+
+struct BatchPlan {
+    std::vector<BatchItem> items;
+    int earlier_results = 0;    // files named like a result, found in folders: not sources
+    int unscanned_folders = 0;  // subfolders left out without --recursive
+};
+
+// Files of a folder first, then its subfolders (with --recursive), each in natural (Explorer) order, as the
+// application scans; reparse points (junctions, links) are not followed, and neither the output folder nor a tree
+// copy beside its source ("photos_upscaled" next to "photos") is scanned.
+void scan_folder(const fs::path& dir, const fs::path& rel, bool recursive, const std::set<std::wstring>& extensions,
+                 const std::wstring& suffix, const std::wstring& out_key, BatchPlan& plan) {
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                FIND_FIRST_EX_LARGE_FETCH);
+    if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot read the folder " + utf8_from_wide(dir.wstring()));
+    std::vector<std::wstring> files, dirs;
+    do {
+        std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) dirs.push_back(std::move(name));
+        } else {
+            files.push_back(std::move(name));
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    const auto natural = [](const std::wstring& a, const std::wstring& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; };
+    std::sort(files.begin(), files.end(), natural);
+    std::sort(dirs.begin(), dirs.end(), natural);
+    for (const auto& name : files) {
+        const size_t dot = name.find_last_of(L'.');
+        if (dot == std::wstring::npos || dot == 0 || !extensions.count(srup_app::LowerInvariant(name.substr(dot)))) continue;
+        if (srup_app::IsEarlierResultName(name, suffix)) {
+            ++plan.earlier_results;
+            continue;
+        }
+        plan.items.push_back({dir / name, rel, {}});
+    }
+    for (const auto& name : dirs) {
+        if (srup_app::IsTreeCopyBeside(name, dirs, suffix) || path_key(dir / name) == out_key) continue;
+        if (!recursive) {
+            ++plan.unscanned_folders;
+            continue;
+        }
+        scan_folder(dir / name, rel / name, recursive, extensions, suffix, out_key, plan);
+    }
+}
+
+// "1 picture", "3 pictures"
+std::string count_text(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
+
+std::string duration_text(double s) {
+    char buf[48];
+    if (s < 60) std::snprintf(buf, sizeof buf, "%.1f s", s);
+    else if (s < 3600) std::snprintf(buf, sizeof buf, "%d min %02d s", static_cast<int>(s) / 60, static_cast<int>(s) % 60);
+    else std::snprintf(buf, sizeof buf, "%d h %02d min", static_cast<int>(s) / 3600, static_cast<int>(s) / 60 % 60);
+    return buf;
+}
+
+// upscale <file or folder> [...] --out-dir <folder>: every picture into the output folder, the models loaded once.
+// An existing result is left alone (so a stopped batch continues where it ended) unless --overwrite; a picture that
+// fails is reported and the batch goes on; Ctrl+C or a lost GPU stops it.
+int cmd_upscale_batch(const Opts& o) {
+    for (const char* k : {"colorize", "out-tensor", "colorize-after-run", "colorize-keep-loaded"})
+        if (o.has(k)) throw UsageError(std::string("--") + k + " does not go with --out-dir (it is for one picture)", false);
+    if (o.positional.empty()) throw UsageError("upscale --out-dir: give the pictures or folders to upscale");
+    std::string type = o.get("type", "png");
+    for (auto& ch : type) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const std::wstring ext = type == "png" ? L".png" : type == "jpg" || type == "jpeg" ? L".jpg" : type == "webp" ? L".webp" : L"";
+    if (ext.empty()) throw UsageError("--type takes png, jpg or webp, not \"" + o.get("type") + "\"", false);
+    const OutputType out_type = output_type(utf8_from_wide(L"x" + ext), o);  // checks --quality against the type
+    const std::wstring given_suffix = wide_from_utf8(o.get("suffix", "upscaled"));
+    const std::wstring suffix = srup_app::CleanSuffix(given_suffix);
+    if (suffix != given_suffix)
+        throw UsageError("--suffix \"" + o.get("suffix") + "\" cannot be part of a file name as it is; \"" +
+                             utf8_from_wide(suffix) + "\" can",
+                         false);
+    const bool recursive = o.has("recursive"), overwrite = o.has("overwrite");
+    const fs::path out_dir = upath(o.get("out-dir"));
+    const std::wstring out_key = path_key(out_dir);
+
+    // the plan: every picture and its output name, before anything is loaded
+    const std::set<std::wstring> extensions = decodable_extensions();
+    BatchPlan plan;
+    for (const auto& a : o.positional) {
+        const fs::path p = upath(a);
+        std::error_code ec;
+        const auto st = fs::status(p, ec);
+        if (fs::is_directory(st)) scan_folder(p, {}, recursive, extensions, suffix, out_key, plan);
+        else if (fs::is_regular_file(st)) plan.items.push_back({p, {}, {}});
+        else throw UsageError(a + " was not found", false);
+    }
+    std::set<std::wstring> reserved;  // the inputs, and each output name once
+    for (const auto& it : plan.items) reserved.insert(path_key(it.in));
+    std::vector<BatchItem*> todo;
+    int already = 0;
+    for (auto& it : plan.items) {
+        const fs::path dir = out_dir / it.rel;
+        const std::wstring stem = srup_app::ResultStem(it.in.filename().wstring(), suffix);
+        for (int n = 1;; ++n) {
+            fs::path out = dir / srup_app::NumberedResultName(stem, n, ext);
+            if (reserved.insert(path_key(out)).second) {
+                it.out = std::move(out);
+                break;
+            }
+        }
+        std::error_code ec;
+        if (!overwrite && fs::exists(it.out, ec)) ++already;
+        else todo.push_back(&it);
+    }
+    std::printf("%s: %zu to upscale, %d already there%s", count_text(plan.items.size(), "picture", "pictures").c_str(),
+                todo.size(), already, already && !overwrite ? " (--overwrite replaces them)" : "");
+    if (plan.earlier_results)
+        std::printf("; %s left out", count_text(plan.earlier_results, "earlier result", "earlier results").c_str());
+    if (plan.unscanned_folders)
+        std::printf("; %s not scanned (--recursive)", count_text(plan.unscanned_folders, "subfolder", "subfolders").c_str());
+    std::printf("\n");
+    std::fflush(stdout);
+    if (plan.items.empty()) throw std::runtime_error("no pictures found");
+    if (todo.empty()) return 0;
+
+    api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
+    SetConsoleCtrlHandler(on_ctrl_c, TRUE);
+    UpscaleSetup s = upscale_setup(o);
+    s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
+    {
+        std::error_code ec;
+        fs::create_directories(out_dir, ec);
+        if (!fs::is_directory(out_dir, ec)) throw UsageError("the output folder " + o.get("out-dir") + " cannot be made", false);
+    }
+    Stopwatch sw_all;
+    const LoadedEngine le = load_engine(o, s);
+    int done = 0, failed = 0, tiles = 0;
+    double tile_s = 0;
+    bool stopped = false;
+    SourceChroma none;
+    const std::function<void()> no_colorize;
+    for (size_t i = 0; i < todo.size() && !stopped; ++i) {
+        const BatchItem& it = *todo[i];
+        const std::string in = utf8_from_wide(it.in.wstring()), out = utf8_from_wide(it.out.wstring());
+        const std::string name = utf8_from_wide(it.in.filename().wstring());
+        char head[48];
+        std::snprintf(head, sizeof head, "[%zu/%zu] ", i + 1, todo.size());
+        Stopwatch sw;
+        try {
+            std::error_code ec;
+            fs::create_directories(it.out.parent_path(), ec);
+            Prepared p = prepare_picture(in, s.js, out_type, name + ": ");
+            const UpscaleResult r = upscale_picture(o, le.eng.get(), p, in, out, out_type, none, no_colorize);
+            ++done;
+            tiles += r.tt.tiles;
+            tile_s += r.t_tiles;
+            std::printf("%s%s -> %s: %dx%d -> %dx%d, %s, %.1f s\n", head, name.c_str(), out.c_str(), p.W0, p.H0, r.W,
+                        r.H, count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
+        } catch (const ApiFailure& e) {
+            stopped = e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST;
+            if (!stopped) ++failed;
+            std::fprintf(stderr, "%s%s: %s: %s\n", head, name.c_str(), stopped ? "stopped" : "failed", e.what());
+        } catch (const std::exception& e) {
+            ++failed;
+            std::fprintf(stderr, "%s%s: failed: %s\n", head, name.c_str(), e.what());
+        }
+        std::fflush(stdout);
+    }
+    const int not_done = static_cast<int>(todo.size()) - done - failed;
+    std::printf("%s: %d upscaled, %d already there, %d failed", stopped ? "stopped" : "done", done, already, failed);
+    if (not_done) std::printf(", %d not done", not_done);
+    std::printf("; models loaded once in %.1f s; total %s", le.t_load, duration_text(sw_all.seconds()).c_str());
+    if (tiles) std::printf("; %.3f s per tile", tile_s / tiles);
+    std::printf("\n");
+    return failed || stopped ? 1 : 0;
+}
+
+// upscale <in> <out.png|.jpg|.webp>: the whole pipeline, through the engine's C interface (as the application uses it)
+int cmd_upscale(const std::vector<std::string>& args) {
+    Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
+    if (o.has("identity")) {
+        if (o.has("colorize")) throw UsageError("--colorize does not go with --identity");
+        if (o.has("out-dir")) throw UsageError("--out-dir does not go with --identity");
+        return cmd_upscale_identity(args);
+    }
+    if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
+        throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
+    if (o.has("out-dir")) return cmd_upscale_batch(o);
+    for (const char* k : {"suffix", "type", "recursive", "overwrite"})
+        if (o.has(k)) throw UsageError(std::string("--") + k + " goes with --out-dir (several pictures)");
+    if (o.positional.size() != 2)
+        throw UsageError("upscale: give <input image> <output image>, or pictures and folders with --out-dir <folder>");
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    const OutputType out_type = output_type(o.positional[1], o);  // before any work, so that a wrong name fails at once
+    if (const fs::path dir = upath(o.positional[1]).parent_path(); !dir.empty() && !fs::is_directory(dir))
+        throw UsageError("the output folder " + o.positional[1].substr(0, o.positional[1].find_last_of("\\/")) +
+                             " does not exist",
+                         false);
+    api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
+    SetConsoleCtrlHandler(on_ctrl_c, TRUE);
+    UpscaleSetup s = upscale_setup(o);
+    Stopwatch sw_all;
+    Prepared p = prepare_picture(o.positional[0], s.js, out_type, "");
+    // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
+    s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
+    SourceChroma chroma;
+    // --colorize-after-run (a test of the application's order): the chroma predicted after the upscale, with the
+    // upscaler and its working memory still on the card
+    const std::function<void()> colorize_now = [&] {
+        chroma = predict_source_chroma(o, p.img.get(), s.gpus[0]);
+        std::printf("colorize: colour model %s, chroma %dx%d from the source in %.1f ms (load %.2f s); %s\n",
+                    chroma.model_id.c_str(), chroma.aw, chroma.ah, chroma.predict_s * 1e3, chroma.load_s,
+                    local_pass_text(chroma.last).c_str());
+        std::fflush(stdout);
+    };
+    if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
+    const LoadedEngine le = load_engine(o, s);
+    const UpscaleResult r = upscale_picture(o, le.eng.get(), p, o.positional[0], o.positional[1], out_type, chroma,
+                                            colorize_now);
+    print_upscale_report(o, s, p, le, r, chroma, sw_all.seconds());
     return 0;
 }
 
@@ -1582,9 +1905,12 @@ void usage() {
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
+        "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
+        "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except the --colorize ones,\n"
+        "                    --identity and --out-tensor]\n"
         "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling fitted|grid1024]\n"
-        "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--identity]\n"
-        "                    [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
+        "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
+        "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
@@ -1594,6 +1920,11 @@ void usage() {
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
         "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
         "      the XMP packet) unless --no-record.\n"
+        "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
+        "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
+        "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"
+        "      left alone unless --overwrite, so a stopped batch continues where it ended. A picture that fails is\n"
+        "      reported and the batch goes on; the exit code is then 1.\n"
         "      --colorize: colours a black-and-white picture. The colour model predicts the colour once from the source\n"
         "      (on the first --gpu, before the upscaler loads); the upscaler works on the picture as it is, and the\n"
         "      colour goes on the result's lightness. --colorize-tone (default 0.5) moves the colour model's input\n"

@@ -4,22 +4,12 @@
 #include "Queue.h"
 
 #include <algorithm>
-#include <cwctype>
 
 namespace srup_app
 {
     namespace
     {
-        std::wstring Lower(std::wstring_view s)
-        {
-            if (s.empty()) return {};
-            std::wstring out(s);
-            int n = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, s.data(), static_cast<int>(s.size()), out.data(),
-                                  static_cast<int>(out.size()), nullptr, nullptr, 0);
-            if (n <= 0) return std::wstring(s);
-            out.resize(static_cast<size_t>(n));
-            return out;
-        }
+        std::wstring Lower(std::wstring_view s) { return LowerInvariant(s); }
 
         std::wstring_view FileNameOf(std::wstring_view path)
         {
@@ -31,12 +21,6 @@ namespace srup_app
         {
             size_t p = path.find_last_of(L"\\/");
             return p == std::wstring_view::npos ? std::wstring_view{} : path.substr(0, p);
-        }
-
-        std::wstring_view StemOf(std::wstring_view fileName)
-        {
-            size_t dot = fileName.find_last_of(L'.');
-            return (dot == std::wstring_view::npos || dot == 0) ? fileName : fileName.substr(0, dot);
         }
 
         std::wstring Join(std::wstring_view a, std::wstring_view b)
@@ -123,32 +107,6 @@ namespace srup_app
     {
         return a.size() == b.size() &&
                CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
-    }
-
-    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix)
-    {
-        if (suffix.empty()) return false;
-        std::wstring stem = Lower(StemOf(FileNameOf(fileName)));
-        std::wstring tail = L"_" + Lower(suffix);
-        if (stem.size() > tail.size() && stem.compare(stem.size() - tail.size(), tail.size(), tail) == 0) return true;
-        // Numbered form: "_<suffix>_<digits>".
-        size_t us = stem.find_last_of(L'_');
-        if (us == std::wstring::npos || us + 1 >= stem.size()) return false;
-        for (size_t i = us + 1; i < stem.size(); ++i)
-            if (!std::iswdigit(stem[i])) return false;
-        std::wstring head = stem.substr(0, us);
-        return head.size() > tail.size() && head.compare(head.size() - tail.size(), tail.size(), tail) == 0;
-    }
-
-    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix)
-    {
-        if (suffix.empty()) return false;
-        std::wstring const lower = Lower(name), tail = L"_" + Lower(suffix);
-        if (lower.size() <= tail.size() || lower.compare(lower.size() - tail.size(), tail.size(), tail) != 0) return false;
-        std::wstring const source = lower.substr(0, lower.size() - tail.size());
-        for (auto const& other : names)
-            if (Lower(other) == source) return true;
-        return false;
     }
 
     bool OutputFormatOfPath(std::wstring_view path, OutputFormat& format)
@@ -247,19 +205,10 @@ namespace srup_app
                                : std::wstring(ParentOf(item.path));
         // A source that is itself a result ("<X>_<suffix>" or "<X>_<suffix>_<n>", upscaled again on purpose) continues
         // that numbering, "<X>_<suffix>_<n+1>", instead of taking a second suffix.
-        std::wstring const stem(StemOf(FileNameOf(item.path)));
-        std::wstring base = stem + L"_" + settings.suffix;
-        if (IsEarlierResultName(FileNameOf(item.path), settings.suffix))
-        {
-            std::wstring const tail = L"_" + settings.suffix;
-            bool const plain = stem.size() > tail.size() && Lower(stem.substr(stem.size() - tail.size())) == Lower(tail);
-            base = plain ? stem : stem.substr(0, stem.find_last_of(L'_'));
-        }
+        std::wstring const base = ResultStem(item.path, settings.suffix);
         for (int n = 1;; ++n)
         {
-            std::wstring name = base + (n > 1 ? L"_" + std::to_wstring(n) : std::wstring()) +
-                                (extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension);
-            std::wstring full = Join(dir, name);
+            std::wstring full = Join(dir, NumberedResultName(base, n, extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension));
             std::wstring key = Lower(full);
             if (reserved.count(key) == 0 && key != Lower(item.path) && !(exists && exists(full)))
             {

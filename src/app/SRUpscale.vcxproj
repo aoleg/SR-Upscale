@@ -159,6 +159,7 @@
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Progress.h" />
     <ClInclude Include="Queue.h" />
+    <ClInclude Include="ResultNames.h" />
     <ClInclude Include="Grey.h" />
     <ClInclude Include="TreeCopy.h" />
     <ClInclude Include="SendTo.h" />
@@ -236,6 +237,7 @@
     <ClCompile Include="VideoPlayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Progress.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ResultNames.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SendTo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
