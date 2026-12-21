@@ -56,6 +56,13 @@ public:
         predict(lq, kLatent, kLatent, t, pred, stream);
     }
 
+    // Flash over the whole picture (flash_pipeline.h): lq and pred as predict, h and w even and at most
+    // kFlashMaxLatent (a result of 8192 x 8192, the largest the model card names). The scratch grows with h * w.
+    static constexpr int kFlashMaxLatent = 1024;
+    void predict_whole(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream);
+    // predict_whole's lease of the scratch arena for an h x w latent.
+    static uint64_t flash_scratch_bytes(const TransformerInfo& info, int h, int w, bool w8a8);
+
     // Test aid: when set, predict() stores intermediate tensors under the reference's dump names.
     void set_debug_dump(SafeTensorsWriter* w, std::vector<int> blocks) {
         dbg_ = w;

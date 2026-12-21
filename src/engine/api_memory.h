@@ -20,6 +20,19 @@ uint64_t vae_device_bytes(bool tiny);
 // is TAEF1.
 uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w = kMaxTileOut,
                               int tile_h = kMaxTileOut);
+// The same for a whole picture of W x H input pixels at this scale through the Flash pipeline (flash_pipeline.h):
+// the shared arena (the transformer's lease over the whole latent, or the VAE's for a 1024-pixel tile), the
+// pipeline's own buffers, GroupNorm scratch and the per-tile buffers the run allocates anyway.
+uint64_t whole_device_bytes(const TransformerInfo& t, int W, int H, int scale, bool fused, bool tiny);
+// The published Flash model's shape (widths and feed-forward), for estimates made before a model is loaded.
+const TransformerInfo& flash_model_shape();
+// A whole picture through Flash: within the model's published limits (input sides up to 2048, result sides up to
+// 8192)?
+bool whole_within_limits(int W, int H, int scale);
+// Headroom a whole-picture plan leaves on the card (the choice is by the card's total memory, srup.h): the margin of
+// the memory checks, 384 MiB, and 5% of the card (Windows lowers a process's budget by up to about 1 GiB once memory
+// near it is written).
+uint64_t whole_headroom_bytes(uint64_t device_total);
 // CUDA context and loaded kernels (measured); fused: the INT8 kernels are used.
 uint64_t runtime_device_bytes(bool fused);
 // What a load and a first run allocate outside the engine's allocator, once the context exists (measured).

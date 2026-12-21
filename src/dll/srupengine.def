@@ -51,6 +51,7 @@ EXPORTS
     srup_engine_get_device_count
     srup_engine_get_device_memory
     srup_engine_reset_peak
+    srup_engine_choose_tiling
     srup_run_options_init
     srup_engine_run
     srup_color_model_load
