@@ -47,12 +47,32 @@ Grid make_grid(int W, int H, int scale, double overlap) {
     return g;
 }
 
+Grid make_grid_whole(int W, int H, int scale) {
+    if (scale != 1 && scale != 2 && scale != 4) throw std::invalid_argument("scale must be 1, 2 or 4");
+    if (W < 1 || H < 1) throw std::invalid_argument("image size must be at least 1 x 1");
+    if (static_cast<int64_t>(W) * scale > kWholeMaxSide || static_cast<int64_t>(H) * scale > kWholeMaxSide)
+        throw std::invalid_argument("image too large for one pass (" + std::to_string(W) + " x " + std::to_string(H) +
+                                    " at x" + std::to_string(scale) + "; at most " + std::to_string(kWholeMaxSide) +
+                                    " output pixels per side)");
+    Grid g;
+    g.whole = true;
+    g.W = W, g.H = H, g.scale = scale;
+    g.Wp = W, g.Hp = H;
+    g.outW = W * scale, g.outH = H * scale;
+    g.padW = g.outW, g.padH = g.outH;
+    g.tops = {0};
+    g.lefts = {0};
+    return g;
+}
+
 Rect Grid::input_rect(int index) const {
+    if (whole) return Rect{0, 0, W, H};
     const int r = index / cols(), c = index % cols();
     return Rect{lefts[c], tops[r], lq, lq};
 }
 
 Rect Grid::output_rect(int index) const {
+    if (whole) return Rect{0, 0, outW, outH};
     const int r = index / cols(), c = index % cols();
     return Rect{lefts[c] * scale, tops[r] * scale, kTileOut, kTileOut};
 }

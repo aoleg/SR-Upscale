@@ -37,6 +37,23 @@ void api_clear_error() {
 }
 void api_set_message(const std::string& msg) { t_message = msg; }
 
+Grid grid_from_struct(const srup_grid& g) {
+    return g.whole_picture ? make_grid_whole(g.width, g.height, g.scale) : make_grid(g.width, g.height, g.scale, g.overlap);
+}
+
+srup_grid grid_to_struct(const Grid& g) {
+    srup_grid r{};
+    r.size = sizeof r;
+    r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
+    r.tile = g.whole ? 0 : kTileOut, r.input_tile = g.lq, r.stride = g.stride;
+    r.padded_width = g.Wp, r.padded_height = g.Hp;
+    r.output_width = g.outW, r.output_height = g.outH;
+    r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
+    r.whole_picture = g.whole ? 1 : 0;
+    r.tile_width = g.whole ? g.outW : kTileOut, r.tile_height = g.whole ? g.outH : kTileOut;
+    return r;
+}
+
 bool is_sticky_cuda_error(cudaError_t e) {
     switch (e) {
         case cudaErrorIllegalAddress:
@@ -215,7 +232,7 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
                 copy_str(r.reason, sizeof r.reason, "unusable transformer: " + why);
             } else {
                 r.kind = SRUP_FILE_TRANSFORMER;
-                r.generation = t.generation == 'A' ? SRUP_GEN_A : SRUP_GEN_B;
+                r.generation = t.generation == 'A' ? SRUP_GEN_A : t.generation == 'F' ? SRUP_GEN_FLASH : SRUP_GEN_B;
                 r.precision = t.precision == Precision::BF16 ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
                 for (int s : t.scales) r.scales |= s == 1 ? SRUP_SCALE_X1 : s == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4;
                 r.device_bytes = transformer_device_bytes(t, true);
@@ -244,15 +261,15 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
 srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out) {
     return api_guard([&] {
         if (!size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null");
-        const Grid g = make_grid(width, height, scale, overlap);
-        srup_grid r{};
-        r.size = sizeof r;
-        r.width = g.W, r.height = g.H, r.scale = g.scale, r.overlap = g.overlap;
-        r.tile = kTileOut, r.input_tile = g.lq, r.stride = g.stride;
-        r.padded_width = g.Wp, r.padded_height = g.Hp;
-        r.output_width = g.outW, r.output_height = g.outH;
-        r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
-        write_struct(out, r);
+        write_struct(out, grid_to_struct(make_grid(width, height, scale, overlap)));
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_grid_compute_whole(int32_t width, int32_t height, int32_t scale, srup_grid* out) {
+    return api_guard([&] {
+        if (!size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null");
+        write_struct(out, grid_to_struct(make_grid_whole(width, height, scale)));
         return SRUP_OK;
     });
 }
@@ -260,8 +277,7 @@ srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, doub
 srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out) {
     return api_guard([&] {
         if (!size_ok(grid) || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "grid or out is null");
-        const srup_grid gi = read_struct(grid, srup_grid{});
-        const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
+        const Grid g = grid_from_struct(read_struct(grid, srup_grid{}));
         if (index < 0 || index >= g.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
         srup_tile_info r{};
         r.size = sizeof r;
@@ -280,8 +296,7 @@ srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_see
 srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, int32_t y, int32_t* indices, int32_t count) {
     return api_guard([&] {
         if (!size_ok(grid) || !indices) throw ApiError(SRUP_E_INVALID_ARGUMENT, "grid or indices is null");
-        const srup_grid gi = read_struct(grid, srup_grid{});
-        const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
+        const Grid g = grid_from_struct(read_struct(grid, srup_grid{}));
         if (count != g.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "count must equal the grid's tile count");
         std::vector<std::pair<double, int>> d(g.count());
         for (int i = 0; i < g.count(); ++i) {
@@ -308,15 +323,27 @@ srup_status srup_estimate_memory(const srup_file_info* transformer, const srup_f
         const bool fused = int8_file && int8 != SRUP_INT8_DEQUANT;
         srup_memory_estimate r{};
         r.size = sizeof r;
+        const bool flash = t.generation == SRUP_GEN_FLASH;
+        const bool tiny = v.vae_layout == SRUP_VAE_TAEF1;
         r.device_weights = (fused || !int8_file ? t.device_bytes : t.device_bytes_dequant) + v.device_bytes;
-        r.device_scratch = scratch_device_bytes(fused, attention, v.vae_layout == SRUP_VAE_TAEF1);
-        r.device_runtime = runtime_device_bytes(fused && have_w8a8());
-        r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();
-        if (grid && grid->size >= sizeof(uint32_t)) {
-            const srup_grid gi = read_struct(grid, srup_grid{});
-            const Grid g = make_grid(gi.width, gi.height, gi.scale, gi.overlap);
+        Grid g;
+        const bool have_grid = grid && grid->size >= sizeof(uint32_t);
+        if (have_grid) {
+            g = grid_from_struct(read_struct(grid, srup_grid{}));
+            if (g.whole != flash)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, flash ? "a Flash transformer needs a whole-picture grid"
+                                                              : "a whole-picture grid needs a Flash transformer");
             r.host_job = job_host_bytes(g);
         }
+        if (flash) {  // without a grid: a 1024 x 1024 result
+            const bool w8a8 = fused && have_w8a8();
+            r.device_scratch = have_grid ? flash_scratch_device_bytes(flash_official_info(), g.W, g.H, g.scale, w8a8, tiny)
+                                         : flash_scratch_device_bytes(flash_official_info(), 512, 512, 2, w8a8, tiny);
+        } else {
+            r.device_scratch = scratch_device_bytes(fused, attention, tiny);
+        }
+        r.device_runtime = runtime_device_bytes(fused && have_w8a8());
+        r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();
         write_struct(out, r);
         return SRUP_OK;
     });

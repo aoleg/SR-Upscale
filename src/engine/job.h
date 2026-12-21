@@ -33,13 +33,16 @@ public:
 
     const Grid& grid() const { return grid_; }
     const srup_job_settings& settings() const { return set_; }
-    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255
+    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255 (whole: [3, H, W])
 
     bool has(int i) const;
     int done() const { return done_.load(); }
     // The tile's stored pixels (BF16 planar [3, 1024, 1024], clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, std::unique_ptr<uint16_t[]> t);
+    // A whole-picture job's result (float32 planar [3, outH, outW] in [0, 1]), or null. Stable once stored.
+    const float* whole() const;
+    void store_whole(std::unique_ptr<float[]> px);
 
     // Tile pixels of one tile in an output format.
     void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
@@ -53,11 +56,15 @@ public:
     mutable std::mutex binding_mutex;
 
 private:
+    void blend_whole(const srup_blend_options& o, int rx, int ry, int rw, int rh, bool partial, bool bicubic,
+                     CancelFlag cancel) const;
+
     Grid grid_;
     srup_job_settings set_{};
     std::vector<float> padded_;
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;
+    std::unique_ptr<float[]> whole_;
     std::atomic<int> done_{0};
 };
 

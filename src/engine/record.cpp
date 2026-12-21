@@ -35,7 +35,7 @@ namespace {
 constexpr const char* kRecordKeyword = "SR-Upscale-Record";
 constexpr const char* kRecordTitle = "SR Upscale parameters";
 constexpr const char* kSoftwareName = "SR Upscale";
-constexpr int kMajor = 1, kMinor = 0;
+constexpr int kMajor = 1, kMinor = 1;  // 1.1: generation "F" (Flash) and "whole_picture" in "upscale"
 constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t c = 0) {
@@ -619,10 +619,14 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         j += "  \"output\": {\"width\": " + std::to_string(g.outW) + ", \"height\": " + std::to_string(g.outH) + "},\n";
         j += "  \"upscale\": {\"scale\": " + std::to_string(s.scale);
         if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity);
-        j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
-             ", \"overlap\": " + num(s.overlap) + "},\n";
+        j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed);
+        // a whole-picture job has no tiles, so no overlap
+        j += g.whole ? std::string(", \"whole_picture\": true},\n") : ", \"overlap\": " + num(s.overlap) + "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
-             (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"precision\": \"" +
+             (b.transformer.generation == SRUP_GEN_A       ? "A"
+              : b.transformer.generation == SRUP_GEN_FLASH ? "F"
+                                                           : "B") +
+             "\", \"precision\": \"" +
              precision_name(b.transformer.precision) + "\", \"bytes\": " + std::to_string(b.transformer.file_bytes) +
              ", \"fingerprint\": " + q(b.transformer.fingerprint) + "},\n";
         j += "  \"vae\": {\"name\": " + q(b.vae_name) + ", \"kind\": \"vae\", \"layout\": \"" +

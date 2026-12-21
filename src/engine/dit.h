@@ -46,8 +46,17 @@ public:
     // Index of t in the file's baked timesteps; throws if t is not baked.
     int timestep_index(float t) const;
 
-    // lq: device fp32 planar [16, 128, 128] (scaled latent); pred: fp32 planar [16, 128, 128].
+    // lq: device fp32 planar [16, 128, 128] (scaled latent); pred: fp32 planar [16, 128, 128]. Not for Flash.
     void predict(const float* lq, float t, float* pred, cudaStream_t stream);
+
+    // Flash (generation 'F') only: the whole latent in one pass. lq: device fp32 planar [16, lh, lw], lh and lw even
+    // and at least 2; pred: the same shape. Scratch grows with lh * lw (see flash_scratch_bytes).
+    bool flash() const { return info_.generation == 'F'; }
+    void predict_whole(const float* lq, int lh, int lw, float t, float* pred, cudaStream_t stream);
+    // Device scratch of predict_whole for a latent of lh x lw (the arena lease; attention needs none of its own).
+    static uint64_t flash_scratch_bytes(const TransformerInfo& info, int lh, int lw, bool w8a8);
+    // Test switch: the float32 neighbourhood attention kernel instead of the tensor-core one.
+    void set_flash_naive_attention(bool on) { flash_naive_ = on; }
 
     // Test aid: when set, predict() stores intermediate tensors under the reference's dump names.
     void set_debug_dump(SafeTensorsWriter* w, std::vector<int> blocks) {
@@ -62,8 +71,11 @@ public:
 private:
     CancelPoints cancel_points_{2};
     struct Block {
-        DeviceBuffer qkv_w, qkv_b;  // [3D, D], [3D]
-        DeviceBuffer o_w, o_b;      // [D, D], [D]
+        // Flash: each block's head count and feed-forward width (the 4B: heads_ and F_); the attention's inner width
+        // I = heads * 128 (the 4B: D)
+        int heads = 0, F = 0;
+        DeviceBuffer qkv_w, qkv_b;  // [3I, D], [3I]
+        DeviceBuffer o_w, o_b;      // [D, I], [D]
         DeviceBuffer ff_in, ff_out; // [F, D], [D, F]
         // W8A8: the same four weights in INT8 ([N, K], rotated) with one fp32 scale per output row
         DeviceBuffer qkv_q, o_q, ffi_q, ffo_q;
@@ -74,9 +86,10 @@ private:
     };
     void load(const SafeTensors& st, Int8Path int8);
     void linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
-                const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream);
-    // A per-tile BF16 linear (kTokens rows) on the library linear_backend() names.
-    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream);
+                const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream, int M = kTokens);
+    // A per-tile BF16 linear (kTokens rows, Flash: M) on the library linear_backend() names.
+    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream,
+                     int M = kTokens);
     void attention(const bf16* qkv, bf16* out, cudaStream_t stream);
     void tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,
              cudaStream_t stream);
@@ -90,8 +103,10 @@ private:
     DeviceBuffer emb_w_, emb_b_;   // [D, 64], [D]
     DeviceBuffer out_w_, out_b_;   // [64, D], [64]
     DeviceBuffer out_mod_;         // BF16 [T, 2D]: shift, scale
-    DeviceBuffer rope_;            // float2 [kTokens, 64]
+    DeviceBuffer rope_;            // float2 [kTokens, 64] (not Flash: its table is per picture, in the arena)
+    DeviceBuffer bridge_w_, bridge_b_;  // Flash: BF16 [D, D], fp32 [D]
     std::vector<Block> blocks_;
+    bool flash_naive_ = false;
 
     // scratch: one lease of the arena per predict(), laid out in a fixed order
     std::shared_ptr<SharedArena> arena_ = std::make_shared<SharedArena>();

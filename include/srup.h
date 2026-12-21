@@ -1,4 +1,4 @@
-/* srup.h - SR Upscale engine, C interface (API version 2).
+/* srup.h - SR Upscale engine, C interface (API version 3).
 
    Conventions: every function returns srup_status unless it is a plain getter; nothing throws. Paths are UTF-16
    (wchar_t), every other string is UTF-8. Structs passed in or out start with `uint32_t size` (sizeof the struct;
@@ -30,7 +30,9 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 2 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP) */
+/* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP)
+   3: Flash (2B) transformers and whole-picture jobs (srup_job_settings.whole_picture, srup_grid_compute_whole) */
+#define SRUP_API_VERSION 3
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -113,7 +115,9 @@ typedef enum srup_file_kind { SRUP_FILE_UNKNOWN = 0, SRUP_FILE_TRANSFORMER = 1, 
 typedef enum srup_generation {
     SRUP_GEN_NONE = 0,
     SRUP_GEN_A = 1, /* art0123 repack */
-    SRUP_GEN_B = 2  /* official */
+    SRUP_GEN_B = 2, /* official */
+    SRUP_GEN_FLASH = 3 /* official Flash (2B): neighbourhood attention over the whole picture in one pass; its jobs
+                          must be whole-picture jobs, and it runs on one device */
 } srup_generation;
 typedef enum srup_precision { SRUP_PRECISION_BF16 = 0, SRUP_PRECISION_INT8_CONVROT = 1 } srup_precision;
 typedef enum srup_vae_layout {
@@ -156,6 +160,10 @@ typedef struct srup_grid {
     int32_t padded_width, padded_height; /* input after replicate padding to at least one tile */
     int32_t output_width, output_height; /* width * scale, height * scale: the result */
     int32_t rows, cols, tile_count;      /* tile index = row * cols + col */
+    /* API version 3 */
+    int32_t whole_picture;           /* 1: one "tile", the whole picture (Flash): tile, input_tile and stride are
+                                        0, padded_* equal width and height, rows = cols = tile_count = 1 */
+    int32_t tile_width, tile_height; /* output pixels of one tile: tile x tile, or the whole result */
 } srup_grid;
 
 #define SRUP_BORDER_TOP 0x1u
@@ -174,6 +182,9 @@ typedef struct srup_tile_info {
 } srup_tile_info;
 
 SRUP_API srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out);
+/* The grid of a whole-picture job (API version 3): one tile whose input is the picture and whose output is the
+   result (border: all four sides). */
+SRUP_API srup_status srup_grid_compute_whole(int32_t width, int32_t height, int32_t scale, srup_grid* out);
 SRUP_API srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out);
 /* All tile indices (count must be tile_count), nearest first to the output pixel (x, y): distance to the centre of
    the tile's visible rectangle, ties by index. */
@@ -188,6 +199,10 @@ typedef struct srup_memory_estimate {
     uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
     uint64_t host_job; /* the job's input copy and full tile cache for this grid (0 without a grid) */
 } srup_memory_estimate;
+/* A Flash transformer's working memory grows with the picture (about 39 KB per 16 x 16 output pixels with the
+   INT8 file, 36 KB with the BF16 one, plus the VAE's and the picture buffers): give its whole-picture grid; without
+   a grid the scratch figure is for a 1024 x 1024 result. A tiled grid with a Flash transformer, or a whole one with
+   another, is SRUP_E_INVALID_ARGUMENT. */
 /* Device and host memory a configuration needs. The engine never lets the driver place its memory in system RAM
    (Windows' "sysmem fallback", hundreds of times slower): srup_engine_load, and srup_engine_run when the scratch
    arena is not held, first check that what they still have to allocate fits in the GPU's free dedicated memory
@@ -253,6 +268,10 @@ typedef struct srup_job_settings {
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
+    /* API version 3. 1: the whole picture in one pass, as one tile (the grid of srup_grid_compute_whole); needed by
+       Flash transformers, refused by the others (SRUP_E_UNSUPPORTED_SETTING at the run). Overlap is then unused, and
+       attention too except SRUP_ATTENTION_NAIVE (the test kernel of neighbourhood attention). Default 0. */
+    int32_t whole_picture;
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
@@ -264,8 +283,9 @@ SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
 SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
-/* One computed tile's pixels: the full tile square (tile x tile), row 0 = tile top. SRUP_E_TILES_MISSING if the
-   tile is not computed. Any thread, also inside the tile callback. */
+/* One computed tile's pixels: the full tile (tile_width x tile_height of the grid: the tile square, or the whole
+   result of a whole-picture job), row 0 = tile top. SRUP_E_TILES_MISSING if the tile is not computed. Any thread,
+   also inside the tile callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);
 
@@ -275,7 +295,8 @@ typedef enum srup_blend_mode {
 } srup_blend_mode;
 typedef enum srup_layer {
     SRUP_LAYER_MODEL = 0,  /* the upscaled tiles */
-    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity) */
+    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity); in a
+                              whole-picture job the bicubic upscale of the picture */
 } srup_layer;
 
 typedef struct srup_blend_options {
@@ -347,7 +368,8 @@ typedef struct srup_engine_memory {
 } srup_engine_memory;
 /* With several devices: the sum over all of them (device_free and device_total too). */
 SRUP_API srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out);
-/* The devices of an engine, by slot (0 .. count - 1, in the order of srup_engine_options.devices). */
+/* The devices of an engine, by slot (0 .. count - 1, in the order of srup_engine_options.devices). A Flash
+   transformer loads on the first listed device only: its count is 1. */
 SRUP_API srup_status srup_engine_get_device_count(const srup_engine* e, int32_t* count);
 /* One device's figures; `device` (may be NULL) gets its CUDA index. */
 SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t slot, int32_t* device,

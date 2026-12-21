@@ -30,6 +30,19 @@ void dit_rope_table(const float* args, float2* rope, size_t n, cudaStream_t stre
 void dit_gated_residual(bf16* x, const bf16* y, const bf16* gate, const float* bias, int rows, int D,
                         cudaStream_t stream);
 
+// Flash's float32 residual stream (the reference's fast.predict):
+// y = bf16(LayerNorm(x) * (scale + 1) + shift) for float32 rows x, as dit_ln_modulate;
+void dit_ln_modulate_f32(const float* x, bf16* y, int rows, int D, const bf16* shift, const bf16* scale, float eps,
+                         cudaStream_t stream);
+// x += y * gate (one rounding: the product of two BF16 values is exact in float32), then x += bias if given;
+void dit_residual_f32(float* x, const bf16* y, const bf16* gate, const float* bias, int rows, int D,
+                      cudaStream_t stream);
+// the bridge before block 35: x = (x + y) + bias, two roundings.
+void dit_bridge_add(float* x, const bf16* y, const float* bias, int rows, int D, cudaStream_t stream);
+// The rotary table of an h x w token grid as the reference's fast._rope: [h * w, 64] (cos, sin), pairs 0..15 for the
+// time axis (angle 0), 16..39 the row, 40..63 the column, frequencies exp(-ln(10000) / 24 * k).
+void dit_rope_table_grid(int h, int w, float2* rope, cudaStream_t stream);
+
 // dst[r, c] = float(src[r * ld_src + c]) for rows x cols; and the reverse with BF16 rounding.
 void dit_bf16_to_f32_2d(const bf16* src, int64_t ld_src, float* dst, int rows, int cols, cudaStream_t stream);
 void dit_f32_to_bf16(const float* src, bf16* dst, size_t n, cudaStream_t stream);

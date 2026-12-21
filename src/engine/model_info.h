@@ -13,14 +13,21 @@ enum class FileKind { Transformer, Vae, Unknown };
 enum class Precision { BF16, Int8ConvRot };
 enum class VaeLayout { BFL, Diffusers, Taef1 };  // Taef1: the tiny autoencoder (taef1.h)
 
+// Kandinsky ImageSR 2.0 Flash (2B): 47 blocks with their own head counts and feed-forward widths, a fused qkv linear,
+// a bridge linear before block 35, 31 x 31 neighbourhood attention, and one pass over the whole picture.
+constexpr int kFlashBlocks = 47;
+constexpr int kFlashBridgeBlock = 35;
+
 struct TransformerInfo {
-    char generation = '?';  // 'A' = art0123 repack (modulation linears), 'B' = official (modulation tables)
+    // 'A' = art0123 repack (modulation linears), 'B' = official (modulation tables), 'F' = Flash (2B)
+    char generation = '?';
     Precision precision = Precision::BF16;
     int blocks = 0;
     int model_dim = 0;
-    int ff_dim = 0;
+    int ff_dim = 0;  // Flash: the widest block's
     int time_dim = 0;
-    int heads = 0;
+    int heads = 0;   // Flash: model_dim / head_dim; each block's own count is in block_heads
+    std::vector<int> block_heads, block_ff;  // Flash only: per block
     int head_dim = 0;
     int in_channels = 0;  // latent channels
     int convrot_group = 0;
