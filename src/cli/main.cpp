@@ -781,6 +781,7 @@ struct UpscaleSetup {
     srup_job_settings js{};
     std::vector<int> gpus;
     std::string int8;
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;
 };
 
 UpscaleSetup upscale_setup(const Opts& o) {
@@ -801,6 +802,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     }
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
+    s.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
     return s;
 }
 
@@ -857,7 +859,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
     eo.transformer_path = tpath.c_str();
     eo.vae_path = vpath.c_str();
     eo.int8 = s.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
-    eo.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
+    eo.vae_precision = s.vae_precision;
     eo.device = s.gpus[0];
     if (s.gpus.size() > 1) {
         eo.devices = s.gpus.data();
