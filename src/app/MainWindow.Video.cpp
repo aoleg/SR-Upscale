@@ -88,6 +88,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupVideo()
     {
         if (m_videoBackend) return;
+        SetVideoTilePipeline(Ctx().settings.tilePipeline);
         for (wchar_t const* old : {L"unfinished-video-jobs.txt", L"unfinished-videos.txt"})
             DeleteFileW((Ctx().homeDir + old).c_str());
         // The video module when this build has it; SRUP_VIDEO_BACKEND=fake (or a build without it): the test backend.

@@ -133,6 +133,7 @@ namespace srup_app
             std::shared_ptr<EngineJob> job;
             std::vector<int32_t> tiles;       // in this order; empty with no order: all tiles in grid order
             std::shared_ptr<TileOrder> order; // set: the run takes its tiles from it instead
+            bool tilePipeline = true;         // srup_run_options.tile_pipeline
         };
         struct RunCallbacks
         {

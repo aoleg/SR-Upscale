@@ -31,6 +31,8 @@ namespace srup_app
 
     namespace
     {
+        std::atomic<bool> g_tilePipeline{true}; // SetVideoTilePipeline
+
         ReadResult ResultOf(sv::Code c)
         {
             switch (c)
@@ -380,6 +382,7 @@ namespace srup_app
                     // presets and the values baked into this transformer. Without them F0 runs exact 2x and 4x only
                     // and says so for the rest.
                     sv::F0Settings settings = m_settings;
+                    settings.tilePipeline = g_tilePipeline.load();
                     ReadTimesteps(transformer, settings.timesteps);
                     m_f0 = std::make_unique<sv::F0Processor>(engine, std::move(settings), EngineRuns());
                     m_load = load;
@@ -1010,6 +1013,8 @@ namespace srup_app
 
     bool VideoModuleBuiltIn() { return true; }
 
+    void SetVideoTilePipeline(bool on) { g_tilePipeline.store(on); }
+
     std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const& listFolder, VideoEngineCall engine)
     {
         return std::make_unique<ModuleBackend>(listFolder, std::move(engine));
@@ -1036,6 +1041,7 @@ namespace srup_app
 namespace srup_app
 {
     bool VideoModuleBuiltIn() { return false; }
+    void SetVideoTilePipeline(bool) {}
     std::unique_ptr<VideoBackend> MakeModuleVideoBackend(std::wstring const&, VideoEngineCall) { return nullptr; }
     std::shared_ptr<FrameSource> OpenModuleSource(std::wstring const&, ModuleSourceOptions const&, std::string& error)
     {

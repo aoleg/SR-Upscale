@@ -30,8 +30,9 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 3 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
-                              3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling) */
+#define SRUP_API_VERSION 4 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+                              3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
+                              4: the tile pipeline (srup_run_options.tile_pipeline) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -232,7 +233,8 @@ typedef struct srup_memory_estimate {
     uint32_t size;
     uint64_t device_weights; /* transformer + VAE as held on the GPU */
     uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces: for the grid's tile size, or for the
-                                largest fitted tile (1152 x 1152) without a grid */
+                                largest fitted tile (1152 x 1152) without a grid; one stage at a time (the tile
+                                pipeline, srup_run_options.tile_pipeline, takes more where it is free) */
     uint64_t device_runtime; /* CUDA context and kernels (measured constant, approximate) */
     uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
     uint64_t host_job; /* the job's input copy and full tile cache for this grid (0 without a grid) */
@@ -402,7 +404,7 @@ SRUP_API srup_status srup_engine_destroy(srup_engine* e);
 /* Resets the device: removes the process's CUDA context on it (any other CUDA user in the process loses its
    allocations; Direct3D is not affected). SRUP_E_BUSY while an engine uses this device. */
 SRUP_API srup_status srup_device_release(int32_t device);
-/* Frees the scratch arena and per-tile buffers (the next run allocates them again). */
+/* Frees the scratch arenas and per-tile buffers, the tile pipeline's too (the next run allocates them again). */
 SRUP_API srup_status srup_engine_trim(srup_engine* e);
 SRUP_API srup_status srup_engine_get_file_info(const srup_engine* e, srup_file_info* transformer,
                                                srup_file_info* vae);
@@ -438,11 +440,14 @@ typedef struct srup_tile_result {
     uint32_t size;
     int32_t index, row, col;
     srup_rect visible; /* output pixels the tile contributes to */
+    /* The bicubic input's time on the CPU and each stage's time. With the tile pipeline, the GPU time of each stage
+       (the upload counted with the encode), and the stages of neighbouring tiles overlap. */
     double bicubic_ms, encode_ms, predict_ms, decode_ms;
     int32_t device; /* CUDA index of the device that computed the tile */
 } srup_tile_result;
-/* After a tile is stored in the job; on the running thread; the GPU that computed it waits until it returns.
-   Pixels: srup_job_tile_pixels or srup_job_blend, both allowed here. */
+/* After a tile is stored in the job; on the running thread. Without the tile pipeline the GPU that computed it waits
+   until it returns; with it, the GPU goes on with the next tiles meanwhile. Pixels: srup_job_tile_pixels or
+   srup_job_blend, both allowed here. */
 typedef void (*srup_tile_fn)(void* user, srup_job* job, const srup_tile_result* tile);
 /* Pull order: asked before each tile, on the running thread; returns the next tile index, or -1 to stop (the run
    then returns SRUP_OK once the tiles in progress are done). An index the job already has, or one in progress on
@@ -456,14 +461,23 @@ typedef struct srup_run_options {
     srup_next_tile_fn next_tile; /* optional; when set, it decides the order instead of the list */
     srup_tile_fn on_tile;
     void* user; /* passed to next_tile and on_tile */
+    /* Added with API version 4. 1 (the default, also for a caller with an older, shorter struct): the tile pipeline.
+       On each device the transformer works on one tile while the VAE decodes the tile before it and encodes the tile
+       after it; the result is the same, byte for byte, about 5-8% faster, for about 0.3 GiB more VRAM (the VAE's own
+       scratch arena and a second tile's buffers). Where that memory is not free the run goes one stage at a time
+       instead (with several devices: all of them), as with 0. Whole pictures (SRUP_TILING_WHOLE) always run one stage
+       at a time. A run without the pipeline frees its memory. */
+    int32_t tile_pipeline;
 } srup_run_options;
 SRUP_API void srup_run_options_init(srup_run_options* o);
 /* Computes the listed (or pulled) tiles that the job does not have yet, in that order, and stores each in the job.
    Returns SRUP_OK when all listed tiles are present (or next_tile returned -1), SRUP_CANCELLED (finished tiles
-   kept, the tile in progress discarded), or an error (finished tiles kept). Binds the job to this engine's model
-   on its first tile.
-   Several devices: each device computes one tile at a time and takes the next one when it is done, so the tiles
-   are finished out of order. next_tile and on_tile are still called only on the calling thread, one call at a time.
+   kept, the tiles in progress discarded: one, or with the tile pipeline up to three per device; next_tile asks for
+   a tile while the device still works on the one before), or an error (finished tiles kept). Binds the job to this
+   engine's model on its first tile.
+   Several devices: each device computes one tile at a time (with the tile pipeline two, and asks for the next while
+   they are in progress) and takes the next one when it is done, so the tiles are finished out of order. next_tile
+   and on_tile are still called only on the calling thread, one call at a time.
    A cancel, an Eject or an error on one device stops all of them (the first error is returned). Tiles computed on
    different devices can differ slightly in their pixels (other kernels per GPU architecture). */
 SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);

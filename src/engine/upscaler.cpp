@@ -187,9 +187,21 @@ void Upscaler::open(const std::filesystem::path& transformer, const std::filesys
     // The VAE and the transformer run one after the other on each tile and never at the same time (each call leases
     // the arena; see SharedArena), so they share one scratch arena, sized by the larger of the two.
     if (tr_ && vae_) {
-        auto arena = std::make_shared<SharedArena>();
-        tr_->set_arena(arena);
-        vae_->set_arena(arena);
+        arena_ = std::make_shared<SharedArena>();
+        tr_->set_arena(arena_);
+        vae_->set_arena(arena_);
+    }
+}
+
+void Upscaler::set_separate_vae_arena(bool on) {
+    if (!arena_ || on == static_cast<bool>(vae_arena_)) return;
+    if (on) {
+        vae_arena_ = std::make_shared<SharedArena>();
+        vae_->set_arena(vae_arena_);
+        arena_->free();  // sized by the VAE's lease until now: the transformer's own lease sizes it again
+    } else {
+        vae_->set_arena(arena_);
+        vae_arena_.reset();
     }
 }
 

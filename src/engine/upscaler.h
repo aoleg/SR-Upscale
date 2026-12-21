@@ -62,6 +62,9 @@ public:
               Int8Path int8 = Int8Path::Fused, VaePrecision vae_precision = VaePrecision::Fp16);
     Transformer* transformer() { return tr_.get(); }
     Vae* vae() { return vae_.get(); }
+    // The tile pipeline runs the VAE beside the transformer: the VAE then has a scratch arena of its own (on) instead
+    // of sharing the transformer's (off, as opened; frees the VAE's own arena). Not while either one runs.
+    void set_separate_vae_arena(bool on);
 
     float resolve_timestep(const UpscaleOptions& o) const;
     // img: planar fp32 [3, H, W] in [0, 1]; returns planar fp32 [3, H*scale, W*scale].
@@ -70,6 +73,8 @@ public:
 private:
     std::unique_ptr<Transformer> tr_;
     std::unique_ptr<Vae> vae_;
+    std::shared_ptr<SharedArena> arena_;      // the transformer's, and the VAE's unless it has its own
+    std::shared_ptr<SharedArena> vae_arena_;  // the VAE's own (set_separate_vae_arena)
 };
 
 }  // namespace srup

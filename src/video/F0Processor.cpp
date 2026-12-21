@@ -122,10 +122,11 @@ namespace srup_video
         s = srup_job_get_grid(job, &g);
         if (s != SRUP_OK) return m.Fail(EngineError(s, "grid"));
 
-        // Tiles in grid order, pulled one at a time so that a stop ends the frame after the tile in progress.
+        // Tiles in grid order, pulled one at a time so that a stop ends the frame after the tiles in progress.
         RunPull pull{&cancel, 0, g.tile_count};
         srup_run_options ro;
         srup_run_options_init(&ro);
+        ro.tile_pipeline = settings_.tilePipeline ? 1 : 0;
         ro.user = &pull;
         ro.next_tile = [](void* user, srup_job*) -> int32_t {
             auto* p = static_cast<RunPull*>(user);

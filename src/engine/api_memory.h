@@ -17,9 +17,10 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused);
 // Device bytes of the VAE's weights (the same for both Flux key layouts), with its GEMM workspace; tiny: TAEF1.
 uint64_t vae_device_bytes(bool tiny);
 // Shared arena, per-tile buffers and GroupNorm scratch, for tiles of tile_w x tile_h output pixels; tiny: the VAE
-// is TAEF1.
+// is TAEF1. pipeline: with the tile pipeline (srup_run_options.tile_pipeline): the VAE's and the transformer's
+// arenas side by side, and two tiles' buffers.
 uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w = kMaxTileOut,
-                              int tile_h = kMaxTileOut);
+                              int tile_h = kMaxTileOut, bool pipeline = false);
 // The same for a whole picture of W x H input pixels at this scale through the Flash pipeline (flash_pipeline.h):
 // the shared arena (the transformer's lease over the whole latent, or the VAE's for a 1024-pixel tile), the
 // pipeline's own buffers, GroupNorm scratch and the per-tile buffers the run allocates anyway.

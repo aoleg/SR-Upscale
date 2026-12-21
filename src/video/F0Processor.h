@@ -28,6 +28,8 @@ namespace srup_video
         TimestepTable timesteps;
         // What else shapes the pixels and the job's identity should name (for example "INT8 path fused").
         std::string engineNote;
+        // srup_run_options.tile_pipeline: the same pixels either way (not part of the identity)
+        bool tilePipeline = true;
     };
 
     // Seconds spent, summed over the frames made since Begin.
