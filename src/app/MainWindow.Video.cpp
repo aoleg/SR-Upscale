@@ -67,7 +67,7 @@ namespace winrt::SRUpscale::implementation
 
         bool Runnable(QueueItem const& q)
         {
-            return q.kind == ItemKind::Video && q.video.probed && q.video.outWidth > 0 &&
+            return q.kind == ItemKind::Video && q.video.probed && q.video.outWidth > 0 && !(q.video.jobFile.empty() && q.video.sizeRefused) &&
                    (q.state == ItemState::Waiting || q.state == ItemState::Paused || q.state == ItemState::Cancelled || q.state == ItemState::Failed);
         }
 
@@ -129,6 +129,7 @@ namespace winrt::SRUpscale::implementation
             q->video.framesTotal = info.source.frameCount;
             q->video.interrupted = true;
             SetVideoModel(q->video, info.frameFunction);
+            SetVideoJobEncoding(q->video, info);
             q->video.framesPerSecond = EstimateVideo(*q, info.source, info.outWidth, info.outHeight);
             m_videoFacts[q->id] = info.source;
             m_sizeById[q->id] = {uint32_t(info.source.width), uint32_t(info.source.height)};
@@ -232,6 +233,37 @@ namespace winrt::SRUpscale::implementation
         item.video.outWidth = w;
         item.video.outHeight = h;
         item.video.framesPerSecond = w > 0 ? EstimateVideo(item, f->second, w, h) : 0;
+        // Before a job: whether the encoder settings can write this size (else Upscale leaves the video alone).
+        item.video.sizeRefused = false;
+        item.video.sizeRefusal.clear();
+        if (w > 0 && item.video.jobFile.empty())
+        {
+            ResolvedVideo const encode = ResolveVideo(Ctx().settings.video, Ctx().videoEncoders, f->second.streams);
+            VideoSizeCheck const c = m_videoBackend->CheckSize(f->second, item.video.mode, encode);
+            item.video.sizeRefused = !c.ok;
+            item.video.sizeRefusal = Wide(c.refusal);
+        }
+    }
+
+    // After the encoder settings change: the videos without a job are checked against them again.
+    void MainWindow::RecheckVideoSizes()
+    {
+        for (auto const& q : m_queue.Items())
+            if (q.kind == ItemKind::Video && q.video.probed && q.video.jobFile.empty() && q.state != ItemState::Running && q.state != ItemState::Saved)
+                if (QueueItem* v = m_queue.Find(q.id))
+                {
+                    bool const was = v->video.sizeRefused;
+                    PlanVideoItem(*v);
+                    if (was != v->video.sizeRefused) RefreshRow(v->id);
+                }
+        UpdateUpscaleUi();
+    }
+
+    void MainWindow::SetVideoJobEncoding(VideoItem& v, VideoJobInfo const& info)
+    {
+        v.jobEncodeKnown = true;
+        v.jobEncode = info.spec.encode;
+        v.jobEncodingNote = Wide(info.encodingNote);
     }
 
     // ---- which model makes a video's frames --------------------------------------------------------------------------
@@ -340,6 +372,7 @@ namespace winrt::SRUpscale::implementation
             if (!v.probed) return Str(L"QueueStateVideoReading");
             if (v.outWidth <= 0) return StrF(L"VideoModeUnavailable", {mode});
             std::wstring const w = std::to_wstring(v.outWidth), h = std::to_wstring(v.outHeight);
+            if (v.sizeRefused && v.jobFile.empty()) return StrF(L"QueueStateVideoTooLarge", {mode, w, h});
             if (v.framesPerSecond > 0 && v.framesTotal > 0)
                 return StrF(L"QueueStateVideoEstimate", {mode, w, h, Duration(double(v.framesTotal) / v.framesPerSecond), Rate(v.framesPerSecond)});
             return StrF(L"QueueStateVideo", {mode, w, h});
@@ -514,6 +547,7 @@ namespace winrt::SRUpscale::implementation
         {
             item->video.jobFile = job->Info().jobFile;
             SetVideoModel(item->video, job->Info().frameFunction);
+            SetVideoJobEncoding(item->video, job->Info());
             item->video.outWidth = job->Info().outWidth;
             item->video.outHeight = job->Info().outHeight;
             item->video.framesDone = job->Progress().framesDone;
@@ -862,6 +896,9 @@ namespace winrt::SRUpscale::implementation
         bool const fixed = video && (!item->video.jobFile.empty() || item->state == ItemState::Running);
         auto f = video ? m_videoFacts.find(item->id) : m_videoFacts.end();
         VideoMode const mode = video ? item->video.mode : Ctx().settings.video.mode;
+        auto const& v = Ctx().settings.video;
+        // What a job started now gets: the settings resolved for this video's streams, then checked against the size.
+        ResolvedVideo const asked = ResolveVideo(v, Ctx().videoEncoders, f != m_videoFacts.end() ? f->second.streams : SourceStreams{});
         m_settingVideoMode = true;
         auto items = VideoModeCombo().Items();
         if (items.Size() != std::size(kModes))
@@ -876,14 +913,15 @@ namespace winrt::SRUpscale::implementation
             hstring text;
             if (!video) text = hstring(name);
             else if (f != m_videoFacts.end() && m_videoBackend->PlanSize(f->second, kModes[i], w, h))
-                text = StrF(L"VideoModeItem", {name, std::to_wstring(w), std::to_wstring(h)});
+                // Still offered when the encoder cannot write it: the item, the row and the pane say so.
+                text = StrF(!fixed && asked.ok && !m_videoBackend->CheckSize(f->second, kModes[i], asked).ok ? L"VideoModeItemTooLarge" : L"VideoModeItem",
+                            {name, std::to_wstring(w), std::to_wstring(h)});
             else text = StrF(L"VideoModeUnavailable", {name});
             if (unbox_value<hstring>(items.GetAt(i)) != text) items.SetAt(i, box_value(text));
         }
         int32_t const index = int32_t(std::find(std::begin(kModes), std::end(kModes), mode) - std::begin(kModes));
         if (VideoModeCombo().SelectedIndex() != index) VideoModeCombo().SelectedIndex(index);
         VideoModeCombo().IsEnabled(!fixed);
-        auto const& v = Ctx().settings.video;
         if (VideoQualityCombo().SelectedIndex() != int32_t(v.quality)) VideoQualityCombo().SelectedIndex(int32_t(v.quality));
         m_settingVideoMode = false;
         hstring const qualityNote = Str(v.quality == VideoQuality::Small      ? L"VideoQualityNoteSmall"
@@ -893,8 +931,31 @@ namespace winrt::SRUpscale::implementation
         if (unbox_value_or<hstring>(ToolTipService::GetToolTip(VideoQualityCombo()), L"") != qualityNote)
             ToolTipService::SetToolTip(VideoQualityCombo(), box_value(qualityNote));
 
-        // "H.264, 8-bit, MP4, NVIDIA encoder": what a job started now gets (the container for this video's streams).
-        ResolvedVideo const r = ResolveVideo(v, Ctx().videoEncoders, f != m_videoFacts.end() ? f->second.streams : SourceStreams{});
+        // "H.264, 8-bit, MP4, NVIDIA encoder": what will really be used. A started job: what it was made with. Else
+        // what a job started now gets at the size chosen: H.265 when the chosen H.264 encoder cannot hold the size,
+        // with the reason below; a size nothing chosen can write, the module's message on what to choose.
+        ResolvedVideo r = asked;
+        std::wstring note;
+        bool refused = false;
+        if (fixed && item->video.jobEncodeKnown)
+        {
+            r = item->video.jobEncode;
+            r.ok = true;
+            note = item->video.jobEncodingNote;
+        }
+        else if (video && f != m_videoFacts.end() && asked.ok)
+        {
+            VideoSizeCheck const c = m_videoBackend->CheckSize(f->second, mode, asked);
+            r = c.encode;
+            refused = !c.ok;
+            note = Wide(refused ? c.refusal : c.note);
+        }
+        VideoEncodingNote().Text(note);
+        VideoEncodingNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        VideoEncodingNote().Foreground(Application::Current()
+                                           .Resources()
+                                           .Lookup(box_value(refused ? L"SystemFillColorCriticalBrush" : L"TextFillColorSecondaryBrush"))
+                                           .as<Media::Brush>());
         if (!r.ok) VideoEncodingText().Text(Str(L"VideoEncodingNone"));
         else
         {

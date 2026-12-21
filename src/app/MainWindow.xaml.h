@@ -178,6 +178,8 @@ namespace winrt::SRUpscale::implementation
         void SetTaskbarIdentity(bool set);
         void SetWindowIcon(UINT dpi = 0);
         void OpenCommandLineFiles();
+        void StartForwarding(); // the window other starts of this copy hand their files to (SingleInstance.h)
+        static LRESULT CALLBACK ForwardProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
         void RestorePlacement();
         void RememberPlacement();
         void ApplyTheme(srup_app::Theme theme);
@@ -314,9 +316,11 @@ namespace winrt::SRUpscale::implementation
         void OnRunTile(uint64_t id, srup_tile_result const& t, bool fullRun);
         void OnRunDone(uint64_t id, uint64_t generation, srup_app::EngineError const& e);
         void CancelRun();
-        void FinishRun(bool cancelled);
-        std::wstring SecondsPerTileKey() const;
-        double SecondsPerTile() const;
+        void FinishRun(bool cancelled, bool stopped = false);
+        std::wstring SecondsPerTileKey(int32_t scale) const; // scale: the job's (in Auto, each picture's own)
+        double SecondsPerTile(int32_t scale) const;
+        int32_t JobScale(uint64_t id) const;  // the scale of the file's job, else the one set
+        double SecondsPerWrite() const;       // this session's average time to write a result, 0 before the first
         void UpdateRunProgress();
         void UpdateRunEstimate();
         void UpdateUpscaleUi();
@@ -355,7 +359,9 @@ namespace winrt::SRUpscale::implementation
         void ShowMessage(winrt::hstring const& text, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity);
 
         // Files and queue (milestone 2)
-        winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths);
+        // A drop or an Open replaces the queue when nothing runs; with `append` (files another start handed over) and
+        // during a run the files join it.
+        winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths, bool append = false);
         winrt::fire_and_forget PasteFromClipboard();
         // Pictures through the clipboard (MainWindow.Clipboard.cpp).
         winrt::fire_and_forget CopyResult();
@@ -364,7 +370,7 @@ namespace winrt::SRUpscale::implementation
         void RemovePastedFiles();
         uint32_t m_pasteCounter = 0;
         std::set<std::wstring> m_pastedPaths; // pictures pasted in this session, as files in PasteFolder()
-        void ApplyPlan(srup_app::AddPlan&& plan, std::vector<std::wstring> const& paths);
+        void ApplyPlan(srup_app::AddPlan&& plan, std::vector<std::wstring> const& paths, bool append);
         void RefreshQueueRows();
         void UpdateQueueSummary();
         void ShowItem(uint64_t id);
@@ -429,6 +435,8 @@ namespace winrt::SRUpscale::implementation
         void ProbeVideos();
         void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error);
         void PlanVideoItem(srup_app::QueueItem& item);
+        void RecheckVideoSizes();
+        void SetVideoJobEncoding(srup_app::VideoItem& v, srup_app::VideoJobInfo const& info);
         void RefreshVideoSources(uint64_t id, bool reopen);
         winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
         bool AnyVideoToRun() const;
@@ -445,6 +453,9 @@ namespace winrt::SRUpscale::implementation
         void UpdateVideoUi();
 
         HWND m_hwnd{nullptr};
+        HWND m_forward{nullptr};                // message-only window that receives other starts' files
+        bool m_commandLineOpened = false;       // the files of the command line were added: forwarded ones go straight in
+        std::vector<std::wstring> m_forwardedEarly; // files handed over before that
         HICON m_iconSmall{nullptr};
         HICON m_iconBig{nullptr};
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
@@ -490,8 +501,12 @@ namespace winrt::SRUpscale::implementation
         std::vector<uint64_t> m_runIds;
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
+        bool m_runSizesPending = false;     // the sizes of the run's files are being read: the bar shows activity
+        std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> m_writeStarted; // a run's result writes, timed
+        double m_writeSeconds = 0;          // the time of the writes measured in this session, and their number
+        int32_t m_writesMeasured = 0;
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
-        size_t m_runSaved = 0, m_runFailed = 0, m_runSkipped = 0;
+        size_t m_runSkipped = 0;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already

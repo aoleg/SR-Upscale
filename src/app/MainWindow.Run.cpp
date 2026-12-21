@@ -16,6 +16,7 @@
 #include "Report.h"
 
 #include "Pickers.h"
+#include "Progress.h"
 
 #include <shlobj.h>
 
@@ -521,8 +522,6 @@ namespace winrt::SRUpscale::implementation
         m_pipeline.Start(m_runIds);
         m_runWrites.clear();
         m_runItem = 0;
-        m_runSaved = 0;
-        m_runFailed = 0;
         m_runSkipped = 0;
         m_reportsFailed.clear();
         m_scanNote.clear();
@@ -560,7 +559,7 @@ namespace winrt::SRUpscale::implementation
         LoadSelectedModel([this, generation](bool ok) {
             if (!m_running || generation != m_runGeneration) return;
             if (ok) PumpRun();
-            else FinishRun(false);
+            else FinishRun(false, true); // nothing ran: the model did not load
         });
     }
 
@@ -763,7 +762,6 @@ namespace winrt::SRUpscale::implementation
                     {
                         item->state = ItemState::Failed;
                         item->error = self->m_work[id].error;
-                        ++self->m_runFailed;
                         self->AppendReport(id, "failed", item->error);
                     }
                     self->RefreshRow(id);
@@ -781,6 +779,7 @@ namespace winrt::SRUpscale::implementation
         for (uint64_t id : m_runIds)
             if (!m_sizeById.count(id))
                 if (QueueItem const* item = m_queue.Find(id)) unknown.emplace_back(id, item->path);
+        m_runSizesPending = !unknown.empty();
         if (unknown.empty()) return;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::vector<std::pair<uint64_t, std::wstring>> files,
            uint64_t generation) -> fire_and_forget {
@@ -796,7 +795,11 @@ namespace winrt::SRUpscale::implementation
                     QueueItem* item = self->m_queue.Find(id);
                     if (item && item->tileCount == 0 && size.w) item->tileCount = self->PlannedTiles(size);
                 }
-                if (self->m_running && generation == self->m_runGeneration) self->UpdateRunProgress();
+                if (self->m_running && generation == self->m_runGeneration)
+                {
+                    self->m_runSizesPending = false;
+                    self->UpdateRunProgress();
+                }
             });
         }(get_weak(), DispatcherQueue(), std::move(unknown), m_runGeneration);
     }
@@ -848,6 +851,8 @@ namespace winrt::SRUpscale::implementation
         // The time per tile is wall time per finished tile, so it already counts the cards working side by side. It is
         // taken over one tile per card (a single card: every tile, as always), because the cards' tiles arrive close
         // together and one gap alone says little.
+        QueueItem* item = m_queue.Find(id);
+        auto it = m_work.find(id);
         int32_t const group = std::max<int32_t>(1, int32_t(m_loadedDevices.size()));
         if (++m_tilesSinceMark >= group)
         {
@@ -857,14 +862,12 @@ namespace winrt::SRUpscale::implementation
             {
                 double s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
                 if (auto w = m_work.find(id); w != m_work.end() && w->second.job) s /= TileAreaFactor(w->second.job->Grid());
-                auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
+                auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey(JobScale(id))];
                 spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
             }
             m_lastTileAt = now;
             m_tilesSinceMark = 0;
         }
-        QueueItem* item = m_queue.Find(id);
-        auto it = m_work.find(id);
         if (item && it != m_work.end() && it->second.job)
         {
             item->tileDone = it->second.job->TilesDone();
@@ -895,7 +898,6 @@ namespace winrt::SRUpscale::implementation
         }
         m_pipeline.RunEnded(id, false, false);
         item->state = ItemState::Failed;
-        ++m_runFailed;
         if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
         {
             item->error = Str(L"ErrorNoGraphicsMemory");
@@ -921,7 +923,7 @@ namespace winrt::SRUpscale::implementation
                 if (m_loadedDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")"; // names the card
                 ShowMessage(hstring(text), InfoBarSeverity::Error);
             }
-            FinishRun(false);
+            FinishRun(false, true);
             return;
         }
         PumpRun();
@@ -950,7 +952,7 @@ namespace winrt::SRUpscale::implementation
         FinishRun(true);
     }
 
-    void MainWindow::FinishRun(bool cancelled)
+    void MainWindow::FinishRun(bool cancelled, bool stopped)
     {
         if (!m_running) return;
         m_running = false;
@@ -963,14 +965,25 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         UpdateQueueSummary();
         UpdateModelUi();
+        m_runSizesPending = false;
+        RunProgress().IsIndeterminate(false);
         RunProgress().Value(0);
         if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
         if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
         else
         {
-            size_t const total = m_runIds.size() - m_runSkipped;
-            hstring status = m_runFailed ? StrF(L"RunStatusDoneFailed", {std::to_wstring(total - m_runFailed), std::to_wstring(total)})
-                                         : StrF(L"RunStatusDone", {std::to_wstring(total)});
+            // Counted from the files themselves: written or being written, or upscaled and kept for Save as. A run
+            // that stopped early (the model did not load, the graphics card was lost or full) says so.
+            size_t total = 0, upscaled = 0;
+            for (uint64_t runId : m_runIds)
+                if (QueueItem const* item = m_queue.Find(runId); item && item->state != ItemState::Skipped)
+                {
+                    ++total;
+                    if (item->state == ItemState::Saving || item->state == ItemState::Saved || item->state == ItemState::Finished) ++upscaled;
+                }
+            hstring status = stopped            ? StrF(L"RunStatusStopped", {std::to_wstring(upscaled), std::to_wstring(total)})
+                             : upscaled < total ? StrF(L"RunStatusDoneFailed", {std::to_wstring(upscaled), std::to_wstring(total)})
+                                                : StrF(L"RunStatusDone", {std::to_wstring(total)});
             if (m_runSkipped) status = StrF(L"RunStatusSkipped", {std::wstring(status), std::to_wstring(m_runSkipped)});
             RunStatusText().Text(status);
             // The taskbar button flashes when a run ends while the window is in the background (UI design 9).
@@ -1087,11 +1100,11 @@ namespace winrt::SRUpscale::implementation
 
     // ---- progress ----------------------------------------------------------------------------------------------
 
-    std::wstring MainWindow::SecondsPerTileKey() const
+    std::wstring MainWindow::SecondsPerTileKey(int32_t scale) const
     {
         ModelFile const* m = SelectedModel();
         std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
-        std::wstring key = fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
+        std::wstring key = fp + L"|x" + std::to_wstring(scale);
         // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
         // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
         std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
@@ -1105,37 +1118,62 @@ namespace winrt::SRUpscale::implementation
         return key;
     }
 
-    double MainWindow::SecondsPerTile() const
+    double MainWindow::SecondsPerTile(int32_t scale) const
     {
         auto const& map = Ctx().settings.secondsPerTile;
-        auto it = map.find(SecondsPerTileKey());
+        auto it = map.find(SecondsPerTileKey(scale));
         return it == map.end() ? 0.0 : it->second;
     }
 
-    // One bar for the whole queue, counted in tiles, with the time left from the measured seconds per tile; the same
-    // on the taskbar button (UI design 3.4).
+    int32_t MainWindow::JobScale(uint64_t id) const
+    {
+        auto it = m_work.find(id);
+        if (it != m_work.end() && it->second.job) return it->second.job->Grid().scale;
+        return Ctx().settings.options.scale;
+    }
+
+    double MainWindow::SecondsPerWrite() const { return m_writesMeasured > 0 ? m_writeSeconds / m_writesMeasured : 0.0; }
+
+    // One bar for the whole queue, counted in tiles and one step per file for its end, so that it is full only when
+    // every result is written; with the time left from the measured seconds per tile and write. The same on the
+    // taskbar button (UI design 3.4). While the sizes are still being read it shows activity instead of a value.
     void MainWindow::UpdateRunProgress()
     {
         if (!m_running) return;
-        int64_t total = 0, done = 0;
-        double leftWork = 0; // tiles left, each weighed by its area against a 1024 x 1024 tile
+        bool const autoSave = Ctx().settings.saveAutomatically;
+        std::vector<ProgressFile> files;
+        files.reserve(m_runIds.size());
         for (uint64_t id : m_runIds)
         {
             QueueItem const* item = m_queue.Find(id);
             if (!item) continue;
-            total += item->tileCount;
-            bool const finished = item->state == ItemState::Saved || item->state == ItemState::Saving || item->state == ItemState::Finished;
-            int64_t const itemDone = finished ? item->tileCount : item->tileDone;
-            done += itemDone;
-            auto w = m_work.find(id);
-            leftWork += double(item->tileCount - itemDone) * (w != m_work.end() && w->second.job ? TileAreaFactor(w->second.job->Grid()) : 1.0);
+            ProgressFile f;
+            f.tiles = item->tileCount;
+            f.tilesDone = item->tileDone;
+            f.writes = autoSave && !item->pasted;
+            if (auto w = m_work.find(id); w != m_work.end() && w->second.job) f.tileWeight = TileAreaFactor(w->second.job->Grid());
+            switch (item->state)
+            {
+            case ItemState::Saving: f.stage = ProgressFile::Stage::Writing; break;
+            case ItemState::Saved:
+            case ItemState::Finished:
+            case ItemState::Failed:
+            case ItemState::Skipped: f.stage = ProgressFile::Stage::Done; break;
+            default: f.stage = ProgressFile::Stage::Upscaling; break;
+            }
+            files.push_back(f);
         }
-        double const fraction = total > 0 ? double(done) / double(total) : 0.0;
-        RunProgress().Value(fraction);
+        ProgressCount const p = CountProgress(files, m_runSizesPending);
+        RunProgress().IsIndeterminate(!p.known);
+        if (p.known) RunProgress().Value(double(p.done) / double(p.total));
         if (auto tb = Taskbar())
         {
-            tb->SetProgressState(m_hwnd, TBPF_NORMAL);
-            tb->SetProgressValue(m_hwnd, ULONGLONG(done), ULONGLONG(std::max<int64_t>(1, total)));
+            if (!p.known) tb->SetProgressState(m_hwnd, TBPF_INDETERMINATE);
+            else
+            {
+                tb->SetProgressState(m_hwnd, TBPF_NORMAL);
+                tb->SetProgressValue(m_hwnd, ULONGLONG(p.done), ULONGLONG(p.total));
+            }
         }
         QueueItem const* running = m_queue.Find(m_runItem);
         if (!running || running->state != ItemState::Running)
@@ -1145,10 +1183,10 @@ namespace winrt::SRUpscale::implementation
                     RunStatusText().Text(StrF(L"RunStatusSaving", {ShortenMiddle(FileNameOf(saving->path), kStatusName)}));
             return;
         }
-        double const spt = SecondsPerTile();
+        double const spt = SecondsPerTile(JobScale(m_runItem));
         std::wstring const name = ShortenMiddle(FileNameOf(running->path), kStatusName), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
-        if (spt > 0 && total > done)
-            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * leftWork)}));
+        if (spt > 0 && p.tilesLeft > 0)
+            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(SecondsLeft(p, spt, SecondsPerWrite()))}));
         else
             RunStatusText().Text(StrF(L"RunStatusTile", {name, n, m}));
     }
@@ -1191,10 +1229,13 @@ namespace winrt::SRUpscale::implementation
         int32_t left = tiles;
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
             left = tiles - it->second.job->TilesDone();
-        double const spt = SecondsPerTile();
+        double const spt = SecondsPerTile(grid.scale);
+        // Saved automatically: the write after the last tile is part of the wait.
+        QueueItem const* shown = m_queue.Find(m_current);
+        double const write = s.saveAutomatically && shown && !shown->pasted ? SecondsPerWrite() : 0.0;
         std::wstring const count = tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
-                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid))}))
+                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid) + write)}))
                                       : count;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
@@ -1261,6 +1302,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring const path = ResultPathFor(*item, m_reserved);
         item->state = ItemState::Saving;
         if (m_running) m_runWrites.insert(id);
+        m_writeStarted[id] = std::chrono::steady_clock::now();
         RefreshRow(id);
         UpdateRunProgress();
         WriteResult(id, path, Ctx().settings.outputFormat, false);
@@ -1324,79 +1366,103 @@ namespace winrt::SRUpscale::implementation
            PixelSize bucket, int8_t knownBw) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
-            std::vector<uint8_t> rgb;
-            if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
-            EngineError e = ComposeResult(*job, post, rgb);
-            int32_t width = job->Grid().output_width, height = job->Grid().output_height;
-            if (e.Ok() && bucket.w > 0)
-            {
-                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
-                {
-                    rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
-                    width = int32_t(bucket.w);
-                    height = int32_t(bucket.h);
-                }
-                // The result is exactly the bucket, or nothing is written.
-                if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
-                {
-                    e.status = SRUP_E_INTERNAL;
-                    e.message = "the result is not the size of its bucket";
-                }
-            }
-            // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
-            // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
-            std::vector<uint8_t> grey;
-            if (e.Ok() && greyAsGrey)
-            {
-                srup_image const* const src = source.get();
-                int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
-                if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
-                {
-                    LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
-                    rgb.clear();
-                    rgb.shrink_to_fit();
-                }
-            }
+            // Out of memory here (a large result while other files are prepared) fails this file only: the window
+            // always hears of the write, so the run goes on.
+            EngineError e;
             srup_record* record = nullptr;
-            if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
+            SidecarCopy copied;
+            try
             {
-                srup_record_extra x{};
-                api.srup_record_extra_init(&x);
-                x.app_version = kAppVersion;
-                x.source_name = name.c_str();
-                char const* sha = api.srup_image_sha256(source.get());
-                x.source_sha256 = sha && *sha ? sha : nullptr;
-                x.source_width = int32_t(sourceSize.w);
-                x.source_height = int32_t(sourceSize.h);
-                x.options_json = options.c_str();
-                e = CaptureError(api, api.srup_job_record(job->Get(), &x, &record));
+                std::vector<uint8_t> rgb;
+                if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+                e = ComposeResult(*job, post, rgb);
+                int32_t width = job->Grid().output_width, height = job->Grid().output_height;
+                if (e.Ok() && bucket.w > 0)
+                {
+                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
+                    {
+                        rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
+                        width = int32_t(bucket.w);
+                        height = int32_t(bucket.h);
+                    }
+                    // The result is exactly the bucket, or nothing is written.
+                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
+                    {
+                        e.status = SRUP_E_INTERNAL;
+                        e.message = "the result is not the size of its bucket";
+                    }
+                }
+                // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
+                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
+                std::vector<uint8_t> grey;
+                if (e.Ok() && greyAsGrey)
+                {
+                    srup_image const* const src = source.get();
+                    int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
+                    if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
+                    {
+                        LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
+                        rgb.clear();
+                        rgb.shrink_to_fit();
+                    }
+                }
+                if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
+                {
+                    srup_record_extra x{};
+                    api.srup_record_extra_init(&x);
+                    x.app_version = kAppVersion;
+                    x.source_name = name.c_str();
+                    char const* sha = api.srup_image_sha256(source.get());
+                    x.source_sha256 = sha && *sha ? sha : nullptr;
+                    x.source_width = int32_t(sourceSize.w);
+                    x.source_height = int32_t(sourceSize.h);
+                    x.options_json = options.c_str();
+                    e = CaptureError(api, api.srup_job_record(job->Get(), &x, &record));
+                }
+                if (e.Ok())
+                {
+                    srup_image_write_options pw{};
+                    api.srup_image_write_options_init(&pw);
+                    pw.path = path.c_str();
+                    pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
+                                   : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
+                                                                  : SRUP_FILE_TYPE_PNG;
+                    pw.jpeg_quality = jpegQuality;
+                    pw.width = width;
+                    pw.height = height;
+                    pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
+                    pw.pixels = grey.empty() ? rgb.data() : grey.data();
+                    pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
+                    pw.record = record;
+                    pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
+                    pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
+                    e = CaptureError(api, api.srup_image_write(&pw));
+                }
+                rgb.clear();
+                rgb.shrink_to_fit();
+                grey.clear();
+                grey.shrink_to_fit();
+                if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             }
-            if (e.Ok())
+            catch (std::bad_alloc const&)
             {
-                srup_image_write_options pw{};
-                api.srup_image_write_options_init(&pw);
-                pw.path = path.c_str();
-                pw.file_type = format == OutputFormat::Jpeg ? SRUP_FILE_TYPE_JPEG
-                               : format == OutputFormat::Webp ? SRUP_FILE_TYPE_WEBP
-                                                              : SRUP_FILE_TYPE_PNG;
-                pw.jpeg_quality = jpegQuality;
-                pw.width = width;
-                pw.height = height;
-                pw.format = grey.empty() ? SRUP_FORMAT_RGB8 : SRUP_FORMAT_GRAY8;
-                pw.pixels = grey.empty() ? rgb.data() : grey.data();
-                pw.stride = size_t(pw.width) * (grey.empty() ? 3 : 1);
-                pw.record = record;
-                pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
-                pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
-                e = CaptureError(api, api.srup_image_write(&pw));
+                e = EngineError{};
+                e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                e.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+            }
+            catch (std::exception const& ex)
+            {
+                e = EngineError{};
+                e.status = SRUP_E_INTERNAL;
+                e.message = ex.what();
+            }
+            catch (hresult_error const& ex)
+            {
+                e = EngineError{};
+                e.status = SRUP_E_INTERNAL;
+                e.message = ToUtf8(ex.message());
             }
             if (record) api.srup_record_destroy(record);
-            rgb.clear();
-            rgb.shrink_to_fit();
-            grey.clear();
-            grey.shrink_to_fit();
-            SidecarCopy copied;
-            if (e.Ok() && !sidecars.empty()) copied = CopySidecars(sidecars, std::filesystem::path(path).parent_path().wstring());
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
@@ -1424,6 +1490,15 @@ namespace winrt::SRUpscale::implementation
         }
         bool const ofRun = m_runWrites.erase(id) > 0;
         if (ofRun) m_pipeline.Written(id);
+        if (auto started = m_writeStarted.find(id); started != m_writeStarted.end())
+        {
+            if (e.Ok())
+            {
+                m_writeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started->second).count();
+                ++m_writesMeasured;
+            }
+            m_writeStarted.erase(started);
+        }
         if (!item)
         {
             if (ofRun) PumpRun();
@@ -1445,7 +1520,6 @@ namespace winrt::SRUpscale::implementation
         {
             item->state = ItemState::Failed;
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
-            ++m_runFailed;
             if (ofRun) AppendReport(id, "failed", item->error);
         }
         RefreshRow(id);

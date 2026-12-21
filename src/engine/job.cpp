@@ -352,7 +352,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                     }
                     const size_t row_off = static_cast<size_t>(ty) * TW;
                     const uint16_t* st = bicubic ? nullptr : stored[idx];
-                    const float* bt = bicubic ? bic[idx].data() : nullptr;
+                    const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
                     for (int x = xa; x < xb; ++x) {
                         const int tx = x - left;
                         const float hx = window(win_x_, tx, ci == 0, ci + 1 == g.cols());

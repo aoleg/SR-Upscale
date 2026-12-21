@@ -85,29 +85,50 @@ namespace winrt::SRUpscale::implementation
         e.Handled(true);
         auto weak = get_weak();
         auto deferral = e.GetDeferral();
-        auto items = co_await e.DataView().GetStorageItemsAsync();
+        // The source program can go away or offer items that are not files: a message, not a crash.
+        Windows::Foundation::Collections::IVectorView<Windows::Storage::IStorageItem> items{nullptr};
+        hstring failure;
+        try
+        {
+            items = co_await e.DataView().GetStorageItemsAsync();
+        }
+        catch (hresult_error const& ex)
+        {
+            failure = ex.message();
+        }
         deferral.Complete();
-        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        auto self = weak.get();
+        if (!self) co_return;
+        if (items) self->AddPaths(PathsOf(items));
+        else self->ShowMessage(StrF(L"MsgDropFailed", {failure}), InfoBarSeverity::Error);
     }
 
     fire_and_forget MainWindow::PasteFromClipboard()
     {
         // Files copied in Explorer are pasted like a drop. Pasting a picture itself (no file behind it) needs an
         // in-memory source and comes with the upscale flow (milestone 5).
-        auto content = Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
-        if (!content.Contains(StandardDataFormats::StorageItems()))
-        {
-            if (content.Contains(StandardDataFormats::Bitmap())) PastePicture(content);
-            co_return;
-        }
         auto weak = get_weak();
-        auto items = co_await content.GetStorageItemsAsync();
-        if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        try
+        {
+            // Throws while another program has the clipboard open (clipboard managers, remote desktop).
+            auto content = Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
+            if (!content.Contains(StandardDataFormats::StorageItems()))
+            {
+                if (content.Contains(StandardDataFormats::Bitmap())) PastePicture(content);
+                co_return;
+            }
+            auto items = co_await content.GetStorageItemsAsync();
+            if (auto self = weak.get()) self->AddPaths(PathsOf(items));
+        }
+        catch (hresult_error const& ex)
+        {
+            if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgPasteFailed", {ex.message()}), InfoBarSeverity::Error);
+        }
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
     // thread. A newer add makes an unfinished scan stop and its result be dropped.
-    fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths)
+    fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
         auto weak = get_weak();
@@ -143,15 +164,15 @@ namespace winrt::SRUpscale::implementation
         auto plan = std::make_shared<AddPlan>(
             PlanAdd(paths, extensions, suffix, HasResultRecord, [generation, mine] { return generation->load() != mine; }));
         if (generation->load() != mine) co_return;
-        dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine] {
+        dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
             self->RunStatusText().Text(L"");
-            self->ApplyPlan(std::move(*plan), paths);
+            self->ApplyPlan(std::move(*plan), paths, append);
         });
     }
 
-    void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths)
+    void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths, bool append)
     {
         // At most one message: why nothing was added, or what was left out.
         if (plan.files.empty() && plan.skipped.empty())
@@ -181,8 +202,8 @@ namespace winrt::SRUpscale::implementation
         if (!plan.copies.empty())
             m_scanNote = plan.copies.size() == 1 ? std::wstring(StrF(L"StatusCopyLeftOut", {FileName(plan.copies.front())}))
                                                  : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));
-        bool const replacing = !m_running;
-        auto added = m_queue.Add(std::move(plan), m_running);
+        bool const replacing = !m_running && !append;
+        auto added = m_queue.Add(std::move(plan), !replacing);
         for (uint64_t id : added)
             if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
         if (replacing)
@@ -197,6 +218,7 @@ namespace winrt::SRUpscale::implementation
         ProbeVideos(); // the videos added are read; those kept get their frame sources back
         RefreshQueueRows();
         if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
+        else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
         UpdateQueueSummary();
         UpdateRunEstimate();
     }

@@ -544,6 +544,14 @@ namespace srup_app
                 return Plan(source, mode, width, height);
             }
 
+            // The test encoder takes any size.
+            VideoSizeCheck CheckSize(VideoFacts const&, VideoMode, ResolvedVideo const& encode) override
+            {
+                VideoSizeCheck c;
+                c.encode = encode;
+                return c;
+            }
+
             bool PrepareStill(VideoFacts const&, VideoMode, int32_t, std::wstring const&, uint8_t const*, int32_t, int32_t, size_t, VideoStillPlan&,
                               std::string&) override
             {

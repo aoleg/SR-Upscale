@@ -35,6 +35,7 @@ namespace winrt::SRUpscale::implementation
         RefreshModelList();
         RestorePlacement();
         StartEngine();
+        StartForwarding();
     }
 
     void MainWindow::SetupWindow()
@@ -695,6 +696,7 @@ namespace winrt::SRUpscale::implementation
         RefreshModelList();
         UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
         OnJobOptionsChanged(); // overlap, the engine choices and the bucket settings make the tiles too
+        RecheckVideoSizes();   // the encoder chosen there decides which sizes can be written
         UpdateVideoUi();       // the Videos group names the codec, container and encoder chosen there
     }
 

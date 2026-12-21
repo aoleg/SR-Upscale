@@ -297,6 +297,10 @@
                                     <HyperlinkButton x:Name="VideoEncodingLink" x:Uid="VideoEncodingLink" Grid.Column="1" Padding="4,2" VerticalAlignment="Center"
                                                      Click="OnVideoEncodingClick" />
                                 </Grid>
+                                <!-- Why the encoding above is not the one chosen in Settings (H.265 for a size the H.264 encoder cannot
+                                     hold), or why this size cannot be written and what to choose. -->
+                                <TextBlock x:Name="VideoEncodingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="VideoModeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,0,0" />
                                 <!-- Empty and hidden: room for one line on Creativity in motion, should the owner want one (video plan 12.8). -->

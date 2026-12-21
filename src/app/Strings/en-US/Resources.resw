@@ -175,6 +175,11 @@
   <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
   <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
+  <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
+  <data name="SendToNote.Text" xml:space="preserve"><value>Select pictures or folders in Explorer, right-click, Send to, SR Upscale: they join the queue of the open window, or open one. Only this copy of SR Upscale is added.</value></data>
+  <data name="SendToSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
+  <data name="SendToSwitch.Header" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
   <data name="GreySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="GreySwitch.Header" xml:space="preserve"><value>Save black-and-white sources as greyscale</value></data>
   <data name="HostMemoryWarning" xml:space="preserve"><value>This picture may not fit in memory: it needs about {0}, {1} available.</value></data>
@@ -256,6 +261,7 @@
   <data name="MsgNothingToOpen" xml:space="preserve"><value>Nothing here can be opened as an image.</value></data>
   <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” holds only earlier results. Use “Include them” to upscale them again.</value></data>
   <data name="MsgPasteFailed" xml:space="preserve"><value>The picture could not be pasted: {0}</value></data>
+  <data name="MsgDropFailed" xml:space="preserve"><value>The dropped files could not be added: {0}</value></data>
   <data name="MsgPreviewFailed" xml:space="preserve"><value>The preview could not be computed: {0}</value></data>
   <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved as usual.</value></data>
   <data name="MsgRestoreAfterRun" xml:space="preserve"><value>Settings can be applied when the run ends.</value></data>
@@ -343,6 +349,7 @@
   <data name="QueueStateSaving" xml:space="preserve"><value>Saving</value></data>
   <data name="QueueStateTile" xml:space="preserve"><value>Tile {0} of {1}</value></data>
   <data name="QueueStateVideo" xml:space="preserve"><value>{0}, {1} x {2}</value></data>
+  <data name="QueueStateVideoTooLarge" xml:space="preserve"><value>{0}, {1} x {2}: too large to encode; choose another size</value></data>
   <data name="QueueStateVideoEstimate" xml:space="preserve"><value>{0}, {1} x {2}, about {3} at {4} frames/s</value></data>
   <data name="QueueStateVideoPaused" xml:space="preserve"><value>Paused at frame {0} of {1}</value></data>
   <data name="QueueStateVideoPausedModel" xml:space="preserve"><value>Paused at frame {0} of {1}, model {2}</value></data>
@@ -402,6 +409,7 @@
   <data name="RunStatusPreparing" xml:space="preserve"><value>Reading {0}…</value></data>
   <data name="RunStatusSaving" xml:space="preserve"><value>Saving {0}…</value></data>
   <data name="RunStatusSkipped" xml:space="preserve"><value>{0}, {1} skipped as too small</value></data>
+  <data name="RunStatusStopped" xml:space="preserve"><value>Stopped: {0} of {1} upscaled</value></data>
   <data name="RunStatusTile" xml:space="preserve"><value>{0}: tile {1} of {2}</value></data>
   <data name="RunStatusTileLeft" xml:space="preserve"><value>{0}: tile {1} of {2}, about {3} left</value></data>
   <data name="RunStatusVideo" xml:space="preserve"><value>{0}: frame {1} of {2}, {3} frames/s, about {4} left</value></data>
@@ -562,6 +570,7 @@
   <data name="VideoModeFullHd" xml:space="preserve"><value>Full HD</value></data>
   <data name="VideoModeHd" xml:space="preserve"><value>HD</value></data>
   <data name="VideoModeItem" xml:space="preserve"><value>{0}, {1} x {2}</value></data>
+  <data name="VideoModeItemTooLarge" xml:space="preserve"><value>{0}, {1} x {2}: too large to encode</value></data>
   <data name="VideoModeKept" xml:space="preserve"><value>Its job was started at this size, so it keeps it. Discard the job to choose another.</value></data>
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>

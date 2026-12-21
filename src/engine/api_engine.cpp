@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -105,10 +106,21 @@ void wait_for_release(CancelFlag cancel = nullptr) {
     g_release_thread = nullptr;
 }
 
+// A program that ends right after a failed load (srupscale-cli) must not tear the CUDA runtime down while the release
+// thread still frees device memory: that crashed at exit. Exit handlers run in the reverse order of registration, and
+// this one is registered after the runtime has started (a load has used it), so it runs before the runtime's own.
+// In the DLL it runs at its unload, which cannot come while the thread runs (the thread holds a reference to the
+// module), and at process exit the thread has already been stopped.
+void wait_for_release_at_exit() {
+    if (g_release_thread) WaitForSingleObject(g_release_thread, INFINITE);
+}
+
 void release_in_background(Releases ups) {
     ups.erase(std::remove_if(ups.begin(), ups.end(), [](const auto& u) { return !u.first; }), ups.end());
     if (ups.empty()) return;
     wait_for_release();
+    static std::once_flag at_exit;
+    std::call_once(at_exit, [] { std::atexit(wait_for_release_at_exit); });
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&release_thread),
                            &self)) {
@@ -295,7 +307,7 @@ void validate_settings(const srup_job_settings& s) {
     if (s.scale != 1 && s.scale != 2 && s.scale != 4) throw ApiError(SRUP_E_INVALID_ARGUMENT, "scale must be 1, 2 or 4");
     if (s.timestep <= 0.0f && (s.creativity < 0 || s.creativity > 8))
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "creativity must be 0..8");
-    if (!(s.overlap >= 0.0 && s.overlap < 1.0)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "overlap must lie in [0, 1)");
+    if (!(s.overlap > 0.0 && s.overlap < 1.0)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "overlap must lie in (0, 1)");
     if (s.attention < SRUP_ATTENTION_DEFAULT || s.attention > SRUP_ATTENTION_NAIVE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
@@ -607,7 +619,9 @@ srup_status srup_image_load(const wchar_t* path, srup_image** out) {
         *out = nullptr;
         std::vector<uint8_t> bytes;
         try {
-            bytes = read_file_bytes(path);
+            bytes = read_file_bytes(path, kMaxImageFileBytes);  // a larger file is refused before it is read and hashed
+        } catch (const FileTooLarge& ft) {
+            throw ApiError(SRUP_E_IMAGE_DECODE, ft.what());
         } catch (const FileError& fe) {
             const bool nf = fe.code() == ERROR_FILE_NOT_FOUND || fe.code() == ERROR_PATH_NOT_FOUND;
             throw ApiError(nf ? SRUP_E_NOT_FOUND : SRUP_E_IO, fe.what());

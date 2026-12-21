@@ -1,0 +1,46 @@
+# Desktop application build check: compiles the WinUI 3 application and its launcher (src\app\build-app.cmd Release,
+# Visual Studio 2026) on pull requests and pushes to main that change them. Without it, the application is first
+# compiled by a release build. The engine is not built here: the application loads srupengine.dll at run time and
+# builds without it.
+name: App
+
+on:
+  pull_request:
+    paths:
+      - 'src/app/**'
+      - 'src/launcher/**'
+      - 'include/**'
+      - 'assets/**'
+      - '.github/workflows/app.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/app/**'
+      - 'src/launcher/**'
+      - 'include/**'
+      - 'assets/**'
+      - '.github/workflows/app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    # windows-2025 has Visual Studio 2026 (platform toolset v145, which the .vcxproj files ask for).
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build the desktop application and its launcher
+        shell: cmd
+        run: .\src\app\build-app.cmd Release

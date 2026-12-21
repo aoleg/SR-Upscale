@@ -102,8 +102,7 @@ void int8_attention_bf16(const bf16* q, const bf16* k, const bf16* v, int64_t ld
     launch_sage_attn_kernel(qi, ki, vi, o, qs, ks, vs, nullptr, 0, 0, 0, 0, -1, kCtaK, 1, L, L, heads, heads, kHead,
                             heads * qk_h, kHead, qk_h, heads * qk_h, kHead, qk_h, heads * v_h, v_h, padded,
                             ld_o * L, static_cast<int>(ld_o), kHead, scale, kDtypeBf16, stream, nullptr, nullptr);
-    const cudaError_t err = cudaGetLastError();
-    if (err != cudaSuccess) throw std::runtime_error(std::string("INT8 attention: ") + cudaGetErrorString(err));
+    SRUP_CUDA(cudaGetLastError());  // CudaError: a sticky error marks the device lost
 }
 
 #else

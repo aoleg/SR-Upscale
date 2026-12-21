@@ -1,12 +1,13 @@
 // The window's place in the Windows shell: its icon; its taskbar identity, so that pinning the running window pins the
 // launcher at the top of the release folder and not the exe in res\ (Layout.h); and the files given on the command line
-// (files dropped on the launcher or on the exe, "Open with").
+// (files dropped on the launcher or on the exe, "Open with", Send to), also when another start hands them over.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
 #include "IconIds.h"
 #include "Layout.h"
+#include "SingleInstance.h"
 
 #include <propkey.h>
 #include <propvarutil.h>
@@ -76,12 +77,65 @@ namespace winrt::SRUpscale::implementation
         SetupVideo(); // the video jobs left unfinished come first, as paused items
         int count = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count);
-        if (!argv) return;
         std::vector<std::wstring> paths;
-        for (int i = 1; i < count; ++i)
+        for (int i = 1; argv && i < count; ++i)
             if (GetFileAttributesW(argv[i]) != INVALID_FILE_ATTRIBUTES) paths.emplace_back(argv[i]);
-        LocalFree(argv);
+        if (argv) LocalFree(argv);
+        m_commandLineOpened = true;
+        for (auto& p : m_forwardedEarly) paths.push_back(std::move(p));
+        m_forwardedEarly.clear();
         if (paths.empty()) OpenPlayerTest(); // a test video for the player, when asked for (MainWindow.Player.cpp)
         else AddPaths(std::move(paths));
+    }
+
+    void MainWindow::StartForwarding()
+    {
+        static ATOM const registered = [] {
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof wc;
+            wc.lpfnWndProc = &MainWindow::ForwardProc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = srup_single::kForwardClass;
+            return RegisterClassExW(&wc);
+        }();
+        if (!registered) return;
+        std::wstring const key = srup_single::HomeKey(Ctx().homeDir);
+        m_forward = CreateWindowExW(0, srup_single::kForwardClass, key.c_str(), 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!m_forward) return;
+        SetWindowLongPtrW(m_forward, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        Closed([this](auto const&, auto const&) {
+            if (!m_forward) return;
+            SetWindowLongPtrW(m_forward, GWLP_USERDATA, 0);
+            DestroyWindow(m_forward);
+            m_forward = nullptr;
+        });
+    }
+
+    // Another start's files (none: just to the front). The window comes to the front at once, while the sender, which
+    // allowed it, waits; the files join the queue from the dispatcher (during a run they wait for the next one).
+    LRESULT CALLBACK MainWindow::ForwardProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+    {
+        if (msg != WM_COPYDATA) return DefWindowProcW(hwnd, msg, wp, lp);
+        auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        auto const* cd = reinterpret_cast<COPYDATASTRUCT const*>(lp);
+        if (!self || self->m_closing || !cd || cd->dwData != srup_single::kCopyDataPaths) return FALSE;
+        std::vector<std::wstring> paths;
+        for (auto& p : srup_single::DecodePaths(static_cast<wchar_t const*>(cd->lpData), cd->cbData / sizeof(wchar_t)))
+            if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) paths.push_back(std::move(p));
+        if (IsIconic(self->m_hwnd)) ShowWindow(self->m_hwnd, SW_RESTORE);
+        SetForegroundWindow(self->m_hwnd);
+        if (!paths.empty())
+            self->DispatcherQueue().TryEnqueue([weak = self->get_weak(), paths = std::move(paths)]() mutable {
+                auto me = weak.get();
+                if (!me || me->m_closing) return;
+                if (!me->m_commandLineOpened)
+                {
+                    // The engine is still loading: with the command line's files, once it is there.
+                    for (auto& p : paths) me->m_forwardedEarly.push_back(std::move(p));
+                    return;
+                }
+                me->AddPaths(std::move(paths), true);
+            });
+        return TRUE;
     }
 }

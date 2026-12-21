@@ -9,7 +9,9 @@
 #include <string_view>
 #include <vector>
 
+#include "ResultNames.h"
 #include "Settings.h"
+#include "VideoOptions.h"
 
 namespace srup_app
 {
@@ -49,6 +51,14 @@ namespace srup_app
         std::string modelFingerprint; // the transformer the job was started with (empty: none, or no job yet)
         std::string modelHeadline;    // and how the job file names it (MainWindow::VideoModelName)
         int32_t jobCreativity = -1;   // the Creativity the job was started with (-1: no job, or not known)
+        // No job yet: the encoder settings cannot write `mode`'s size (VideoSizeCheck), so the video is not started;
+        // the reason (UTF-16, the video module's message) is shown in the pane.
+        bool sizeRefused = false;
+        std::wstring sizeRefusal;
+        // A job's encoding as it was made (spec.encode, and the module's line when it was changed for the size).
+        bool jobEncodeKnown = false;
+        ResolvedVideo jobEncode;
+        std::wstring jobEncodingNote;
         bool interrupted = false; // resumed at least once: an MP4 output ends fragmented
     };
 
@@ -75,10 +85,6 @@ namespace srup_app
     // Answers "does this file carry an SR Upscale record?" (section 6.1).
     using RecordProbe = std::function<bool(std::wstring const& path)>;
 
-    // A file name (with or without folder) whose stem ends in "_<suffix>" or "_<suffix>_<n>", ignoring case:
-    // the name of an earlier result. An empty suffix matches nothing.
-    bool IsEarlierResultName(std::wstring_view fileName, std::wstring_view suffix);
-
     // Lower-case extensions with the dot (".jpg"); Windows decides which types it can decode.
     using ExtensionSet = std::set<std::wstring>;
     bool HasImageExtension(std::wstring_view path, ExtensionSet const& extensions);
@@ -100,10 +106,6 @@ namespace srup_app
         std::vector<std::wstring> copies;    // subfolders "<X>_<suffix>" beside their "<X>": tree copies, not scanned
         bool hadFolder = false;
     };
-
-    // In a folder holding `names` (its subfolders), whether the subfolder `name` is a tree copy of one beside it:
-    // "<X>_<suffix>" while "<X>" is there too. Such a folder is not scanned as a source.
-    bool IsTreeCopyBeside(std::wstring_view name, std::vector<std::wstring> const& names, std::wstring_view suffix);
 
     // Expands dropped or opened paths: folders are scanned recursively in natural (Explorer) order and their earlier
     // results skipped, tree copies beside their sources left out; files given together are skipped by the same rule;
@@ -129,9 +131,10 @@ namespace srup_app
         std::vector<QueueItem> const& Skipped() const { return m_skipped; }
         QueueItem* Find(uint64_t id);
 
-        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4). Videos whose job
-        // runs or is paused stay. Files already in the queue are not added twice. Returns the ids added.
-        std::vector<uint64_t> Add(AddPlan&& plan, bool running);
+        // A drop or an Open: replaces the queue when nothing runs, appends during a run (section 4) and for the files
+        // another start handed over (`append`). Videos whose job runs or is paused stay. Files already in the queue
+        // are not added twice. Returns the ids added.
+        std::vector<uint64_t> Add(AddPlan&& plan, bool append);
         // "Include them": the skipped files join the queue as waiting files.
         std::vector<uint64_t> IncludeSkipped();
         bool Remove(uint64_t id);

@@ -51,7 +51,14 @@ private:
 // The WIC factory of the innermost WicScope on this thread; throws outside one.
 ::IWICImagingFactory* wic_factory();
 
-std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path);
+// The largest image file Windows Imaging Component can read from memory (a DWORD size).
+inline constexpr uint64_t kMaxImageFileBytes = 0xffffffffu;
+// Thrown by read_file_bytes before anything is read when the file is larger than its limit.
+class FileTooLarge : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path, uint64_t max_bytes = 1ull << 40);
 RgbImage load_image_srgb(const std::filesystem::path& path);
 // Decodes an image file held in memory; name (the file name) is used in colour notes.
 RgbImage load_image_srgb_memory(const uint8_t* data, size_t size, const std::string& name);

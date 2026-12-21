@@ -11,7 +11,8 @@
 
 namespace srup {
 
-// Device bytes of the transformer's weights and tables as the loader allocates them, with its GEMM workspace.
+// Device bytes of the transformer's weights and tables as the loader allocates them, with its GEMM workspace only
+// when the stream-K test kernels are chosen (--gemm cutlass-sk): the default kernels need none.
 uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused);
 // Device bytes of the VAE's weights (the same for both key layouts), with its GEMM workspace.
 uint64_t vae_device_bytes();

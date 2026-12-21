@@ -22,8 +22,6 @@ namespace srup {
 
 namespace {
 
-constexpr size_t kWorkspace = 64ull << 20;
-
 using cutlass::layout::ColumnMajor;
 using cutlass::layout::RowMajor;
 using Identity = cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<8>;
@@ -125,7 +123,9 @@ using HNnLarge = Tc<RowMajor, f16_t, 128, 128, 64, 64, 64, 64, 3, StreamK, f16_t
 
 }  // namespace
 
-Gemm::Gemm() { workspace_.alloc(kWorkspace); }
+Gemm::Gemm(size_t workspace_bytes) {
+    if (workspace_bytes) workspace_.alloc(workspace_bytes);
+}
 
 void Gemm::run(const GemmDesc& d, cudaStream_t stream) {
     if (d.M == 0 || d.N == 0) return;

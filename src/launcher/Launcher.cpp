@@ -1,10 +1,12 @@
 // SRUpscale.exe, the launcher: starts res\SRUpscale.App.exe with the same command line and working directory, lets
-// it take the foreground, and exits. Plain Win32: it loads nothing of the Windows App SDK.
+// it take the foreground, and exits; when a window of this copy is open already, hands it the files instead
+// (SingleInstance.h). Plain Win32: it loads nothing of the Windows App SDK.
 #include <windows.h>
 
 #include <string>
 
 #include "../app/Layout.h"
+#include "../app/SingleInstance.h"
 
 namespace
 {
@@ -50,7 +52,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     DWORD const n = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
     if (n == 0 || n >= self.size()) return Fail(L"SR Upscale could not find its own folder.");
     self.resize(n);
-    std::wstring const app = self.substr(0, self.find_last_of(L'\\') + 1) + srup_layout::kAppFolder + L"\\" + srup_layout::kAppExeName;
+    std::wstring const home = self.substr(0, self.find_last_of(L'\\') + 1);
+    std::wstring const app = home + srup_layout::kAppFolder + L"\\" + srup_layout::kAppExeName;
+
+    // A window of this copy is open: the files join its queue (none: it comes to the front). One that does not answer
+    // within a few seconds hangs, and a new window starts.
+    if (srup_single::ForwardToRunning(srup_single::HomeKey(home), srup_single::CommandLinePaths(), 5000)) return 0;
 
     DWORD const attributes = GetFileAttributesW(app.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
