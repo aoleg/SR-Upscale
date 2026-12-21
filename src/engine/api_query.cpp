@@ -259,8 +259,10 @@ srup_status srup_identify_file(const wchar_t* path, srup_file_info* out) {
                              " latent channels; this model needs the 16-channel Flux VAE");
             } else {
                 r.kind = SRUP_FILE_VAE;
-                r.vae_layout = mi.vae.layout == VaeLayout::BFL ? SRUP_VAE_BFL : SRUP_VAE_DIFFUSERS;
-                r.device_bytes = r.device_bytes_dequant = vae_device_bytes();
+                r.vae_layout = mi.vae.layout == VaeLayout::BFL     ? SRUP_VAE_BFL
+                               : mi.vae.layout == VaeLayout::Taef1 ? SRUP_VAE_TAEF1
+                                                                   : SRUP_VAE_DIFFUSERS;
+                r.device_bytes = r.device_bytes_dequant = vae_device_bytes(r.vae_layout == SRUP_VAE_TAEF1);
             }
         } else {
             copy_str(r.reason, sizeof r.reason, mi.reason);
@@ -369,11 +371,12 @@ srup_status srup_estimate_memory(const srup_file_info* transformer, const srup_f
         srup_memory_estimate r{};
         r.size = sizeof r;
         r.device_weights = (fused || !int8_file ? t.device_bytes : t.device_bytes_dequant) + v.device_bytes;
-        r.device_scratch = scratch_device_bytes(fused, attention);
+        const bool tiny = v.vae_layout == SRUP_VAE_TAEF1;
+        r.device_scratch = scratch_device_bytes(fused, attention, tiny);
         if (grid && grid->size >= sizeof(uint32_t)) {
             const Grid g = grid_of(grid);
             r.host_job = job_host_bytes(g);
-            r.device_scratch = scratch_device_bytes(fused, attention, g.tile_w, g.tile_h);
+            r.device_scratch = scratch_device_bytes(fused, attention, tiny, g.tile_w, g.tile_h);
         }
         r.device_runtime = runtime_device_bytes(fused && have_w8a8());
         r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();

@@ -269,11 +269,17 @@ namespace winrt::SRUpscale::implementation
         return Ctx().ModelsFolder();
     }
 
+    ModelFile const& MainWindow::ActiveVae() const
+    {
+        return Ctx().settings.fastVae && !m_catalog.tinyVae.path.empty() ? m_catalog.tinyVae : m_catalog.vae;
+    }
+
     // ---- downloads ---------------------------------------------------------------------------------------------
 
     // The VAE: any VAE will do. An upscaler: a file the engine identified as that one (model, generation, precision).
     bool MainWindow::Installed(DownloadFile const& f) const
     {
+        if (std::string_view(f.id) == "taef1") return !m_catalog.tinyVae.path.empty();
         if (f.kind == DownloadKind::Vae) return !m_catalog.vae.path.empty();
         if (f.kind == DownloadKind::Colorizer) return m_colorizers && m_colorizers->Find(f.id);
         std::string_view const id = f.id;

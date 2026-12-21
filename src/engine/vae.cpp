@@ -210,7 +210,16 @@ void Vae::open(const std::filesystem::path& file, VaePrecision p) {
     f16_ = p == VaePrecision::Fp16;
     SafeTensors st(file);
     info_ = require_vae(st);
-    load(st);
+    if (info_.layout == VaeLayout::Taef1) {
+        f16_ = false;  // TAEF1 runs in BF16, as in the reference, whatever the precision asked
+        tiny_ = std::make_unique<TinyVae>();
+        tiny_->set_arena(arena_);
+        tiny_->load(st);
+        weight_bytes_ = tiny_->weight_bytes();
+    } else {
+        gemm_ = std::make_unique<Gemm>();
+        load(st);
+    }
     st.close();
 }
 
@@ -418,14 +427,14 @@ void Vae::gn_apply16(const void* x, bool x32, bf16* y, int n, int C, GnAct act, 
 void Vae::linear16(const bf16* X, const DeviceBuffer& Wt, const DeviceBuffer& b, bf16* Y, int M, int N, int K,
                    cudaStream_t stream) {
     if (!f16_) {
-        gemm_.linear(X, Wt.as<bf16>(), b.as<bf16>(), Y, M, N, K, stream);
+        gemm_->linear(X, Wt.as<bf16>(), b.as<bf16>(), Y, M, N, K, stream);
         return;
     }
     GemmDesc d;
     d.M = M, d.N = N, d.K = K, d.A = X, d.lda = K, d.B = Wt.as<bf16>(), d.ldb = K, d.trans_b = true, d.C = Y, d.ldc = N;
     d.bias = b.as<bf16>();
     d.in = InType::F16;
-    gemm_.run(d, stream);
+    gemm_->run(d, stream);
 }
 
 unsigned long long Vae::nonfinite() {
@@ -635,7 +644,7 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         s.C = scores, s.ldc = L, s.out = OutType::F32, s.alpha = scale;
         s.in = in;
         pm("attn_qk", "attn", stream, 2.0 * rows * L * C);
-        if (live()) gemm_.run(s, stream);
+        if (live()) gemm_->run(s, stream);
         pm("attn_softmax", "attn", stream);
         if (live()) {
             // float32 scores and softmax; the probabilities in the operands' precision for the PV product
@@ -650,7 +659,7 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         o.in = in;
         if (f16_) o.alpha = 1.0f / kSoftmaxScaleF16;  // the FP16 probabilities are scaled by 2^14
         pm("attn_pv", "attn", stream, 2.0 * rows * L * C);
-        if (live()) gemm_.run(o, stream);
+        if (live()) gemm_->run(o, stream);
     }
     afree(scores);
     afree(qkv);
@@ -728,7 +737,7 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
     d.C = y, d.ldc = C, d.out = OutType::F32;
     d.in = f16_ ? InType::F16 : InType::BF16;
     pm("attn_out_linear", "attn", stream, 2.0 * L * C * C);
-    if (live()) gemm_.run(d, stream);
+    if (live()) gemm_->run(d, stream);
     afree(o);
     pm("bias_residual " + res_label(x.H, x.W, C) + " f32", "add", stream);
     if (live()) {
@@ -742,7 +751,7 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
 
 void Vae::set_exact_input(bool on) {
     exact_input_ = on;
-    if (!on || enc_conv_in_split_.w) return;
+    if (!on || enc_conv_in_split_.w || tiny_) return;  // TAEF1: its input is BF16, as in the reference
     const ConvW& c = enc_conv_in;
     SRUP_REQUIRE(c.C == 3 && c.Cpad >= 6, "exact input: unexpected encoder input convolution");
     const size_t n = c.w.bytes() / 2;
@@ -760,6 +769,7 @@ void Vae::set_exact_input(bool on) {
 
 void Vae::encode(const float* rgb, int H, int W, bf16* mode_out, float* lq_out, cudaStream_t stream) {
     SRUP_REQUIRE(H % 8 == 0 && W % 8 == 0, "vae encode: size must be a multiple of 8");
+    if (tiny_) return tiny_->encode(rgb, H, W, mode_out, lq_out, kScaling, stream);
     run_planned(0, H, W, stream, [&] { encode_pass(rgb, H, W, mode_out, lq_out, stream); });
 }
 
@@ -830,6 +840,7 @@ void Vae::encode_pass(const float* rgb, int H, int W, bf16* mode_out, float* lq_
 }
 
 void Vae::decode(const float* z, int h, int w, float* rgb_out, cudaStream_t stream, bf16* bf16_out) {
+    if (tiny_) return tiny_->decode(z, h, w, rgb_out, bf16_out, stream);
     run_planned(1, h, w, stream, [&] { decode_pass(z, h, w, rgb_out, bf16_out, stream); });
 }
 

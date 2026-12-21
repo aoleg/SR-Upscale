@@ -149,6 +149,7 @@ namespace winrt::SRUpscale::implementation
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(s.tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode)) + L"|v" + std::to_wstring(int(s.vaePrecision));
+        if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) k += L"|taef1"; // Fast VAE: other pixels than the VAE's
         if (automatic)
         {
             auto const& b = o.buckets;
@@ -1107,6 +1108,7 @@ namespace winrt::SRUpscale::implementation
         ModelFile const* m = SelectedModel();
         std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
         std::wstring key = fp + L"|x" + std::to_wstring(scale);
+        if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) key += L"|taef1"; // a faster VAE: tiles of their own speed
         // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
         // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
         std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
@@ -1242,7 +1244,7 @@ namespace winrt::SRUpscale::implementation
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
         if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
-            EstimateMemory(Ctx().engine, SelectedModel()->info, m_catalog.vae.info, s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT, JobAttention(), &grid,
+            EstimateMemory(Ctx().engine, SelectedModel()->info, ActiveVae().info, s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT, JobAttention(), &grid,
                            estimate))
         {
             uint64_t const available = AvailableHostMemory();
