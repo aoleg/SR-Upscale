@@ -23,7 +23,7 @@ The INT8 model needs about 6.5 GB of free GPU memory, the BF16 model about 10.2 
 
 Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.26 s with the INT8 model, 0.36 s with BF16, 0.18 s with Flash. These were measured before the FP16 VAE, which takes about another 24 ms off every tile.
 
-The model weights are not part of SR Upscale and come with their own licence: see [kandinskylab/Kandinsky-ImageSR-2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) and [kandinskylab/Kandinsky-ImageSR-2.0-Flash](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash) on Hugging Face.
+The model weights are not part of SR Upscale and come with their own licence: see [kandinskylab/Kandinsky-ImageSR-2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) and [kandinskylab/Kandinsky-ImageSR-2.0-Flash](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash) on Hugging Face. The same goes for the optional fast VAE, [TAEF1](https://huggingface.co/madebyollin/taef1) by madebyollin (MIT licence), which is downloaded when Fast VAE is first turned on (Settings > Engine).
 
 ## Videos
 
@@ -41,6 +41,7 @@ All measured on an RTX 5090. The point of most of these is that they cost nothin
 | **Fitted tiles,** 896 to 1152 px a side | The tile size is worked out for each picture, tile overlap included, so a picture slightly over a tile boundary doesn't get a whole extra row of tiles. A Full HD frame at ×1 takes 2 tiles instead of 6: 0.81 s instead of 1.68 s. The old 1024 grid stays in Settings > Engine and gives earlier versions' results bit for bit. |
 | **Flash instead of the 4B model** | 0.18 s per tile instead of 0.26 s; an 8192 × 8192 result in 20 s instead of 28 s. |
 | **INT8 attention** (optional) | About 7 % per tile. |
+| **Fast VAE, TAEF1** (optional) | On an RTX 5060 Ti, 0.52 s per tile instead of 0.69 s with the 4B model, 0.31 s instead of 0.48 s with Flash. Less faithful than the VAE: see Settings > Engine below. |
 | **Everything after the model on the CPU** | Color fix, Fidelity, Restore colors and Sharpen show at once and cost no GPU time; Upscale reuses the preview's tiles. |
 | **Models loaded once per batch** (command line, `--out-dir`) | Two pictures in 7.2 s instead of 9.5 s as two calls. |
 
@@ -130,6 +131,7 @@ The gear at the top right.
 - **FlashAttention-2:** on by default. Off, the reference's own (memory-efficient) attention kernel runs instead; same quality, slower.
 - **Fused INT8 kernels (INT8 checkpoints):** on by default. Off, an INT8 checkpoint is expanded to BF16 when it loads, the AGSoft way: it then needs as much GPU memory as the BF16 model. Greyed out for a BF16 model.
 - **Tiles:** Fitted to the picture (the default) or 1024 grid. Fitted tiles are 896 to 1152 pixels a side, chosen for each picture with the overlap taken into account: usually fewer or smaller tiles than the 1024 grid. The 1024 grid gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.
+- **Fast VAE (TAEF1):** off by default. Each tile goes into the model's latent space and back through TAEF1, a tiny stand-in for the VAE (2.5 million weights instead of 84 million). A tile takes about a quarter less time with the 4B model and a third less with Flash (INT8 files, ×2 or ×4: 0.52 s instead of 0.69 s and 0.31 s instead of 0.48 s on an RTX 5060 Ti; 0.59 s instead of 0.80 s and 0.45 s instead of 0.66 s on an RTX 4060 Ti, against the FP16 VAE), and the engine needs about 0.8 GB less graphics memory. TAEF1 always runs in BF16, as in the reference; VAE precision does not apply to it. The 4B model itself does the same work, but it was trained with the VAE, not with TAEF1: results come out slightly darker (by up to about 6 levels out of 255 in tests, most on dark pictures), fine detail comes out grainier, and flat areas can show faint blotches. That is TAEF1's doing, not SR Upscale's: the model authors' own pipeline with TAEF1 gives the same pictures. Color fix: Wavelet undoes the darkening (in the same tests, the brightness then matches the VAE's within 0.05 levels). Flash does not darken with it: its own wavelet step takes the colours from the bicubic enlargement (mean brightness within 0.06 levels of the VAE's in tests). The first time it is turned on, `taef1.safetensors` (10 MB) is downloaded into the VAE folder and checked against its SHA-256; the model then loads again with it. A result records which VAE made it (`info` shows `taef1`).
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
 - **Preview tiles at most:** default 64 (16 in version 0.2.0 and earlier; a settings file written by those keeps its value). When the view holds more tiles, the preview computes this many, nearest the point you clicked.
 - Changing any of these discards the tiles already computed.
@@ -139,7 +141,7 @@ The gear at the top right.
 
 ![Settings, Models](img/settings-models.png)
 
-The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found, and a Download button for each official file that is missing, with the GPU memory it needs. Scan again picks up files copied in while the app runs.
+The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found, and a Download button for each official file that is missing, with the GPU memory it needs. TAEF1 is listed once it is in the VAE folder, or while Fast VAE is on and it is not. Scan again picks up files copied in while the app runs.
 
 ### Output
 
@@ -175,7 +177,7 @@ Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GI
 
 ## The command-line tool
 
-`srupscale-cli.exe` sits next to the app and runs the same engine. It does one picture per call, or a whole batch with `--out-dir` (below), with no model search: you give it both model files.
+`srupscale-cli.exe` sits next to the app and runs the same engine. It does one picture per call, or a whole batch with `--out-dir` (below), with no model search: you give it both model files. `--vae` takes the VAE or TAEF1 (Fast VAE above).
 
 ```
 srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
@@ -265,7 +267,7 @@ $sr = "D:\SR Upscale"
 
 - **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
 - **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
-- **Network:** only model downloads from Hugging Face, and only when you click Download. No telemetry, no update checks.
+- **Network:** only model downloads from Hugging Face, and only when you click Download or first turn on Fast VAE. No telemetry, no update checks.
 - **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
 - **Removing it:** delete the folder.
 

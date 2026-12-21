@@ -95,12 +95,14 @@
   <data name="DownloadNameColorizeOldPhotos" xml:space="preserve"><value>Old photos colorizer</value></data>
   <data name="DownloadNameFlash" xml:space="preserve"><value>Flash model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
+  <data name="DownloadNameTaef1" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
   <data name="DownloadNoteBf16" xml:space="preserve"><value>The full model at full precision. Suggested for cards with 16 GB or more.</value></data>
   <data name="DownloadNoteColorize" xml:space="preserve"><value>For Restore colors: gives black-and-white photographs colours, on the graphics card. Listed under Color model once downloaded.</value></data>
   <data name="DownloadNoteFlash" xml:space="preserve"><value>A lighter, faster model for quick jobs and video. For stills the full model keeps more detail.</value></data>
   <data name="DownloadNoteInt8" xml:space="preserve"><value>The full model, made smaller. Suggested for cards with less than 16 GB.</value></data>
   <data name="DownloadNoteNeeds" xml:space="preserve"><value>The {0} ({1}) is downloaded with it.</value></data>
+  <data name="DownloadNoteTaef1" xml:space="preserve"><value>For Fast VAE (Settings, Engine): a tiny stand-in for the VAE, faster and a little less faithful.</value></data>
   <data name="DownloadNoteVae" xml:space="preserve"><value>Every model needs it; it comes with the first model downloaded.</value></data>
   <data name="DownloadPause" xml:space="preserve"><value>Pause</value></data>
   <data name="DownloadPaused" xml:space="preserve"><value>{0}: paused at {1} of {2}</value></data>
@@ -134,6 +136,9 @@
   <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
   <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
   <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
+  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about a quarter faster (a third with Flash) and needs about 0.8 GB less graphics memory. With the 4B model, results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. It always runs in BF16. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
+  <data name="FastVaeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
+  <data name="FastVaeSwitch.Header" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 is the upscaled image only, 1 is the original enlarged with bicubic</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fidelity</value></data>
@@ -466,6 +471,7 @@
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
   <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>
+  <data name="Taef1RowTitle" xml:space="preserve"><value>TAEF1 fast VAE, {0}</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Light theme</value></data>

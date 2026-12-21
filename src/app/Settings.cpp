@@ -280,6 +280,7 @@ namespace srup_app
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
         kv("vae_precision", kVaePrecision[std::clamp(static_cast<int>(s.vaePrecision), 0, 1)]);
+        kb("fast_vae", s.fastVae);
         kd("overlap", s.overlap);
         kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
         ki("tile_cap", s.tileCap);
@@ -373,6 +374,7 @@ namespace srup_app
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);
             else if (key == "vae_precision") ParseEnum(v, s.vaePrecision, kVaePrecision);
+            else if (key == "fast_vae") b(s.fastVae);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
             else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));

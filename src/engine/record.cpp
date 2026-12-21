@@ -118,6 +118,7 @@ const char* layout_name(int l) {
     switch (l) {
         case SRUP_VAE_DIFFUSERS: return "diffusers";
         case SRUP_VAE_BFL: return "bfl";
+        case SRUP_VAE_TAEF1: return "taef1";
     }
     return "unknown";
 }

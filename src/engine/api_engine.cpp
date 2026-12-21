@@ -525,7 +525,8 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            const uint64_t want = scratch_device_bytes(fused, s.attention, g.tile_w, g.tile_h) +
+            const uint64_t want = scratch_device_bytes(fused, s.attention, e.vinfo.vae_layout == SRUP_VAE_TAEF1,
+                                                        g.tile_w, g.tile_h) +
                                   (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
@@ -857,7 +858,8 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         plan.vae_path = o.vae_path;
         plan.path = o.int8 == SRUP_INT8_DEQUANT ? Int8Path::Dequant : Int8Path::Fused;
         plan.vae_precision = o.vae_precision == SRUP_VAE_BF16 ? VaePrecision::Bf16 : VaePrecision::Fp16;
-        e->vae_precision = o.vae_precision;
+        if (e->vinfo.vae_layout == SRUP_VAE_TAEF1) plan.vae_precision = VaePrecision::Bf16;  // TAEF1 runs in BF16
+        e->vae_precision = plan.vae_precision == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
         if (plan.path == Int8Path::Fused && int8_file && !have_w8a8())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this build has no fused INT8 kernels; use SRUP_INT8_DEQUANT");
         plan.fused = int8_file && plan.path == Int8Path::Fused;
@@ -1085,7 +1087,8 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
             const Grid& jg = J.grid();
-            const uint64_t want = scratch_device_bytes(fused, s.attention, jg.tile_w, jg.tile_h) +
+            const uint64_t want = scratch_device_bytes(fused, s.attention, e->vinfo.vae_layout == SRUP_VAE_TAEF1,
+                                                        jg.tile_w, jg.tile_h) +
                                   (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first

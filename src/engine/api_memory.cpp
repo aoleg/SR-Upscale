@@ -18,6 +18,10 @@ constexpr int kHeadDim = 128;
 constexpr uint64_t kVaeDevice = 168 * kMiB;
 // measured: the VAE's planned encode at 1024 px, the largest lease of the shared arena
 constexpr uint64_t kVaeArena = 1056 * kMiB;
+// TAEF1: its weights as BF16 with the 4x4 upsampling kernels (4.7 MiB), and its encode or decode at 1024 px: three
+// 64-channel BF16 activations and the 8-channel input or output (TinyVae::scratch_bytes)
+constexpr uint64_t kTaeDevice = 6 * kMiB;
+constexpr uint64_t kTaeArena = 400 * kMiB;
 // measured: GroupNorm partial sums and coefficients
 constexpr uint64_t kGnScratch = 8 * kMiB;
 // the stream-K kernels' workspace, allocated at load: the VAE's; the transformer's only with the stream-K test kernels
@@ -76,9 +80,9 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
     return b + all + (linear_backend() == LinearBackend::CutlassStreamK ? kGemmWorkspace : 0);
 }
 
-uint64_t vae_device_bytes() { return kVaeDevice + kGemmWorkspace; }
+uint64_t vae_device_bytes(bool tiny) { return tiny ? kTaeDevice : kVaeDevice + kGemmWorkspace; }
 
-uint64_t scratch_device_bytes(bool fused, srup_attention attention, int tile_w, int tile_h) {
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w, int tile_h) {
     // the transformer's lease of the arena, laid out as in Transformer::predict, for the 4B model (Flash's, with its
     // float32 residual, is about 15% larger, and both stay well below the VAE's at every tile size)
     const uint64_t L = static_cast<uint64_t>(tile_w / 16) * (tile_h / 16), D = 2560, F = 10240, heads = 20;
@@ -91,16 +95,17 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention, int tile_w, 
         case SRUP_ATTENTION_MEA: break;
         default: tr += align256(heads * L * 4); break;  // flash2: log-sum-exp
     }
-    // the VAE's activations grow with the tile's area
+    // the VAE's activations grow with the tile's area (TAEF1's too: TinyVae::scratch_bytes)
+    const uint64_t base = tiny ? kTaeArena : kVaeArena;
     const uint64_t vae = tile_w == kTileOut && tile_h == kTileOut
-                             ? kVaeArena
-                             : align256(kVaeArena * static_cast<uint64_t>(tile_w) * tile_h / (1024ull * 1024));
+                             ? base
+                             : align256(base * static_cast<uint64_t>(tile_w) * tile_h / (1024ull * 1024));
     const uint64_t arena = std::max(vae, tr);
     // per tile, allocated for the largest tile: bicubic input (float32 RGB), mode (BF16), scaled latent,
     // prediction, corrected latent (float32), decoded tile (BF16 RGB)
     const uint64_t P = static_cast<uint64_t>(kMaxTileOut) * kMaxTileOut;
     const uint64_t tile = 3 * P * 4 + 16 * (P / 64) * (2 + 4 + 4 + 4) + 3 * P * 2;
-    return arena + tile + kGnScratch;
+    return arena + tile + (tiny ? 0 : kGnScratch);
 }
 
 uint64_t runtime_device_bytes(bool fused) { return fused ? kRuntimeFused : kRuntime; }
