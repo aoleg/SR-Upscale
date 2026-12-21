@@ -773,8 +773,7 @@ void Transformer::predict_whole(const float* lq, int lh, int lw, float t, float*
             const int rows = std::min(C, L - r0);
             float* xr = x + static_cast<size_t>(r0) * D;
             flash_ln_modulate(xr, h, rows, D, m + 3 * D, m + 4 * D, kLnEps, stream);
-            linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, rows, Fb, D, stream);
-            dit_gelu(ff, static_cast<size_t>(rows) * Fb, stream);
+            linear_gelu(h, B.ff_in, B.ffi_q, B.ffi_s, ff, rows, Fb, D, stream);
             linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, att, rows, D, Fb, stream);
             flash_gated_add(xr, att, m + 5 * D, nullptr, rows, D, stream);
         }
