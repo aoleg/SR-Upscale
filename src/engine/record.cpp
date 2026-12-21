@@ -36,7 +36,8 @@ constexpr const char* kRecordKeyword = "SR-Upscale-Record";
 constexpr const char* kRecordTitle = "SR Upscale parameters";
 constexpr const char* kSoftwareName = "SR Upscale";
 // 1.1: "upscale.tiling" (a record without it is from the 1024 grid) and "model.variant"
-constexpr int kMajor = 1, kMinor = 1;
+// 1.2: "vae.precision" ("fp16", "bf16"; a record without it is from the BF16 VAE)
+constexpr int kMajor = 1, kMinor = 2;
 constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t c = 0) {
@@ -630,7 +631,8 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
              precision_name(b.transformer.precision) + "\", \"bytes\": " + std::to_string(b.transformer.file_bytes) +
              ", \"fingerprint\": " + q(b.transformer.fingerprint) + "},\n";
         j += "  \"vae\": {\"name\": " + q(b.vae_name) + ", \"kind\": \"vae\", \"layout\": \"" +
-             layout_name(b.vae.vae_layout) + "\", \"bytes\": " + std::to_string(b.vae.file_bytes) +
+             layout_name(b.vae.vae_layout) + "\", \"precision\": \"" + srup_vae_precision_name(b.vae_precision) +
+             "\", \"bytes\": " + std::to_string(b.vae.file_bytes) +
              ", \"fingerprint\": " + q(b.vae.fingerprint) + "},\n";
         j += "  \"engine\": {\"attention\": " + q(b.attention) + ", \"int8_path\": \"" +
              (b.int8_path == 1 ? "fused" : b.int8_path == 2 ? "dequant" : "none") +

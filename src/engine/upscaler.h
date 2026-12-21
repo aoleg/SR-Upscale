@@ -55,11 +55,11 @@ class Upscaler {
 public:
     // transformer / vae may be empty paths only for identity runs.
     Upscaler(const std::filesystem::path& transformer, const std::filesystem::path& vae,
-             Int8Path int8 = Int8Path::Fused);
+             Int8Path int8 = Int8Path::Fused, VaePrecision vae_precision = VaePrecision::Fp16);
     // Two-phase form, as Transformer: if open() throws, the parts loaded so far stay for the caller to release.
     Upscaler() = default;
     void open(const std::filesystem::path& transformer, const std::filesystem::path& vae,
-              Int8Path int8 = Int8Path::Fused);
+              Int8Path int8 = Int8Path::Fused, VaePrecision vae_precision = VaePrecision::Fp16);
     Transformer* transformer() { return tr_.get(); }
     Vae* vae() { return vae_.get(); }
 

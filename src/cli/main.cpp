@@ -283,14 +283,30 @@ void print_vae_profile(const std::vector<std::vector<Vae::ProfileEntry>>& runs) 
     std::printf("total\t%.3f\n", total);
 }
 
+// --vae-precision fp16|bf16 (default fp16)
+VaePrecision vae_precision_opt(const Opts& o) {
+    const std::string p = o.get("vae-precision", "fp16");
+    if (p == "fp16") return VaePrecision::Fp16;
+    if (p == "bf16") return VaePrecision::Bf16;
+    throw UsageError("--vae-precision takes fp16 or bf16", false);
+}
+
+// --check-finite: the count of values that are not finite in the VAE's tensors of the last pass
+void report_finite(Vae& vae, bool on) {
+    if (on) std::printf("non-finite values in the VAE's tensors (%s): %llu\n", vae_precision_name(vae.precision()),
+                        vae.nonfinite());
+}
+
 int cmd_vae_encode(const std::vector<std::string>& args) {
-    Opts o = parse_opts("vae-encode", args, {"exact-input", "profile"}, {"in", "key", "vae", "dump", "reps", "out"});
+    Opts o = parse_opts("vae-encode", args, {"exact-input", "profile", "check-finite"},
+                        {"in", "key", "vae", "dump", "reps", "out", "vae-precision"});
     std::vector<int64_t> shape;
     DeviceBuffer rgb = load_f32(o.need("in"), o.get("key", "bicubic"), &shape);
     const int H = static_cast<int>(shape[shape.size() - 2]), W = static_cast<int>(shape.back());
-    Vae vae(upath(o.need("vae")));
+    Vae vae(upath(o.need("vae")), vae_precision_opt(o));
     vae.set_exact_input(o.has("exact-input"));
     vae.set_profile(o.has("profile"));
+    vae.set_check_finite(o.has("check-finite"));
     SafeTensorsWriter dbg;
     if (o.has("dump")) vae.set_debug_dump(&dbg);
     DeviceBuffer mode(static_cast<size_t>(16) * (H / 8) * (W / 8) * 2), lq(static_cast<size_t>(16) * (H / 8) * (W / 8) * 4);
@@ -309,6 +325,7 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
     }
     print_vae_timing("encode", W, H, times, resident);
     if (o.has("profile")) print_vae_profile(prof);
+    report_finite(vae, o.has("check-finite"));
     SafeTensorsWriter w;
     auto m = download_bf16(mode.as<bf16>(), mode.bytes() / 2);
     w.add("latent_mode", DType::BF16, {1, 16, H / 8, W / 8}, m.data(), m.size() * 2);
@@ -319,12 +336,13 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
 }
 
 int cmd_vae_decode(const std::vector<std::string>& args) {
-    Opts o = parse_opts("vae-decode", args, {"profile"}, {"in", "key", "vae", "reps", "out"});
+    Opts o = parse_opts("vae-decode", args, {"profile", "check-finite"}, {"in", "key", "vae", "reps", "out", "vae-precision"});
     std::vector<int64_t> shape;
     DeviceBuffer z = load_f32(o.need("in"), o.get("key", "corrected"), &shape);
     const int h = static_cast<int>(shape[shape.size() - 2]), w = static_cast<int>(shape.back());
-    Vae vae(upath(o.need("vae")));
+    Vae vae(upath(o.need("vae")), vae_precision_opt(o));
     vae.set_profile(o.has("profile"));
+    vae.set_check_finite(o.has("check-finite"));
     DeviceBuffer rgb(static_cast<size_t>(3) * 64 * h * w * 4);
     const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     const size_t resident = mem_stats().current;
@@ -341,6 +359,7 @@ int cmd_vae_decode(const std::vector<std::string>& args) {
     }
     print_vae_timing("decode", 8 * w, 8 * h, times, resident);
     if (o.has("profile")) print_vae_profile(prof);
+    report_finite(vae, o.has("check-finite"));
     SafeTensorsWriter wr;
     wr.add_f32("decoded", {1, 3, 8 * h, 8 * w}, download_f32(rgb.as<float>(), rgb.bytes() / 4));
     wr.write(upath(o.need("out")));
@@ -389,6 +408,7 @@ const char* precision_label(const Transformer& tr) {
 int cmd_predict(const std::vector<std::string>& args) {
     Opts o = parse_opts("predict", args, {"graph"},
                         {"in", "key", "t", "gemm", "transformer", "int8", "attention", "dump", "dump-blocks", "reps", "vae",
+                         "vae-precision",
                          "out"});
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
@@ -481,7 +501,7 @@ int cmd_predict(const std::vector<std::string>& args) {
     w.add_f32("corrected", lshape, download_f32(corr.as<float>(), n));
     if (o.has("vae")) {
         tr.release_scratch();
-        Vae vae(upath(o.get("vae")));
+        Vae vae(upath(o.get("vae")), vae_precision_opt(o));
         const int H = 8 * lh, W = 8 * lw;
         DeviceBuffer rgb(static_cast<size_t>(3) * H * W * 4);
         vae.decode(corr.as<float>(), lh, lw, rgb.as<float>(), nullptr);
@@ -499,7 +519,8 @@ const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-r
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
-                                                 "colorize-local-batch", "tiling", "out-dir", "suffix", "type"};
+                                                 "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
+                                                 "vae-precision"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -760,6 +781,7 @@ struct UpscaleSetup {
     srup_job_settings js{};
     std::vector<int> gpus;
     std::string int8;
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;
 };
 
 UpscaleSetup upscale_setup(const Opts& o) {
@@ -780,6 +802,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     }
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
+    s.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
     return s;
 }
 
@@ -836,6 +859,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
     eo.transformer_path = tpath.c_str();
     eo.vae_path = vpath.c_str();
     eo.int8 = s.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+    eo.vae_precision = s.vae_precision;
     eo.device = s.gpus[0];
     if (s.gpus.size() > 1) {
         eo.devices = s.gpus.data();
@@ -868,6 +892,11 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
         }
         std::printf("transformer: %s, engine weights and tables %.2f GiB on %zu GPUs (%s GiB)\n", label,
                     mem0.weights / 1073741824.0, s.gpus.size(), each.c_str());
+    }
+    {
+        srup_vae_precision vp = SRUP_VAE_FP16;
+        api_check(srup_engine_get_vae_precision(eng, &vp), "VAE precision");
+        std::printf("vae: %s\n", srup_vae_precision_name(vp));
     }
     std::fflush(stdout);  // the models are loaded: visible at once also when the output goes to a file or pipe
     le.t_load = sw.seconds();
@@ -1904,6 +1933,7 @@ void usage() {
         "  srupscale-cli gpu\n"
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
+        "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
         "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
         "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except the --colorize ones,\n"
@@ -1911,7 +1941,7 @@ void usage() {
         "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling fitted|grid1024]\n"
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
-        "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
+        "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
@@ -1953,6 +1983,7 @@ void usage() {
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
         "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
+        "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
         "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume] [--overwrite]\n"
         "                    [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet] [--stop-after <frames>]\n"

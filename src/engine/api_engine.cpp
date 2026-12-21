@@ -52,6 +52,7 @@ struct srup_engine {
     srup_file_info tinfo{}, vinfo{};
     std::string tname, vname;
     int int8 = 0;  // resolved: 0 BF16 file, 1 fused, 2 dequant
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;
     std::atomic<bool> busy{false};
     std::atomic<unsigned long> busy_thread{0};  // the thread of the running call (for destroy from a callback)
     std::atomic<int> abort{0};                  // set by srup_engine_destroy: stops the running call (Eject)
@@ -360,6 +361,7 @@ void bind_job(Job& J, const srup_engine& e, float t, const std::string& att_name
         b.transformer_name = e.tname, b.vae_name = e.vname;
         b.timestep = t;
         b.attention = att_name;
+        b.vae_precision = e.vae_precision;
     }
 }
 
@@ -376,6 +378,7 @@ struct LoadPlan {
     const wchar_t* transformer_path = nullptr;
     const wchar_t* vae_path = nullptr;
     Int8Path path = Int8Path::Fused;
+    VaePrecision vae_precision = VaePrecision::Fp16;
     uint64_t weights = 0;  // device bytes of both models
     bool fused = false;
 };
@@ -394,7 +397,8 @@ void load_slot(EngineSlot& s, const LoadPlan& p, LoadMonitor* monitor) {
     MonitorScope monitor_scope(monitor);
     try {
         s.up = std::make_unique<Upscaler>();
-        s.up->open(std::filesystem::path(p.transformer_path), std::filesystem::path(p.vae_path), p.path);
+        s.up->open(std::filesystem::path(p.transformer_path), std::filesystem::path(p.vae_path), p.path,
+                   p.vae_precision);
     } catch (const ApiError&) {
         throw;
     } catch (const Cancelled&) {
@@ -774,6 +778,10 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         srup_engine_options_init(&d);
         const srup_engine_options o = read_struct(opt, d);
         if (!o.transformer_path || !o.vae_path) throw ApiError(SRUP_E_INVALID_ARGUMENT, "transformer or VAE path is null");
+        if (o.vae_precision == SRUP_VAE_INT8)
+            throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "an INT8 VAE is not available in this engine");
+        if (o.vae_precision != SRUP_VAE_FP16 && o.vae_precision != SRUP_VAE_BF16)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown VAE precision");
         // The devices: the list (distinct indices, at most SRUP_MAX_DEVICES), or the single `device`.
         std::vector<int> devs;
         if (o.device_count < 0) throw ApiError(SRUP_E_INVALID_ARGUMENT, "device_count must not be negative");
@@ -848,6 +856,8 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         plan.transformer_path = o.transformer_path;
         plan.vae_path = o.vae_path;
         plan.path = o.int8 == SRUP_INT8_DEQUANT ? Int8Path::Dequant : Int8Path::Fused;
+        plan.vae_precision = o.vae_precision == SRUP_VAE_BF16 ? VaePrecision::Bf16 : VaePrecision::Fp16;
+        e->vae_precision = o.vae_precision;
         if (plan.path == Int8Path::Fused && int8_file && !have_w8a8())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this build has no fused INT8 kernels; use SRUP_INT8_DEQUANT");
         plan.fused = int8_file && plan.path == Int8Path::Fused;
@@ -950,6 +960,23 @@ srup_status srup_engine_get_file_info(const srup_engine* e, srup_file_info* tran
     });
 }
 
+srup_status srup_engine_get_vae_precision(const srup_engine* e, srup_vae_precision* out) {
+    return api_guard([&] {
+        if (!e || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or out is null");
+        *out = e->vae_precision;
+        return SRUP_OK;
+    });
+}
+
+const char* srup_vae_precision_name(srup_vae_precision p) {
+    switch (p) {
+        case SRUP_VAE_FP16: return "fp16";
+        case SRUP_VAE_BF16: return "bf16";
+        case SRUP_VAE_INT8: return "int8";
+    }
+    return "";
+}
+
 srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out) {
     return api_guard([&] {
         if (!e || !size_ok(out)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or out is null");
@@ -1038,6 +1065,10 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
             if (J.binding.bound && (J.binding.transformer_fp != e->tinfo.fingerprint ||
                                     J.binding.vae_fp != e->vinfo.fingerprint || J.binding.int8_path != e->int8))
                 throw ApiError(SRUP_E_MISMATCH, "the job's tiles were computed with another model or INT8 path");
+            if (J.binding.bound && J.binding.vae_precision != e->vae_precision)
+                throw ApiError(SRUP_E_MISMATCH, std::string("the job's tiles were computed with the VAE in ") +
+                                                    srup_vae_precision_name(J.binding.vae_precision) + ", not " +
+                                                    srup_vae_precision_name(e->vae_precision));
         }
 
         require_system_commit();

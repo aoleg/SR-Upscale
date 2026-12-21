@@ -336,6 +336,20 @@ SRUP_API srup_status srup_job_blend(const srup_job* job, const srup_blend_option
 typedef struct srup_engine srup_engine;
 typedef void (*srup_progress_fn)(void* user, double fraction); /* 0..1, on the loading thread */
 
+/* The arithmetic of the VAE's convolutions (added with the FP16 VAE). */
+typedef enum srup_vae_precision {
+    /* The default: FP16 operands with an FP16 accumulator, about 1.5x the speed of BF16 on GeForce cards, closer to a
+       float32 VAE than BF16 is; the bias, the residual, the GroupNorm statistics and the attention's scores stay in
+       float32. */
+    SRUP_VAE_FP16 = 0,
+    /* BF16 operands with float32 accumulation: the engine's output before the FP16 VAE, byte for byte. */
+    SRUP_VAE_BF16 = 1,
+    /* Reserved (an INT8 VAE); srup_engine_load returns SRUP_E_UNSUPPORTED_SETTING. */
+    SRUP_VAE_INT8 = 2
+} srup_vae_precision;
+/* "fp16", "bf16" or "int8" (the record's name for it); "" for another value. */
+SRUP_API const char* srup_vae_precision_name(srup_vae_precision p);
+
 typedef struct srup_engine_options {
     uint32_t size;
     const wchar_t* transformer_path;
@@ -350,6 +364,10 @@ typedef struct srup_engine_options {
        SRUP_E_INVALID_ARGUMENT; the order sets the slot numbers (srup_engine_get_device_memory). */
     const int32_t* devices;
     int32_t device_count;
+    /* Added with the FP16 VAE: default SRUP_VAE_FP16 (a caller with an older, shorter struct gets it too). A job's
+       tiles are bound to the precision of its first tile, as to the model files: another engine's run of the same
+       job is refused with SRUP_E_MISMATCH. */
+    srup_vae_precision vae_precision;
 } srup_engine_options;
 SRUP_API void srup_engine_options_init(srup_engine_options* o);
 /* Synchronous: call from a worker thread. SRUP_CANCELLED or an error leaves nothing allocated. SRUP_E_BUSY if an
@@ -373,6 +391,8 @@ SRUP_API srup_status srup_device_release(int32_t device);
 SRUP_API srup_status srup_engine_trim(srup_engine* e);
 SRUP_API srup_status srup_engine_get_file_info(const srup_engine* e, srup_file_info* transformer,
                                                srup_file_info* vae);
+/* The VAE precision the engine was loaded with. */
+SRUP_API srup_status srup_engine_get_vae_precision(const srup_engine* e, srup_vae_precision* out);
 
 typedef struct srup_engine_memory {
     uint32_t size;

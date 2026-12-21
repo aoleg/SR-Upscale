@@ -36,6 +36,9 @@ namespace srup_video
         srup_file_info_init(&v);
         srup_status st = srup_engine_get_file_info(engine_, &t, &v);
         if (st != SRUP_OK) return EngineError(st, "file info");
+        srup_vae_precision vp = SRUP_VAE_FP16;
+        st = srup_engine_get_vae_precision(engine_, &vp);
+        if (st != SRUP_OK) return EngineError(st, "VAE precision");
         plan_ = plan;
         srup_job_settings_init(&js_);
         js_.overlap = settings_.overlap;
@@ -66,7 +69,11 @@ namespace srup_video
                                                                               : "a transformer of another shape") +
                                   " (" + (t.precision == SRUP_PRECISION_BF16 ? "BF16" : "INT8 ConvRot") + ")";
         // The headline (up to ": ") names the model: a resume with another one says which the job was started with.
-        identity = "F0 with " + model + ": transformer " + t.fingerprint + ", vae " + v.fingerprint + "; one picture job per frame, " +
+        // The VAE's precision is named when it is not BF16, the only one before the FP16 VAE: a job started under one
+        // is not continued under the other, and a BF16 job from before still continues under BF16.
+        std::string const vae_precision = vp == SRUP_VAE_BF16 ? "" : std::string(" (") + srup_vae_precision_name(vp) + " VAE)";
+        identity = "F0 with " + model + ": transformer " + t.fingerprint + ", vae " + v.fingerprint + vae_precision +
+                   "; one picture job per frame, " +
                    what + rest + (settings_.engineNote.empty() ? "" : ", " + settings_.engineNote);
         describe_ = model + "; " + what;
         times_ = {};

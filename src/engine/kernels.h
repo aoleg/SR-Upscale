@@ -64,6 +64,35 @@ void decoder_output_to_pixels(const bf16* x, int cpad, float* rgb, int H, int W,
 // (v + 1) * 0.5 in float32, which reproduces decoder_output_to_pixels bit for bit
 void decoder_output_to_bf16_planar(const bf16* x, int cpad, bf16* out, int H, int W, cudaStream_t stream);
 
+// ---- the FP16 VAE path (VaePrecision::Fp16): the same operations on FP16 activations ----
+// GroupNorm statistics of an FP16 input (in float32 and double, as for BF16); apply into FP16
+void group_norm_stats(const f16* x, int hw, int C, int groups, float eps, const float* gamma, const float* beta,
+                      GroupNormScratch& scratch, cudaStream_t stream);
+void group_norm_apply(const f16* x, f16* y, int hw, int C, GnAct act, GroupNormScratch& scratch, cudaStream_t stream);
+void group_norm_apply(const float* x, f16* y, int hw, int C, GnAct act, GroupNormScratch& scratch, cudaStream_t stream);
+// out = f16(a + b)
+void add_f16(const f16* a, const f16* b, f16* out, size_t n, cudaStream_t stream);
+// out = (y + bias[i % C]) + res, float32, FP16 bias
+void bias_residual_f32(const float* y, const f16* bias, const float* res, float* out, size_t n, int C,
+                       cudaStream_t stream);
+// Row softmax of float32 scores, FP16 probabilities written in place at each row's start (row stride 2L), each
+// multiplied by kSoftmaxScaleF16 (2^14) so that small probabilities stay in FP16's normal range: the PV product takes
+// alpha = 1 / kSoftmaxScaleF16 (exact).
+constexpr float kSoftmaxScaleF16 = 16384.0f;
+void softmax_rows_inplace_f16(float* scores, int rows, int L, cudaStream_t stream);
+// the encoder's input bf16(2x - 1), held in FP16 (the same values as the BF16 path's); the split form in FP16 parts
+void pixels_to_vae_input(const float* rgb, f16* out, int H, int W, cudaStream_t stream);
+void pixels_to_vae_input_split(const float* rgb, f16* out, int H, int W, cudaStream_t stream);
+// float32 planar latent -> FP16 NHWC holding f16(z / scaling)
+void latent_to_decoder_input(const float* z, f16* out, int h, int w, float scaling, cudaStream_t stream);
+// FP16 decoder output -> planar float32 pixels, or planar FP16 clamp(v, -1, 1) (pixel = (v + 1) * 0.5 in float32)
+void decoder_output_to_pixels(const f16* x, int cpad, float* rgb, int H, int W, cudaStream_t stream);
+void decoder_output_to_f16_planar(const f16* x, int cpad, f16* out, int H, int W, cudaStream_t stream);
+void f32_to_f16(const float* x, f16* y, size_t n, cudaStream_t stream);
+// Adds to *d_count (device) the number of non-finite values among n 16-bit values (FP16 or BF16): a test aid.
+void count_nonfinite16(const void* x, size_t n, bool is_f16, unsigned long long* d_count, cudaStream_t stream);
+void count_nonfinite32(const float* x, size_t n, unsigned long long* d_count, cudaStream_t stream);
+
 // planar <-> NHWC conversions for tests
 void planar_f32_to_nhwc_bf16(const float* x, bf16* y, int C, int H, int W, int cpad, cudaStream_t stream);
 

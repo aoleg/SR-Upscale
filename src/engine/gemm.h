@@ -8,7 +8,9 @@
 namespace srup {
 
 enum class OutType { BF16, F32 };
-enum class InType { BF16, F32 };  // F32: A and B are float32 (plain fp32 math, no TF32)
+// F32: A and B are float32 (plain fp32 math, no TF32). F16: A, B, the bias and a 16-bit output are FP16 (in the
+// bf16-typed fields), float32 accumulation; the same shapes as BF16 (OutType::BF16 then means FP16 output).
+enum class InType { BF16, F32, F16 };
 
 // Row-major description of C[M,N] = alpha * A[M,K] * op(B) (+ bias[N]).
 // trans_b = true:  B is [N,K] (a linear layer weight, y = x W^T).

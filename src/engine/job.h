@@ -26,6 +26,7 @@ struct ModelBinding {
     std::string transformer_name, vae_name;  // file names, no folders
     float timestep = 0;
     std::string attention;                   // resolved backend name
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;  // the VAE's: the stored tiles hold BF16 or FP16 values
 };
 
 class Job {
@@ -58,6 +59,7 @@ private:
     // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
     void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const;
+    bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
     // The final blend of a Flash job's model layer: the blend, then the wavelet step (wavelet.h).
     void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
 
