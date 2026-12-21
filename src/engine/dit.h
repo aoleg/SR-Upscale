@@ -65,9 +65,46 @@ public:
     // The scratch memory, by default the transformer's own; the upscaler gives the VAE and the transformer the same.
     void set_arena(std::shared_ptr<SharedArena> a) { arena_ = std::move(a); }
     void set_attention(AttentionKind k) { attention_ = k; }
+    // CUDA graphs: a predict() whose tile size, timestep, buffers and scratch match one of the last few replays
+    // that pass as one captured graph instead of launching its 650 or so kernels one by one (bit-identical; about
+    // 2 ms less per 1024 tile). Cancelling then takes effect between passes. On by default.
+    void set_graphs(bool on) { graphs_on_ = on; }
 
 private:
     CancelPoints cancel_points_{2};
+    // the captured passes, most recent first; the private stream they are captured on (callers may pass the legacy
+    // default stream, which cannot be captured)
+    struct GraphKey {
+        int lh = 0, lw = 0, idx = 0;
+        const float* lq = nullptr;
+        const float* pred = nullptr;
+        const char* scratch = nullptr;
+        AttentionKind attention = AttentionKind::Mea;
+        bool operator==(const GraphKey&) const = default;
+    };
+    class GraphCache {
+    public:
+        GraphCache() = default;
+        ~GraphCache();
+        GraphCache(const GraphCache&) = delete;
+        GraphCache& operator=(const GraphCache&) = delete;
+        cudaGraphExec_t find(const GraphKey& k);
+        void add(const GraphKey& k, cudaGraphExec_t exec);
+        cudaStream_t capture_stream();
+
+    private:
+        static constexpr size_t kEntries = 4;
+        std::vector<std::pair<GraphKey, cudaGraphExec_t>> entries_;
+        cudaStream_t stream_ = nullptr;
+    };
+    GraphCache graphs_;
+    bool graphs_on_ = true;
+    bool capturing_ = false;  // while capturing: no cancel points (they synchronize on events)
+    void cancel_point(cudaStream_t stream) {
+        if (!capturing_) cancel_points_.point(stream);
+    }
+    // the kernels of one pass, on the scratch already laid out by predict()
+    void predict_pass(const float* lq, int lh, int lw, int idx, float* pred, cudaStream_t stream);
     struct Block {
         int heads = 0, ff = 0;      // this block's attention heads and feed-forward width (I = heads x 128)
         DeviceBuffer qkv_w, qkv_b;  // [3I, D], [3I]

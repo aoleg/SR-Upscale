@@ -406,7 +406,7 @@ const char* precision_label(const Transformer& tr) {
 
 // predict on a dumped tile: lq -> prediction, corrected latent, optionally the decoded tile
 int cmd_predict(const std::vector<std::string>& args) {
-    Opts o = parse_opts("predict", args, {"graph"},
+    Opts o = parse_opts("predict", args, {"graph", "no-graphs"},
                         {"in", "key", "t", "gemm", "transformer", "int8", "attention", "dump", "dump-blocks", "reps", "vae",
                          "vae-precision",
                          "out"});
@@ -434,6 +434,8 @@ int cmd_predict(const std::vector<std::string>& args) {
     std::printf("transformer: generation %c, %zu timesteps, %s, weights %.2f GiB, load %.1f s\n", tr.info().generation,
                 tr.info().timesteps.size(), precision_label(tr), tr.weight_bytes() / 1073741824.0, load_sw.seconds());
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
+    // --no-graphs: every pass launched kernel by kernel; the --graph trial compares against exactly that
+    tr.set_graphs(!o.has("no-graphs") && !o.has("graph"));
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
     const size_t n = static_cast<size_t>(16) * lh * lw;
@@ -1980,7 +1982,7 @@ void usage() {
         "  srupscale-cli na-bench [--h 56] [--w 56] [--heads 20] [--window 31] [--reps 20]\n"
         "  srupscale-cli w8a8-check --transformer <INT8 ConvRot file> [--tokens 4096] [--reps 5] [--out <list.tsv>] [--sweep]\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
-        "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
+        "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph] [--no-graphs]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
         "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
         "                    [--vae-precision fp16|bf16] [--check-finite]\n"

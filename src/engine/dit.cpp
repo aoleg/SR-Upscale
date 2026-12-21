@@ -445,14 +445,58 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
     v32_ = att_kind == AttentionKind::Naive ? reinterpret_cast<float*>(base + o_v32) : nullptr;
     o32_ = att_kind == AttentionKind::Naive ? reinterpret_cast<float*>(base + o_o32) : nullptr;
     x32_ = flash ? reinterpret_cast<float*>(base + o_x32) : nullptr;
+
+    cancel_points_.reset();
+    if (graphs_on_ && !dbg_) {
+        const GraphKey key{lh, lw, idx, lq, pred, base, attention_};
+        cancel_points_.point(stream);
+        cudaGraphExec_t exec = graphs_.find(key);
+        if (!exec) {
+            // capture the pass on the private stream (nothing runs while capturing), then replay it on the caller's
+            cudaStream_t cs = graphs_.capture_stream();
+            cudaGraph_t graph = nullptr;
+            bool ok = cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+            if (ok) {
+                capturing_ = true;
+                try {
+                    predict_pass(lq, lh, lw, idx, pred, cs);
+                } catch (...) {
+                    ok = false;
+                }
+                capturing_ = false;
+                ok = cudaStreamEndCapture(cs, &graph) == cudaSuccess && ok && graph;
+            }
+            cudaGraphExec_t e = nullptr;
+            if (ok && cudaGraphInstantiate(&e, graph, 0) == cudaSuccess) {
+                graphs_.add(key, e);
+                exec = e;
+            }
+            if (graph) cudaGraphDestroy(graph);
+            if (!exec) {
+                // this pass cannot be captured here: launch the kernels one by one from now on
+                (void)cudaGetLastError();
+                graphs_on_ = false;
+            }
+        }
+        if (exec) {
+            SRUP_CUDA(cudaGraphLaunch(exec, stream));
+            return;
+        }
+    }
+    predict_pass(lq, lh, lw, idx, pred, stream);
+}
+
+void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* pred, cudaStream_t stream) {
+    const int L = (lh / 2) * (lw / 2), D = D_, F = F_;
+    const size_t LD = static_cast<size_t>(L) * D;
+    const bool flash = info_.flash;
     bf16* x = x_;
     bf16* h = h_;
     bf16* qkv = qkv_;
     bf16* att = att_;
     bf16* ff = ff_;
 
-    cancel_points_.reset();
-    cancel_points_.point(stream);
+    cancel_point(stream);
     dit_patchify(lq, tok_in_, 16, lh, lw, stream);
     tile_linear(tok_in_, emb_w_.as<bf16>(), emb_b_.as<bf16>(), x, L, D, kPatchFeatures, stream);
     if (flash) {
@@ -472,7 +516,7 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
     const int nblocks = static_cast<int>(blocks_.size());
     const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
     for (int bi = 0; bi < nblocks; ++bi) {
-        cancel_points_.point(stream);
+        cancel_point(stream);
         const Block& B = blocks_[bi];
         const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
         const bool tp = bi == 0 && dbg_;
@@ -509,6 +553,35 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
     dit_unpatchify(tok_out_, pred, 16, lh, lw, stream);
 }
 
+Transformer::GraphCache::~GraphCache() {
+    for (auto& e : entries_) cudaGraphExecDestroy(e.second);
+    if (stream_) cudaStreamDestroy(stream_);
+}
+
+cudaGraphExec_t Transformer::GraphCache::find(const GraphKey& k) {
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].first == k) {
+            std::rotate(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(i),
+                        entries_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            return entries_.front().second;
+        }
+    return nullptr;
+}
+
+void Transformer::GraphCache::add(const GraphKey& k, cudaGraphExec_t exec) {
+    entries_.insert(entries_.begin(), {k, exec});
+    if (entries_.size() > kEntries) {
+        // an executable graph still running is freed when it completes
+        cudaGraphExecDestroy(entries_.back().second);
+        entries_.pop_back();
+    }
+}
+
+cudaStream_t Transformer::GraphCache::capture_stream() {
+    if (!stream_) SRUP_CUDA(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
+    return stream_;
+}
+
 // fast.predict for Flash: the residual stays float32; each block's inputs are rounded to BF16 after the modulated
 // LayerNorm, its outputs added back in float32 (gate, then the cross-attention bias); the bridge before block 35.
 void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, cudaStream_t stream) {
@@ -527,7 +600,7 @@ void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, c
     // output's; h_ready: h already holds this block's attention input
     bool h_ready = false;
     for (int bi = 0; bi < nblocks; ++bi) {
-        cancel_points_.point(stream);
+        cancel_point(stream);
         const Block& B = blocks_[bi];
         const int I = B.heads * kHeadDim, Fb = B.ff;
         const size_t LI = static_cast<size_t>(L) * I;
