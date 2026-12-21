@@ -35,6 +35,7 @@ namespace winrt::SRUpscale::implementation
         RefreshModelList();
         RestorePlacement();
         StartEngine();
+        StartForwarding();
     }
 
     void MainWindow::SetupWindow()

@@ -304,10 +304,10 @@ namespace srup_app
         return added;
     }
 
-    std::vector<uint64_t> Queue::Add(AddPlan&& plan, bool running)
+    std::vector<uint64_t> Queue::Add(AddPlan&& plan, bool append)
     {
         if (plan.files.empty() && plan.skipped.empty()) return {};
-        if (!running)
+        if (!append)
         {
             // A video whose job runs or is paused is not dropped with the rest: its job is still there.
             m_items.erase(std::remove_if(m_items.begin(), m_items.end(),

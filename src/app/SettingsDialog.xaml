@@ -242,6 +242,10 @@
                 </StackPanel>
                 <TextBlock x:Uid="DetailSliderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Uid="ExplorerHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                <ToggleSwitch x:Name="SendToSwitch" x:Uid="SendToSwitch" Toggled="OnSendToToggled" />
+                <TextBlock x:Name="SendToNote" x:Uid="SendToNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ScrollViewer>
 
