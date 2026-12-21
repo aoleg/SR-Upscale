@@ -232,7 +232,7 @@
                         <StackPanel x:Name="DownloadPanel" Spacing="6" Visibility="Collapsed" />
 
                         <!-- General: what both kinds of job use (video plan 12.2). -->
-                        <Grid ColumnSpacing="8">
+                        <Grid x:Uid="CreativityRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
@@ -323,7 +323,7 @@
                                 </Grid>
                             </Expander.Header>
                             <StackPanel Spacing="6" Padding="0,4,0,10">
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="ScaleRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -355,7 +355,7 @@
                                 <TextBlock x:Name="SeedUsedText" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,0,0,0" />
 
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="FidelityRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -370,7 +370,7 @@
                                 </Grid>
 
                                 <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="ColorRestoreRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -383,7 +383,7 @@
                                         <ComboBoxItem x:Uid="ColorRestoreNever" />
                                     </ComboBox>
                                 </Grid>
-                                <Grid x:Name="ColorModelRow" ColumnSpacing="8">
+                                <Grid x:Name="ColorModelRow" x:Uid="ColorModelRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -394,7 +394,7 @@
                                 </Grid>
                                 <TextBlock x:Name="ColorizeAlwaysNote" x:Uid="ColorizeAlwaysNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-                                <Grid x:Name="KeepTintRow" ColumnSpacing="8">
+                                <Grid x:Name="KeepTintRow" x:Uid="KeepTintRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -410,7 +410,7 @@
                                 <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="SharpenRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -442,7 +442,7 @@
                                 <TextBlock x:Name="SharpenAutoNote" x:Uid="SharpenAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="ColorFixRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -500,7 +500,7 @@
                                     </StackPanel>
                                 </Expander>
 
-                                <Grid ColumnSpacing="8" Margin="0,6,0,0">
+                                <Grid x:Uid="ParallelRow" ColumnSpacing="8" Margin="0,6,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -509,7 +509,7 @@
                                     <NumberBox x:Name="ParallelBox" x:Uid="ParallelBox" Grid.Column="1" Minimum="1" Maximum="8" SmallChange="1" Width="110"
                                                SpinButtonPlacementMode="Inline" ValueChanged="OnParallelChanged" />
                                 </Grid>
-                                <Grid ColumnSpacing="8">
+                                <Grid x:Uid="SaveAutoRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
