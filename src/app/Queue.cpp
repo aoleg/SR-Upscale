@@ -219,10 +219,10 @@ namespace srup_app
         return added;
     }
 
-    std::vector<uint64_t> Queue::Add(AddPlan&& plan, bool running)
+    std::vector<uint64_t> Queue::Add(AddPlan&& plan, bool append)
     {
         if (plan.files.empty() && plan.skipped.empty()) return {};
-        if (!running)
+        if (!append)
         {
             m_items.clear();
             m_skipped.clear();

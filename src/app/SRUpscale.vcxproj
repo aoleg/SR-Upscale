@@ -129,6 +129,8 @@
     <ClInclude Include="CrashLog.h" />
     <ClInclude Include="Progress.h" />
     <ClInclude Include="Queue.h" />
+    <ClInclude Include="SendTo.h" />
+    <ClInclude Include="SingleInstance.h" />
     <ClInclude Include="ResultNames.h" />
     <ClInclude Include="Grey.h" />
     <ClInclude Include="TreeCopy.h" />
@@ -195,6 +197,7 @@
     <ClCompile Include="CrashLog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Progress.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SendTo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ResultNames.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
