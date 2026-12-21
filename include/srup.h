@@ -30,7 +30,8 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 2 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP) */
+#define SRUP_API_VERSION 3 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+                              3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -173,7 +174,16 @@ typedef enum srup_tiling {
     SRUP_TILING_FITTED = 0,
     /* The reference's grid of 1024 x 1024 tiles with the overlap a fraction of the tile, as earlier versions (to
        reproduce their results bit for bit). */
-    SRUP_TILING_GRID1024 = 1
+    SRUP_TILING_GRID1024 = 1,
+    /* One tile, the whole picture, through the Flash model as its authors run it (fast.run_flash: the VAE in tiles of
+       at most 1024 pixels blended in latent and pixel space, one transformer pass over the whole latent, the colour
+       fix on the whole picture). Flash only, within its published limits: input sides up to 2048 pixels, result
+       sides up to 8192. Faster than tiles and closer to the reference, but its working memory grows with the
+       picture (about 15 GiB for an 8192 x 8192 result). srup_engine_choose_tiling picks it for SRUP_TILING_FITTED
+       when the card is large enough; asked for directly, srup_engine_run refuses it for the 4B model
+       (SRUP_E_UNSUPPORTED_SETTING) and for a picture beyond the limits. The grid has one tile: input the picture,
+       output the result, no padding. The record names the plan ("whole"). */
+    SRUP_TILING_WHOLE = 2
 } srup_tiling;
 
 typedef struct srup_grid {
@@ -413,6 +423,16 @@ SRUP_API srup_status srup_engine_get_device_count(const srup_engine* e, int32_t*
 SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t slot, int32_t* device,
                                                    srup_engine_memory* out);
 SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
+/* The plan this engine would use for a picture of width x height at this scale when asked for `requested`, to put
+   in srup_job_settings.tiling before srup_job_create. SRUP_TILING_FITTED becomes SRUP_TILING_WHOLE when the engine's
+   transformer is Flash, the picture is within the model's published limits, and the whole picture's working memory
+   fits on every device of the engine by its total memory: weights, runtime and that working memory, plus the
+   memory checks' margin, 384 MiB and 5% of the card. The choice is by total memory, not the memory free at the
+   moment, so that the same picture gets the same plan (and result) on the same card; another program holding
+   memory then makes srup_engine_run refuse with SRUP_E_DEVICE_OUT_OF_MEMORY instead of falling back to tiles.
+   Other values are returned unchanged. */
+SRUP_API srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32_t height, int32_t scale,
+                                               srup_tiling requested, srup_tiling* out);
 
 typedef struct srup_tile_result {
     uint32_t size;

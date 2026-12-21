@@ -18,7 +18,9 @@ struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
 };
 
-enum class Tiling { Fitted = 0, Grid1024 = 1 };  // srup_tiling
+// Whole: one tile, the whole picture (Flash only, flash_pipeline.h): the engine takes it for a fitted job when the
+// picture fits the card (api_memory.h), or when it is asked for.
+enum class Tiling { Fitted = 0, Grid1024 = 1, Whole = 2 };  // srup_tiling
 
 struct Grid {
     Tiling tiling = Tiling::Grid1024;  // the plan this grid was made with
@@ -61,7 +63,7 @@ int fitted_min_overlap(double overlap);
 
 // Throws std::invalid_argument on a bad size, scale or overlap.
 Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling = Tiling::Grid1024);
-// The plan's name in the record: "fitted-896-1152" or "grid1024".
+// The plan's name in the record: "fitted-896-1152", "grid1024" or "whole".
 const char* tiling_name(const Grid& g);
 
 // Per-tile seed from a job seed and the tile's grid position (splitmix64); reserved for per-tile noise.

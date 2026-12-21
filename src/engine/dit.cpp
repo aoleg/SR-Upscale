@@ -245,10 +245,9 @@ void Transformer::load(const SafeTensors& st, Int8Path int8) {
     SRUP_CUDA(cudaDeviceSynchronize());
 }
 
-void Transformer::rope_for(int th, int tw, cudaStream_t s) {
-    if (th == rope_h_ && tw == rope_w_) return;
-    SRUP_REQUIRE(th > 0 && tw > 0 && static_cast<size_t>(th) * tw <= static_cast<size_t>(kMaxTokens),
-                 "transformer: token grid too large");
+namespace {
+// The RoPE angles of a th x tw token grid, [th * tw, 64] (dit_rope_table turns them into cos and sin).
+std::vector<float> rope_angles(int th, int tw) {
     // RoPE: axes (t, h, w) with (32, 48, 48) dims -> (16, 24, 24) rotary pairs, positions (0, row, col)
     const int ax[3] = {16, 24, 24};
     const float neg_log = static_cast<float>(-std::log(10000.0));
@@ -265,6 +264,15 @@ void Transformer::rope_for(int th, int tw, cudaStream_t s) {
             for (int k = 0; k < ax[1]; ++k) r[o++] = static_cast<float>(i) * freq[1][k];
             for (int k = 0; k < ax[2]; ++k) r[o++] = static_cast<float>(j) * freq[2][k];
         }
+    return args;
+}
+}  // namespace
+
+void Transformer::rope_for(int th, int tw, cudaStream_t s) {
+    if (th == rope_h_ && tw == rope_w_) return;
+    SRUP_REQUIRE(th > 0 && tw > 0 && static_cast<size_t>(th) * tw <= static_cast<size_t>(kMaxTokens),
+                 "transformer: token grid too large");
+    const std::vector<float> args = rope_angles(th, tw);
     DeviceBuffer dargs = upload_vec(args);
     dit_rope_table(dargs.as<float>(), rope_.as<float2>(), args.size(), s);
     SRUP_CUDA(cudaStreamSynchronize(s));  // dargs is freed on return
@@ -663,6 +671,119 @@ void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, c
             tap(name, x, DType::F32, {1, L, D}, LD * 4, stream);
         }
     }
+}
+
+
+// ---- Flash over the whole picture --------------------------------------------------------------------------------
+// After speedyrulz's fork (github.com/speedyrulz/SR-Upscale, v0.2.5, MIT): one pass over the whole latent, the
+// scratch in one lease, the feed-forward over row chunks (its rows are independent; the chunk bounds the hidden
+// buffer, as the reference's 32768). The block arithmetic is flash_blocks' (the same kernels and roundings).
+
+namespace {
+
+constexpr int kFlashFfRows = 16384;
+
+struct FlashWholeScratch {
+    size_t tok_in = 0, x = 0, h = 0, qkv = 0, att = 0, ff = 0, rope = 0, tok_out = 0, xq = 0, xs = 0, total = 0;
+};
+
+FlashWholeScratch flash_whole_layout(const TransformerInfo& info, int lh, int lw, bool w8a8) {
+    FlashWholeScratch s;
+    auto take = [&](size_t bytes) {
+        const size_t o = s.total;
+        s.total += (bytes + 255) / 256 * 256;
+        return o;
+    };
+    const size_t L = static_cast<size_t>(lh / 2) * (lw / 2), D = info.model_dim;
+    size_t I = 0, F = 0;  // the widest attention and feed-forward of any block
+    for (int heads : info.block_heads) I = std::max<size_t>(I, static_cast<size_t>(heads) * kHeadDim);
+    for (int ff : info.block_ff) F = std::max<size_t>(F, static_cast<size_t>(ff));
+    const size_t C = std::min<size_t>(L, kFlashFfRows);
+    s.tok_in = take(L * kPatchFeatures * 2);
+    s.x = take(L * D * 4);  // the float32 residual stream
+    s.h = take(L * D * 2);
+    s.qkv = take(3 * L * I * 2);
+    s.att = take(L * std::max(D, I) * 2);
+    s.ff = take(C * F * 2);
+    s.rope = take(L * 64 * sizeof(float2));
+    s.tok_out = take(L * kPatchFeatures * 2);
+    if (w8a8) {
+        s.xq = take(std::max({L * D, L * I, C * F}));
+        s.xs = take(L * 4);
+    }
+    return s;
+}
+
+}  // namespace
+
+uint64_t Transformer::flash_scratch_bytes(const TransformerInfo& info, int lh, int lw, bool w8a8) {
+    return flash_whole_layout(info, lh, lw, w8a8).total;
+}
+
+void Transformer::predict_whole(const float* lq, int lh, int lw, float t, float* pred, cudaStream_t stream) {
+    SRUP_REQUIRE(info_.flash, "predict_whole is for Flash transformers");
+    SRUP_REQUIRE(lh >= 2 && lw >= 2 && lh % 2 == 0 && lw % 2 == 0 && lh <= kFlashMaxLatent && lw <= kFlashMaxLatent,
+                 "predict_whole: the latent's sides must be even and at most " + std::to_string(kFlashMaxLatent));
+    const int idx = timestep_index(t);
+    const int gh = lh / 2, gw = lw / 2, L = gh * gw, D = D_;
+    const size_t LD = static_cast<size_t>(L) * D;
+    const FlashWholeScratch fs = flash_whole_layout(info_, lh, lw, w8a8_);
+    // the rotary angles, uploaded before the lease (their buffer is freed when this returns)
+    DeviceBuffer dargs = upload_vec(rope_angles(gh, gw));
+    ArenaLease lease(*arena_, fs.total, stream);
+    char* base = lease.base();
+    bf16* tok_in = reinterpret_cast<bf16*>(base + fs.tok_in);
+    float* x = reinterpret_cast<float*>(base + fs.x);
+    bf16* h = reinterpret_cast<bf16*>(base + fs.h);
+    bf16* qkv = reinterpret_cast<bf16*>(base + fs.qkv);
+    bf16* att = reinterpret_cast<bf16*>(base + fs.att);
+    bf16* ff = reinterpret_cast<bf16*>(base + fs.ff);
+    float2* rope = reinterpret_cast<float2*>(base + fs.rope);
+    bf16* tok_out = reinterpret_cast<bf16*>(base + fs.tok_out);
+    xq_ = w8a8_ ? reinterpret_cast<int8_t*>(base + fs.xq) : nullptr;
+    xs_ = w8a8_ ? reinterpret_cast<float*>(base + fs.xs) : nullptr;
+    const int win = na2d_window(gh, gw);
+    const float att_scale = static_cast<float>(1.0 / std::sqrt(static_cast<double>(kHeadDim)));
+    const int C = std::min(L, kFlashFfRows);
+
+    cancel_points_.reset();
+    cancel_points_.point(stream);
+    dit_rope_table(dargs.as<float>(), rope, static_cast<size_t>(L) * 64, stream);
+    dit_patchify(lq, tok_in, 16, lh, lw, stream);
+    tile_linear(tok_in, emb_w_.as<bf16>(), emb_b_.as<bf16>(), h, L, D, kPatchFeatures, stream);
+    dit_bf16_to_f32_2d(h, D, x, L, D, stream);
+    for (int bi = 0; bi < static_cast<int>(blocks_.size()); ++bi) {
+        cancel_points_.point(stream);
+        const Block& B = blocks_[bi];
+        const int I = B.heads * kHeadDim, Fb = B.ff;
+        if (bi == kFlashBridgeBlock) {
+            dit_f32_to_bf16(x, h, LD, stream);
+            tile_linear(h, bridge_w_.as<bf16>(), nullptr, att, L, D, D, stream);
+            flash_bridge_add(x, att, bridge_b_.as<bf16>(), L, D, stream);
+        }
+        const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        flash_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
+        linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, L, 3 * I, D, stream);
+        dit_qk_norm_rope(qkv, L, B.heads, 3 * I, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope, FLT_EPSILON, stream);
+        (attention_ == AttentionKind::Naive ? na2d_naive_bf16 : na2d_fast_bf16)(
+            qkv, qkv + I, qkv + 2 * I, 3 * static_cast<int64_t>(I), att, I, gh, gw, B.heads, win, att_scale, stream);
+        linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, L, D, I, stream);
+        flash_gated_add(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, L, D, stream);
+        for (int r0 = 0; r0 < L; r0 += C) {
+            const int rows = std::min(C, L - r0);
+            float* xr = x + static_cast<size_t>(r0) * D;
+            flash_ln_modulate(xr, h, rows, D, m + 3 * D, m + 4 * D, kLnEps, stream);
+            linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, rows, Fb, D, stream);
+            dit_gelu(ff, static_cast<size_t>(rows) * Fb, stream);
+            linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, att, rows, D, Fb, stream);
+            flash_gated_add(xr, att, m + 5 * D, nullptr, rows, D, stream);
+        }
+    }
+    const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
+    flash_ln_modulate(x, h, L, D, om, om + D, kLnEps, stream);
+    tile_linear(h, out_w_.as<bf16>(), out_b_.as<bf16>(), tok_out, L, kPatchFeatures, D, stream);
+    dit_unpatchify(tok_out, pred, 16, lh, lw, stream);
+    SRUP_CUDA(cudaStreamSynchronize(stream));  // dargs is freed on return
 }
 
 }  // namespace srup
