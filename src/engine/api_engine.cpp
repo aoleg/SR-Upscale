@@ -44,6 +44,25 @@ struct EngineSlot {
     // per-tile device buffers, allocated by the first run
     DeviceBuffer d_tile, d_mode, d_lq, d_pred, d_corr, d_out;
     std::vector<float> h_tile;
+    // Trial (SRUP_TILE_STREAMS): two tiles' buffers, two streams, the VAE's own arena
+    struct PipeSet {
+        DeviceBuffer d_tile, d_mode, d_lq, d_pred, d_corr, d_out;
+        std::vector<float> h_tile;
+        uint16_t* h_out = nullptr;  // pinned
+    };
+    PipeSet pipe[2];
+    cudaStream_t sa = nullptr, sb = nullptr;
+    cudaEvent_t ev_enc[2] = {}, ev_pred[2] = {}, ev_dec[2] = {};
+    std::shared_ptr<SharedArena> vae_arena;
+    ~EngineSlot() {
+        for (auto& p : pipe)
+            if (p.h_out) cudaFreeHost(p.h_out);
+        for (int k = 0; k < 2; ++k)
+            for (cudaEvent_t ev : {ev_enc[k], ev_pred[k], ev_dec[k]})
+                if (ev) cudaEventDestroy(ev);
+        if (sa) cudaStreamDestroy(sa);
+        if (sb) cudaStreamDestroy(sb);
+    }
 };
 
 }  // namespace srup
@@ -369,6 +388,90 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.decode_ms = 1e3 * sw.seconds();
     return out;
+}
+
+// Trial (SRUP_TILE_STREAMS=1): the tiles in a pipeline over two streams. The transformer predicts tile n on stream A
+// while stream B decodes tile n-1 and encodes tile n+1; two sets of tile buffers alternate. The VAE gets its own arena
+// (it no longer shares the transformer's), so the two run at the same time. `next` gives the tile indices in order
+// (-1: no more); `finish` stores a computed tile. Timings in res are not split by stage.
+void run_tiles_pipelined(EngineSlot& sl, const Job& job, float t, CancelFlag cf, const std::function<int()>& next,
+                         const std::function<void(int, std::unique_ptr<uint16_t[]>)>& finish) {
+    const Grid& g = job.grid();
+    const int TW = g.tile_w, TH = g.tile_h;
+    const size_t tile_elems = 3 * g.tile_pixels(), lat_elems = static_cast<size_t>(16) * (TW / 8) * (TH / 8);
+    if (!sl.sa) SRUP_CUDA(cudaStreamCreateWithFlags(&sl.sa, cudaStreamNonBlocking));
+    if (!sl.sb) SRUP_CUDA(cudaStreamCreateWithFlags(&sl.sb, cudaStreamNonBlocking));
+    for (int k = 0; k < 2; ++k) {
+        for (cudaEvent_t* ev : {&sl.ev_enc[k], &sl.ev_pred[k], &sl.ev_dec[k]})
+            if (!*ev) SRUP_CUDA(cudaEventCreateWithFlags(ev, cudaEventDisableTiming));
+        auto& p = sl.pipe[k];
+        p.d_tile.ensure(kTileElems * 4);
+        p.d_mode.ensure(kLatElems * 2);
+        p.d_lq.ensure(kLatElems * 4);
+        p.d_pred.ensure(kLatElems * 4);
+        p.d_corr.ensure(kLatElems * 4);
+        p.d_out.ensure(kTileElems * 2);
+        p.h_tile.resize(kTileElems);
+        if (!p.h_out) SRUP_CUDA(cudaMallocHost(reinterpret_cast<void**>(&p.h_out), kTileElems * 2));
+    }
+    if (!sl.vae_arena) {
+        sl.vae_arena = std::make_shared<SharedArena>();
+        sl.up->vae()->set_arena(sl.vae_arena);
+    }
+    Vae& vae = *sl.up->vae();
+    Transformer& tr = *sl.up->transformer();
+    cudaStream_t A = sl.sa, B = sl.sb;
+    auto encode = [&](int seq, int idx) {
+        auto& p = sl.pipe[seq & 1];
+        const int r = idx / g.cols(), c = idx % g.cols();
+        bicubic_tile(job.padded().data(), g.Hp, g.Wp, g.tops[r], g.lefts[c], g.lq_w, g.lq_h, TW, TH, p.h_tile.data());
+        SRUP_CUDA(cudaMemcpyAsync(p.d_tile.get(), p.h_tile.data(), tile_elems * 4, cudaMemcpyHostToDevice, B));
+        vae.encode(p.d_tile.as<float>(), TH, TW, p.d_mode.as<bf16>(), p.d_lq.as<float>(), B);
+        SRUP_CUDA(cudaEventRecord(sl.ev_enc[seq & 1], B));
+    };
+    auto decode = [&](int seq) {
+        auto& p = sl.pipe[seq & 1];
+        SRUP_CUDA(cudaStreamWaitEvent(B, sl.ev_pred[seq & 1], 0));
+        vae.decode(p.d_corr.as<float>(), TH / 8, TW / 8, nullptr, B, p.d_out.as<bf16>());
+        SRUP_CUDA(cudaMemcpyAsync(p.h_out, p.d_out.get(), tile_elems * 2, cudaMemcpyDeviceToHost, B));
+        SRUP_CUDA(cudaEventRecord(sl.ev_dec[seq & 1], B));
+    };
+    auto collect = [&](int seq, int idx) {
+        SRUP_CUDA(cudaEventSynchronize(sl.ev_dec[seq & 1]));
+        auto out = std::make_unique<uint16_t[]>(tile_elems);
+        std::memcpy(out.get(), sl.pipe[seq & 1].h_out, tile_elems * 2);
+        finish(idx, std::move(out));
+    };
+    try {
+        check_cancel(cf);
+        int cur = next();
+        if (cur < 0) return;
+        encode(0, cur);
+        int prev = -1;
+        for (int seq = 0;; ++seq) {
+            auto& p = sl.pipe[seq & 1];
+            SRUP_CUDA(cudaStreamWaitEvent(A, sl.ev_enc[seq & 1], 0));
+            tr.predict(p.d_lq.as<float>(), TH / 8, TW / 8, t, p.d_pred.as<float>(), A);
+            dit_correct(p.d_lq.as<float>(), p.d_pred.as<float>(), t, p.d_corr.as<float>(), lat_elems, A);
+            SRUP_CUDA(cudaEventRecord(sl.ev_pred[seq & 1], A));
+            if (prev >= 0) decode(seq - 1);
+            check_cancel(cf);
+            const int nxt = next();
+            if (nxt >= 0) encode(seq + 1, nxt);
+            if (prev >= 0) collect(seq - 1, prev);
+            if (nxt < 0) {
+                decode(seq);
+                collect(seq, cur);
+                break;
+            }
+            prev = cur;
+            cur = nxt;
+        }
+    } catch (...) {
+        cudaStreamSynchronize(A);
+        cudaStreamSynchronize(B);
+        throw;
+    }
 }
 
 // Binds the job to the engine's model at its first stored tile.
@@ -1161,6 +1264,46 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
             sl.h_tile.resize(kTileElems);
 
             size_t li = 0;
+            static const bool pipelined = [] {
+                const char* v = std::getenv("SRUP_TILE_STREAMS");
+                return v && *v == '1';
+            }();
+            if (pipelined && g.tiling != Tiling::Whole) {
+                auto next = [&]() -> int {
+                    for (;;) {
+                        int idx;
+                        if (o.next_tile) {
+                            if (J.done() == g.count()) return -1;
+                            idx = o.next_tile(o.user, job);
+                            if (idx < 0) return -1;
+                            if (idx >= g.count())
+                                throw ApiError(SRUP_E_INVALID_ARGUMENT, "next_tile returned " + std::to_string(idx));
+                        } else if (o.tiles) {
+                            if (li >= static_cast<size_t>(std::max(o.tile_count, 0))) return -1;
+                            idx = o.tiles[li++];
+                        } else {
+                            if (li >= static_cast<size_t>(g.count())) return -1;
+                            idx = static_cast<int>(li++);
+                        }
+                        if (!J.has(idx)) return idx;
+                    }
+                };
+                auto finish = [&](int idx, std::unique_ptr<uint16_t[]> px) {
+                    srup_tile_result res{};
+                    res.size = sizeof res;
+                    res.index = idx, res.row = idx / g.cols(), res.col = idx % g.cols();
+                    const Rect v = g.visible_rect(idx);
+                    res.visible = srup_rect{v.x, v.y, v.w, v.h};
+                    res.device = sl.device;
+                    gate.release();
+                    bind_job(J, *e, t, att_name);
+                    J.store(idx, std::move(px));
+                    sl.ran = true;
+                    if (o.on_tile) o.on_tile(o.user, job, &res);
+                };
+                run_tiles_pipelined(sl, J, t, cf, next, finish);
+                return SRUP_OK;
+            }
             for (;;) {
                 check_cancel(cf);
                 int idx;
