@@ -26,7 +26,7 @@ namespace srup_app
 
     struct DownloadFile
     {
-        char const* id;          // stable name: "int8", "flash-int8", "bf16", "vae"; a colorizer's is its metadata id
+        char const* id;          // stable name: "int8", "flash-int8", "bf16", "vae", "taef1"; a colorizer's is its metadata id
         wchar_t const* nameKey;  // resource key of the display name ("INT8 model")
         wchar_t const* noteKey;  // resource key of the line under the choice, with {0} the graphics memory; may be null
         DownloadKind kind;

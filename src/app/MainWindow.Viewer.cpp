@@ -54,6 +54,15 @@ namespace winrt::SRUpscale::implementation
         });
         panel.PointerWheelChanged({this, &MainWindow::OnViewerWheel});
         panel.KeyDown({this, &MainWindow::OnViewerKeyDown});
+        // What the picture leaves is black, or white in the light theme, drawn here: a change of theme (the buttons,
+        // or Windows' own while the app follows it) draws the view again in the new colour.
+        auto const themed = [this] {
+            bool const light = ViewerPanel().ActualTheme() == ElementTheme::Light;
+            m_renderer->SetBackground(light ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
+            RequestRender();
+        };
+        themed();
+        panel.ActualThemeChanged([themed](auto const&, auto const&) { themed(); });
 
         // The divider is a control of this application's own (Divider.cpp), created here because XAML only builds
         // registered types. It sits above the picture and below the bottom bar.

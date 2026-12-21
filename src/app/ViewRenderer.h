@@ -44,6 +44,9 @@ namespace srup_app
         // when it changes. ClearStream returns to the pyramids, which are kept meanwhile.
         void SetStreamFrames(std::shared_ptr<HostImage const> before, std::shared_ptr<HostImage const> after);
         void ClearStream();
+        // The colour of what the picture leaves: the theme's (MainWindow::SetupViewer). The window's own backdrop
+        // showed through a transparent swap chain and kept the old theme's colour until a resize.
+        void SetBackground(D2D1_COLOR_F color) { m_background = color; }
         bool Streaming() const { return m_streamBefore != nullptr; }
         // How the source maps to the displayed image: `region` of the source fills displayW x displayH.
         void SetGeometry(SourceRect region, double displayW, double displayH);
@@ -111,6 +114,7 @@ namespace srup_app
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0;
         uint64_t m_frame = 0;
+        D2D1_COLOR_F m_background{0, 0, 0, 1};
         bool m_deviceLostReported = false; // Render has returned false for a loss and no frame has been presented since
         Stats m_stats;
     };

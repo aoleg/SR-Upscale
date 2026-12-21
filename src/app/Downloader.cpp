@@ -39,6 +39,13 @@ namespace srup_app
              L"vae/diffusion_pytorch_model.safetensors",
              L"Kandinsky-ImageSR-2.0-VAE.safetensors", 167666902ull,
              "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3", 0, nullptr, false},
+            // TAEF1, the optional fast VAE of Settings > Engine (madebyollin/taef1, MIT; checked against the file
+            // downloaded on 2026-12-20). A VAE: saved into the VAE folder, but listed apart from the VAE.
+            {"taef1", L"DownloadNameTaef1", L"DownloadNoteTaef1", DownloadKind::Vae,
+             L"https://huggingface.co/madebyollin/taef1/resolve/b1b2d00e9e440cfbf3dedb34266864da86016ceb/"
+             L"diffusion_pytorch_model.safetensors",
+             L"taef1.safetensors", 9848636ull, "47a6c2bff850da04b267cab70fe3553fef57255eb9a8e76852baa0a87850e54d", 0,
+             nullptr, false},
             // The colorizers of Restore colors (the owner's repository, Apache-2.0; sizes and hashes checked against the
             // local files on 2026-12-20). deviceBytes: Colorize.h's 0.45 GiB of weights and 0.3 GiB of working memory.
             {"ddcolor-modelscope", L"DownloadNameColorizeNatural", L"DownloadNoteColorize", DownloadKind::Colorizer,

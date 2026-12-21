@@ -93,7 +93,7 @@ namespace srup_app
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; // undrawn parts show the pane's own background
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; // each frame is cleared opaque first (SetBackground)
         desc.Scaling = DXGI_SCALING_STRETCH;
         if (FAILED(factory->CreateSwapChainForComposition(m_d3d.get(), &desc, nullptr, m_swapChain.put()))) return;
         if (auto native = m_panel.try_as<ISwapChainPanelNative>()) native->SetSwapChain(m_swapChain.get());
@@ -390,7 +390,7 @@ namespace srup_app
         m_ctx->SetTarget(m_target.get());
         m_ctx->BeginDraw();
         m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
-        m_ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+        m_ctx->Clear(m_background);
 
         ViewState v = view;
         bool const content = m_streamBefore ? true : m_source && !m_source->levels.empty() && m_region.w > 0 && m_region.h > 0;
