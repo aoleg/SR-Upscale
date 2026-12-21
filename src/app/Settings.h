@@ -144,6 +144,7 @@ namespace srup_app
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
         VaePrecision vaePrecision = VaePrecision::Fp16;
         bool fastVae = false;       // TAEF1 instead of the VAE once it is in the list (faster; a little darker, grainier)
+        bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.25;      // 0.05..0.75, step 0.05
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)

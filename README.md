@@ -164,6 +164,7 @@ Every result stores the settings it was made with, whatever the format, so openi
 
 - **Tiles:** Fitted to the picture (the default) or 1024 grid. Fitted tiles are 896 to 1152 pixels a side, chosen for each picture with the overlap taken into account: usually fewer or smaller tiles than the 1024 grid. The 1024 grid, with VAE precision BF16, gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.
 - **VAE precision:** FP16 (faster, the default) or BF16 (as before). FP16 takes about a quarter less time in the VAE and comes out closer to a float32 VAE; BF16 gives the same results as before FP16 became the default. A change loads the model again and discards computed tiles; an unfinished video continues only with the precision it was started with. A result's record names the precision, and a restored picture uses the one it was made with.
+- **Crash log:** off by default: SR Upscale keeps no logs unless you turn this on. On, `SRUpscale.log` beside `SRUpscale.exe` records what is known when the app ends unexpectedly: the time, the app, engine and Windows versions, the error and the program part it happened in (also when Windows ended the program itself, found in the Windows event log at the next start), with paths in error messages left out. The next start then says the app closed unexpectedly, with a button that shows the log. It stays on your PC, is kept under 256 KB, and is written nowhere else: when the program's folder cannot be written (for example under Program Files), the switch goes back off and says why; move SR Upscale to a folder you can write to if you want the log. While a window is open with the log on, it keeps a small hidden `SRUpscale-<number>.running` file beside the log, removed when the window closes. Turning it off stops it at once; the log stays until you delete it.
 
 Settings for *Resize before > Auto (training buckets)*, which prepares a set for training a LoRA. They and the mode itself are described in [TRAIN.md](TRAIN.md).
 
@@ -263,6 +264,7 @@ $sr = "D:\SR Upscale"
 - **Only part of the picture previews:** the view holds more tiles than Preview tiles at most (64 by default); the nearest ones are computed. Click elsewhere or zoom in to preview another part, or raise the setting in Settings > Engine.
 - **1x is missing:** the art0123 checkpoints have no 1x; use an official one.
 - **A folder's images are skipped:** they end in `_upscaled` or carry a record. Use Include them in the queue.
+- **SR Upscale closes unexpectedly:** turn on Crash log in Settings > Advanced. After the next crash, the start that follows says so, and `SRUpscale.log` beside `SRUpscale.exe` holds what is known: the error and the program part it happened in, also when Windows ended the program itself. Include its last lines when you report the problem.
 - **"Windows cannot open … as an image":** install the codec (HEIF, AVIF or Raw Image Extension) from the Microsoft Store, or convert the file.
 
 ## What it writes and sends
@@ -270,7 +272,7 @@ $sr = "D:\SR Upscale"
 - **Upscaling metadata:** the settings, the model files' names and fingerprints, the source file's name and its SHA-256. Every result carries it (a JPEG or WebP in its XMP metadata): the app always writes it; the command-line tool leaves it out with `--no-record`. Most editors drop it when they save the picture again.
 - **The source's metadata is copied** into the result: EXIF, XMP and text (a JPEG or WebP result gets the EXIF and XMP), which can include the camera, the date and the GPS location. The orientation is reset (it is already applied to the pixels) and the embedded thumbnail is dropped. Strip it before you share a result if that matters to you.
 - **Network:** only model downloads from Hugging Face, and only when you click Download or first turn on Fast VAE. No telemetry, no update checks.
-- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs.
+- **Disk:** results go beside the images, into the output folder you set, or into a copy of the folder tree (with copies of the pictures' companion files, and `_sr-upscale-report.csv` in Auto (training buckets)); models go into the models folder; settings go into `SRUpscale.ini` beside the program. A pasted picture is kept in a temporary folder until the app closes. There are no logs, unless you turn on Crash log (Settings > Advanced): then `SRUpscale.log` beside the program holds what is known about crashes, and nothing else (see Crash log above).
 - **Removing it:** delete the folder.
 
 ## Licence

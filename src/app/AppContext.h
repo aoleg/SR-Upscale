@@ -24,6 +24,9 @@ namespace srup_app
         std::wstring settingsPath; // homeDir + kSettingsFileName
         Settings settings;
         bool settingsWritable = true;
+        // Crash log on in the settings, but the program's folder could not be written at start: why (the window says
+        // so; the setting is off for this run). Empty otherwise.
+        std::wstring crashLogRefused;
         HWND mainHwnd = nullptr;   // the main window, owner of the file dialogs
         EngineApi engine;          // the engine's functions; set on the UI thread once srupengine.dll has loaded, then fixed
         EncoderSupport videoEncoders; // the video encoders that started, probed once at start (VideoOptions.h)

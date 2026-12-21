@@ -3,6 +3,9 @@
 #include "MainWindow.xaml.h"
 #include "AppContext.h"
 #include "SingleInstance.h"
+#include "CrashLog.h"
+
+#include <cstdio>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -11,16 +14,30 @@ namespace winrt::SRUpscale::implementation
 {
     App::App()
     {
-        srup_app::Ctx().Load();
-#if defined(_DEBUG)
-        UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e) {
-            if (IsDebuggerPresent())
+        auto& ctx = srup_app::Ctx();
+        ctx.Load();
+        // SRUpscale.log beside the program, only when Settings > Advanced > Crash log is on (CrashLog.h). When the folder
+        // cannot be written the switch goes off for this run and the window says why (MainWindow, at start).
+        if (ctx.settings.crashLog)
+        {
+            if (unsigned long const error = srup_app::StartCrashLog(ctx.homeDir, srup_app::kAppVersion); error != 0)
             {
-                auto message = e.Message();
-                __debugbreak();
+                ctx.settings.crashLog = false;
+                ctx.crashLogRefused = srup_app::SystemErrorText(error);
             }
-        });
+        }
+        else
+            srup_app::RemoveEarlierMarks(ctx.homeDir); // turned off after a crash: its mark is not kept
+        // An exception no handler took: noted in the log when it is on, then the application ends as before (not marked
+        // handled).
+        UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e) {
+            char code[16];
+            std::snprintf(code, sizeof code, "0x%08X", static_cast<uint32_t>(e.Exception().value));
+            srup_app::LogCrashNote("crash: unhandled exception in the window: " + srup_app::ToUtf8(e.Message()) + " (" + code + ")");
+#if defined(_DEBUG)
+            if (IsDebuggerPresent()) __debugbreak();
 #endif
+        });
     }
 
     void App::OnLaunched([[maybe_unused]] LaunchActivatedEventArgs const& e)
@@ -38,6 +55,7 @@ namespace winrt::SRUpscale::implementation
             {
                 if (srup_single::ForwardToRunning(key, paths, 5000))
                 {
+                    srup_app::EndCrashLog(); // a clean end: not to be read as a crash at the next start
                     Exit();
                     return;
                 }

@@ -9,6 +9,7 @@
 #include "MemoryCheck.h"
 #include "Pickers.h"
 #include "SendTo.h"
+#include "CrashLog.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -74,6 +75,7 @@ namespace winrt::SRUpscale::implementation
         TileCapBox().Value(s.tileCap);
         TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
+        CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
         auto const& b = s.options.buckets;
         TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
@@ -627,6 +629,33 @@ namespace winrt::SRUpscale::implementation
         SendToSwitch().IsOn(!on);
         m_loading = false;
         SendToNote().Text(StrF(L"SendToFailed", {error}));
+    }
+
+    // The crash log (CrashLog.h), beside the program only. Turned on, it starts at once; when that folder cannot be
+    // written the switch goes back off and the note says why. Turned off, it stops at once; SRUpscale.log stays.
+    void SettingsDialog::OnCrashLogToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& ctx = Ctx();
+        if (!CrashLogSwitch().IsOn())
+        {
+            StopCrashLog();
+            ctx.settings.crashLog = false;
+            CrashLogNote().Text(Str(L"CrashLogNote/Text"));
+            return;
+        }
+        if (unsigned long const error = StartCrashLog(ctx.homeDir, kAppVersion); error != 0)
+        {
+            m_loading = true;
+            CrashLogSwitch().IsOn(false);
+            m_loading = false;
+            ctx.settings.crashLog = false;
+            CrashLogNote().Text(StrF(L"CrashLogFailed", {CrashLogFolderText(ctx.homeDir), SystemErrorText(error)}));
+            return;
+        }
+        ctx.settings.crashLog = true;
+        ctx.crashLogRefused.clear();
+        CrashLogNote().Text(Str(L"CrashLogNote/Text"));
     }
 
     // ---- advanced: training buckets ------------------------------------------------------------------------------
