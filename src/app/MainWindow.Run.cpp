@@ -15,6 +15,7 @@
 #include "Report.h"
 
 #include "Pickers.h"
+#include "Progress.h"
 
 #include <shlobj.h>
 
@@ -690,6 +691,7 @@ namespace winrt::SRUpscale::implementation
         for (uint64_t id : m_runIds)
             if (!m_sizeById.count(id))
                 if (QueueItem const* item = m_queue.Find(id)) unknown.emplace_back(id, item->path);
+        m_runSizesPending = !unknown.empty();
         if (unknown.empty()) return;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::vector<std::pair<uint64_t, std::wstring>> files,
            uint64_t generation) -> fire_and_forget {
@@ -705,7 +707,11 @@ namespace winrt::SRUpscale::implementation
                     QueueItem* item = self->m_queue.Find(id);
                     if (item && item->tileCount == 0 && size.w) item->tileCount = self->PlannedTiles(size);
                 }
-                if (self->m_running && generation == self->m_runGeneration) self->UpdateRunProgress();
+                if (self->m_running && generation == self->m_runGeneration)
+                {
+                    self->m_runSizesPending = false;
+                    self->UpdateRunProgress();
+                }
             });
         }(get_weak(), DispatcherQueue(), std::move(unknown), m_runGeneration);
     }
@@ -757,6 +763,8 @@ namespace winrt::SRUpscale::implementation
         // The time per tile is wall time per finished tile, so it already counts the cards working side by side. It is
         // taken over one tile per card (a single card: every tile, as always), because the cards' tiles arrive close
         // together and one gap alone says little.
+        QueueItem* item = m_queue.Find(id);
+        auto it = m_work.find(id);
         int32_t const group = std::max<int32_t>(1, int32_t(m_loadedDevices.size()));
         if (++m_tilesSinceMark >= group)
         {
@@ -765,14 +773,12 @@ namespace winrt::SRUpscale::implementation
             if (m_lastTileAt != std::chrono::steady_clock::time_point{})
             {
                 double const s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
-                auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey()];
+                auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey(JobScale(id))];
                 spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
             }
             m_lastTileAt = now;
             m_tilesSinceMark = 0;
         }
-        QueueItem* item = m_queue.Find(id);
-        auto it = m_work.find(id);
         if (item && it != m_work.end() && it->second.job)
         {
             item->tileDone = it->second.job->TilesDone();
@@ -870,6 +876,8 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         UpdateQueueSummary();
         UpdateModelUi();
+        m_runSizesPending = false;
+        RunProgress().IsIndeterminate(false);
         RunProgress().Value(0);
         if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
         if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
@@ -999,11 +1007,11 @@ namespace winrt::SRUpscale::implementation
 
     // ---- progress ----------------------------------------------------------------------------------------------
 
-    std::wstring MainWindow::SecondsPerTileKey() const
+    std::wstring MainWindow::SecondsPerTileKey(int32_t scale) const
     {
         ModelFile const* m = SelectedModel();
         std::wstring fp = m ? std::wstring(to_hstring(m->info.fingerprint)) : L"none";
-        std::wstring key = fp + L"|x" + std::to_wstring(Ctx().settings.options.scale);
+        std::wstring key = fp + L"|x" + std::to_wstring(scale);
         // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
         // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
         std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
@@ -1017,33 +1025,61 @@ namespace winrt::SRUpscale::implementation
         return key;
     }
 
-    double MainWindow::SecondsPerTile() const
+    double MainWindow::SecondsPerTile(int32_t scale) const
     {
         auto const& map = Ctx().settings.secondsPerTile;
-        auto it = map.find(SecondsPerTileKey());
+        auto it = map.find(SecondsPerTileKey(scale));
         return it == map.end() ? 0.0 : it->second;
     }
 
-    // One bar for the whole queue, counted in tiles, with the time left from the measured seconds per tile; the same
-    // on the taskbar button (UI design 3.4).
+    int32_t MainWindow::JobScale(uint64_t id) const
+    {
+        auto it = m_work.find(id);
+        if (it != m_work.end() && it->second.job) return it->second.job->Grid().scale;
+        return Ctx().settings.options.scale;
+    }
+
+    double MainWindow::SecondsPerWrite() const { return m_writesMeasured > 0 ? m_writeSeconds / m_writesMeasured : 0.0; }
+
+    // One bar for the whole queue, counted in tiles and one step per file for its end, so that it is full only when
+    // every result is written; with the time left from the measured seconds per tile and write. The same on the
+    // taskbar button (UI design 3.4). While the sizes are still being read it shows activity instead of a value.
     void MainWindow::UpdateRunProgress()
     {
         if (!m_running) return;
-        int64_t total = 0, done = 0;
+        bool const autoSave = Ctx().settings.saveAutomatically;
+        std::vector<ProgressFile> files;
+        files.reserve(m_runIds.size());
         for (uint64_t id : m_runIds)
         {
             QueueItem const* item = m_queue.Find(id);
             if (!item) continue;
-            total += item->tileCount;
-            bool const finished = item->state == ItemState::Saved || item->state == ItemState::Saving || item->state == ItemState::Finished;
-            done += finished ? item->tileCount : item->tileDone;
+            ProgressFile f;
+            f.tiles = item->tileCount;
+            f.tilesDone = item->tileDone;
+            f.writes = autoSave && !item->pasted;
+            switch (item->state)
+            {
+            case ItemState::Saving: f.stage = ProgressFile::Stage::Writing; break;
+            case ItemState::Saved:
+            case ItemState::Finished:
+            case ItemState::Failed:
+            case ItemState::Skipped: f.stage = ProgressFile::Stage::Done; break;
+            default: f.stage = ProgressFile::Stage::Upscaling; break;
+            }
+            files.push_back(f);
         }
-        double const fraction = total > 0 ? double(done) / double(total) : 0.0;
-        RunProgress().Value(fraction);
+        ProgressCount const p = CountProgress(files, m_runSizesPending);
+        RunProgress().IsIndeterminate(!p.known);
+        if (p.known) RunProgress().Value(double(p.done) / double(p.total));
         if (auto tb = Taskbar())
         {
-            tb->SetProgressState(m_hwnd, TBPF_NORMAL);
-            tb->SetProgressValue(m_hwnd, ULONGLONG(done), ULONGLONG(std::max<int64_t>(1, total)));
+            if (!p.known) tb->SetProgressState(m_hwnd, TBPF_INDETERMINATE);
+            else
+            {
+                tb->SetProgressState(m_hwnd, TBPF_NORMAL);
+                tb->SetProgressValue(m_hwnd, ULONGLONG(p.done), ULONGLONG(p.total));
+            }
         }
         QueueItem const* running = m_queue.Find(m_runItem);
         if (!running || running->state != ItemState::Running)
@@ -1053,10 +1089,10 @@ namespace winrt::SRUpscale::implementation
                     RunStatusText().Text(StrF(L"RunStatusSaving", {FileNameOf(saving->path)}));
             return;
         }
-        double const spt = SecondsPerTile();
+        double const spt = SecondsPerTile(JobScale(m_runItem));
         std::wstring const name = FileNameOf(running->path), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
-        if (spt > 0 && total > done)
-            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(spt * double(total - done))}));
+        if (spt > 0 && p.tilesLeft > 0)
+            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(SecondsLeft(p, spt, SecondsPerWrite()))}));
         else
             RunStatusText().Text(StrF(L"RunStatusTile", {name, n, m}));
     }
@@ -1094,10 +1130,13 @@ namespace winrt::SRUpscale::implementation
         int32_t left = tiles;
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
             left = tiles - it->second.job->TilesDone();
-        double const spt = SecondsPerTile();
+        double const spt = SecondsPerTile(grid.scale);
+        // Saved automatically: the write after the last tile is part of the wait.
+        QueueItem const* shown = m_queue.Find(m_current);
+        double const write = s.saveAutomatically && shown && !shown->pasted ? SecondsPerWrite() : 0.0;
         std::wstring const count = tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
-                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left)}))
+                            : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left + write)}))
                                       : count;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
@@ -1159,6 +1198,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring const path = ResultPathFor(*item, m_reserved);
         item->state = ItemState::Saving;
         if (m_running) m_runWrites.insert(id);
+        m_writeStarted[id] = std::chrono::steady_clock::now();
         RefreshRow(id);
         UpdateRunProgress();
         WriteResult(id, path, Ctx().settings.outputFormat, false);
@@ -1346,6 +1386,15 @@ namespace winrt::SRUpscale::implementation
         }
         bool const ofRun = m_runWrites.erase(id) > 0;
         if (ofRun) m_pipeline.Written(id);
+        if (auto started = m_writeStarted.find(id); started != m_writeStarted.end())
+        {
+            if (e.Ok())
+            {
+                m_writeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started->second).count();
+                ++m_writesMeasured;
+            }
+            m_writeStarted.erase(started);
+        }
         if (!item)
         {
             if (ofRun) PumpRun();
