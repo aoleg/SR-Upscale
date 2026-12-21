@@ -23,6 +23,13 @@ namespace srup_app
             return p == std::wstring_view::npos ? std::wstring_view{} : path.substr(0, p);
         }
 
+        // For video's IsPartialVideoName; the result names have their own copy in ResultNames.cpp.
+        std::wstring_view StemOf(std::wstring_view fileName)
+        {
+            size_t dot = fileName.find_last_of(L'.');
+            return (dot == std::wstring_view::npos || dot == 0) ? fileName : fileName.substr(0, dot);
+        }
+
         std::wstring Join(std::wstring_view a, std::wstring_view b)
         {
             if (a.empty()) return std::wstring(b);
