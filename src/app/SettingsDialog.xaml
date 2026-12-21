@@ -201,6 +201,8 @@
                     <ComboBoxItem x:Uid="TilingFitted" />
                     <ComboBoxItem x:Uid="TilingGrid1024" />
                 </ComboBox>
+                <TextBlock x:Uid="TilingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <!-- The VAE's arithmetic (Settings.h: VaePrecision), in its order; chosen at load. INT8 is reserved in the
                      engine and not offered. -->
                 <ComboBox x:Name="VaePrecisionCombo" x:Uid="VaePrecisionCombo" Width="300" HorizontalAlignment="Left"
@@ -209,8 +211,6 @@
                     <ComboBoxItem x:Uid="VaePrecisionBf16" />
                 </ComboBox>
                 <TextBlock x:Uid="VaePrecisionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock x:Uid="TilingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                 <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />

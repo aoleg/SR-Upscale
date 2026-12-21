@@ -484,7 +484,7 @@
   <data name="VaePrecisionBf16.Content" xml:space="preserve"><value>BF16 (as before)</value></data>
   <data name="VaePrecisionNote.Text" xml:space="preserve"><value>BF16 gives the same results as before FP16 became the default. A change loads the model again and discards computed tiles; an unfinished video continues only with the precision it was started with.</value></data>
   <data name="MsgVaePrecision" xml:space="preserve"><value> It was made with the VAE in {0}: VAE precision is set to it (Settings &gt; Advanced).</value></data>
-  <data name="VideoOtherVaePrecision" xml:space="preserve"><value>This video was started with the VAE in {0}, and VAE precision is now {1}. Choose {0} in Settings &gt; Advanced, then continue the video.</value></data>
+  <data name="VideoOtherVaePrecision" xml:space="preserve"><value>Started with the VAE in {0}. Choose {0} in Settings &gt; Advanced to continue.</value></data>
   <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
   <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
   <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid (as earlier versions)</value></data>

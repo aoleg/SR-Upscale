@@ -728,7 +728,7 @@ namespace winrt::SRUpscale::implementation
             {
                 std::string const now = CurrentVaePrecision() == VaePrecision::Bf16 ? "bf16" : "fp16";
                 if (!v->jobVaePrecision.empty() && v->jobVaePrecision != now)
-                    return std::wstring(StrF(L"VideoOtherVaePrecision", {VaePrecisionLabel(v->jobVaePrecision), VaePrecisionLabel(now)}));
+                    return std::wstring(StrF(L"VideoOtherVaePrecision", {VaePrecisionLabel(v->jobVaePrecision)}));
                 return Wide(error);
             }
             if (model.empty()) return std::wstring(Str(L"VideoOtherModel"));
