@@ -86,6 +86,19 @@ if(SRUP_INT8)
         --expt-relaxed-constexpr --expt-extended-lambda --use_fast_math
         -Xcompiler=/Zc:preprocessor --diag-suppress=177 -O3)
     target_compile_options(srup_ck_int8 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
+    if(SRUP_CONVROT_FAST)
+        # comfy-kitchen's fast ConvRot quantizer for rows of 3072 to 16384 columns (TMA loads, packed arithmetic),
+        # built the way its own CMakeLists.txt builds it: int8_linear.cu a second time with COMFY_BUILD_CONVROT_FAST,
+        # for the architectures it has images for; the standard quantizer dispatches to it.
+        add_library(srup_ck_convrot_fast OBJECT ${CK_CUDA}/ops/int8_linear.cu)
+        set_target_properties(srup_ck_convrot_fast PROPERTIES CUDA_ARCHITECTURES "86-real;89-real;120a-real")
+        target_compile_definitions(srup_ck_convrot_fast PRIVATE COMFY_BUILD_CONVROT_FAST
+            "COMFY_CONVROT_CCS=86\\,89\\,120")
+        target_include_directories(srup_ck_convrot_fast PRIVATE ${CK_CUDA})
+        target_compile_options(srup_ck_convrot_fast PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
+        target_compile_definitions(srup_ck_int8 PRIVATE COMFY_HAVE_CONVROT_BF16)
+        srup_link_kernel_objects(srup_ck_convrot_fast srup_engine)
+    endif()
     srup_link_kernel_objects(srup_ck_int8 srup_engine)
     target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_INT8=1)
 endif()

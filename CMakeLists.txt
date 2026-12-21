@@ -16,6 +16,7 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
 option(SRUP_FLASH_ATTENTION "Build the FlashAttention-2 forward kernel" ON)
 option(SRUP_INT8 "Build the fused INT8 ConvRot path (comfy-kitchen kernels)" ON)
+option(SRUP_CONVROT_FAST "With SRUP_INT8: comfy-kitchen's fast ConvRot quantizer for rows of 3072 to 16384 columns" ON)
 
 find_package(CUDAToolkit 12.8 REQUIRED)
 
