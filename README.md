@@ -189,6 +189,7 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--tiling fitted|grid1024`: fitted tiles (default) or the 1024 grid of earlier versions (see Tiles above).
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
+- `--vae-precision fp16|bf16`: the VAE's arithmetic. `fp16` (default) is faster; `bf16` gives the results of versions before the FP16 VAE. The `video` command takes it too.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
 - `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
 - `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.

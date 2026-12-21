@@ -10,12 +10,12 @@ One thing you can see is Creativity. At 8, the videos get that early-AI look; th
 
 ## Speed
 
-Per frame, on an RTX 5090, with the model loaded:
+Per frame, on an RTX 5090, with the model loaded, measured on a 720 × 432 clip (which comes out as 1200 × 720 in HD and 1800 × 1080 in Full HD):
 
 | Output | 4B model (INT8) | Flash (INT8) |
 |---|---|---|
-| HD (1280 × 720) | 0.355 s | 0.300 s |
-| Full HD (1920 × 1080) | 0.572 s | 0.455 s |
+| HD (1200 × 720) | 0.355 s | 0.300 s |
+| Full HD (1800 × 1080) | 0.572 s | 0.455 s |
 
 The smaller Flash model is faster, but only slightly: 15 to 20 % per frame. Most of the time doesn't go into the transformer anyway. A good part of each tile is the VAE, which takes the frame into the model's latent space and back, and with Flash it is more than half the tile time. So the bigger gains came from the optimizations:
 
@@ -33,9 +33,9 @@ Open or drop a video like a picture. Pictures and videos can share the queue: th
 - **Video size** (Videos group): HD, Full HD, 2x or 4x. HD and Full HD fit the frame inside 1280 × 720 or 1920 × 1080 at the source's aspect ratio, no black bars: a 4:3 source becomes 960 × 720, and a portrait video stays portrait. 2x and 4x double or quadruple the source's own size. Each entry shows the size you'll get.
 - **Quality** (Videos group): Small files, Balanced, High (the suggested one) or Highest (for further editing; the files are big).
 - **Settings > Video:** codec, bit depth, file format and encoder. The default is H.264 in MP4 through the NVIDIA encoder. H.265 makes smaller files, and in 10-bit it avoids banding in skies and shadows; it needs the NVIDIA encoder. When the NVIDIA encoder can't be used, the Windows H.264 encoder on the CPU takes over, with files about one and a half times bigger.
-- **4x of anything wider than 1024 pixels** is too wide for the NVIDIA H.264 encoder (4096 pixels at most), so such a video is encoded with H.265, that video only. The Videos group says so before you start.
+- **4x of anything wider or taller than 1024 pixels** is too large for the NVIDIA H.264 encoder (4096 × 4096 at most), so with the NVIDIA or Automatic encoder such a video is encoded with H.265, that video only. The Videos group says so before you start. The Windows encoder, if you chose it, stays with H.264: it takes frames up to about 8192 × 4352.
 - **Sound, subtitles and chapters** are copied as they are. File format Automatic writes MP4, or MKV when the source has sound or subtitles that MP4 can't hold.
-- **Stopping:** stop any time, close the app, or let it crash; the job continues where it stopped, every frame once. A job keeps the size, Creativity and model it was started with; to change them, discard the job. An MP4 made over several sessions is a fragmented MP4, which some TVs and editors don't like, so when it is done you're offered a one-time rewrite as a standard MP4 (a copy, not a new encode).
+- **Stopping:** stop any time, close the app, or let it crash; the job continues from the last part saved, every frame once. After a crash, a few seconds of video at most are computed again. A job keeps the size, Creativity and model it was started with; to change them, discard the job. An MP4 made over several sessions is a fragmented MP4, which some TVs and editors don't like, so when it is done you're offered a one-time rewrite as a standard MP4 (a copy, not a new encode).
 - **The viewer** plays the part that's already done, with the before | after divider. A frame from the part that isn't done yet can be upscaled as a still.
 
 From the command line:
