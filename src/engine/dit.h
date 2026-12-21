@@ -120,6 +120,9 @@ private:
     void load(const SafeTensors& st, Int8Path int8);
     void linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
                 const bf16* bias, bf16* Y, int L, int N, int K, cudaStream_t stream);
+    // gelu(linear(X)) without bias, the feed-forward input: with INT8 weights the GELU runs in the GEMM's epilogue
+    void linear_gelu(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws, bf16* Y,
+                     int L, int N, int K, cudaStream_t stream);
     // A per-tile BF16 linear (L token rows) on the library linear_backend() names.
     void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int L, int N, int K,
                      cudaStream_t stream);

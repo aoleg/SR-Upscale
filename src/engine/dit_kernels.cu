@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "gelu_exact.cuh"
 #include "ln_rows.cuh"
 
 namespace srup {
@@ -192,12 +193,9 @@ __global__ void gated_residual_kernel(bf16* __restrict__ x, const bf16* __restri
 }
 
 __global__ void gelu_kernel(bf16* __restrict__ x, size_t n) {
-    const float kAlpha = 0.70710678118654752440f;  // M_SQRT1_2
     for (size_t i = blockIdx.x * static_cast<size_t>(blockDim.x) + threadIdx.x; i < n;
-         i += static_cast<size_t>(gridDim.x) * blockDim.x) {
-        const float v = bf(x[i]);
-        x[i] = tobf(__fmul_rn(__fmul_rn(v, 0.5f), __fadd_rn(1.0f, erff(__fmul_rn(v, kAlpha)))));
-    }
+         i += static_cast<size_t>(gridDim.x) * blockDim.x)
+        x[i] = __ushort_as_bfloat16(gelu_exact_bits(__bfloat16_as_ushort(x[i])));
 }
 
 __global__ void silu_kernel(const float* __restrict__ x, bf16* __restrict__ out, size_t n) {

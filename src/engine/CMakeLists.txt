@@ -69,8 +69,8 @@ endif()
 if(SRUP_INT8)
     # INT8 ConvRot linears: comfy-kitchen's activation quantizer and CUTLASS INT8 GEMM, compiled unchanged from
     # the pinned submodule with the compiler flags of comfy-kitchen's own build (fast math), so that the
-    # kernels compute what the reference's wheel computes. The fast TMA quantizer (COMFY_HAVE_CONVROT_BF16) is
-    # left out, as in the reference's wheel.
+    # kernels compute what the reference's wheel computes. comfy-kitchen's fast TMA quantizer is added below
+    # (SRUP_CONVROT_FAST); its results are byte-identical to the standard quantizer's.
     set(CK_CUDA ${SRUP_THIRD_PARTY}/comfy-kitchen/comfy_kitchen/backends/cuda)
     # INT8 attention (--attention int8): comfy-kitchen's SageAttention quantizers and kernel launcher
     add_library(srup_ck_int8 OBJECT ${CK_CUDA}/ops/int8_linear.cu ${CK_CUDA}/ops/cutlass_gemm_int8.cu
@@ -100,6 +100,13 @@ if(SRUP_INT8)
         srup_link_kernel_objects(srup_ck_convrot_fast srup_engine)
     endif()
     srup_link_kernel_objects(srup_ck_int8 srup_engine)
+    # The feed-forward input GEMM with the exact-erf GELU in its epilogue (w8a8_gelu.cu): comfy-kitchen's GEMM and
+    # visitor tree with one node more, built with the same flags as comfy-kitchen's GEMM
+    add_library(srup_w8a8_gelu OBJECT w8a8_gelu.cu)
+    target_include_directories(srup_w8a8_gelu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CK_CUDA}/ops
+        ${CUTLASS_DIR}/include ${CUTLASS_DIR}/tools/util/include)
+    target_compile_options(srup_w8a8_gelu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
+    srup_link_kernel_objects(srup_w8a8_gelu srup_engine)
     target_compile_definitions(srup_engine PUBLIC SRUP_HAVE_INT8=1)
 endif()
 

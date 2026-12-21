@@ -118,6 +118,7 @@ void Transformer::load(const SafeTensors& st, Int8Path int8) {
     // INT8 ConvRot files: the block linears either stay INT8 (W8A8) or are dequantized to BF16 at load
     const bool int8_file = info_.precision == Precision::Int8ConvRot;
     w8a8_ = int8_file && int8 == Int8Path::Fused && have_w8a8();
+    if (w8a8_) w8a8_init();
     group_ = info_.convrot_group;
     if (w8a8_ && group_ != 256)
         throw std::runtime_error("transformer: the fused INT8 path needs ConvRot group 256, the file has " +
@@ -383,6 +384,16 @@ void Transformer::linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffe
         tile_linear(X, w.as<bf16>(), bias, Y, L, N, K, stream);
 }
 
+void Transformer::linear_gelu(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
+                              bf16* Y, int L, int N, int K, cudaStream_t stream) {
+    if (w8a8_) {
+        w8a8_linear_gelu(X, wq.as<int8_t>(), ws.as<float>(), Y, xq_, xs_, L, N, K, group_, stream);
+    } else {
+        tile_linear(X, w.as<bf16>(), nullptr, Y, L, N, K, stream);
+        dit_gelu(Y, static_cast<size_t>(L) * N, stream);
+    }
+}
+
 void Transformer::tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int L, int N, int K,
                               cudaStream_t stream) {
     const LinearBackend b = linear_backend();
@@ -533,9 +544,13 @@ void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* 
         dit_gated_residual_ln_modulate(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, h, L, D,
                                        m + 3 * D, m + 4 * D, kLnEps, stream);
         if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, L, F, D, stream);
-        if (tp) tap("b0_ff_mid", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
-        dit_gelu(ff, static_cast<size_t>(L) * F, stream);
+        if (tp) {  // the dump has the activation before the GELU
+            linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, L, F, D, stream);
+            tap("b0_ff_mid", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
+            dit_gelu(ff, static_cast<size_t>(L) * F, stream);
+        } else {
+            linear_gelu(h, B.ff_in, B.ffi_q, B.ffi_s, ff, L, F, D, stream);
+        }
         if (tp) tap("b0_ff_act", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
         linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, L, D, F, stream);
         if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
@@ -628,8 +643,7 @@ void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, c
         flash_gated_add_ln_modulate(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, h, L, D,
                                     m + 3 * D, m + 4 * D, kLnEps, stream);
         if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, L, Fb, D, stream);
-        dit_gelu(ff, static_cast<size_t>(L) * Fb, stream);
+        linear_gelu(h, B.ff_in, B.ffi_q, B.ffi_s, ff, L, Fb, D, stream);
         linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, L, D, Fb, stream);
         if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
         const bf16* next_mod = nullptr;  // the modulation of the LayerNorm that follows, if it can be fused
