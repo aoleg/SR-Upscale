@@ -715,6 +715,10 @@
                                 <MenuFlyoutItem x:Uid="QueueDiscardItem" Click="OnQueueDiscardClick">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE894;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
+                                <!-- A finished video that ended a fragmented MP4: the offer's rewrite, at any time later (OffersRewrite). -->
+                                <MenuFlyoutItem x:Uid="QueueRewriteItem" Click="OnQueueRewriteClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AB;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                             </MenuFlyout>
                         </ListView.Resources>
                         <ListView.ItemTemplate>

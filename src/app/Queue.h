@@ -60,6 +60,10 @@ namespace srup_app
         bool jobEncodeKnown = false;
         ResolvedVideo jobEncode;
         std::wstring jobEncodingNote;
+        // Finished as an MP4 made in more than one session (a fragmented MP4) and not rewritten since: the row offers
+        // the rewrite as a standard MP4 (OffersRewrite). Known only for a job finished while the row is in the queue.
+        bool endedFragmented = false;
+        bool rewriting = false; // its output is being rewritten now
         bool interrupted = false; // resumed at least once: an MP4 output ends fragmented
     };
 
@@ -82,6 +86,10 @@ namespace srup_app
         VideoItem video;         // kind Video only
         bool pasted = false;     // a pasted picture: its result is not saved automatically (it has no folder of its own)   // a dropped result whose original was not found: shown as it is, not upscaled (UI design 6.2)
     };
+
+    // The row's "Rewrite as standard MP4": a finished video whose MP4 ended fragmented, not rewritten since, not being
+    // rewritten now, and whose output is still there (`outputExists`, asked by the caller). Never for MKV.
+    bool OffersRewrite(QueueItem const& item, bool outputExists);
 
     // Answers "does this file carry an SR Upscale record?" (section 6.1).
     using RecordProbe = std::function<bool(std::wstring const& path)>;

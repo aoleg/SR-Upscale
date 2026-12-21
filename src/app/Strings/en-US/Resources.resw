@@ -327,6 +327,7 @@
   <data name="PlayerTestFailed" xml:space="preserve"><value>The test video could not be opened: {0}</value></data>
   <data name="QueueClearItem.Text" xml:space="preserve"><value>Clear all</value></data>
   <data name="QueueContinueItem.Text" xml:space="preserve"><value>Continue</value></data>
+  <data name="QueueRewriteItem.Text" xml:space="preserve"><value>Rewrite as standard MP4</value></data>
   <data name="QueueDiscardItem.Text" xml:space="preserve"><value>Discard the unfinished video</value></data>
   <data name="QueueDone" xml:space="preserve"><value>, {0} done</value></data>
   <data name="QueueFilesMany" xml:space="preserve"><value>{0} files</value></data>
@@ -594,7 +595,7 @@
   <data name="VideoQualitySmall.Content" xml:space="preserve"><value>Small files</value></data>
   <data name="VideoRewriteAsk" xml:space="preserve"><value>{0} was made in more than one session, so it is a fragmented MP4. Most players play it; some TVs and editors may not. Rewrite it as a standard MP4? It is copied once, not encoded again.</value></data>
   <data name="VideoRewriteFailed" xml:space="preserve"><value>{0} could not be rewritten: {1}</value></data>
-  <data name="VideoRewriteNo" xml:space="preserve"><value>Leave it as it is</value></data>
+  <data name="VideoRewriteNo" xml:space="preserve"><value>Leave as is</value></data>
   <data name="VideoRewriteYes" xml:space="preserve"><value>Rewrite as standard MP4</value></data>
   <data name="VideoRewriting" xml:space="preserve"><value>Rewriting {0} as a standard MP4...</value></data>
   <data name="VideoRewritten" xml:space="preserve"><value>{0} is now a standard MP4.</value></data>

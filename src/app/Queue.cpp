@@ -309,4 +309,12 @@ namespace srup_app
     {
         return static_cast<size_t>(std::count_if(m_items.begin(), m_items.end(), [&](QueueItem const& q) { return q.state == state; }));
     }
+
+    bool OffersRewrite(QueueItem const& item, bool outputExists)
+    {
+        std::wstring const& out = item.outputPath;
+        bool const mp4 = out.size() > 4 && _wcsicmp(out.c_str() + out.size() - 4, L".mp4") == 0;
+        return item.kind == ItemKind::Video && item.state == ItemState::Saved && item.video.endedFragmented && !item.video.rewriting && mp4 &&
+               item.video.jobFile.empty() && outputExists;
+    }
 }

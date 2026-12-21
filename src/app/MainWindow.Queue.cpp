@@ -454,7 +454,8 @@ namespace winrt::SRUpscale::implementation
             return q.state == ItemState::Decoding || q.state == ItemState::Running || q.state == ItemState::Saving;
         };
         items.GetAt(0).as<MenuFlyoutItem>().IsEnabled(item && item->state == ItemState::Saved && !item->outputPath.empty());
-        items.GetAt(1).as<MenuFlyoutItem>().IsEnabled(item && !busy(*item));
+        // A paused video keeps its row (Queue::Remove): its job is discarded or continued, not dropped from the list.
+        items.GetAt(1).as<MenuFlyoutItem>().IsEnabled(item && !busy(*item) && !(item->kind == ItemKind::Video && item->state == ItemState::Paused));
         auto const& all = m_queue.Items();
         items.GetAt(2).as<MenuFlyoutItem>().IsEnabled(!m_queue.Skipped().empty() ||
                                                       std::any_of(all.begin(), all.end(), [&](QueueItem const& q) { return !busy(q); }));
@@ -463,6 +464,9 @@ namespace winrt::SRUpscale::implementation
         bool const running = video && (item->state == ItemState::Running || (m_videoJob && m_videoItem == item->id && m_videoJob->State() == VideoJobState::Running));
         items.GetAt(3).Visibility(video && item->state == ItemState::Paused ? Visibility::Visible : Visibility::Collapsed);
         items.GetAt(4).Visibility(video && !item->video.jobFile.empty() && !running ? Visibility::Visible : Visibility::Collapsed);
+        // A finished video that ended a fragmented MP4: its rewrite as a standard MP4, also after the offer is gone.
+        bool const rewrite = video && OffersRewrite(*item, GetFileAttributesW(item->outputPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+        items.GetAt(5).Visibility(rewrite ? Visibility::Visible : Visibility::Collapsed);
     }
 
     void MainWindow::OnQueueKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)

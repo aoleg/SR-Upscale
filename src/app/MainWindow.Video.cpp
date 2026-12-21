@@ -663,6 +663,8 @@ namespace winrt::SRUpscale::implementation
                 item->state = ItemState::Saved;
                 item->outputPath = p.outputPath;
                 item->video.jobFile.clear();
+                item->video.endedFragmented = p.interrupted && p.outputPath.size() > 4 &&
+                                              _wcsicmp(p.outputPath.c_str() + p.outputPath.size() - 4, L".mp4") == 0;
                 item->error.clear();
             }
             RefreshRow(id);
@@ -836,6 +838,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnRowDiscardClick(IInspectable const& sender, RoutedEventArgs const&) { DiscardVideo(RowIdOf(sender)); }
     void MainWindow::OnQueueContinueClick(IInspectable const&, RoutedEventArgs const&) { ContinueVideo(m_menuItemId); }
     void MainWindow::OnQueueDiscardClick(IInspectable const&, RoutedEventArgs const&) { DiscardVideo(m_menuItemId); }
+    void MainWindow::OnQueueRewriteClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (QueueItem const* item = m_queue.Find(m_menuItemId); item && OffersRewrite(*item, Exists(item->outputPath))) RewriteVideo(item->outputPath);
+    }
 
     // ---- the rewrite of an interrupted MP4 ----------------------------------------------------------------------------
 
@@ -858,6 +864,7 @@ namespace winrt::SRUpscale::implementation
             s->second.after = nullptr;
             ReopenPlayer(owner);
         }
+        if (QueueItem* o = m_queue.Find(owner)) o->video.rewriting = true; // the row's action waits for it
         ++m_rewrites->running;
         [](std::shared_ptr<VideoBackend> backend, std::wstring path, uint64_t owner, std::shared_ptr<RewriteState> state, weak_ref<MainWindow> weak,
            Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
@@ -868,6 +875,11 @@ namespace winrt::SRUpscale::implementation
             dispatcher.TryEnqueue([weak, path, ok, error, owner] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
+                if (QueueItem* o = self->m_queue.Find(owner))
+                {
+                    o->video.rewriting = false;
+                    if (ok) o->video.endedFragmented = false; // a standard MP4 now; a failed or cancelled one may be tried again
+                }
                 if (owner) self->RefreshVideoSources(owner, true);
                 if (ok) self->ShowMessage(StrF(L"VideoRewritten", {NameOf(path)}), InfoBarSeverity::Success);
                 else self->ShowMessage(StrF(L"VideoRewriteFailed", {NameOf(path), Wide(error)}), InfoBarSeverity::Error);
