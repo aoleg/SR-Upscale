@@ -167,7 +167,7 @@ namespace srup_app
     std::wstring DescribeModel(srup_file_info const& info)
     {
         std::wstring s = info.precision == SRUP_PRECISION_INT8_CONVROT ? L"INT8" : L"BF16";
-        s += info.generation == SRUP_GEN_A ? L", art0123 repack" : L", official";
+        s += info.generation == SRUP_GEN_A ? L", art0123 repack" : IsFlash(info) ? L", Flash 2B" : L", official";
         s += L", " + FormatBytes(info.file_bytes);
         return s;
     }

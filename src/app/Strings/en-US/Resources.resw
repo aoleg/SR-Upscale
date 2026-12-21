@@ -72,8 +72,12 @@
   <data name="DownloadButton" xml:space="preserve"><value>Download ({0})</value></data>
   <data name="DownloadCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="DownloadConnecting" xml:space="preserve"><value>{0}: connecting…</value></data>
+  <data name="DownloadFlashBf16Command" xml:space="preserve"><value>Download Flash BF16 model ({0})...</value></data>
+  <data name="DownloadFlashInt8Command" xml:space="preserve"><value>Download Flash INT8 model ({0})...</value></data>
   <data name="DownloadInt8Command" xml:space="preserve"><value>Download INT8 model ({0})...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
+  <data name="DownloadNameFlashBf16" xml:space="preserve"><value>Flash BF16 model</value></data>
+  <data name="DownloadNameFlashInt8" xml:space="preserve"><value>Flash INT8 model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
   <data name="DownloadNameTaef1" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
@@ -95,7 +99,7 @@
   <data name="EmptyHintText" xml:space="preserve"><value>Drop images or a folder anywhere on this window, or use Open.</value></data>
   <data name="EngineMissingMessage" xml:space="preserve"><value>srupengine.dll is not in the program folder. Copy the whole SR Upscale folder again.</value></data>
   <data name="EngineMissingTitle" xml:space="preserve"><value>Engine not found</value></data>
-  <data name="EngineNote.Text" xml:space="preserve"><value>With FlashAttention-2 off, the reference attention kernel is used. With fused INT8 kernels off, an INT8 checkpoint is expanded to BF16 when it loads. Changing these discards computed tiles.</value></data>
+  <data name="EngineNote.Text" xml:space="preserve"><value>With FlashAttention-2 off, the reference attention kernel is used. With fused INT8 kernels off, an INT8 checkpoint is expanded to BF16 when it loads. Changing these discards computed tiles. Flash models use their own attention and no tiles: these switches (except fused INT8) and the tile overlap do not apply to them.</value></data>
   <data name="EngineSection.Text" xml:space="preserve"><value>Engine</value></data>
   <data name="EngineUnusableMessage" xml:space="preserve"><value>srupengine.dll could not be loaded ({0}). Copy the whole SR Upscale folder again.</value></data>
   <data name="EngineUnusableTitle" xml:space="preserve"><value>Engine cannot start</value></data>
@@ -110,7 +114,7 @@
   <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
   <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
   <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
-  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about 30% faster and needs about 0.9 GB less graphics memory. Results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
+  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about 30% faster and needs about 0.9 GB less graphics memory. Results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. With a Flash model it makes the whole picture about twice as fast, without the darkening: Flash corrects the colors itself. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
   <data name="FastVaeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FastVaeSwitch.Header" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
@@ -130,6 +134,7 @@
   <data name="FitStretch.Content" xml:space="preserve"><value>Stretch</value></data>
   <data name="FlashAttentionSwitch.Header" xml:space="preserve"><value>FlashAttention-2</value></data>
   <data name="FlashAttentionSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>FlashAttention-2</value></data>
+  <data name="FlashMemoryWarning" xml:space="preserve"><value>This picture may not fit on the graphics card: Flash needs about {0} for it, and {1} is free. A smaller size, or the 4B model (which works in tiles), needs less.</value></data>
   <data name="FolderMissingMessage" xml:space="preserve"><value>The models folder {0} does not exist. If it is on a drive that is not connected, connect it; otherwise choose another folder.</value></data>
   <data name="FolderMissingTitle" xml:space="preserve"><value>Models folder not found</value></data>
   <data name="FormatCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File format</value></data>
@@ -146,9 +151,18 @@
   <data name="GpuList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Graphics cards</value></data>
   <data name="GpuMemory" xml:space="preserve"><value>{0} GB</value></data>
   <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
-  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
+  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model. A Flash model upscales on the first card only.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="ModelGpuFlashOne" xml:space="preserve"><value>Flash upscales on one card: {0}.</value></data>
+  <data name="MsgFlashNoMemory" xml:space="preserve"><value>Flash needs more graphics memory the larger the picture: a smaller size (Resize before), or the 4B model, which works in tiles, needs less.</value></data>
+  <data name="OfficialFlashBf16Caption" xml:space="preserve"><value>The 2B model: about twice as fast, and it upscales the whole picture at once, on one card. Needs about {0} of graphics memory for a 1024 x 1024 result, more for larger ones.</value></data>
+  <data name="OfficialFlashBf16Title" xml:space="preserve"><value>Flash BF16 model, official</value></data>
+  <data name="OfficialFlashInt8Caption" xml:space="preserve"><value>The 2B model: about twice as fast, and it upscales the whole picture at once, on one card. Needs about {0} of graphics memory for a 1024 x 1024 result, more for larger ones.</value></data>
+  <data name="OfficialFlashInt8Title" xml:space="preserve"><value>Flash INT8 model, official</value></data>
+  <data name="QueueStateWhole" xml:space="preserve"><value>Upscaling the whole picture</value></data>
+  <data name="RunStatusWhole" xml:space="preserve"><value>{0}: the whole picture in one pass</value></data>
+  <data name="RunStatusWholeLeft" xml:space="preserve"><value>{0}: the whole picture in one pass, about {1} left</value></data>
   <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
   <data name="SendToNote.Text" xml:space="preserve"><value>Select pictures or folders in Explorer, right-click, Send to, SR Upscale: they join the queue of the open window, or open one. Only this copy of SR Upscale is added.</value></data>
   <data name="SendToSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>
@@ -468,4 +482,5 @@
   <data name="ViewerStatusZoom" xml:space="preserve"><value>{0} %</value></data>
   <data name="ViewerTooLarge" xml:space="preserve"><value>“{0}” is too large to show with the memory available.</value></data>
   <data name="ViewerUnreadable" xml:space="preserve"><value>{0}: Windows cannot read this file as an image</value></data>
+  <data name="WholePictureCount" xml:space="preserve"><value>The whole picture in one pass</value></data>
 </root>

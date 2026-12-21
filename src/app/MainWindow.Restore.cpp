@@ -36,6 +36,7 @@ namespace winrt::SRUpscale::implementation
         {
             std::wstring kind = r.modelPrecision == "bf16" ? L"BF16" : r.modelPrecision.rfind("int8", 0) == 0 ? L"INT8" : FromUtf8(r.modelPrecision);
             if (r.modelGeneration == "A") kind += L" art0123";
+            if (r.modelGeneration == "F") kind += L" Flash 2B";
             if (r.modelName.empty()) return kind;
             return kind.empty() ? FromUtf8(r.modelName) : kind + L" (" + FromUtf8(r.modelName) + L")";
         }
@@ -163,7 +164,7 @@ namespace winrt::SRUpscale::implementation
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
 
-        // The model: the same file by fingerprint, else one of the same name and precision.
+        // The model: the same file by fingerprint, else one of the same name, precision and kind (Flash or not).
         int32_t match = -1;
         for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
             if (!r.modelFingerprint.empty() && r.modelFingerprint == m_catalog.transformers[i].info.fingerprint) match = int32_t(i);
@@ -171,7 +172,8 @@ namespace winrt::SRUpscale::implementation
         {
             auto const& m = m_catalog.transformers[i];
             if (!r.modelName.empty() && _wcsicmp(FileNameOnly(m.path).c_str(), FromUtf8(r.modelName).c_str()) == 0 &&
-                (r.modelPrecision != "bf16") == (m.info.precision != SRUP_PRECISION_BF16))
+                (r.modelPrecision != "bf16") == (m.info.precision != SRUP_PRECISION_BF16) &&
+                (r.modelGeneration.empty() || (r.modelGeneration == "F") == IsFlash(m.info)))
                 match = int32_t(i);
         }
 
@@ -186,11 +188,12 @@ namespace winrt::SRUpscale::implementation
         CheckScaleForModel();
         UpdateScaleButtons();
 
-        // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
+        // The kernel choices are about the machine, not the picture: shown when they differ, not applied. Flash has
+        // one attention kernel of its own (neighbourhood attention): no choice to compare.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
         bool const int8Model = r.modelPrecision.rfind("int8", 0) == 0;
-        if ((!r.engineAttention.empty() && r.engineAttention != attention) ||
+        if ((!r.engineAttention.empty() && r.modelGeneration != "F" && r.engineAttention != attention) ||
             (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 

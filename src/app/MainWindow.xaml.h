@@ -183,6 +183,9 @@ namespace winrt::SRUpscale::implementation
         void RefreshModelMemory();
         void RefreshGpus();
         srup_app::GpuChoice ChosenGpus() const;
+        // The cards the selected model goes on: the chosen ones, or only the first of them for Flash (one card).
+        srup_app::GpuChoice ModelGpus() const;
+        bool FlashSelected() const; // the selected model is Flash: whole-picture jobs
         std::wstring CardName(int32_t device) const;
         std::wstring CardList(std::vector<int32_t> const& devices) const;
         std::wstring LoadedStatusText() const;
@@ -268,10 +271,17 @@ namespace winrt::SRUpscale::implementation
         int32_t ColorizeDevice() const;
         bool ColorReady(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
-        // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
+        // The tiles a file of this size will take with the current settings (0 when unknown or skipped); for Flash its
+        // progress units (QueueItem::whole).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
+        // The grid for an input size and scale with the selected model: tiled, or one whole picture for Flash.
+        bool GridFor(srup_app::PixelSize input, int32_t scale, srup_grid& grid) const;
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
         bool CurrentGrid(srup_grid& grid) const;
+        // A file's tile counts from its job (whole-picture jobs: in progress units, QueueItem::whole).
+        static void SetItemTiles(srup_app::QueueItem& item, srup_app::EngineJob const& job);
+        // While a whole picture is being upscaled no tile arrives: its share of the bar follows the time measured.
+        void TickWholeProgress();
         // Auto with a copy of the folder tree: a line in the copy's report (Report.h).
         void AppendReport(uint64_t id, char const* status, std::wstring const& note);
         static std::wstring AutoDetail(srup_app::InputPlan const& plan);
@@ -433,6 +443,8 @@ namespace winrt::SRUpscale::implementation
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
+        std::chrono::steady_clock::time_point m_itemStart{}; // the running file's start (whole pictures: TickWholeProgress)
+        uint64_t m_keptPreview = 0; // a whole-picture preview of a file in the run, left to finish (StartRun)
         int32_t m_tilesSinceMark = 0; // tiles seen since m_lastTileAt (the time per tile is measured over one tile per card)
         std::set<std::wstring> m_reserved; // output names given in this run
         std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run
@@ -459,6 +471,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_wholeTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;
         std::shared_ptr<srup_app::TileOrder> m_previewOrder;
         bool m_previewFocusSet = false;
