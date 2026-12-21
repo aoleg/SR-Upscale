@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "dit.h"
+#include "flash_pipeline.h"
 #include "int8_attention.h"
 #include "linear_backend.h"
 #include "w8a8.h"
@@ -53,6 +55,11 @@ uint64_t align256(uint64_t b) { return (b + 255) / 256 * 256; }
 // weights and 70 MiB below with fused INT8 weights, against 81 and 76 MiB from this rule.
 constexpr uint64_t kPage = 2 * kMiB;
 uint64_t paged(uint64_t b) { return b > kPage ? (b + kPage - 1) / kPage * kPage : b; }
+// the per-tile buffers of a run (api_engine.cpp: allocated for the largest tile, whatever the plan)
+uint64_t tile_buffer_bytes() {
+    const uint64_t P = static_cast<uint64_t>(kMaxTileOut) * kMaxTileOut;
+    return 3 * P * 4 + 16 * (P / 64) * (2 + 4 + 4 + 4) + 3 * P * 2;
+}
 }  // namespace
 
 uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
@@ -103,10 +110,35 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, i
     const uint64_t arena = std::max(vae, tr);
     // per tile, allocated for the largest tile: bicubic input (float32 RGB), mode (BF16), scaled latent,
     // prediction, corrected latent (float32), decoded tile (BF16 RGB)
-    const uint64_t P = static_cast<uint64_t>(kMaxTileOut) * kMaxTileOut;
-    const uint64_t tile = 3 * P * 4 + 16 * (P / 64) * (2 + 4 + 4 + 4) + 3 * P * 2;
-    return arena + tile + (tiny ? 0 : kGnScratch);
+    return arena + tile_buffer_bytes() + (tiny ? 0 : kGnScratch);
 }
+
+uint64_t whole_device_bytes(const TransformerInfo& t, int W, int H, int scale, bool fused, bool tiny) {
+    // the VAE runs in tiles of at most 1024 px (flash_vae_grid): its lease as for one such tile, TAEF1's when tiny
+    return flash_arena_bytes(t, H, W, scale, fused, tiny ? kTaeArena : kVaeArena) + flash_buffer_bytes(H, W, scale) +
+           (tiny ? 0 : kGnScratch) + tile_buffer_bytes();
+}
+
+const TransformerInfo& flash_model_shape() {
+    static const TransformerInfo t = [] {
+        TransformerInfo i;
+        i.flash = true;
+        i.model_dim = 2560;
+        i.heads = 20;
+        i.ff_dim = 8960;
+        i.block_heads = {20};
+        i.block_ff = {8960};
+        return i;
+    }();
+    return t;
+}
+
+bool whole_within_limits(int W, int H, int scale) {
+    return W >= 1 && H >= 1 && W <= 2048 && H <= 2048 && static_cast<int64_t>(W) * scale <= 8192 &&
+           static_cast<int64_t>(H) * scale <= 8192;
+}
+
+uint64_t whole_headroom_bytes(uint64_t device_total) { return kDeviceMargin + 384 * kMiB + device_total / 20; }
 
 uint64_t runtime_device_bytes(bool fused) { return fused ? kRuntimeFused : kRuntime; }
 uint64_t load_extra_bytes(bool fused) { return fused ? kLoadExtraFused : kLoadExtra; }

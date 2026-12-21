@@ -136,7 +136,10 @@ int window_table_mismatches() {
 }
 
 Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s) {
-    grid_ = make_grid(W, H, s.scale, s.overlap, s.tiling == SRUP_TILING_GRID1024 ? Tiling::Grid1024 : Tiling::Fitted);
+    grid_ = make_grid(W, H, s.scale, s.overlap,
+                      s.tiling == SRUP_TILING_GRID1024 ? Tiling::Grid1024
+                      : s.tiling == SRUP_TILING_WHOLE  ? Tiling::Whole
+                                                       : Tiling::Fitted);
     win_x_ = window_values(grid_.tile_w);
     win_y_ = grid_.tile_h == grid_.tile_w ? win_x_ : window_values(grid_.tile_h);
     // planar float32 v / 255 (as the reference's NumPy conversion), replicate-padded to at least one tile
@@ -211,7 +214,8 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         std::lock_guard lk(binding_mutex);
         flash = binding.bound && binding.transformer.variant == SRUP_VARIANT_FLASH;
     }
-    if (flash && !partial && !bicubic) {
+    // (a whole picture's one tile has had the wavelet step on the device: flash_pipeline.h)
+    if (flash && !partial && !bicubic && g.tiling != Tiling::Whole) {
         blend_wavelet(o, r, cancel);
         return;
     }
