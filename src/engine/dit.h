@@ -87,8 +87,9 @@ private:
     void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int L, int N, int K,
                      cudaStream_t stream);
     void attention(const bf16* qkv, bf16* out, int L, cudaStream_t stream);
-    // Flash's blocks on the float32 residual x32_ (tokens th x tw, timestep row idx).
-    void flash_blocks(int th, int tw, int idx, cudaStream_t stream);
+    // Flash's blocks on the float32 residual x32_ (tokens th x tw, timestep row idx), ending with the output
+    // LayerNorm (modulation final_mod) of the last block's result in h_.
+    void flash_blocks(int th, int tw, int idx, const bf16* final_mod, cudaStream_t stream);
     // The RoPE table for an h x w token grid (rebuilt when the grid changes).
     void rope_for(int th, int tw, cudaStream_t stream);
     void tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,

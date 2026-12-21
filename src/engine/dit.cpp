@@ -458,22 +458,25 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
     if (flash) {
         dit_bf16_to_f32_2d(x, D, x32_, L, D, stream);
         tap("patch_embed", x32_, DType::F32, {1, L, D}, LD * 4, stream);
-        flash_blocks(lh / 2, lw / 2, idx, stream);
-        tap("final_in", x32_, DType::F32, {1, L, D}, LD * 4, stream);
+        // the last block's closing update and the output LayerNorm into h run as one kernel
         const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
-        flash_ln_modulate(x32_, h, L, D, om, om + D, kLnEps, stream);
+        flash_blocks(lh / 2, lw / 2, idx, om, stream);
+        tap("final_in", x32_, DType::F32, {1, L, D}, LD * 4, stream);
         tile_linear(h, out_w_.as<bf16>(), out_b_.as<bf16>(), tok_out_, L, kPatchFeatures, D, stream);
         dit_unpatchify(tok_out_, pred, 16, lh, lw, stream);
         return;
     }
     tap("patch_embed", x, DType::BF16, {1, L, D}, LD * 2, stream);
 
-    for (int bi = 0; bi < static_cast<int>(blocks_.size()); ++bi) {
+    // as in flash_blocks: each gated residual update is fused with the modulated LayerNorm that follows it
+    const int nblocks = static_cast<int>(blocks_.size());
+    const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
+    for (int bi = 0; bi < nblocks; ++bi) {
         cancel_points_.point(stream);
         const Block& B = blocks_[bi];
         const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
         const bool tp = bi == 0 && dbg_;
-        dit_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
+        if (bi == 0) dit_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
         if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, L, 3 * D, D, stream);
         dit_qk_norm_rope(qkv, L, heads_, 3 * D, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
@@ -483,8 +486,8 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
         if (tp) tap("b0_attn_core", att, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, L, D, D, stream);
         if (tp) tap("b0_attn_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        dit_gated_residual(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, L, D, stream);
-        dit_ln_modulate(x, h, L, D, m + 3 * D, m + 4 * D, kLnEps, stream);
+        dit_gated_residual_ln_modulate(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, h, L, D,
+                                       m + 3 * D, m + 4 * D, kLnEps, stream);
         if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, L, F, D, stream);
         if (tp) tap("b0_ff_mid", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
@@ -492,7 +495,9 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
         if (tp) tap("b0_ff_act", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
         linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, L, D, F, stream);
         if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        dit_gated_residual(x, h, m + 5 * D, nullptr, L, D, stream);
+        const bf16* next_mod =
+            bi + 1 == nblocks ? om : blocks_[bi + 1].mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        dit_gated_residual_ln_modulate(x, h, m + 5 * D, nullptr, h, L, D, next_mod, next_mod + D, kLnEps, stream);
         if (tap_block(bi)) {
             char name[32];
             std::snprintf(name, sizeof name, "block%02d_out", bi);
@@ -500,15 +505,13 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
         }
     }
     tap("final_in", x, DType::BF16, {1, L, D}, LD * 2, stream);
-    const bf16* om = out_mod_.as<bf16>() + static_cast<size_t>(idx) * 2 * D;
-    dit_ln_modulate(x, h, L, D, om, om + D, kLnEps, stream);
     tile_linear(h, out_w_.as<bf16>(), out_b_.as<bf16>(), tok_out_, L, kPatchFeatures, D, stream);
     dit_unpatchify(tok_out_, pred, 16, lh, lw, stream);
 }
 
 // fast.predict for Flash: the residual stays float32; each block's inputs are rounded to BF16 after the modulated
 // LayerNorm, its outputs added back in float32 (gate, then the cross-attention bias); the bridge before block 35.
-void Transformer::flash_blocks(int th, int tw, int idx, cudaStream_t stream) {
+void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, cudaStream_t stream) {
     const int L = th * tw, D = D_;
     const size_t LD = static_cast<size_t>(L) * D;
     float* x = x32_;
@@ -518,7 +521,12 @@ void Transformer::flash_blocks(int th, int tw, int idx, cudaStream_t stream) {
     bf16* ff = ff_;
     const int win = na2d_window(th, tw);
     const float att_scale = static_cast<float>(1.0 / std::sqrt(static_cast<double>(kHeadDim)));
-    for (int bi = 0; bi < static_cast<int>(blocks_.size()); ++bi) {
+    const int nblocks = static_cast<int>(blocks_.size());
+    // each gated update of x is fused with the modulated LayerNorm that follows it (bit-identical to the two
+    // kernels): the feed-forward's update with the next block's first one, or after the last block with the
+    // output's; h_ready: h already holds this block's attention input
+    bool h_ready = false;
+    for (int bi = 0; bi < nblocks; ++bi) {
         cancel_points_.point(stream);
         const Block& B = blocks_[bi];
         const int I = B.heads * kHeadDim, Fb = B.ff;
@@ -531,7 +539,8 @@ void Transformer::flash_blocks(int th, int tw, int idx, cudaStream_t stream) {
         }
         const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
         const bool tp = bi == 0 && dbg_;
-        flash_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
+        if (!h_ready) flash_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
+        h_ready = false;
         if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, L, 3 * I, D, stream);
         dit_qk_norm_rope(qkv, L, B.heads, 3 * I, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
@@ -543,14 +552,24 @@ void Transformer::flash_blocks(int th, int tw, int idx, cudaStream_t stream) {
         if (tp) tap("b0_attn_core", att, DType::BF16, {1, L, I}, LI * 2, stream);
         linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, L, D, I, stream);
         if (tp) tap("b0_attn_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        flash_gated_add(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, L, D, stream);
-        flash_ln_modulate(x, h, L, D, m + 3 * D, m + 4 * D, kLnEps, stream);
+        flash_gated_add_ln_modulate(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, h, L, D,
+                                    m + 3 * D, m + 4 * D, kLnEps, stream);
         if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.ff_in, B.ffi_q, B.ffi_s, nullptr, ff, L, Fb, D, stream);
         dit_gelu(ff, static_cast<size_t>(L) * Fb, stream);
         linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, L, D, Fb, stream);
         if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        flash_gated_add(x, h, m + 5 * D, nullptr, L, D, stream);
+        const bf16* next_mod = nullptr;  // the modulation of the LayerNorm that follows, if it can be fused
+        if (bi + 1 == nblocks)
+            next_mod = final_mod;
+        else if (bi + 1 != kFlashBridgeBlock)
+            next_mod = blocks_[bi + 1].mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        if (next_mod) {
+            flash_gated_add_ln_modulate(x, h, m + 5 * D, nullptr, h, L, D, next_mod, next_mod + D, kLnEps, stream);
+            h_ready = true;
+        } else {
+            flash_gated_add(x, h, m + 5 * D, nullptr, L, D, stream);
+        }
         if (tap_block(bi)) {
             char name[32];
             std::snprintf(name, sizeof name, "block%02d_out", bi);

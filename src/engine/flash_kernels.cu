@@ -3,6 +3,8 @@
 #include <cfloat>
 #include <cmath>
 
+#include "ln_rows.cuh"
+
 namespace srup {
 
 namespace {
@@ -70,6 +72,61 @@ __global__ void gated_add_kernel(float* __restrict__ x, const bf16* __restrict__
         float v = __fadd_rn(x[i], __fmul_rn(bf(y[i]), bf(gate[d])));
         if (bias) v = __fadd_rn(v, bias[d]);
         x[i] = v;
+    }
+}
+
+// ln_mod_f32_kernel, and with kGated the gated_add_kernel before it, for rows of up to lnrows::kMaxD: one warp
+// per row (see ln_rows.cuh), bit-identical to the two kernels run one after the other. With kGated the row is
+// updated in x (x + y * gate, then + bias if given) and normalized from the registers.
+template <bool kGated>
+__global__ void __launch_bounds__(lnrows::kRowsPerBlock * 32, lnrows::kMinBlocks)
+    ln_mod_f32_rows_kernel(float* __restrict__ x, const bf16* y, const bf16* __restrict__ gate,
+                           const float* __restrict__ bias, bf16* h, int rows, int D,
+                           const bf16* __restrict__ shift, const bf16* __restrict__ scale, float eps) {
+    using namespace lnrows;
+    const int row = blockIdx.x * kRowsPerBlock + threadIdx.x / 32, lane = threadIdx.x % 32;
+    if (row >= rows) return;
+    float* xr = x + static_cast<size_t>(row) * D;
+    const bf16* yr = kGated ? y + static_cast<size_t>(row) * D : nullptr;
+    // y may be the same buffer as h: all of the row's y is read before anything is written
+    float v[kVirtWarps][kPer];
+    if (kGated) {
+#pragma unroll
+        for (int k = 0; k < kPer; ++k)
+#pragma unroll
+            for (int w = 0; w < kVirtWarps; ++w)
+                if (elem(w, k, lane) < D) v[w][k] = bf(yr[elem(w, k, lane)]);
+    }
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+#pragma unroll
+        for (int w = 0; w < kVirtWarps; ++w) {
+            const int i = elem(w, k, lane);
+            if (i < D) {
+                float a = xr[i];
+                if (kGated) {
+                    a = __fadd_rn(a, __fmul_rn(v[w][k], bf(gate[i])));
+                    if (bias) a = __fadd_rn(a, bias[i]);
+                    xr[i] = a;
+                }
+                v[w][k] = a;
+            }
+        }
+    }
+    float mean_f, rstd;
+    row_stats(v, D, lane, eps, mean_f, rstd);
+    bf16* hr = h + static_cast<size_t>(row) * D;
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+#pragma unroll
+        for (int w = 0; w < kVirtWarps; ++w) {
+            const int i = elem(w, k, lane);
+            if (i < D) {
+                const float n = __fmul_rn(__fsub_rn(v[w][k], mean_f), rstd);
+                const float t = __fmul_rn(n, __fadd_rn(1.0f, bf(scale[i])));
+                hr[i] = tobf(__fadd_rn(t, bf(shift[i])));
+            }
+        }
     }
 }
 
@@ -326,7 +383,13 @@ __global__ void __launch_bounds__(fna::kWarps * 32)
 void flash_ln_modulate(const float* x, bf16* y, int rows, int D, const bf16* shift, const bf16* scale, float eps,
                        cudaStream_t stream) {
     SRUP_REQUIRE(D <= kThreads * kLnMaxPer, "flash_ln_modulate: row too long");
-    ln_mod_f32_kernel<<<rows, kThreads, 0, stream>>>(x, y, D, shift, scale, eps);
+    if (D <= lnrows::kMaxD) {
+        const unsigned blocks = static_cast<unsigned>((rows + lnrows::kRowsPerBlock - 1) / lnrows::kRowsPerBlock);
+        ln_mod_f32_rows_kernel<false><<<blocks, lnrows::kRowsPerBlock * 32, 0, stream>>>(
+            const_cast<float*>(x), nullptr, nullptr, nullptr, y, rows, D, shift, scale, eps);
+    } else {
+        ln_mod_f32_kernel<<<rows, kThreads, 0, stream>>>(x, y, D, shift, scale, eps);
+    }
     SRUP_CHECK_LAUNCH();
 }
 
@@ -334,6 +397,19 @@ void flash_gated_add(float* x, const bf16* y, const bf16* gate, const float* bia
                      cudaStream_t stream) {
     const size_t n = static_cast<size_t>(rows) * D;
     gated_add_kernel<<<grid_for(n), kThreads, 0, stream>>>(x, y, gate, bias, n, D);
+    SRUP_CHECK_LAUNCH();
+}
+
+void flash_gated_add_ln_modulate(float* x, const bf16* y, const bf16* gate, const float* bias, bf16* h, int rows,
+                                 int D, const bf16* shift, const bf16* scale, float eps, cudaStream_t stream) {
+    if (D > lnrows::kMaxD) {
+        flash_gated_add(x, y, gate, bias, rows, D, stream);
+        flash_ln_modulate(x, h, rows, D, shift, scale, eps, stream);
+        return;
+    }
+    const unsigned blocks = static_cast<unsigned>((rows + lnrows::kRowsPerBlock - 1) / lnrows::kRowsPerBlock);
+    ln_mod_f32_rows_kernel<true><<<blocks, lnrows::kRowsPerBlock * 32, 0, stream>>>(x, y, gate, bias, h, rows, D,
+                                                                                    shift, scale, eps);
     SRUP_CHECK_LAUNCH();
 }
 

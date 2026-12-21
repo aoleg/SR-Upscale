@@ -30,6 +30,10 @@ void dit_rope_table(const float* args, float2* rope, size_t n, cudaStream_t stre
 void dit_gated_residual(bf16* x, const bf16* y, const bf16* gate, const float* bias, int rows, int D,
                         cudaStream_t stream);
 
+// dit_gated_residual, then dit_ln_modulate of the updated x into h, in one pass over the rows (bit-identical).
+void dit_gated_residual_ln_modulate(bf16* x, const bf16* y, const bf16* gate, const float* bias, bf16* h, int rows,
+                                    int D, const bf16* shift, const bf16* scale, float eps, cudaStream_t stream);
+
 // dst[r, c] = float(src[r * ld_src + c]) for rows x cols; and the reverse with BF16 rounding.
 void dit_bf16_to_f32_2d(const bf16* src, int64_t ld_src, float* dst, int rows, int cols, cudaStream_t stream);
 void dit_f32_to_bf16(const float* src, bf16* dst, size_t n, cudaStream_t stream);
