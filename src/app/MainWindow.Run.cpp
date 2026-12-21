@@ -247,10 +247,12 @@ namespace winrt::SRUpscale::implementation
         std::wstring const videoStillFailed = item->kind == ItemKind::Video ? std::wstring(Str(L"VideoStillFailed")) : std::wstring();
         // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
         // every model's, so that a change of model needs no new one.
-        std::shared_ptr<ColorModels const> colorModels = s.options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
+        // A video's still: none of the Stills group's operations (OptionsFor), so no colour estimates either.
+        UpscaleOptions const options = OptionsFor(id);
+        std::shared_ptr<ColorModels const> colorModels = options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
         int32_t const colorThreads = Ctx().settings.threadCount;
         // Colorize: the black-and-white measure whenever the mode is on, and the selected colorizer's chroma.
-        std::string const colorizeId = s.options.colorRestore != ColorRestoreMode::Never ? SelectedColorizer() : std::string();
+        std::string const colorizeId = options.colorRestore != ColorRestoreMode::Never ? SelectedColorizer() : std::string();
         int32_t const colorizeDevice = ColorizeDevice();
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
@@ -355,7 +357,7 @@ namespace winrt::SRUpscale::implementation
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
             });
-        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, s.options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
+        }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
           still, videoStillFailed);
     }
 
@@ -892,7 +894,7 @@ namespace winrt::SRUpscale::implementation
         if (e.Ok())
         {
             RefreshModelMemory();
-            if (id == m_current && Ctx().settings.options.colorFix == ColorFix::AdaIN) ResyncAfter(true); // exact statistics now
+            if (id == m_current && OptionsFor(id).colorFix == ColorFix::AdaIN) ResyncAfter(true); // exact statistics now
             m_pipeline.RunEnded(id, true, SaveResult(id));
             return PumpRun(); // the PNG is written behind while the next file runs
         }
@@ -1584,9 +1586,15 @@ namespace winrt::SRUpscale::implementation
     // The operations after the model for one file: the settings', plus its colour transform when Restore colors is on.
     // Without an estimate yet, the transform is left off and one is asked for (the view is composed again when it
     // comes); `wait` makes it here and now instead (writing, copying: about 30-65 ms on the CPU).
+    UpscaleOptions MainWindow::OptionsFor(uint64_t id)
+    {
+        QueueItem const* item = m_queue.Find(id);
+        return item && item->kind == ItemKind::Video ? VideoFrameOptions(Ctx().settings.options) : Ctx().settings.options;
+    }
+
     PostOptions MainWindow::PostFor(uint64_t id, bool wait)
     {
-        auto const& o = Ctx().settings.options;
+        UpscaleOptions const o = OptionsFor(id);
         PostOptions post = PostOptionsFrom(o);
         if (o.colorRestore == ColorRestoreMode::Never) return post;
         auto it = m_work.find(id);
@@ -1673,7 +1681,7 @@ namespace winrt::SRUpscale::implementation
     // the file has none for the selected model.
     void MainWindow::EnsureColorEstimate(uint64_t id)
     {
-        auto const& o = Ctx().settings.options;
+        UpscaleOptions const o = OptionsFor(id);
         if (o.colorRestore == ColorRestoreMode::Never) return;
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
         {
@@ -1742,7 +1750,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SyncAfter()
     {
         if (!m_renderer || m_closing) return;
-        auto const& o = Ctx().settings.options;
+        UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
         std::wstring signature, base;
         ItemWork const* work = nullptr;
         QueueItem const* item = m_queue.Find(m_current);

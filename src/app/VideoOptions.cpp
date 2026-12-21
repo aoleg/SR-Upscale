@@ -95,4 +95,15 @@ namespace srup_app
         r.ok = true;
         return r;
     }
+
+    UpscaleOptions VideoFrameOptions(UpscaleOptions o)
+    {
+        o.fidelity = 0;
+        o.sharpen = 0;
+        o.colorFix = ColorFix::None;
+        o.colorRestore = ColorRestoreMode::Never;
+        o.keepTint = 0;
+        o.resize.mode = ResizeMode::None;
+        return o;
+    }
 }

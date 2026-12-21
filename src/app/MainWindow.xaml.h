@@ -292,6 +292,8 @@ namespace winrt::SRUpscale::implementation
         int32_t ColorizeDevice() const;
         bool ColorReady(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
+        // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions).
+        srup_app::UpscaleOptions OptionsFor(uint64_t id);
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.

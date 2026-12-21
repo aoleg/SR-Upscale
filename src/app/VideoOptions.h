@@ -65,4 +65,9 @@ namespace srup_app
     // work falls back the same way. H.265 without the NVIDIA encoder becomes H.264; 10-bit without Main10 becomes 8-bit.
     // Automatic format: MP4, or MKV when the source has audio or subtitles MP4 cannot hold.
     ResolvedVideo ResolveVideo(VideoSettings const& v, EncoderSupport const& e, SourceStreams const& src);
+
+    // The options a video's still is made and shown with: what its job applies to the frames and nothing else. The
+    // size comes from the Videos group and the Creativity from the model's (VideoBackend::PrepareStill); none of the
+    // Stills group applies: no Fidelity, Restore colors, Sharpen or Color fix, and no Resize before.
+    UpscaleOptions VideoFrameOptions(UpscaleOptions o);
 }
