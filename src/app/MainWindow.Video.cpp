@@ -83,10 +83,13 @@ namespace winrt::SRUpscale::implementation
 
     // ---- start and end -------------------------------------------------------------------------------------------
 
-    // The backend, and the jobs left unfinished by an earlier session as paused items.
+    // The backend. No list of unfinished jobs is kept: a job is found again only when its source is opened again
+    // (FindVideoJob, when the video is read). A list left beside the program by an earlier version is deleted.
     void MainWindow::SetupVideo()
     {
         if (m_videoBackend) return;
+        for (wchar_t const* old : {L"unfinished-video-jobs.txt", L"unfinished-videos.txt"})
+            DeleteFileW((Ctx().homeDir + old).c_str());
         // The video module when this build has it; SRUP_VIDEO_BACKEND=fake (or a build without it): the test backend.
         wchar_t choice[16] = {};
         bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
@@ -96,50 +99,54 @@ namespace winrt::SRUpscale::implementation
             Engine* e = engine->load();
             return e && e->CallBlocking(fn);
         };
-        if (!fake) m_videoBackend = std::shared_ptr<VideoBackend>(MakeModuleVideoBackend(Ctx().homeDir, call));
-        if (!m_videoBackend) m_videoBackend = std::shared_ptr<VideoBackend>(MakeFakeVideoBackend(Ctx().homeDir));
-        std::vector<uint64_t> restored;
-        for (std::wstring const& jobFile : m_videoBackend->ListUnfinished())
+        if (!fake) m_videoBackend = std::shared_ptr<VideoBackend>(MakeModuleVideoBackend(std::wstring(), call));
+        if (!m_videoBackend) m_videoBackend = std::shared_ptr<VideoBackend>(MakeFakeVideoBackend(std::wstring()));
+    }
+
+    // The unfinished job of a video opened again: a job file beside where its output goes ("<stem>*.srjob", any
+    // number and container) whose source is this file. Any thread (reads files only); empty when there is none.
+    std::wstring MainWindow::FindVideoJob(std::shared_ptr<VideoBackend> const& backend, std::wstring const& source, std::wstring const& stem,
+                                          VideoJobInfo& info)
+    {
+        if (stem.empty()) return {};
+        size_t const slash = stem.find_last_of(L"\\/");
+        std::wstring const dir = slash == std::wstring::npos ? std::wstring() : stem.substr(0, slash + 1);
+        WIN32_FIND_DATAW fd{};
+        HANDLE const h = FindFirstFileW((stem + L"*.srjob").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return {};
+        std::wstring found;
+        do
         {
-            VideoJobInfo info;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring const jobFile = dir + fd.cFileName;
             std::string error;
-            bool const ok = m_videoBackend->Inspect(jobFile, info, error);
-            QueueItem item;
-            item.kind = ItemKind::Video;
-            item.path = ok ? info.spec.source : jobFile;
-            AddPlan plan;
-            plan.files.push_back(std::move(item));
-            auto ids = m_queue.Add(std::move(plan), true);
-            if (ids.empty()) continue;
-            QueueItem* q = m_queue.Find(ids.front());
-            q->video.jobFile = jobFile;
-            if (!ok)
+            VideoJobInfo i;
+            if (backend->Inspect(jobFile, i, error) && SamePath(i.spec.source, source))
             {
-                q->state = ItemState::Failed;
-                q->error = std::wstring(StrF(L"VideoUnreadableJob", {NameOf(jobFile), Wide(error)}));
-                continue;
+                found = jobFile;
+                info = std::move(i);
             }
-            q->state = ItemState::Paused;
-            q->video.probed = true;
-            q->video.mode = info.spec.mode;
-            q->video.outWidth = info.outWidth;
-            q->video.outHeight = info.outHeight;
-            q->video.frameRate = info.source.frameRate;
-            q->video.framesDone = info.framesDone;
-            q->video.framesTotal = info.source.frameCount;
-            q->video.interrupted = true;
-            SetVideoModel(q->video, info.frameFunction);
-            SetVideoJobEncoding(q->video, info);
-            q->video.framesPerSecond = EstimateVideo(*q, info.source, info.outWidth, info.outHeight);
-            m_videoFacts[q->id] = info.source;
-            m_sizeById[q->id] = {uint32_t(info.source.width), uint32_t(info.source.height)};
-            restored.push_back(q->id);
-        }
-        if (m_queue.Items().empty()) return;
-        for (uint64_t id : restored) RefreshVideoSources(id, false);
-        RefreshQueueRows();
-        if (m_current == 0) ShowItem(m_queue.Items().front().id);
-        UpdateQueueSummary();
+        } while (found.empty() && FindNextFileW(h, &fd));
+        FindClose(h);
+        return found;
+    }
+
+    // A video's item takes the job found for it (FindVideoJob): paused, with what the job keeps.
+    void MainWindow::AttachVideoJob(QueueItem& q, std::wstring const& jobFile, VideoJobInfo const& info)
+    {
+        q.video.jobFile = jobFile;
+        q.state = ItemState::Paused;
+        q.video.mode = info.spec.mode;
+        q.video.outWidth = info.outWidth;
+        q.video.outHeight = info.outHeight;
+        q.video.framesDone = info.framesDone;
+        q.video.interrupted = true;
+        q.video.sizeRefused = false;
+        q.video.sizeRefusal.clear();
+        q.video.planRefusal.clear();
+        SetVideoModel(q.video, info.frameFunction);
+        SetVideoJobEncoding(q.video, info);
+        q.video.framesPerSecond = EstimateVideo(q, info.source, info.outWidth, info.outHeight);
     }
 
     // The window closes: a job running or paused writes what it has in hand and stays to be continued.
@@ -177,20 +184,27 @@ namespace winrt::SRUpscale::implementation
                 continue;
             }
             if (item.state != ItemState::Waiting || !m_videoProbing.insert(item.id).second) continue;
-            [](std::shared_ptr<VideoBackend> backend, std::wstring path, uint64_t id, weak_ref<MainWindow> weak,
+            // Where its output would go, without the number and the extension: an unfinished job is looked for there.
+            std::set<std::wstring> scratch;
+            std::wstring stem = OutputPathFor(item, Ctx().settings, nullptr, scratch, L".mp4");
+            stem.resize(stem.size() - 4);
+            [](std::shared_ptr<VideoBackend> backend, std::wstring path, std::wstring stem, uint64_t id, weak_ref<MainWindow> weak,
                Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
                 co_await resume_background();
                 VideoFacts facts;
                 std::string error;
                 bool const ok = backend->Probe(path, facts, error);
-                dispatcher.TryEnqueue([weak, id, ok, facts = std::move(facts), error = std::move(error)]() mutable {
-                    if (auto self = weak.get()) self->OnVideoProbed(id, ok, std::move(facts), std::move(error));
+                VideoJobInfo info;
+                std::wstring jobFile = ok ? FindVideoJob(backend, path, stem, info) : std::wstring();
+                dispatcher.TryEnqueue([weak, id, ok, facts = std::move(facts), error = std::move(error), jobFile = std::move(jobFile),
+                                       info = std::move(info)]() mutable {
+                    if (auto self = weak.get()) self->OnVideoProbed(id, ok, std::move(facts), std::move(error), jobFile, info);
                 });
-            }(m_videoBackend, item.path, item.id, get_weak(), DispatcherQueue());
+            }(m_videoBackend, item.path, std::move(stem), item.id, get_weak(), DispatcherQueue());
         }
     }
 
-    void MainWindow::OnVideoProbed(uint64_t id, bool ok, VideoFacts facts, std::string error)
+    void MainWindow::OnVideoProbed(uint64_t id, bool ok, VideoFacts facts, std::string error, std::wstring const& jobFile, VideoJobInfo const& job)
     {
         m_videoProbing.erase(id);
         QueueItem* item = m_queue.Find(id);
@@ -210,7 +224,9 @@ namespace winrt::SRUpscale::implementation
             item->video.framesTotal = facts.frameCount;
             m_sizeById[id] = {uint32_t(facts.width), uint32_t(facts.height)};
             m_videoFacts[id] = std::move(facts);
-            PlanVideoItem(*item);
+            // Opened again with its job unfinished: it continues from there (Upscale), or Cancel ends the job.
+            if (!jobFile.empty() && item->video.jobFile.empty()) AttachVideoJob(*item, jobFile, job);
+            else PlanVideoItem(*item);
             RefreshVideoSources(id, false);
         }
         RefreshRow(id);
@@ -778,7 +794,7 @@ namespace winrt::SRUpscale::implementation
         UpdateVideoUi();
     }
 
-    // ---- Pause, Continue, Discard ------------------------------------------------------------------------------------
+    // ---- Pause, Continue, Cancel ------------------------------------------------------------------------------------
 
     void MainWindow::OnPauseVideoClick(IInspectable const&, RoutedEventArgs const&)
     {
@@ -805,48 +821,94 @@ namespace winrt::SRUpscale::implementation
         StartVideoRun(id);
     }
 
-    // After a confirmation: the job and the part made so far are deleted; the item waits again, from the start.
-    void MainWindow::DiscardVideo(uint64_t id)
+    // Cancel (beside Upscale, on the row, in the row's menu): asked first in a dialog.
+    winrt::fire_and_forget MainWindow::AskCancelVideoJob(uint64_t id)
     {
-        QueueItem* item = m_queue.Find(id);
-        if (!item || item->video.jobFile.empty()) return;
-        if (m_videoJob && m_videoItem == id && m_videoJob->State() == VideoJobState::Running) return;
-        ShowMessageActions(StrF(L"VideoDiscardAsk", {NameOf(item->path)}), InfoBarSeverity::Warning,
-                           {{Str(L"VideoDiscardYes"),
-                             [this, id] {
-                                 MessageBar().IsOpen(false);
-                                 QueueItem* q = m_queue.Find(id);
-                                 if (!q || q->video.jobFile.empty()) return;
-                                 if (m_videoJob && m_videoItem == id)
-                                 {
-                                     if (m_videoJob->State() == VideoJobState::Running) return;
-                                     m_videoJob.reset(); // nothing more is written
-                                     m_videoItem = 0;
-                                     FinishVideoRun(Str(L"RunStatusCancelled"));
-                                 }
-                                 std::string error;
-                                 if (!m_videoBackend->Discard(q->video.jobFile, true, error))
-                                 {
-                                     ShowMessage(hstring(Wide(error)), InfoBarSeverity::Error);
-                                     return;
-                                 }
-                                 q->video.jobFile.clear();
-                                 q->video.framesDone = 0;
-                                 q->video.interrupted = false;
-                                 q->error.clear();
-                                 bool const known = q->video.probed;
-                                 q->state = ItemState::Waiting;
-                                 if (known)
-                                 {
-                                     PlanVideoItem(*q);
-                                     RefreshVideoSources(id, true);
-                                 }
-                                 else ProbeVideos(); // a job that could not be read: its source is read again
-                                 RefreshRow(id);
-                                 UpdateQueueSummary();
-                                 UpdateVideoUi();
-                             }},
-                            {Str(L"VideoDiscardNo"), [this] { MessageBar().IsOpen(false); }}});
+        auto strong = get_strong();
+        QueueItem const* item = m_queue.Find(id);
+        if (!item || item->video.jobFile.empty()) co_return;
+        if (m_videoJob && m_videoItem == id && m_videoJob->State() == VideoJobState::Running) co_return;
+        ContentDialog dialog;
+        dialog.XamlRoot(Content().XamlRoot());
+        dialog.RequestedTheme(RootGrid().RequestedTheme());
+        if (auto style = Application::Current().Resources().TryLookup(box_value(L"DefaultContentDialogStyle")))
+            dialog.Style(style.as<Microsoft::UI::Xaml::Style>());
+        dialog.Title(box_value(Str(L"CancelJobTitle")));
+        dialog.Content(box_value(Str(L"CancelJobAsk")));
+        dialog.PrimaryButtonText(Str(L"CancelJobYes"));
+        dialog.CloseButtonText(Str(L"CancelJobNo"));
+        dialog.DefaultButton(ContentDialogButton::Close);
+        ContentDialogResult result = ContentDialogResult::None;
+        try
+        {
+            result = co_await dialog.ShowAsync();
+        }
+        catch (hresult_error const&)
+        {
+            co_return; // another dialog is open
+        }
+        if (result == ContentDialogResult::Primary) CancelVideoJob(id);
+    }
+
+    // The job ends: its job file is deleted, the part made so far stays and takes the output's name when that is free.
+    // The item waits again, from the start, with the settings of now; its next output takes the next free number.
+    void MainWindow::CancelVideoJob(uint64_t id)
+    {
+        QueueItem* q = m_queue.Find(id);
+        if (!q || q->video.jobFile.empty()) return;
+        if (m_videoJob && m_videoItem == id)
+        {
+            if (m_videoJob->State() == VideoJobState::Running) return;
+            m_videoJob->Stop(); // what is in hand is written and the output closed
+            m_videoJob->Wait(15);
+            m_videoJob.reset();
+            m_videoItem = 0;
+            FinishVideoRun(Str(L"RunStatusCancelled"));
+        }
+        VideoJobInfo info;
+        std::string error;
+        bool const known = m_videoBackend->Inspect(q->video.jobFile, info, error);
+        // The player lets go of the partial output before it is renamed.
+        if (auto s = m_videoSources.find(id); s != m_videoSources.end())
+        {
+            s->second.after = nullptr;
+            ReopenPlayer(id);
+        }
+        if (!m_videoBackend->Discard(q->video.jobFile, false, error))
+        {
+            ShowMessage(hstring(Wide(error)), InfoBarSeverity::Error);
+            return;
+        }
+        std::wstring kept;
+        if (known && !info.partialPath.empty() && Exists(info.partialPath))
+        {
+            kept = info.partialPath;
+            if (!info.spec.output.empty() && !Exists(info.spec.output) && MoveFileExW(info.partialPath.c_str(), info.spec.output.c_str(), 0))
+                kept = info.spec.output;
+        }
+        q->video.jobFile.clear();
+        q->video.framesDone = 0;
+        q->video.interrupted = false;
+        q->video.modelFingerprint.clear();
+        q->video.modelHeadline.clear();
+        q->video.jobCreativity = -1;
+        q->video.jobVaePrecision.clear();
+        q->video.jobEncodeKnown = false;
+        q->video.jobEncodingNote.clear();
+        q->error.clear();
+        q->state = ItemState::Waiting;
+        if (q->video.probed)
+        {
+            q->video.mode = Ctx().settings.video.mode;
+            PlanVideoItem(*q);
+            RefreshVideoSources(id, true);
+        }
+        else ProbeVideos(); // a job that could not be read: its source is read again
+        RefreshRow(id);
+        UpdateQueueSummary();
+        UpdateVideoUi();
+        UpdateUpscaleUi();
+        if (!kept.empty()) ShowMessage(StrF(L"VideoJobCancelled", {NameOf(kept)}), InfoBarSeverity::Informational);
     }
 
     uint64_t MainWindow::RowIdOf(IInspectable const& sender)
@@ -857,9 +919,10 @@ namespace winrt::SRUpscale::implementation
     }
 
     void MainWindow::OnRowContinueClick(IInspectable const& sender, RoutedEventArgs const&) { ContinueVideo(RowIdOf(sender)); }
-    void MainWindow::OnRowDiscardClick(IInspectable const& sender, RoutedEventArgs const&) { DiscardVideo(RowIdOf(sender)); }
+    void MainWindow::OnRowDiscardClick(IInspectable const& sender, RoutedEventArgs const&) { AskCancelVideoJob(RowIdOf(sender)); }
     void MainWindow::OnQueueContinueClick(IInspectable const&, RoutedEventArgs const&) { ContinueVideo(m_menuItemId); }
-    void MainWindow::OnQueueDiscardClick(IInspectable const&, RoutedEventArgs const&) { DiscardVideo(m_menuItemId); }
+    void MainWindow::OnQueueDiscardClick(IInspectable const&, RoutedEventArgs const&) { AskCancelVideoJob(m_menuItemId); }
+    void MainWindow::OnCancelJobClick(IInspectable const&, RoutedEventArgs const&) { AskCancelVideoJob(m_current); }
     void MainWindow::OnQueueRewriteClick(IInspectable const&, RoutedEventArgs const&)
     {
         if (QueueItem const* item = m_queue.Find(m_menuItemId); item && OffersRewrite(*item, Exists(item->outputPath))) RewriteVideo(item->outputPath);
@@ -928,6 +991,13 @@ namespace winrt::SRUpscale::implementation
                 ToolTipService::SetToolTip(PauseVideoButton(), box_value(Str(paused ? L"ContinueVideoTip" : L"PauseVideoTip")));
             }
             PauseVideoButton().IsEnabled(!m_videoStopping);
+        }
+        // Cancel beside Upscale: the video shown has an unfinished job that is not running.
+        {
+            QueueItem const* shown = m_queue.Find(m_current);
+            bool const cancellable = shown && shown->kind == ItemKind::Video && !shown->video.jobFile.empty() && shown->state == ItemState::Paused &&
+                                     m_videoCreating != shown->id && !(m_videoStopping && m_videoItem == shown->id);
+            CancelJobButton().Visibility(cancellable ? Visibility::Visible : Visibility::Collapsed);
         }
 
         QueueItem const* item = m_queue.Find(m_current);

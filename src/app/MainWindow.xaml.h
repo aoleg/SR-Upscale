@@ -119,6 +119,7 @@ namespace winrt::SRUpscale::implementation
         void OnPaneGroupExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
         void OnPaneGroupCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
         void OnRowContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCancelJobClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnRowDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -434,11 +435,15 @@ namespace winrt::SRUpscale::implementation
 
         // Video items in the queue (MainWindow.Video.cpp): read with the video backend when added, made one at a time
         // by a video job after the pictures; Pause keeps the job in memory, Stop (also on closing) leaves it to be
-        // continued, and unfinished jobs come back as paused items at start.
+        // continued; an unfinished job comes back when its source is opened again (FindVideoJob).
         void SetupVideo();
         void StopVideosForClose();
         void ProbeVideos();
-        void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error);
+        void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error, std::wstring const& jobFile,
+                           srup_app::VideoJobInfo const& job);
+        static std::wstring FindVideoJob(std::shared_ptr<srup_app::VideoBackend> const& backend, std::wstring const& source,
+                                         std::wstring const& stem, srup_app::VideoJobInfo& info);
+        void AttachVideoJob(srup_app::QueueItem& q, std::wstring const& jobFile, srup_app::VideoJobInfo const& info);
         void PlanVideoItem(srup_app::QueueItem& item);
         void RecheckVideoSizes();
         winrt::hstring VideoModeLabel(srup_app::VideoMode mode) const;
@@ -454,7 +459,8 @@ namespace winrt::SRUpscale::implementation
         void FinishVideoRun(winrt::hstring const& status);
         void StopVideo();
         void ContinueVideo(uint64_t id);
-        void DiscardVideo(uint64_t id);
+        void CancelVideoJob(uint64_t id);
+        winrt::fire_and_forget AskCancelVideoJob(uint64_t id);
         static uint64_t RowIdOf(Windows::Foundation::IInspectable const& sender);
         void OfferRewrite(std::wstring const& path);
         void RewriteVideo(std::wstring const& path);

@@ -35,6 +35,13 @@
   <data name="BucketsHeader.Text" xml:space="preserve"><value>Training buckets</value></data>
   <data name="BucketsIntro.Text" xml:space="preserve"><value>Used when Resize before is Auto (training buckets).</value></data>
   <data name="CancelButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="CancelJobAsk" xml:space="preserve"><value>This cancels the upscale job and deletes its config. The part made so far is kept.</value></data>
+  <data name="CancelJobButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Cancel the video job</value></data>
+  <data name="CancelJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the unfinished job and start over</value></data>
+  <data name="CancelJobButtonText.Text" xml:space="preserve"><value>Cancel</value></data>
+  <data name="CancelJobNo" xml:space="preserve"><value>Keep</value></data>
+  <data name="CancelJobTitle" xml:space="preserve"><value>Cancel the upscale job?</value></data>
+  <data name="CancelJobYes" xml:space="preserve"><value>Cancel job</value></data>
   <data name="ChooseFolderCommand" xml:space="preserve"><value>Choose folder...</value></data>
   <data name="ChooseVaeFolderCommand" xml:space="preserve"><value>Choose VAE folder...</value></data>
   <data name="ColorFixAdaIN.Content" xml:space="preserve"><value>AdaIN</value></data>
@@ -350,7 +357,7 @@
   <data name="QueueClearItem.Text" xml:space="preserve"><value>Clear all</value></data>
   <data name="QueueContinueItem.Text" xml:space="preserve"><value>Continue</value></data>
   <data name="QueueRewriteItem.Text" xml:space="preserve"><value>Rewrite as standard MP4</value></data>
-  <data name="QueueDiscardItem.Text" xml:space="preserve"><value>Discard the unfinished video</value></data>
+  <data name="QueueDiscardItem.Text" xml:space="preserve"><value>Cancel the job</value></data>
   <data name="QueueDone" xml:space="preserve"><value>, {0} done</value></data>
   <data name="QueueFilesMany" xml:space="preserve"><value>{0} files</value></data>
   <data name="QueueFilesOne" xml:space="preserve"><value>1 file</value></data>
@@ -424,8 +431,8 @@
   <data name="ResolutionNote.Text" xml:space="preserve"><value>Target tier. Smaller sources go to a lower tier.</value></data>
   <data name="RowContinueButton.Content" xml:space="preserve"><value>Continue</value></data>
   <data name="RowContinueButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Continue this video from where it stopped</value></data>
-  <data name="RowDiscardButton.Content" xml:space="preserve"><value>Discard</value></data>
-  <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Delete the unfinished video</value></data>
+  <data name="RowDiscardButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the job; the part made so far is kept</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
@@ -577,9 +584,6 @@
   <data name="VideoContainerAutomatic" xml:space="preserve"><value>MP4 or MKV</value></data>
   <data name="VideoContainerMkv" xml:space="preserve"><value>MKV</value></data>
   <data name="VideoContainerMp4" xml:space="preserve"><value>MP4</value></data>
-  <data name="VideoDiscardAsk" xml:space="preserve"><value>Discard the unfinished video {0}? The part made so far is deleted.</value></data>
-  <data name="VideoDiscardNo" xml:space="preserve"><value>Keep</value></data>
-  <data name="VideoDiscardYes" xml:space="preserve"><value>Discard</value></data>
   <data name="VideoEncoderAuto" xml:space="preserve"><value>Automatic</value></data>
   <data name="VideoEncoderCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video encoder</value></data>
   <data name="VideoEncoderCombo.Header" xml:space="preserve"><value>Encoder</value></data>
@@ -604,7 +608,8 @@
   <data name="VideoFormatNoteMkv" xml:space="preserve"><value>Holds any sound and subtitles; some players and editors cannot open it.</value></data>
   <data name="VideoFormatNoteMp4" xml:space="preserve"><value>MP4 plays almost everywhere.</value></data>
   <data name="VideoIntro.Text" xml:space="preserve"><value>How videos are encoded. Size and quality are set in the main window.</value></data>
-  <data name="VideoJobKeeps" xml:space="preserve"><value>This job keeps its size, Creativity ({0}), model ({1}) and VAE precision ({2}). Discard it to change them.</value></data>
+  <data name="VideoJobKeeps" xml:space="preserve"><value>This job keeps its size, Creativity ({0}), model ({1}) and VAE precision ({2}). Cancel it to change them.</value></data>
+  <data name="VideoJobCancelled" xml:space="preserve"><value>Job cancelled. The part made so far is saved as {0}.</value></data>
   <data name="VideoMode2x" xml:space="preserve"><value>2x</value></data>
   <data name="VideoMode4x" xml:space="preserve"><value>4x</value></data>
   <data name="VideoModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video size</value></data>
@@ -612,7 +617,7 @@
   <data name="VideoModeHd" xml:space="preserve"><value>HD</value></data>
   <data name="VideoModeItem" xml:space="preserve"><value>{0}, {1} x {2}</value></data>
   <data name="VideoModeItemTooLarge" xml:space="preserve"><value>{0}, {1} x {2}: too large to encode</value></data>
-  <data name="VideoModeKept" xml:space="preserve"><value>Started at this size. Discard the job to change it.</value></data>
+  <data name="VideoModeKept" xml:space="preserve"><value>Started at this size. Cancel the job to change it.</value></data>
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>
   <data name="VideoNoEncoder" xml:space="preserve"><value>No video encoder works on this computer, so {0} cannot be made.</value></data>

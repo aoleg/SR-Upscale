@@ -528,6 +528,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
                                 Height="36" Click="OnUpscaleClick" AccessKey="U">
@@ -536,6 +537,11 @@
                         <!-- Pause and Continue of the video being made (MainWindow.Video.cpp) -->
                         <Button x:Name="PauseVideoButton" Grid.Column="1" Height="36" MinWidth="96" Click="OnPauseVideoClick" Visibility="Collapsed">
                             <TextBlock x:Name="PauseVideoText" />
+                        </Button>
+                        <!-- The shown video's unfinished job: Cancel ends it, after a confirmation (MainWindow.Video.cpp) -->
+                        <Button x:Name="CancelJobButton" x:Uid="CancelJobButton" Grid.Column="2" Height="36" MinWidth="96"
+                                Click="OnCancelJobClick" Visibility="Collapsed">
+                            <TextBlock x:Uid="CancelJobButtonText" />
                         </Button>
                     </Grid>
                     <ProgressBar x:Name="RunProgress" x:Uid="RunProgress" Minimum="0" Maximum="1" Value="0" />
