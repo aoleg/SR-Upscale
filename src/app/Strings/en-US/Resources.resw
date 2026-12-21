@@ -110,7 +110,7 @@
   <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
   <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
   <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
-  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about 30% faster and needs about 0.9 GB less graphics memory. Results can come out slightly darker, with grainier fine detail. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
+  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about 30% faster and needs about 0.9 GB less graphics memory. Results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
   <data name="FastVaeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FastVaeSwitch.Header" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
