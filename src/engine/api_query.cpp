@@ -119,6 +119,7 @@ Tiling to_tiling(srup_tiling t) {
     switch (t) {
         case SRUP_TILING_FITTED: return Tiling::Fitted;
         case SRUP_TILING_GRID1024: return Tiling::Grid1024;
+        case SRUP_TILING_WHOLE: return Tiling::Whole;
     }
     throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
 }
@@ -140,7 +141,9 @@ srup_grid grid_struct(const Grid& g) {
     r.output_width = g.outW, r.output_height = g.outH;
     r.rows = g.rows(), r.cols = g.cols(), r.tile_count = g.count();
     r.tile_width = g.tile_w, r.tile_height = g.tile_h;
-    r.tiling = g.tiling == Tiling::Fitted ? SRUP_TILING_FITTED : SRUP_TILING_GRID1024;
+    r.tiling = g.tiling == Tiling::Fitted   ? SRUP_TILING_FITTED
+               : g.tiling == Tiling::Whole ? SRUP_TILING_WHOLE
+                                           : SRUP_TILING_GRID1024;
     return r;
 }
 
@@ -373,7 +376,9 @@ srup_status srup_estimate_memory(const srup_file_info* transformer, const srup_f
         if (grid && grid->size >= sizeof(uint32_t)) {
             const Grid g = grid_of(grid);
             r.host_job = job_host_bytes(g);
-            r.device_scratch = scratch_device_bytes(fused, attention, g.tile_w, g.tile_h);
+            r.device_scratch = g.tiling == Tiling::Whole
+                                   ? whole_device_bytes(flash_model_shape(), g.W, g.H, g.scale, fused && have_w8a8())
+                                   : scratch_device_bytes(fused, attention, g.tile_w, g.tile_h);
         }
         r.device_runtime = runtime_device_bytes(fused && have_w8a8());
         r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();

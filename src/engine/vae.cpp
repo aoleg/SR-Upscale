@@ -525,10 +525,16 @@ void Vae::resnet(const ResnetW& r, Act& x, GnAct act, cudaStream_t stream) {
 
 const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk, cudaStream_t stream) {
     const int C = a.C;
-    bf16* qkv = alloc<bf16>(static_cast<size_t>(L) * 3 * C);
+    // The PV product's K (the keys) must be a multiple of 8. A whole Flash picture's latent can have 4 tokens more
+    // (sides multiples of 2): K is then padded with zero probabilities and zero values (after speedyrulz's fork,
+    // v0.2.5). Tiles of 32-pixel steps need none.
+    const int L8 = (L + 7) / 8 * 8;
+    bf16* qkv = alloc<bf16>(static_cast<size_t>(L8) * 3 * C);
     bf16* out = alloc<bf16>(static_cast<size_t>(L) * C);
     pm("attn_qkv_linear", "attn", stream, 2.0 * L * 3 * C * C);
     if (live()) gemm_.linear(t, a.qkv_w.as<bf16>(), a.qkv_b.as<bf16>(), qkv, L, 3 * C, C, stream);
+    if (live() && L8 > L)
+        SRUP_CUDA(cudaMemsetAsync(qkv + static_cast<size_t>(L) * 3 * C, 0, static_cast<size_t>(L8 - L) * 3 * C * 2, stream));
     float* scores = alloc<float>(static_cast<size_t>(std::min(chunk, L)) * L);
     const float scale = 1.0f / std::sqrt(static_cast<float>(C));
     for (int r0 = 0; r0 < L; r0 += chunk) {
@@ -542,8 +548,11 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         if (live()) gemm_.run(s, stream);
         pm("attn_softmax", "attn", stream);
         if (live()) softmax_rows_inplace(scores, rows, L, stream);
+        if (live() && L8 > L)  // each row's BF16 probabilities [0, L) are followed by zeros up to L8
+            SRUP_CUDA(cudaMemset2DAsync(reinterpret_cast<bf16*>(scores) + L, static_cast<size_t>(L) * 4, 0,
+                                        static_cast<size_t>(L8 - L) * 2, rows, stream));
         GemmDesc o;
-        o.M = rows, o.N = C, o.K = L;
+        o.M = rows, o.N = C, o.K = L8;
         o.A = reinterpret_cast<const bf16*>(scores), o.lda = 2 * static_cast<int64_t>(L);
         o.B = qkv + 2 * C, o.ldb = 3 * C, o.trans_b = false;
         o.C = out + static_cast<size_t>(r0) * C, o.ldc = C;

@@ -18,6 +18,7 @@
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
+#include "flash_pipeline.h"
 #include "hash.h"
 #include "image_io.h"
 #include "int8_attention.h"
@@ -310,14 +311,34 @@ void validate_settings(const srup_job_settings& s) {
     if (s.attention < SRUP_ATTENTION_DEFAULT || s.attention > SRUP_ATTENTION_NAIVE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
-    if (s.tiling != SRUP_TILING_FITTED && s.tiling != SRUP_TILING_GRID1024)
+    if (s.tiling != SRUP_TILING_FITTED && s.tiling != SRUP_TILING_GRID1024 && s.tiling != SRUP_TILING_WHOLE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
+}
+
+// The device memory a run of this job's plan works in beyond the weights (see srup_engine_run's checks).
+uint64_t plan_device_bytes(const srup_engine& e, const Grid& g, bool fused, srup_attention attention) {
+    if (g.tiling == Tiling::Whole)
+        return whole_device_bytes(e.slots[0]->up->transformer()->info(), g.W, g.H, g.scale, fused);
+    return scratch_device_bytes(fused, attention, g.tile_w, g.tile_h);
+}
+
+// A whole picture through Flash: the one tile, through flash_upscale (after speedyrulz's fork, v0.2.5).
+std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t, srup_tile_result& res) {
+    const Grid& g = job.grid();
+    auto out = std::make_unique<uint16_t[]>(3 * g.tile_pixels());
+    FlashTimes ft;
+    flash_upscale(*e.up->transformer(), *e.up->vae(), job.padded().data(), g.H, g.W, g.scale, t, out.get(), &ft,
+                  nullptr);
+    res.bicubic_ms = 1e3 * ft.bicubic, res.encode_ms = 1e3 * ft.encode;
+    res.predict_ms = 1e3 * ft.predict, res.decode_ms = 1e3 * ft.decode;
+    return out;
 }
 
 // Runs one tile through bicubic, encode, predict and decode; returns its BF16 pixels.
 std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx, float t, srup_tile_result& res,
                                          CancelFlag cancel) {
     const Grid& g = job.grid();
+    if (g.tiling == Tiling::Whole) return compute_whole(e, job, t, res);
     const int r = idx / g.cols(), c = idx % g.cols();
     cudaStream_t s = nullptr;
     const int TW = g.tile_w, TH = g.tile_h;
@@ -521,8 +542,7 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            const uint64_t want = scratch_device_bytes(fused, s.attention, g.tile_w, g.tile_h) +
-                                  (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t want = plan_device_bytes(e, g, fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);
@@ -994,6 +1014,32 @@ srup_status srup_engine_reset_peak(srup_engine* e) {
     });
 }
 
+srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32_t height, int32_t scale,
+                                      srup_tiling requested, srup_tiling* out) {
+    return api_guard([&] {
+        if (!e || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or out is null");
+        if (requested != SRUP_TILING_FITTED && requested != SRUP_TILING_GRID1024 && requested != SRUP_TILING_WHOLE)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
+        if (scale != 1 && scale != 2 && scale != 4) throw ApiError(SRUP_E_INVALID_ARGUMENT, "scale must be 1, 2 or 4");
+        *out = requested;
+        if (requested != SRUP_TILING_FITTED || e->tinfo.variant != SRUP_VARIANT_FLASH ||
+            !whole_within_limits(width, height, scale))
+            return SRUP_OK;
+        const bool fused = e->int8 == 1;
+        const uint64_t work = whole_device_bytes(e->slots[0]->up->transformer()->info(), width, height, scale, fused);
+        for (const auto& sl : e->slots) {
+            cudaDeviceProp p{};
+            SRUP_CUDA(cudaGetDeviceProperties(&p, sl->device));
+            const uint64_t total = p.totalGlobalMem;
+            const uint64_t need = sl->weights + runtime_device_bytes(fused) + run_extra_bytes(fused) + work +
+                                  whole_headroom_bytes(total);
+            if (need > total) return SRUP_OK;
+        }
+        *out = SRUP_TILING_WHOLE;
+        return SRUP_OK;
+    });
+}
+
 void srup_run_options_init(srup_run_options* o) {
     if (!o) return;
     std::memset(o, 0, sizeof *o);
@@ -1025,6 +1071,14 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         const uint32_t bit = s.scale == 1 ? SRUP_SCALE_X1 : s.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4;
         if (!(e->tinfo.scales & bit))
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this transformer file does not support x" + std::to_string(s.scale));
+        if (g.tiling == Tiling::Whole) {
+            if (e->tinfo.variant != SRUP_VARIANT_FLASH)
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "whole-picture tiling is for the Flash model only");
+            if (!whole_within_limits(g.W, g.H, g.scale))
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                               "whole-picture tiling: the picture is beyond Flash's published limits (input sides up "
+                               "to 2048, result sides up to 8192)");
+        }
         const float t = s.timestep > 0.0f ? s.timestep : creativity_timesteps(s.scale).at(s.creativity);
         try {
             e->slots[0]->up->transformer()->timestep_index(t);
@@ -1054,8 +1108,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
             const Grid& jg = J.grid();
-            const uint64_t want = scratch_device_bytes(fused, s.attention, jg.tile_w, jg.tile_h) +
-                                  (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t want = plan_device_bytes(*e, jg, fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);

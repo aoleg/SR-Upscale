@@ -12,7 +12,9 @@ namespace {
 constexpr int64_t kMaxTiles = 1000000;  // far more than any image needs (20000 x 20000 pixels at x4 and overlap 0.25 is about 11000)
 }
 
-const char* tiling_name(const Grid& g) { return g.tiling == Tiling::Fitted ? "fitted-896-1152" : "grid1024"; }
+const char* tiling_name(const Grid& g) {
+    return g.tiling == Tiling::Fitted ? "fitted-896-1152" : g.tiling == Tiling::Whole ? "whole" : "grid1024";
+}
 
 int fitted_min_overlap(double overlap) { return std::max(1, static_cast<int>(overlap * 1024.0 + 0.5)); }
 
@@ -60,6 +62,17 @@ Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling) {
     g.W = W, g.H = H, g.scale = scale, g.overlap = overlap;
     g.tiling = tiling;
     g.outW = W * scale, g.outH = H * scale;
+    if (tiling == Tiling::Whole) {
+        // one tile: the picture is its input and the result its output (no padding here: the Flash pipeline pads
+        // its own copy); a flat window on all four sides
+        g.lq_w = W, g.lq_h = H;
+        g.tile_w = g.outW, g.tile_h = g.outH;
+        g.Wp = W, g.Hp = H;
+        g.padW = g.outW, g.padH = g.outH;
+        g.tops = {0}, g.lefts = {0};
+        g.stride = 0;
+        return g;
+    }
     if (tiling == Tiling::Fitted) {
         const int ov = fitted_min_overlap(overlap);
         // tile count first, from the ceiling: as for the grid, an overlap near 1 would mean billions of tiles

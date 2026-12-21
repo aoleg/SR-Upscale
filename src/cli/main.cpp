@@ -758,6 +758,7 @@ std::string json_escape(const std::string& s) {
 // What `upscale` sets once for any number of pictures: the job settings and the devices.
 struct UpscaleSetup {
     srup_job_settings js{};
+    bool auto_tiling = true;  // --tiling auto: fitted tiles, or the whole picture when the engine chooses it
     std::vector<int> gpus;
     std::string int8;
 };
@@ -773,10 +774,12 @@ UpscaleSetup upscale_setup(const Opts& o) {
     s.js.exact_input = o.has("exact-input") ? 1 : 0;
     s.js.seed = int_opt(o, "seed", 0, INT64_MIN, INT64_MAX);
     {
-        const std::string tl = o.get("tiling", "fitted");
-        if (tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
+        const std::string tl = o.get("tiling", "auto");
+        s.auto_tiling = tl == "auto";
+        if (tl == "auto" || tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
         else if (tl == "grid1024") s.js.tiling = SRUP_TILING_GRID1024;
-        else throw UsageError("--tiling takes fitted or grid1024", false);
+        else if (tl == "whole") s.js.tiling = SRUP_TILING_WHOLE;
+        else throw UsageError("--tiling takes auto, fitted, grid1024 or whole", false);
     }
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
@@ -876,6 +879,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
 
 struct UpscaleResult {
     int W = 0, H = 0;
+    bool whole = false;  // the whole picture at once (Flash), not tiles
     TileTotals tt;
     double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0;
     srup_engine_memory mem{};
@@ -883,11 +887,29 @@ struct UpscaleResult {
 
 // The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,
 // `chroma` holds the colour predicted before the engine loaded, or `colorize_now` predicts it after the run.
-UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, Prepared& p, const std::string& in,
+UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling, Prepared& p, const std::string& in,
                               const std::string& out, const OutputType& out_type, SourceChroma& chroma,
                               const std::function<void()>& colorize_now) {
     UpscaleResult r;
     srup_image* img = p.img.get();
+    {  // fitted tiles: the engine may take the whole picture at once instead (Flash, by the card's total memory)
+        srup_job_settings js{};
+        js.size = sizeof js;
+        api_check(srup_job_get_settings(p.job.get(), &js), "settings");
+        srup_grid g0{};
+        g0.size = sizeof g0;
+        api_check(srup_job_get_grid(p.job.get(), &g0), "grid");
+        srup_tiling plan = js.tiling;
+        if (auto_tiling)
+            api_check(srup_engine_choose_tiling(eng, g0.width, g0.height, g0.scale, js.tiling, &plan), "tiling");
+        if (plan != js.tiling) {
+            js.tiling = plan;
+            srup_job* whole = nullptr;
+            api_check(srup_job_create(img, &js, &whole), "job");
+            p.job.reset(whole);
+        }
+        r.whole = plan == SRUP_TILING_WHOLE;
+    }
     srup_job* job = p.job.get();
     Stopwatch sw;
     api_check(srup_engine_reset_peak(eng), "reset peak");
@@ -1026,7 +1048,10 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
     const srup_job_settings& js = s.js;
     const TileTotals& tt = r.tt;
     const float t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
-    std::printf("%dx%d -> %dx%d, x%d, t=%f, %d tiles\n", p.W0, p.H0, r.W, r.H, js.scale, t, tt.tiles);
+    if (r.whole)
+        std::printf("%dx%d -> %dx%d, x%d, t=%f, the whole picture at once\n", p.W0, p.H0, r.W, r.H, js.scale, t);
+    else
+        std::printf("%dx%d -> %dx%d, x%d, t=%f, %d tiles\n", p.W0, p.H0, r.W, r.H, js.scale, t, tt.tiles);
     std::printf("time: read %.2f s, load models %.2f s, tiles %.2f s (bicubic %.2f, encode %.2f, predict %.2f, decode %.2f), "
                 "blend %.2f s, write %.2f s, total %.2f s\n",
                 p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
@@ -1279,12 +1304,12 @@ int cmd_upscale_batch(const Opts& o) {
             std::error_code ec;
             fs::create_directories(it.out.parent_path(), ec);
             Prepared p = prepare_picture(in, s.js, out_type, name + ": ");
-            const UpscaleResult r = upscale_picture(o, le.eng.get(), p, in, out, out_type, none, no_colorize);
+            const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, in, out, out_type, none, no_colorize);
             ++done;
             tiles += r.tt.tiles;
             tile_s += r.t_tiles;
             std::printf("%s%s -> %s: %dx%d -> %dx%d, %s, %.1f s\n", head, name.c_str(), out.c_str(), p.W0, p.H0, r.W,
-                        r.H, count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
+                        r.H, r.whole ? "whole picture" : count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
         } catch (const ApiFailure& e) {
             stopped = e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST;
             if (!stopped) ++failed;
@@ -1344,7 +1369,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
     };
     if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
     const LoadedEngine le = load_engine(o, s);
-    const UpscaleResult r = upscale_picture(o, le.eng.get(), p, o.positional[0], o.positional[1], out_type, chroma,
+    const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, o.positional[0], o.positional[1], out_type, chroma,
                                             colorize_now);
     print_upscale_report(o, s, p, le, r, chroma, sw_all.seconds());
     return 0;
@@ -1908,7 +1933,7 @@ void usage() {
         "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
         "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except the --colorize ones,\n"
         "                    --identity and --out-tensor]\n"
-        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling fitted|grid1024]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling auto|fitted|grid1024|whole]\n"
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
@@ -1920,6 +1945,10 @@ void usage() {
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
         "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
         "      the XMP packet) unless --no-record.\n"
+        "      --tiling: fitted cuts the picture into tiles of 896-1152 pixels; auto (the default) does too, but with\n"
+        "      the Flash model takes the whole picture at once when the card is large enough (by its total memory) and\n"
+        "      the picture within Flash's limits (input sides up to 2048, result sides up to 8192). whole asks for\n"
+        "      that (Flash only); grid1024 is the reference's grid of 1024-pixel tiles.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"
