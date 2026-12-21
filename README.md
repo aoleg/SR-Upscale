@@ -198,7 +198,7 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
 - `--overlap 0.25`: tile overlap, as a fraction of the tile: above 0 and below 1.
-- `--tiling fitted|grid1024`: fitted tiles (default) or the 1024 grid of earlier versions (see Tiles above).
+- `--tiling auto|fitted|grid1024|whole`: `auto` (the default) uses fitted tiles, but with Flash it takes the whole picture at once when the card has the memory and the picture is within Flash's limits (input sides up to 2048, result sides up to 8192). `fitted` always uses fitted tiles; `whole` asks for the whole picture (Flash only, refused for the 4B model); `grid1024` is the 1024 grid of earlier versions (see Tiles above).
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--vae-precision fp16|bf16`: the VAE's arithmetic. `fp16` (default) is faster; `bf16` gives the results of versions before the FP16 VAE. The `video` command takes it too.
