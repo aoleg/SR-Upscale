@@ -21,7 +21,7 @@ Also Kandinsky ImageSR 2.0 Flash (2B), the smaller and faster sibling, INT8 (Con
 
 The INT8 model needs about 6.5 GB of free GPU memory, the BF16 model about 10.2 GB, Flash about 4.1 GB. The repacked checkpoints from art0123/Kandinsky-SR on Hugging Face work too, at ×2 and ×4 only. Finished tiles are kept in system RAM, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
 
-Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.26 s with the INT8 model, 0.36 s with BF16, 0.18 s with Flash. These were measured before the FP16 VAE, which takes about another 24 ms off every tile.
+Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.22 s with the INT8 model, 0.35 s with BF16, 0.16 s with Flash.
 
 The model weights are not part of SR Upscale and come with their own licence: see [kandinskylab/Kandinsky-ImageSR-2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) and [kandinskylab/Kandinsky-ImageSR-2.0-Flash](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash) on Hugging Face. The same goes for the optional fast VAE, [TAEF1](https://huggingface.co/madebyollin/taef1) by madebyollin (MIT licence), which is downloaded when Fast VAE is first turned on (Settings > Engine).
 
@@ -36,10 +36,13 @@ All measured on an RTX 5090. The point of most of these is that they cost nothin
 | What | What it gives |
 |---|---|
 | **CUTLASS and custom CUDA kernels** instead of cuBLASLt and cuDNN | An 80 MB zip instead of a half-gigabyte one, and each matrix multiply picked for its shape. Some INT8 shapes that comfy-kitchen's heuristic sent to a half-rate kernel now run on the full-rate one, with bit-identical output. |
-| **INT8 weights stay INT8** (W8A8 on the tensor cores) | 4.2 GB of weights instead of 8.2 GB; 0.26 s per tile instead of 0.36 s. |
+| **INT8 weights stay INT8** (W8A8 on the tensor cores) | 4.2 GB of weights instead of 8.2 GB; 0.22 s per tile instead of 0.35 s. |
 | **FP16 VAE, accumulating in FP16** | The VAE takes 71 ms per tile instead of 94; whole pictures are 6 to 10 % faster. GeForce cards run tensor-core math that accumulates in FP32 at half rate, and BF16 has no other kind. FP16 accumulating in FP16 runs at full rate. Checked against a float32 VAE, it comes out closer to it than the BF16 reference does. BF16 stays selectable (Settings > Advanced > VAE precision, or `--vae-precision bf16` in the command-line tool). |
 | **Fitted tiles,** 896 to 1152 px a side | The tile size is worked out for each picture, tile overlap included, so a picture slightly over a tile boundary doesn't get a whole extra row of tiles. A Full HD frame at ×1 takes 2 tiles instead of 6: 0.81 s instead of 1.68 s. The old 1024 grid stays in Settings > Advanced and, with the BF16 VAE, gives earlier versions' results bit for bit. |
-| **Flash instead of the 4B model** | 0.18 s per tile instead of 0.26 s; an 8192 × 8192 result in 20 s instead of 28 s. |
+| **Flash instead of the 4B model** | 0.16 s per tile instead of 0.22 s; an 8192 × 8192 result in 13.4 s instead of 23.5 s (as a whole picture, below). |
+| **The whole picture at once with Flash** (Tiles: Fitted to the picture) | The picture goes through Flash in one pass, as its authors run it, when the card has the memory: input sides up to 2048, result sides up to 8192. Faster on larger pictures and closer to the authors' results: an 8192 × 8192 result in 13.4 s, about 17 s in tiles. It needs more memory (15 GiB at that size instead of 3.5); a card without it falls back to tiles. |
+| **CUDA graphs and fused kernels** | Each tile's pass through the model is recorded once and replayed, instead of launching 640-odd kernels one by one; LayerNorm, the INT8 quantizer and GELU run as fewer, faster kernels. Same output bit for bit. The model's part of a tile: 61 ms instead of 76 with Flash, 126 ms instead of 147 with the 4B model; an 8192 × 8192 result with the 4B model in 23.5 s instead of 26.9. |
+| **Video frames overlapped** | The next frame goes through the model while the current one is blended on the CPU, so the graphics card doesn't wait for the blend. Flash Full HD frames in 0.35 s instead of 0.46. |
 | **INT8 attention** (optional) | About 7 % per tile. |
 | **Fast VAE, TAEF1** (optional) | On an RTX 5060 Ti, 0.52 s per tile instead of 0.69 s with the 4B model, 0.31 s instead of 0.48 s with Flash. Less faithful than the VAE: see Settings > Engine below. |
 | **Everything after the model on the CPU** | Color fix, Fidelity, Restore colors and Sharpen show at once and cost no GPU time; Upscale reuses the preview's tiles. |
