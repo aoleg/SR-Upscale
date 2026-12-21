@@ -60,6 +60,8 @@ A transformer file and a VAE file, both safetensors:
 srupscale-cli upscale <input image> <output.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]
 ```
 
+With `--out-dir <folder>` in place of the output, `upscale` takes any number of files and folders and loads the models once for all of them: `--suffix`, `--type`, `--recursive` and `--overwrite` set the names, the type, the subfolders and whether existing results are replaced (the README's "Batches from the command line" has the details).
+
 The output's extension sets the file type: PNG, JPEG (4:4:4, through Windows Imaging Component) or lossless WebP (libwebp, at most 16383 pixels on a side). Any other extension is refused before anything is loaded, and so are an output folder that does not exist and a JPEG or WebP result larger than the type allows. All three carry the parameter record.
 
 - `--scale 1|2|4`: output scale.

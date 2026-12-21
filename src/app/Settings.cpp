@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include "Gpus.h"
+#include "ResultNames.h"
 
 #include <windows.h>
 
@@ -88,12 +89,7 @@ namespace srup_app
         if (static_cast<int>(outputFormat) < 0 || static_cast<int>(outputFormat) > 2) outputFormat = OutputFormat::Png;
         jpegQuality = std::clamp(jpegQuality, 1, 100);
         // The suffix is a file name part: no path separators or characters Windows refuses.
-        std::wstring clean;
-        for (wchar_t c : suffix)
-            if (c >= 32 && wcschr(L"\\/:*?\"<>|", c) == nullptr) clean.push_back(c);
-        while (!clean.empty() && (clean.front() == L'_' || clean.front() == L' ')) clean.erase(clean.begin());
-        while (!clean.empty() && (clean.back() == L' ' || clean.back() == L'.')) clean.pop_back();
-        suffix = clean.empty() ? L"upscaled" : clean;
+        suffix = CleanSuffix(suffix);
         overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
         threadCount = std::clamp(threadCount, 1, 64);

@@ -148,7 +148,7 @@ Supported formats are whatever Windows itself can open: JPEG, PNG, TIFF, BMP, GI
 
 ## The command-line tool
 
-`srupscale-cli.exe` sits next to the app and runs the same engine. It does one file per call, with no queue and no model search: you give it both model files.
+`srupscale-cli.exe` sits next to the app and runs the same engine. It does one picture per call, or a whole batch with `--out-dir` (below), with no model search: you give it both model files.
 
 ```
 srupscale-cli upscale <input image> <output image> --transformer <file> --vae <file> [options]
@@ -195,11 +195,22 @@ Colours a picture with a colorizer file (none ship for now; see [The colorizers]
 
 Other commands and options in the usage text are for development.
 
-For a batch from the command line, loop in PowerShell from the folder with the images. Each call loads the model again, which takes a couple of seconds:
+### Batches from the command line
+
+```
+srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled] [--type png|jpg|webp] [--recursive] [--overwrite] [options]
+```
+
+Upscales every picture given, and every picture in the folders given, into the output folder, with the models loaded once (each separate call loads them again, which takes several seconds). The upscale options above apply to every picture; `--colorize`, `--out-tensor` and `--identity` are for one picture and are refused here.
+
+- Folders are scanned for every type Windows can open, as in the app, in Explorer's order. Earlier results (`*_upscaled.*` with the default suffix) are left out. `--recursive` scans subfolders too and mirrors them in the output folder; reparse points (junctions, links) are not followed, and the output folder is never scanned.
+- Each result is named `<name>_<suffix>.<type>`: `--suffix` defaults to `upscaled`, `--type` to `png` (`--quality` goes with `jpg`). Two pictures that would get the same name get `_2`, `_3`, and so on. The output folder is made if needed.
+- A result that is already there is left alone, so a batch that was stopped or failed half way continues where it ended when run again. `--overwrite` replaces them.
+- Each picture gets one line (its result, size, tiles and time), then a summary with the counts and the time per tile. A picture that fails (one Windows cannot open, or too large for the chosen type) is reported and the batch goes on, and the exit code is 1. Ctrl+C stops the batch.
 
 ```powershell
 $sr = "D:\SR Upscale"
-Get-ChildItem *.jpg | ForEach-Object { & "$sr\srupscale-cli.exe" upscale $_.FullName "$($_.BaseName)_x2.png" --scale 2 --transformer "$sr\models\Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors" --vae "$sr\models\Kandinsky-ImageSR-2.0-VAE.safetensors" }
+& "$sr\srupscale-cli.exe" upscale "D:\Photos\2019" --out-dir "D:\Photos\2019 x2" --recursive --scale 2 --transformer "$sr\models\Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors" --vae "$sr\models\Kandinsky-ImageSR-2.0-VAE.safetensors"
 ```
 
 ## Troubleshooting

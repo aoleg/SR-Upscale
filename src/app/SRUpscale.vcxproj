@@ -127,6 +127,7 @@
     <ClInclude Include="Settings.h" />
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Queue.h" />
+    <ClInclude Include="ResultNames.h" />
     <ClInclude Include="Grey.h" />
     <ClInclude Include="TreeCopy.h" />
     <ClInclude Include="Buckets.h" />
@@ -190,6 +191,7 @@
     <ClCompile Include="Pickers.cpp" />
     <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ResultNames.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
