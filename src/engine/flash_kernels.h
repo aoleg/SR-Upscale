@@ -17,6 +17,10 @@ void flash_ln_modulate(const float* x, bf16* y, int rows, int D, const bf16* shi
 void flash_gated_add(float* x, const bf16* y, const bf16* gate, const float* bias, int rows, int D,
                      cudaStream_t stream);
 
+// flash_gated_add, then flash_ln_modulate of the updated x into h, in one pass over the rows (bit-identical).
+void flash_gated_add_ln_modulate(float* x, const bf16* y, const bf16* gate, const float* bias, bf16* h, int rows,
+                                 int D, const bf16* shift, const bf16* scale, float eps, cudaStream_t stream);
+
 // x = (x + float(y)) + float(bias): the bridge's update. x float32 [rows, D], y BF16 [rows, D], bias BF16 [D].
 void flash_bridge_add(float* x, const bf16* y, const bf16* bias, int rows, int D, cudaStream_t stream);
 

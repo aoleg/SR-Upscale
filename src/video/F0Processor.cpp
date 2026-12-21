@@ -26,7 +26,10 @@ namespace srup_video
         };
     }
 
-    F0Processor::F0Processor(srup_engine* engine, F0Settings settings) : engine_(engine), settings_(std::move(settings)) {}
+    F0Processor::F0Processor(srup_engine* engine, F0Settings settings, EngineCall call)
+        : engine_(engine), settings_(std::move(settings)), call_(std::move(call))
+    {
+    }
 
     Status F0Processor::Begin(SourceInfo const&, OutputPlan const& plan, std::string& identity)
     {
@@ -80,31 +83,44 @@ namespace srup_video
         return Status::Success();
     }
 
-    Status F0Processor::Process(Frame const& in, Frame& out, std::atomic<bool> const& cancel)
+    F0Processor::~F0Processor() { DropLookAhead(); }
+
+    void F0Processor::End() { DropLookAhead(); }
+
+    void F0Processor::DropLookAhead()
+    {
+        if (worker_.joinable()) worker_.join();
+        lookAhead_ = false;
+        ahead_ = Model{};
+    }
+
+    F0Processor::Model F0Processor::RunModel(Frame const& in, std::atomic<bool> const& cancel)
     {
         using Clock = std::chrono::steady_clock;
         auto const t0 = Clock::now();
+        Model m;
         Frame const* src = &in;
         Frame resampled;
         if (plan_.resample)
         {
-            Status s = ResampleBicubic(in, plan_.resampleWidth, plan_.resampleHeight, resampled);
-            if (!s) return s;
+            m.status = ResampleBicubic(in, plan_.resampleWidth, plan_.resampleHeight, resampled);
+            if (!m.status) return m;
             src = &resampled;
         }
         auto const t1 = Clock::now();
+        m.resample = std::chrono::duration<double>(t1 - t0).count();
         srup_image* img = nullptr;
         srup_status s = srup_image_from_pixels(src->width, src->height, SRUP_FORMAT_RGB8, src->data[0], static_cast<size_t>(src->stride[0]), &img);
-        if (s != SRUP_OK) return EngineError(s, "frame");
+        if (s != SRUP_OK) return m.Fail(EngineError(s, "frame"));
         srup_job* job = nullptr;
         s = srup_job_create(img, &js_, &job);
         srup_image_destroy(img);
-        if (s != SRUP_OK) return EngineError(s, "job");
-        std::unique_ptr<srup_job, srup_status (*)(srup_job*)> owner(job, srup_job_destroy);
+        if (s != SRUP_OK) return m.Fail(EngineError(s, "job"));
+        m.job.reset(job);
         srup_grid g{};
         g.size = sizeof g;
         s = srup_job_get_grid(job, &g);
-        if (s != SRUP_OK) return EngineError(s, "grid");
+        if (s != SRUP_OK) return m.Fail(EngineError(s, "grid"));
 
         // Tiles in grid order, pulled one at a time so that a stop ends the frame after the tile in progress.
         RunPull pull{&cancel, 0, g.tile_count};
@@ -116,13 +132,72 @@ namespace srup_video
             if (p->cancel->load() || p->next >= p->count) return -1;
             return p->next++;
         };
-        s = srup_engine_run(engine_, job, &ro, nullptr);
-        if (s != SRUP_OK) return EngineError(s, "run");
-        if (srup_job_tiles_done(job) < g.tile_count) return Status::Error(Code::Cancelled, "");
-        auto const t2 = Clock::now();
+        auto run = [&](srup_engine* engine) {
+            srup_status const r = srup_engine_run(engine, job, &ro, nullptr);
+            return r == SRUP_OK ? Status::Success() : EngineError(r, "run"); // the message is the running thread's
+        };
+        Status const ran = call_ ? call_(run) : run(engine_);
+        if (!ran) return m.Fail(ran);
+        if (srup_job_tiles_done(job) < g.tile_count) return m.Fail(Status::Error(Code::Cancelled, ""));
+        m.width = g.output_width;
+        m.height = g.output_height;
+        m.model = std::chrono::duration<double>(Clock::now() - t1).count();
+        return m;
+    }
 
+    Status F0Processor::Process(Frame const& in, Frame& out, std::atomic<bool> const& cancel)
+    {
+        return Process(in, nullptr, out, cancel);
+    }
+
+    Status F0Processor::Process(Frame const& in, Frame const* next, Frame& out, std::atomic<bool> const& cancel)
+    {
+        using Clock = std::chrono::steady_clock;
+        auto const t0 = Clock::now();
+        // The model's part of this frame: started by the previous call (the look-ahead), or run now. A look-ahead
+        // that is not this frame, or did not finish (stopped, an error), is dropped and the frame run again here.
+        if (worker_.joinable()) worker_.join();
+        Model m;
+        if (lookAhead_ && aheadPts_ == in.pts && aheadData_ == in.data[0] && ahead_.status && !cancel.load())
+            m = std::move(ahead_);
+        lookAhead_ = false;
+        ahead_ = Model{};
+        double waited = std::chrono::duration<double>(Clock::now() - t0).count();
+        if (!m.job)
+        {
+            m = RunModel(in, cancel);
+            if (!m.status) return m.status;
+            waited = m.model;
+        }
+
+        // The next frame's model part on the GPU, while this one is blended on the CPU. The engine is called from the
+        // worker only; this thread uses the finished job, the worker a new one (the C API allows both at once).
+        if (next)
+        {
+            aheadPts_ = next->pts;
+            aheadData_ = next->data[0];
+            try
+            {
+                worker_ = std::thread([this, f = *next, &cancel] {
+                    try
+                    {
+                        ahead_ = RunModel(f, cancel);
+                    }
+                    catch (...) // out of memory, say: the next call runs the frame itself
+                    {
+                        ahead_ = Model{}.Fail(Status::Error(Code::Engine, "look-ahead"));
+                    }
+                });
+                lookAhead_ = true;
+            }
+            catch (...) // no thread: no look-ahead
+            {
+            }
+        }
+
+        auto const t2 = Clock::now();
         Frame made;
-        made.Allocate(g.output_width, g.output_height, PixelFormat::Rgb24);
+        made.Allocate(m.width, m.height, PixelFormat::Rgb24);
         srup_blend_options bo;
         srup_blend_options_init(&bo);
         bo.mode = SRUP_BLEND_FINAL;
@@ -130,7 +205,7 @@ namespace srup_video
         bo.format = SRUP_FORMAT_RGB8;
         bo.pixels = made.data[0];
         bo.stride = static_cast<size_t>(made.stride[0]);
-        s = srup_job_blend(job, &bo, nullptr);
+        srup_status s = srup_job_blend(m.job.get(), &bo, nullptr);
         if (s != SRUP_OK) return EngineError(s, "blend");
         auto const t3 = Clock::now();
         if (made.width != plan_.width || made.height != plan_.height) // not expected: the plan gives the engine's size
@@ -146,8 +221,8 @@ namespace srup_video
         auto sec = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double>(b - a).count(); };
         lastSeconds_ = sec(t0, t4);
         ++times_.frames;
-        times_.resample += sec(t0, t1) + sec(t3, t4);
-        times_.model += sec(t1, t2);
+        times_.resample += m.resample + sec(t3, t4);
+        times_.model += waited; // the time this frame waited for the model (none of a look-ahead's hidden part)
         times_.blend += sec(t2, t3);
         return Status::Success();
     }

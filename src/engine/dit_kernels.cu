@@ -2,6 +2,9 @@
 
 #include <cmath>
 
+#include "gelu_exact.cuh"
+#include "ln_rows.cuh"
+
 namespace srup {
 
 namespace {
@@ -87,6 +90,61 @@ __global__ void ln_mod_kernel(const bf16* __restrict__ x, bf16* __restrict__ y, 
     }
 }
 
+// ln_mod_kernel, and with kGated the gated_residual_kernel before it, for rows of up to lnrows::kMaxD: one warp per
+// row (see ln_rows.cuh), bit-identical to the two kernels run one after the other. With kGated the row is updated
+// in x (BF16, rounded as gated_residual_kernel rounds it) and normalized from the registers.
+template <bool kGated>
+__global__ void __launch_bounds__(lnrows::kRowsPerBlock * 32, lnrows::kMinBlocks)
+    ln_mod_rows_kernel(bf16* __restrict__ x, const bf16* y, const bf16* __restrict__ gate,
+                       const float* __restrict__ bias, bf16* h, int rows, int D,
+                       const bf16* __restrict__ shift, const bf16* __restrict__ scale, float eps) {
+    using namespace lnrows;
+    const int row = blockIdx.x * kRowsPerBlock + threadIdx.x / 32, lane = threadIdx.x % 32;
+    if (row >= rows) return;
+    bf16* xr = x + static_cast<size_t>(row) * D;
+    const bf16* yr = kGated ? y + static_cast<size_t>(row) * D : nullptr;
+    // y may be the same buffer as h: all of the row's y is read before anything is written
+    float v[kVirtWarps][kPer];
+    if (kGated) {
+#pragma unroll
+        for (int k = 0; k < kPer; ++k)
+#pragma unroll
+            for (int w = 0; w < kVirtWarps; ++w)
+                if (elem(w, k, lane) < D) v[w][k] = bf(yr[elem(w, k, lane)]);
+    }
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+#pragma unroll
+        for (int w = 0; w < kVirtWarps; ++w) {
+            const int i = elem(w, k, lane);
+            if (i < D) {
+                float a = bf(xr[i]);
+                if (kGated) {
+                    a = bf(tobf(__fadd_rn(a, __fmul_rn(bf(gate[i]), v[w][k]))));
+                    if (bias) a = bf(tobf(__fadd_rn(a, bias[i])));
+                    xr[i] = tobf(a);
+                }
+                v[w][k] = a;
+            }
+        }
+    }
+    float mean_f, rstd;
+    row_stats(v, D, lane, eps, mean_f, rstd);
+    bf16* hr = h + static_cast<size_t>(row) * D;
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+#pragma unroll
+        for (int w = 0; w < kVirtWarps; ++w) {
+            const int i = elem(w, k, lane);
+            if (i < D) {
+                const float n = __fmul_rn(__fsub_rn(v[w][k], mean_f), rstd);
+                const float t = __fmul_rn(n, __fadd_rn(bf(scale[i]), 1.0f));
+                hr[i] = tobf(__fadd_rn(t, bf(shift[i])));
+            }
+        }
+    }
+}
+
 // One warp per (token, head, q|k); each lane owns 4 consecutive elements (2 rotary pairs) of the 128.
 __global__ void qk_norm_rope_kernel(bf16* __restrict__ qkv, int L, int heads, int ld, const bf16* __restrict__ qw,
                                     const bf16* __restrict__ kw, const float2* __restrict__ rope, float eps) {
@@ -135,12 +193,9 @@ __global__ void gated_residual_kernel(bf16* __restrict__ x, const bf16* __restri
 }
 
 __global__ void gelu_kernel(bf16* __restrict__ x, size_t n) {
-    const float kAlpha = 0.70710678118654752440f;  // M_SQRT1_2
     for (size_t i = blockIdx.x * static_cast<size_t>(blockDim.x) + threadIdx.x; i < n;
-         i += static_cast<size_t>(gridDim.x) * blockDim.x) {
-        const float v = bf(x[i]);
-        x[i] = tobf(__fmul_rn(__fmul_rn(v, 0.5f), __fadd_rn(1.0f, erff(__fmul_rn(v, kAlpha)))));
-    }
+         i += static_cast<size_t>(gridDim.x) * blockDim.x)
+        x[i] = __ushort_as_bfloat16(gelu_exact_bits(__bfloat16_as_ushort(x[i])));
 }
 
 __global__ void silu_kernel(const float* __restrict__ x, bf16* __restrict__ out, size_t n) {
@@ -190,7 +245,24 @@ void dit_unpatchify(const bf16* tokens, float* out, int C, int h, int w, cudaStr
 void dit_ln_modulate(const bf16* x, bf16* y, int rows, int D, const bf16* shift, const bf16* scale, float eps,
                      cudaStream_t stream) {
     SRUP_REQUIRE(D <= kThreads * kLnMaxPer, "dit_ln_modulate: row too long");
-    ln_mod_kernel<<<rows, kThreads, 0, stream>>>(x, y, D, shift, scale, eps);
+    if (D <= lnrows::kMaxD) {
+        ln_mod_rows_kernel<false><<<blocks_for(rows, lnrows::kRowsPerBlock), lnrows::kRowsPerBlock * 32, 0, stream>>>(
+            const_cast<bf16*>(x), nullptr, nullptr, nullptr, y, rows, D, shift, scale, eps);
+    } else {
+        ln_mod_kernel<<<rows, kThreads, 0, stream>>>(x, y, D, shift, scale, eps);
+    }
+    SRUP_CHECK_LAUNCH();
+}
+
+void dit_gated_residual_ln_modulate(bf16* x, const bf16* y, const bf16* gate, const float* bias, bf16* h, int rows,
+                                    int D, const bf16* shift, const bf16* scale, float eps, cudaStream_t stream) {
+    if (D > lnrows::kMaxD) {
+        dit_gated_residual(x, y, gate, bias, rows, D, stream);
+        dit_ln_modulate(x, h, rows, D, shift, scale, eps, stream);
+        return;
+    }
+    ln_mod_rows_kernel<true><<<blocks_for(rows, lnrows::kRowsPerBlock), lnrows::kRowsPerBlock * 32, 0, stream>>>(
+        x, y, gate, bias, h, rows, D, shift, scale, eps);
     SRUP_CHECK_LAUNCH();
 }
 
