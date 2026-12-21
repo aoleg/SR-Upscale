@@ -229,7 +229,9 @@ namespace winrt::SRUpscale::implementation
         auto f = m_videoFacts.find(item.id);
         if (f == m_videoFacts.end() || !m_videoBackend) return;
         int32_t w = 0, h = 0;
-        if (!m_videoBackend->PlanSize(f->second, item.video.mode, w, h)) w = h = 0;
+        std::string why;
+        if (!m_videoBackend->PlanSize(f->second, item.video.mode, w, h, &why)) w = h = 0;
+        item.video.planRefusal = w > 0 ? std::wstring() : Wide(why);
         item.video.outWidth = w;
         item.video.outHeight = h;
         item.video.framesPerSecond = w > 0 ? EstimateVideo(item, f->second, w, h) : 0;
@@ -258,6 +260,8 @@ namespace winrt::SRUpscale::implementation
                 }
         UpdateUpscaleUi();
     }
+
+    hstring MainWindow::VideoModeLabel(VideoMode mode) const { return Str(ModeKey(mode)); }
 
     void MainWindow::SetVideoJobEncoding(VideoItem& v, VideoJobInfo const& info)
     {
@@ -942,6 +946,12 @@ namespace winrt::SRUpscale::implementation
             r = item->video.jobEncode;
             r.ok = true;
             note = item->video.jobEncodingNote;
+        }
+        else if (video && item->video.outWidth <= 0 && !item->video.planRefusal.empty())
+        {
+            // The size chosen is not possible for this video at all: the module's reason and what to choose.
+            refused = true;
+            note = item->video.planRefusal;
         }
         else if (video && f != m_videoFacts.end() && asked.ok)
         {

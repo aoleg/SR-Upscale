@@ -612,6 +612,7 @@
   <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, an upscaled result shown as it is</value></data>
   <data name="ViewerSizes" xml:space="preserve"><value>{0}: {1} x {2} to {3} x {4}</value></data>
   <data name="ViewerSizesModel" xml:space="preserve"><value>{0}, model {1}</value></data>
+  <data name="ViewerSizesVideoUnavailable" xml:space="preserve"><value>{0}: {1} x {2}; {3} is not possible for this video</value></data>
   <data name="ViewerSizeSkipped" xml:space="preserve"><value>{0}: {1} x {2}, too small</value></data>
   <data name="ViewerStatusFit" xml:space="preserve"><value>Fit, {0} %</value></data>
   <data name="ViewerStatusZoom" xml:space="preserve"><value>{0} %</value></data>

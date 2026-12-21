@@ -726,13 +726,17 @@ namespace srup_app
                 return true;
             }
 
-            bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) override
+            bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height, std::string* why = nullptr) override
             {
                 sv::SourceInfo info;
                 std::string error;
                 if (!SourceOf(source.path, info, error)) return false;
                 sv::OutputPlan plan;
-                if (!sv::PlanOutput(info, ModeOf(mode), plan)) return false;
+                if (sv::Status const s = sv::PlanOutput(info, ModeOf(mode), plan); !s)
+                {
+                    if (why) *why = s.message;
+                    return false;
+                }
                 width = plan.width;
                 height = plan.height;
                 Upright(info.rotation, width, height);

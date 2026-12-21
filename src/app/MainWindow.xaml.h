@@ -436,6 +436,7 @@ namespace winrt::SRUpscale::implementation
         void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error);
         void PlanVideoItem(srup_app::QueueItem& item);
         void RecheckVideoSizes();
+        winrt::hstring VideoModeLabel(srup_app::VideoMode mode) const;
         void SetVideoJobEncoding(srup_app::VideoItem& v, srup_app::VideoJobInfo const& info);
         void RefreshVideoSources(uint64_t id, bool reopen);
         winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;

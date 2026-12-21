@@ -539,7 +539,7 @@ namespace srup_app
                 return true;
             }
 
-            bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) override
+            bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height, std::string* = nullptr) override
             {
                 return Plan(source, mode, width, height);
             }

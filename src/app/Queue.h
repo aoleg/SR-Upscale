@@ -55,6 +55,7 @@ namespace srup_app
         // the reason (UTF-16, the video module's message) is shown in the pane.
         bool sizeRefused = false;
         std::wstring sizeRefusal;
+        std::wstring planRefusal; // `mode` cannot make this video at all (outWidth 0): the module's reason
         // A job's encoding as it was made (spec.encode, and the module's line when it was changed for the size).
         bool jobEncodeKnown = false;
         ResolvedVideo jobEncode;

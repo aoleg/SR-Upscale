@@ -185,8 +185,9 @@ namespace srup_app
 
         // Reads a file's facts. False (and `error`, UTF-8) when it is not a video the reader opens.
         virtual bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) = 0;
-        // The output size of `mode` for a source (the module's PlanOutput). False when the mode cannot make it.
-        virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) = 0;
+        // The output size of `mode` for a source (the module's PlanOutput). False when the mode cannot make it, with the
+        // reason in `why` (UTF-8) when given.
+        virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height, std::string* why = nullptr) = 0;
         // How a job of `mode` would be written with `encode` (ResolveVideo's answer for the settings). No GPU.
         virtual VideoSizeCheck CheckSize(VideoFacts const& source, VideoMode mode, ResolvedVideo const& encode) = 0;
         // The encoders that work here; probed once, by the first call (it loads the encoders: not at start).

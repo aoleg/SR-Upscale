@@ -637,6 +637,9 @@ namespace winrt::SRUpscale::implementation
         hstring sizes = plan.skipped ? StrF(L"ViewerSizeSkipped", {name, std::to_wstring(src.w), std::to_wstring(src.h)})
                                      : StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
         if (m_shownReduction < 1 && !videoOutput) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
+        // A video whose size cannot be made: no output size to name.
+        if (item->kind == ItemKind::Video && !videoOutput && item->video.probed)
+            sizes = StrF(L"ViewerSizesVideoUnavailable", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::wstring(VideoModeLabel(item->video.mode))});
         if (item->kind == ItemKind::Video)
             if (std::wstring const model = VideoModelName(item->video); !model.empty()) sizes = StrF(L"ViewerSizesModel", {std::wstring(sizes), model});
         ViewerSizeText().Text(sizes);
