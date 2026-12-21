@@ -124,6 +124,7 @@
     <ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude>
     <ClInclude Include="SettingsDialog.xaml.h"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClInclude>
     <ClInclude Include="AppContext.h" />
+    <ClInclude Include="CrashLog.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="Pickers.h" />
     <ClInclude Include="Queue.h" />
@@ -187,6 +188,7 @@
     <ClCompile Include="Downloader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SettingsDialog.xaml.cpp"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClCompile>
     <ClCompile Include="AppContext.cpp" />
+    <ClCompile Include="CrashLog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Pickers.cpp" />
     <ClCompile Include="Settings.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Queue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

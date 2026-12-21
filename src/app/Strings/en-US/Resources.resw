@@ -198,6 +198,7 @@
   <data name="ModelsFolderReset.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Use the models folder beside the program</value></data>
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
+  <data name="MsgCrashedLastTime" xml:space="preserve"><value>SR Upscale closed unexpectedly last time. What is known about it is in SRUpscale.log, on this PC only.</value></data>
   <data name="MsgCopyFailed" xml:space="preserve"><value>The result could not be copied: {0}</value></data>
   <data name="MsgDeviceLost" xml:space="preserve"><value>The graphics card stopped responding, and the model was unloaded. Press Upscale to load it again.</value></data>
   <data name="MsgDownloadCannotWrite" xml:space="preserve"><value>The {0} cannot be saved in {1}: {2}.</value></data>
@@ -372,6 +373,7 @@
   <data name="SettingsClose" xml:space="preserve"><value>Close</value></data>
   <data name="SettingsSections.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings sections</value></data>
   <data name="SettingsTitle" xml:space="preserve"><value>Settings</value></data>
+  <data name="ShowLogButton" xml:space="preserve"><value>Show the log</value></data>
   <data name="SharpenAutoNote.Text" xml:space="preserve"><value>Off in Auto (training buckets): not for training sets.</value></data>
   <data name="SharpenBilateral.Content" xml:space="preserve"><value>Edge-aware (bilateral)</value></data>
   <data name="SharpenDeconvolution.Content" xml:space="preserve"><value>Deconvolution</value></data>

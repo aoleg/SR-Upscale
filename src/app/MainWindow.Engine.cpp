@@ -5,7 +5,10 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "CrashLog.h"
 #include "MemoryCheck.h"
+
+#include <shlobj_core.h>
 
 #include <filesystem>
 
@@ -29,7 +32,28 @@ namespace winrt::SRUpscale::implementation
             m_downloader.reset(); // stops the transfer; its .part stays for the next start
             m_modelsListener = nullptr;
             RemovePastedFiles();
+            EndCrashLog(); // a clean exit
         });
+
+        // A start before this one that did not close (a crash, or ended from outside): noted in the log, and said once
+        // when Windows recorded a crash for it. Reads the Windows event log: off the UI thread.
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
+            co_await resume_background();
+            if (ReviewEarlierEnds() == 0) co_return;
+            dispatcher.TryEnqueue([weak] {
+                auto self = weak.get();
+                if (!self || self->m_closing) return;
+                std::wstring const log = CrashLogPath();
+                self->ShowMessageActions(Str(L"MsgCrashedLastTime"), InfoBarSeverity::Warning,
+                                         {{Str(L"ShowLogButton"), [log] {
+                                               if (PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(log.c_str()))
+                                               {
+                                                   SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+                                                   ILFree(pidl);
+                                               }
+                                           }}});
+            });
+        }(get_weak(), DispatcherQueue());
 
         // Loading a 70 MB library takes a moment and touches the disk: not on the UI thread.
         [](weak_ref<MainWindow> weak, std::wstring folder, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
@@ -61,6 +85,7 @@ namespace winrt::SRUpscale::implementation
             m_composer = std::make_unique<SerialWorker>();
             LoadColorModels();
             OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());
+            SetCrashLogEngine(Ctx().engine.srup_engine_version());
             RescanModels(true); // at startup the selected model loads in the background (UI design 3.2)
             return;
         }
