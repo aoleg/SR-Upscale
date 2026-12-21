@@ -63,6 +63,7 @@ namespace winrt::SRUpscale::implementation
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
+        FastVaeSwitch().IsOn(s.fastVae);
         OverlapValueBox().NumberFormatter(MakeValueFormatter(2));
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
@@ -223,6 +224,11 @@ namespace winrt::SRUpscale::implementation
         if (!c.vae.path.empty())
             ModelList().Items().Append(ListRow(StrF(L"VaeRowTitle", {FormatBytes(c.vae.info.file_bytes)}).c_str(), c.vae.path, nullptr, c.vae.path));
         else officialRow(OfficialId::Vae, std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")));
+        // TAEF1, the fast VAE (Settings > Engine): its row when found; its download while the switch asks for it.
+        if (!c.tinyVae.path.empty())
+            ModelList().Items().Append(ListRow(StrF(L"Taef1RowTitle", {FormatBytes(c.tinyVae.info.file_bytes)}).c_str(), c.tinyVae.path, nullptr, c.tinyVae.path));
+        else if (s.fastVae)
+            officialRow(OfficialId::Taef1, std::wstring(Str(L"Taef1RowMissing")), std::wstring(Str(L"Taef1RowMissingCaption")));
 
         // Not installed: offered for download, with the graphics memory each needs (UI design 7).
         for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
@@ -483,6 +489,17 @@ namespace winrt::SRUpscale::implementation
         s.flashAttention = FlashAttentionSwitch().IsOn();
         s.int8Attention = Int8AttentionSwitch().IsOn();
         s.int8Fused = Int8FusedSwitch().IsOn();
+    }
+
+    // TAEF1 instead of the VAE: downloaded the first time the switch is turned on; the model loads again with it once
+    // the dialog closes (the window's rescan) or the download has finished.
+    void SettingsDialog::OnFastVaeToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.fastVae = FastVaeSwitch().IsOn();
+        if (!m_host) return;
+        if (Ctx().settings.fastVae && !m_host->Installed(OfficialId::Taef1)) m_host->StartDownload(OfficialId::Taef1);
+        RefreshModels(); // the TAEF1 row of the list, with the download's progress
     }
 
     void SettingsDialog::OnOverlapChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e)

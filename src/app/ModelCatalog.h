@@ -43,11 +43,13 @@ namespace srup_app
         std::vector<ModelFile> transformers; // in folder order
         ModelFile vae;                       // path empty: no VAE found
         std::wstring vaeFolder;              // the folder it was found in (to be remembered)
+        ModelFile tinyVae;                   // TAEF1, the optional fast VAE, where the VAE is looked for; path empty: none
     };
 
     // Scans `modelsFolder` recursively. The VAE: in `vaeFolder` alone when it was chosen by hand; otherwise in the models
     // folder first, then in `vaeFolder` if one was settled earlier, then in a folder named "vae" (any case) beside the
-    // models folder or up to three levels above it. Either known VAE file will do.
+    // models folder or up to three levels above it. Either known VAE file will do. TAEF1 is never taken for the VAE: it
+    // is listed apart, from the folders searched for the VAE.
     ModelCatalog ScanModels(EngineApi const& api, IdentifyCache& cache, std::wstring const& modelsFolder, std::wstring const& vaeFolder,
                             bool vaeFolderManual);
 

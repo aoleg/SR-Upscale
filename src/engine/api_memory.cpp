@@ -18,6 +18,10 @@ constexpr int kHeadDim = 128;
 constexpr uint64_t kVaeDevice = 168 * kMiB;
 // measured: the VAE's planned encode at 1024 px, the largest lease of the shared arena
 constexpr uint64_t kVaeArena = 1056 * kMiB;
+// TAEF1: its weights as BF16 with the 4x4 upsampling kernels (4.7 MiB), and its encode or decode at 1024 px: three
+// 64-channel BF16 activations and the 8-channel input or output (TinyVae::scratch_bytes)
+constexpr uint64_t kTaeDevice = 6 * kMiB;
+constexpr uint64_t kTaeArena = 400 * kMiB;
 // measured: GroupNorm partial sums and coefficients
 constexpr uint64_t kGnScratch = 8 * kMiB;
 // the stream-K kernels' workspace, allocated at load: the VAE's; the transformer's only with the stream-K test kernels
@@ -56,9 +60,9 @@ uint64_t transformer_device_bytes(const TransformerInfo& t, bool fused) {
     return b + blk * t.blocks + (linear_backend() == LinearBackend::CutlassStreamK ? kGemmWorkspace : 0);
 }
 
-uint64_t vae_device_bytes() { return kVaeDevice + kGemmWorkspace; }
+uint64_t vae_device_bytes(bool tiny) { return tiny ? kTaeDevice : kVaeDevice + kGemmWorkspace; }
 
-uint64_t scratch_device_bytes(bool fused, srup_attention attention) {
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny) {
     // the transformer's lease of the arena, laid out as in Transformer::predict
     const uint64_t L = kTokens, D = 2560, F = 10240, heads = 20;
     uint64_t tr = align256(L * kPatch * 2) * 2 + align256(L * D * 2) * 3 + align256(3 * L * D * 2) +
@@ -70,11 +74,11 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention) {
         case SRUP_ATTENTION_MEA: break;
         default: tr += align256(heads * L * 4); break;  // flash2: log-sum-exp
     }
-    const uint64_t arena = std::max(kVaeArena, tr);
+    const uint64_t arena = std::max(tiny ? kTaeArena : kVaeArena, tr);
     // per tile: bicubic input (float32 RGB), mode (BF16), scaled latent, prediction, corrected latent (float32),
     // decoded tile (BF16 RGB)
     const uint64_t tile = 3ull * 1024 * 1024 * 4 + 16ull * 128 * 128 * (2 + 4 + 4 + 4) + 3ull * 1024 * 1024 * 2;
-    return arena + tile + kGnScratch;
+    return arena + tile + (tiny ? 0 : kGnScratch);
 }
 
 uint64_t runtime_device_bytes(bool fused) { return fused ? kRuntimeFused : kRuntime; }

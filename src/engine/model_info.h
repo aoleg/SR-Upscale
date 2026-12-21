@@ -11,7 +11,7 @@ namespace srup {
 
 enum class FileKind { Transformer, Vae, Unknown };
 enum class Precision { BF16, Int8ConvRot };
-enum class VaeLayout { BFL, Diffusers };
+enum class VaeLayout { BFL, Diffusers, Taef1 };  // Taef1: the tiny autoencoder (taef1.h)
 
 struct TransformerInfo {
     char generation = '?';  // 'A' = art0123 repack (modulation linears), 'B' = official (modulation tables)

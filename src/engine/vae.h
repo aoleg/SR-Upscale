@@ -16,6 +16,7 @@
 #include "gemm.h"
 #include "kernels.h"
 #include "model_info.h"
+#include "taef1.h"
 
 namespace srup {
 
@@ -69,7 +70,10 @@ public:
     size_t weight_bytes() const { return weight_bytes_; }
     void release_scratch();
     // The activation memory, by default the VAE's own; the upscaler gives the VAE and the transformer the same one.
-    void set_arena(std::shared_ptr<SharedArena> a) { arena_ = std::move(a); }
+    void set_arena(std::shared_ptr<SharedArena> a) {
+        if (tiny_) tiny_->set_arena(a);
+        arena_ = std::move(a);
+    }
     // Optional "exact input" encoder: the first convolution sees the float32 pixels (high + low BF16 parts)
     // instead of BF16-rounded ones, as the reference does. Off by default.
     void set_exact_input(bool on);
@@ -176,7 +180,8 @@ private:
     cudaStream_t side_[2] = {nullptr, nullptr};  // banded convolutions
     cudaEvent_t fork_ev_[3] = {nullptr, nullptr, nullptr};
     GroupNormScratch gn_;
-    Gemm gemm_;
+    std::unique_ptr<Gemm> gemm_;  // the Flux VAE's attention (not allocated for TAEF1)
+    std::unique_ptr<TinyVae> tiny_;  // a TAEF1 file: encode and decode run there
     SafeTensorsWriter* dbg_ = nullptr;
 
     // profiling: a mark opens an interval that the next mark closes

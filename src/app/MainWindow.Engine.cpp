@@ -148,6 +148,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::OnModelsScanned(ModelCatalog catalog, bool loadAfter)
     {
+        std::wstring const keyBefore = JobKey();
         m_catalog = std::move(catalog);
         auto& s = Ctx().settings;
         if (!s.vaeFolderManual && !m_catalog.vaeFolder.empty() && s.vaeFolder != Ctx().StoredPath(m_catalog.vaeFolder))
@@ -168,6 +169,8 @@ namespace winrt::SRUpscale::implementation
         // so that a different recorded model is not loaded first and then replaced).
         if (uint64_t const id = std::exchange(m_restoreAfterScan, 0); id != 0) ApplyDroppedSettings(id);
         if (loadAfter && !m_ejected) LoadSelectedModel();
+        // TAEF1 found (its download done) or gone with Fast VAE on: the tiles made with the other VAE are not used again.
+        if (JobKey() != keyBefore) OnJobOptionsChanged();
     }
 
     ModelFile const* MainWindow::SelectedModel() const
@@ -250,7 +253,7 @@ namespace winrt::SRUpscale::implementation
             finish(false);
             return;
         }
-        std::wstring const vae = m_catalog.vae.path;
+        std::wstring const vae = ActiveVae().path;
         bool const fused = Ctx().settings.int8Fused;
         // The cards the model goes on: the chosen ones that are still there (Gpus.h). A different choice than the
         // model was loaded with unloads it and loads it again on the new cards.
@@ -532,7 +535,7 @@ namespace winrt::SRUpscale::implementation
                 std::vector<int32_t> devices = ChosenGpus().devices;
                 if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
-                if (EstimateMemory(Ctx().engine, m->info, m_catalog.vae.info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
+                if (EstimateMemory(Ctx().engine, m->info, ActiveVae().info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
                                    JobAttention(), nullptr, estimate))
                     for (int32_t device : devices)
                     {

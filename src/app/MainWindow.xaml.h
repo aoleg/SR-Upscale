@@ -194,6 +194,8 @@ namespace winrt::SRUpscale::implementation
         void ChooseModelsFolder();
         void ChooseVaeFolder();
         std::wstring VaeTarget() const;
+        // The VAE the model loads with: TAEF1 when Settings > Engine asks for it and it is in the list, else the VAE.
+        srup_app::ModelFile const& ActiveVae() const;
         void OnDownloadChanged(srup_app::Downloader::Status const& s, bool removed);
         void ReportDownloadFailure(srup_app::Downloader::Status const& s);
         void UpdateDownloadUi();

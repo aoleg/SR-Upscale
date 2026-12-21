@@ -187,7 +187,15 @@ Vae::Vae(const std::filesystem::path& file) { open(file); }
 void Vae::open(const std::filesystem::path& file) {
     SafeTensors st(file);
     info_ = require_vae(st);
-    load(st);
+    if (info_.layout == VaeLayout::Taef1) {
+        tiny_ = std::make_unique<TinyVae>();
+        tiny_->set_arena(arena_);
+        tiny_->load(st);
+        weight_bytes_ = tiny_->weight_bytes();
+    } else {
+        gemm_ = std::make_unique<Gemm>();
+        load(st);
+    }
     st.close();
 }
 
@@ -528,7 +536,7 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
     bf16* qkv = alloc<bf16>(static_cast<size_t>(L) * 3 * C);
     bf16* out = alloc<bf16>(static_cast<size_t>(L) * C);
     pm("attn_qkv_linear", "attn", stream, 2.0 * L * 3 * C * C);
-    if (live()) gemm_.linear(t, a.qkv_w.as<bf16>(), a.qkv_b.as<bf16>(), qkv, L, 3 * C, C, stream);
+    if (live()) gemm_->linear(t, a.qkv_w.as<bf16>(), a.qkv_b.as<bf16>(), qkv, L, 3 * C, C, stream);
     float* scores = alloc<float>(static_cast<size_t>(std::min(chunk, L)) * L);
     const float scale = 1.0f / std::sqrt(static_cast<float>(C));
     for (int r0 = 0; r0 < L; r0 += chunk) {
@@ -539,7 +547,7 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         s.B = qkv + C, s.ldb = 3 * C, s.trans_b = true;
         s.C = scores, s.ldc = L, s.out = OutType::F32, s.alpha = scale;
         pm("attn_qk", "attn", stream, 2.0 * rows * L * C);
-        if (live()) gemm_.run(s, stream);
+        if (live()) gemm_->run(s, stream);
         pm("attn_softmax", "attn", stream);
         if (live()) softmax_rows_inplace(scores, rows, L, stream);
         GemmDesc o;
@@ -548,7 +556,7 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         o.B = qkv + 2 * C, o.ldb = 3 * C, o.trans_b = false;
         o.C = out + static_cast<size_t>(r0) * C, o.ldc = C;
         pm("attn_pv", "attn", stream, 2.0 * rows * L * C);
-        if (live()) gemm_.run(o, stream);
+        if (live()) gemm_->run(o, stream);
     }
     afree(scores);
     afree(qkv);
@@ -566,7 +574,7 @@ void Vae::attention(const AttnW& a, Act& x, bool /*round_gn*/, cudaStream_t stre
     // the PV GEMM (2048: softmax 1.01 -> 0.59 ms per pass); the decoder's output is the same for any chunk size
     const bf16* o = attention_core(a, t, L, 1024, stream);
     pm("attn_out_linear", "attn", stream, 2.0 * L * C * C);
-    if (live()) gemm_.linear(o, a.out_w.as<bf16>(), a.out_b.as<bf16>(), t, L, C, C, stream);
+    if (live()) gemm_->linear(o, a.out_w.as<bf16>(), a.out_b.as<bf16>(), t, L, C, C, stream);
     afree(o);
     pm("add " + res_label(x.H, x.W, C) + " bf16", "add", stream);
     if (live()) add_bf16(t, x.p, t, static_cast<size_t>(L) * C, stream);
@@ -617,7 +625,7 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
     d.A = o, d.lda = C, d.B = a.out_w.as<bf16>(), d.ldb = C, d.trans_b = true;
     d.C = y, d.ldc = C, d.out = OutType::F32;
     pm("attn_out_linear", "attn", stream, 2.0 * L * C * C);
-    if (live()) gemm_.run(d, stream);
+    if (live()) gemm_->run(d, stream);
     afree(o);
     pm("bias_residual " + res_label(x.H, x.W, C) + " f32", "add", stream);
     if (live()) bias_residual_f32(y, a.out_b.as<bf16>(), x.p, y, static_cast<size_t>(L) * C, C, stream);
@@ -627,7 +635,7 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
 
 void Vae::set_exact_input(bool on) {
     exact_input_ = on;
-    if (!on || enc_conv_in_split_.w) return;
+    if (!on || enc_conv_in_split_.w || tiny_) return;  // TAEF1: its input is BF16, as in the reference
     const ConvW& c = enc_conv_in;
     SRUP_REQUIRE(c.C == 3 && c.Cpad >= 6, "exact input: unexpected encoder input convolution");
     const size_t n = c.w.bytes() / 2;
@@ -645,6 +653,7 @@ void Vae::set_exact_input(bool on) {
 
 void Vae::encode(const float* rgb, int H, int W, bf16* mode_out, float* lq_out, cudaStream_t stream) {
     SRUP_REQUIRE(H % 8 == 0 && W % 8 == 0, "vae encode: size must be a multiple of 8");
+    if (tiny_) return tiny_->encode(rgb, H, W, mode_out, lq_out, kScaling, stream);
     run_planned(0, H, W, stream, [&] { encode_pass(rgb, H, W, mode_out, lq_out, stream); });
 }
 
@@ -711,6 +720,7 @@ void Vae::encode_pass(const float* rgb, int H, int W, bf16* mode_out, float* lq_
 }
 
 void Vae::decode(const float* z, int h, int w, float* rgb_out, cudaStream_t stream, bf16* bf16_out) {
+    if (tiny_) return tiny_->decode(z, h, w, rgb_out, bf16_out, stream);
     run_planned(1, h, w, stream, [&] { decode_pass(z, h, w, rgb_out, bf16_out, stream); });
 }
 

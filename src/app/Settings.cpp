@@ -249,6 +249,7 @@ namespace srup_app
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
+        kb("fast_vae", s.fastVae);
         kd("overlap", s.overlap);
         ki("tile_cap", s.tileCap);
         kv("gpus", JoinGpuList(s.gpus));
@@ -331,6 +332,7 @@ namespace srup_app
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);
+            else if (key == "fast_vae") b(s.fastVae);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "gpus") s.gpus = SplitGpuList(v);

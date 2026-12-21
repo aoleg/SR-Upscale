@@ -191,6 +191,14 @@ TEST(gpus_settings_round_trip)
     CHECK(back.gpus.size() == 2 && back.gpus[0] == Hex('c') && back.gpus[1] == Hex('1'));
 }
 
+TEST(settings_fast_vae_is_off_by_default_and_round_trips)
+{
+    CHECK(!ParseSettings("theme = dark\n").fastVae); // older settings files: the VAE, as before
+    Settings s;
+    s.fastVae = true;
+    CHECK(ParseSettings(SerializeSettings(s)).fastVae);
+}
+
 TEST(gpus_settings_normalize_cleans_the_list)
 {
     std::string text = "gpus = " + Hex('A') + ", junk ,," + Hex('a') + "," + std::string(31, 'b') + "," + Hex('b') + "\n";

@@ -75,6 +75,7 @@
   <data name="DownloadInt8Command" xml:space="preserve"><value>Download INT8 model ({0})...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
+  <data name="DownloadNameTaef1" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
   <data name="DownloadPause" xml:space="preserve"><value>Pause</value></data>
   <data name="DownloadPaused" xml:space="preserve"><value>{0}: paused at {1} of {2}</value></data>
@@ -84,6 +85,7 @@
   <data name="DownloadResume" xml:space="preserve"><value>Resume</value></data>
   <data name="DownloadRetry" xml:space="preserve"><value>Try again</value></data>
   <data name="DownloadStopped" xml:space="preserve"><value>{0}: stopped at {1} of {2}</value></data>
+  <data name="DownloadTaef1Command" xml:space="preserve"><value>Download TAEF1 ({0})...</value></data>
   <data name="DownloadVaeCommand" xml:space="preserve"><value>Download VAE ({0})...</value></data>
   <data name="DownloadVerifying" xml:space="preserve"><value>{0}: checking the file, {1} %</value></data>
   <data name="DropCaptionAdd" xml:space="preserve"><value>Add to queue</value></data>
@@ -108,6 +110,9 @@
   <data name="FaithfulFull.Content" xml:space="preserve"><value>Full size</value></data>
   <data name="FaithfulNote.Text" xml:space="preserve"><value>Full size gives the model the whole bucket and reduces its output by half. Slightly reduced keeps the output to whole tiles, at about half the time.</value></data>
   <data name="FaithfulReduced.Content" xml:space="preserve"><value>Slightly reduced</value></data>
+  <data name="FastVaeNote.Text" xml:space="preserve"><value>TAEF1, a tiny stand-in for the VAE, makes each tile about 30% faster and needs about 0.9 GB less graphics memory. Results can come out slightly darker (Color fix: Wavelet undoes that), with grainier fine detail. The first time it is turned on, TAEF1 (10 MB) is downloaded into the VAE folder. The model loads again with it.</value></data>
+  <data name="FastVaeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
+  <data name="FastVaeSwitch.Header" xml:space="preserve"><value>Fast VAE (TAEF1)</value></data>
   <data name="FidelityLabel.Text" xml:space="preserve"><value>Fidelity</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 is the upscaled image only, 1 is the original enlarged with bicubic</value></data>
   <data name="FidelitySlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Fidelity</value></data>
@@ -400,6 +405,9 @@
   <data name="SuffixBox.Header" xml:space="preserve"><value>Suffix</value></data>
   <data name="SuffixBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>File name suffix</value></data>
   <data name="SuffixExample" xml:space="preserve"><value>photo.jpg becomes photo_{0}{1}, then photo_{0}_2{1}. Files ending in _{0} are skipped in folders.</value></data>
+  <data name="Taef1RowMissing" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
+  <data name="Taef1RowMissingCaption" xml:space="preserve"><value>For Fast VAE (Settings, Engine). Not in the VAE folder yet.</value></data>
+  <data name="Taef1RowTitle" xml:space="preserve"><value>TAEF1 fast VAE, {0}</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Light theme</value></data>
