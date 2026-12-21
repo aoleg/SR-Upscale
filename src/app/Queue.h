@@ -37,6 +37,9 @@ namespace srup_app
         ItemState state = ItemState::Waiting;
         int32_t tileDone = 0;
         int32_t tileCount = 0;
+        // A whole-picture job (Flash): tileCount is its result in quarter megapixels (2^18 pixels, at least 1), the
+        // progress units its time grows with; tileDone is 0 until the picture is done (a run's estimate in between).
+        bool whole = false;
         std::wstring error;
         std::wstring outputPath;
         std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)

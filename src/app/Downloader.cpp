@@ -14,7 +14,8 @@ namespace srup_app
 {
     // Hashes from the upstream commits named in the URLs (checked against the files downloaded on 2026-12-16).
     // deviceBytes: the engine's srup_estimate_memory for the official file with the official VAE, FlashAttention-2 and
-    // the fused INT8 path, rounded to MiB, without a grid (9792 and 6259 MiB).
+    // the fused INT8 path, rounded to MiB, without a grid (9792 and 6259 MiB; Flash: for a 1024 x 1024 result, 4382
+    // and 6074 MiB, more for larger pictures).
     std::vector<OfficialFile> const& OfficialFiles()
     {
         static std::vector<OfficialFile> const files = {
@@ -39,6 +40,18 @@ namespace srup_app
              L"diffusion_pytorch_model.safetensors",
              L"taef1.safetensors", 9848636ull,
              "47a6c2bff850da04b267cab70fe3553fef57255eb9a8e76852baa0a87850e54d", 0},
+            // Flash (2B), checked against the files downloaded on 2026-12-20; the BF16 file takes the engine's built-in
+            // timesteps (the same 26 as its config.json)
+            {OfficialId::FlashInt8,
+             L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot/resolve/b20680de1a5f756a0fa0c4f25683c656460263e2/"
+             L"Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors",
+             L"Kandinsky-ImageSR-2.0-Flash-INT8-ConvRot.safetensors", 2077009336ull,
+             "8f40eb1821cf3391f54a688fa955c701d06cd577b27ac5b191636b6bd85f38d9", 4382ull << 20},
+            {OfficialId::FlashBf16,
+             L"https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash/resolve/18fa6a871d88c80bc02c92cfe36e8d8eaf98bff6/"
+             L"transformer/diffusion_pytorch_model.safetensors",
+             L"Kandinsky-ImageSR-2.0-Flash-BF16.safetensors", 4072936632ull,
+             "c58b7ff67398e69290cf7a99c0eb0b2955d84a8af682067e45e2045579739b06", 6074ull << 20},
         };
         return files;
     }

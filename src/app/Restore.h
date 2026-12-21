@@ -37,7 +37,7 @@ namespace srup_app
         std::string sourceName, sourceSha256;    // the original
         std::string modelName, modelFingerprint; // the checkpoint that made it
         std::string modelPrecision;              // "bf16", "int8-convrot"
-        std::string modelGeneration;             // "A", "B"
+        std::string modelGeneration;             // "A", "B", "F" (Flash)
         std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
         int32_t outputWidth = 0, outputHeight = 0;
         // Made in Auto (training buckets): options.buckets holds the mode's settings; options.scale and

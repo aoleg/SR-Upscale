@@ -107,13 +107,13 @@ namespace winrt::SRUpscale::implementation
             return std::to_wstring(s / 3600) + L" h " + std::to_wstring((s % 3600) / 60) + L" min";
         }
 
-        int32_t TileCountFor(PixelSize input, int32_t scale, double overlap)
+        // Progress units of a job's grid: its tiles; a whole picture (Flash) counts its result in quarter megapixels
+        // (QueueItem::whole), as its time grows with the picture. The engine pads a side to at least 496 pixels.
+        int32_t WorkUnits(srup_grid const& g)
         {
-            srup_grid g{};
-            g.size = sizeof(g);
-            if (!Ctx().engine.srup_grid_compute || input.w == 0) return 0;
-            if (Ctx().engine.srup_grid_compute(int32_t(input.w), int32_t(input.h), scale, overlap, &g) != SRUP_OK) return 0;
-            return g.tile_count;
+            if (!g.whole_picture) return g.tile_count;
+            uint64_t const px = uint64_t(std::max(g.output_width, 496)) * uint64_t(std::max(g.output_height, 496));
+            return int32_t(std::max<uint64_t>(1, (px + (1ull << 18) - 1) >> 18));
         }
     }
 
@@ -127,10 +127,11 @@ namespace winrt::SRUpscale::implementation
         auto const& r = o.resize;
         bool const automatic = r.mode == ResizeMode::Auto;
         // Auto: the scale comes from each picture's placement and the mode has its own Creativity.
+        // Flash upscales the whole picture in one pass, whatever the overlap and attention: "w" in their place.
+        std::wstring const tiling = FlashSelected() ? std::wstring(L"w|w") : std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(JobAttention()));
         std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.scale)) + L"|" +
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
-                         std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
-                         std::to_wstring(int(r.mode));
+                         tiling + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" + std::to_wstring(int(r.mode));
         if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) k += L"|taef1"; // Fast VAE: other pixels than the VAE's
         if (automatic)
         {
@@ -187,6 +188,7 @@ namespace winrt::SRUpscale::implementation
         js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
         js.overlap = s.overlap;
         js.attention = JobAttention();
+        js.whole_picture = FlashSelected() ? 1 : 0; // Flash: the whole picture in one pass (the engine ignores the two above)
         int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
         if (seed < 0)
         {
@@ -328,8 +330,7 @@ namespace winrt::SRUpscale::implementation
             w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
             w.chroma = colorize ? colorize->chroma : ChromaMaps{};
             w.bwResidue = colorize ? colorize->residue : -1.0;
-            item->tileCount = job->Grid().tile_count;
-            item->tileDone = job->TilesDone();
+            SetItemTiles(*item, *job);
         }
         else if (!w.skipped)
         {
@@ -425,6 +426,14 @@ namespace winrt::SRUpscale::implementation
             }
         }
 
+        // A whole-picture preview (Flash) of a file in this run is left to finish: the run's request waits behind it
+        // and finds the picture done, instead of starting it again.
+        if (m_previewRequest && std::find(ids.begin(), ids.end(), m_previewItem) != ids.end())
+            if (auto it = m_work.find(m_previewItem); it != m_work.end() && it->second.job && it->second.job->Grid().whole_picture)
+            {
+                m_keptPreview = m_previewRequest;
+                m_previewRequest = 0;
+            }
         StopPreview();
         DropStaleJobs();
         MessageBar().IsOpen(false);
@@ -452,6 +461,7 @@ namespace winrt::SRUpscale::implementation
                     auto known = m_sizeById.find(id);
                     item->tileCount = known == m_sizeById.end() ? 0 : PlannedTiles(known->second);
                     item->tileDone = 0;
+                    item->whole = FlashSelected();
                 }
             }
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the PC stays awake during a run (UI design 9)
@@ -706,7 +716,11 @@ namespace winrt::SRUpscale::implementation
                 {
                     self->m_sizeById.try_emplace(id, size);
                     QueueItem* item = self->m_queue.Find(id);
-                    if (item && item->tileCount == 0 && size.w) item->tileCount = self->PlannedTiles(size);
+                    if (item && item->tileCount == 0 && size.w)
+                    {
+                        item->tileCount = self->PlannedTiles(size);
+                        item->whole = self->FlashSelected();
+                    }
                 }
                 if (self->m_running && generation == self->m_runGeneration)
                 {
@@ -723,8 +737,8 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
         item->state = ItemState::Running;
-        item->tileCount = w.job->Grid().tile_count;
-        item->tileDone = w.job->TilesDone();
+        SetItemTiles(*item, *w.job);
+        m_itemStart = std::chrono::steady_clock::now();
         RefreshRow(id);
         UpdateRunProgress();
         if (item->tileDone == item->tileCount)
@@ -734,6 +748,19 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnRunDone(id, generation, {});
             });
             return;
+        }
+        if (item->whole)
+        {
+            if (!m_wholeTimer)
+            {
+                m_wholeTimer = DispatcherQueue().CreateTimer();
+                m_wholeTimer.Interval(std::chrono::milliseconds(500));
+                m_wholeTimer.IsRepeating(true);
+                m_wholeTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                    if (auto self = weak.get()) self->TickWholeProgress();
+                });
+            }
+            m_wholeTimer.Start();
         }
         // All tiles, nearest the middle of the view first when the file is shown (UI design 5.3).
         srup_grid const& g = w.job->Grid();
@@ -767,7 +794,14 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(id);
         auto it = m_work.find(id);
         int32_t const group = std::max<int32_t>(1, int32_t(m_loadedDevices.size()));
-        if (++m_tilesSinceMark >= group)
+        if (it != m_work.end() && it->second.job && it->second.job->Grid().whole_picture)
+        {
+            // A whole picture (Flash): the engine's own time for it, per progress unit (a quarter megapixel).
+            double const s = (t.bicubic_ms + t.encode_ms + t.predict_ms + t.decode_ms) / 1000.0 / double(WorkUnits(it->second.job->Grid()));
+            auto& spt = Ctx().settings.secondsPerTile[SecondsPerTileKey(JobScale(id))];
+            if (s > 0) spt = spt > 0 ? spt * 0.7 + s * 0.3 : s;
+        }
+        else if (++m_tilesSinceMark >= group)
         {
             // The first tile of each card in a run also allocates its scratch memory: those are not measured, the
             // clock starts when every card has delivered one.
@@ -782,7 +816,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (item && it != m_work.end() && it->second.job)
         {
-            item->tileDone = it->second.job->TilesDone();
+            SetItemTiles(*item, *it->second.job);
             if (fullRun) RefreshRow(id);
         }
         if (fullRun) UpdateRunProgress();
@@ -815,6 +849,7 @@ namespace winrt::SRUpscale::implementation
             item->error = Str(L"ErrorNoGraphicsMemory");
             std::wstring text = std::wstring(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}));
             if (m_loadedDevices.size() > 1 && !e.message.empty()) text += L" (" + std::wstring(to_hstring(e.message)) + L")"; // names the card
+            if (item->whole) text += L" " + std::wstring(Str(L"MsgFlashNoMemory"));
             ShowMessage(hstring(text), InfoBarSeverity::Error);
         }
         else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
@@ -848,6 +883,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_running) return;
         if (m_runRequest) m_engine->Cancel(m_runRequest);
         m_runRequest = 0;
+        if (m_keptPreview) m_engine->Cancel(m_keptPreview);
         m_afterLoad = nullptr; // a load started by Upscale goes on: the model is wanted anyway
         if (QueueItem* item = m_queue.Find(m_runItem))
             if (item->state == ItemState::Running || item->state == ItemState::Decoding)
@@ -870,6 +906,8 @@ namespace winrt::SRUpscale::implementation
         m_running = false;
         ++m_runGeneration;
         m_runItem = 0;
+        m_keptPreview = 0;
+        if (m_wholeTimer) m_wholeTimer.Stop();
         m_runWrites.clear();
         m_pipeline.Clear();
         SetThreadExecutionState(ES_CONTINUOUS);
@@ -916,7 +954,44 @@ namespace winrt::SRUpscale::implementation
         auto const& s = Ctx().settings;
         InputPlan const plan = PlanInput(source, s.options);
         if (plan.skipped || plan.input.w == 0) return 0;
-        return TileCountFor(plan.input, plan.scale, s.overlap);
+        srup_grid grid{};
+        return GridFor(plan.input, plan.scale, grid) ? WorkUnits(grid) : 0;
+    }
+
+    bool MainWindow::GridFor(PixelSize input, int32_t scale, srup_grid& grid) const
+    {
+        auto const& api = Ctx().engine;
+        grid.size = sizeof(grid);
+        if (input.w == 0 || input.h == 0) return false;
+        if (FlashSelected())
+            return api.srup_grid_compute_whole && api.srup_grid_compute_whole(int32_t(input.w), int32_t(input.h), scale, &grid) == SRUP_OK;
+        return api.srup_grid_compute && api.srup_grid_compute(int32_t(input.w), int32_t(input.h), scale, Ctx().settings.overlap, &grid) == SRUP_OK;
+    }
+
+    void MainWindow::SetItemTiles(QueueItem& item, EngineJob const& job)
+    {
+        srup_grid const& g = job.Grid();
+        item.whole = g.whole_picture != 0;
+        item.tileCount = WorkUnits(g);
+        item.tileDone = item.whole ? (job.TilesDone() > 0 ? item.tileCount : 0) : job.TilesDone();
+    }
+
+    void MainWindow::TickWholeProgress()
+    {
+        QueueItem* item = m_queue.Find(m_runItem);
+        if (!m_running || !item || !item->whole || item->state != ItemState::Running || item->tileDone >= item->tileCount)
+        {
+            if (m_wholeTimer) m_wholeTimer.Stop();
+            return;
+        }
+        double const spt = SecondsPerTile(JobScale(m_runItem));
+        if (spt <= 0) return; // nothing measured yet: the bar waits for the picture
+        double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_itemStart).count();
+        // never the last unit: that one is the picture arriving
+        int32_t const done = std::min(item->tileCount - 1, int32_t(elapsed / spt));
+        if (done == item->tileDone) return;
+        item->tileDone = done;
+        UpdateRunProgress();
     }
 
     bool MainWindow::CurrentGrid(srup_grid& grid) const
@@ -928,11 +1003,10 @@ namespace winrt::SRUpscale::implementation
             return true;
         }
         auto known = m_sizeById.find(m_current);
-        if (known == m_sizeById.end() || known->second.w == 0 || !Ctx().engine.srup_grid_compute) return false;
-        auto const& s = Ctx().settings;
-        InputPlan const plan = PlanInput(known->second, s.options);
+        if (known == m_sizeById.end() || known->second.w == 0) return false;
+        InputPlan const plan = PlanInput(known->second, Ctx().settings.options);
         if (plan.skipped || plan.input.w == 0) return false;
-        return Ctx().engine.srup_grid_compute(int32_t(plan.input.w), int32_t(plan.input.h), plan.scale, s.overlap, &grid) == SRUP_OK;
+        return GridFor(plan.input, plan.scale, grid);
     }
 
     // "1152 x 768, faithful" or "832 x 1024 at tier 768, cheap": the tier is named when it is not the one set.
@@ -1016,7 +1090,7 @@ namespace winrt::SRUpscale::implementation
         if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) key += L"|taef1"; // a faster VAE: tiles of their own speed
         // The speed depends on the cards: the cards the model is loaded on (before a load, the chosen ones) are part of
         // the key, in a fixed order. Card 0 alone keeps the key it always had, so a measured time stays.
-        std::vector<int32_t> const devices = m_loadedDevices.empty() ? ChosenGpus().devices : m_loadedDevices;
+        std::vector<int32_t> const devices = m_loadedDevices.empty() ? ModelGpus().devices : m_loadedDevices;
         if (devices.size() == 1 && devices[0] == 0) return key;
         std::vector<std::string> ids;
         for (int32_t device : devices)
@@ -1092,6 +1166,15 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         double const spt = SecondsPerTile(JobScale(m_runItem));
+        if (running->whole)
+        {
+            std::wstring const name = FileNameOf(running->path);
+            if (spt > 0 && p.tilesLeft > 0)
+                RunStatusText().Text(StrF(L"RunStatusWholeLeft", {name, Duration(SecondsLeft(p, spt, SecondsPerWrite()))}));
+            else
+                RunStatusText().Text(StrF(L"RunStatusWhole", {name}));
+            return;
+        }
         std::wstring const name = FileNameOf(running->path), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
         if (spt > 0 && p.tilesLeft > 0)
             RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(SecondsLeft(p, spt, SecondsPerWrite()))}));
@@ -1128,15 +1211,19 @@ namespace winrt::SRUpscale::implementation
             show(it != m_work.end() && it->second.skipped && it->second.key == JobKey() ? it->second.error : std::wstring());
             return;
         }
+        bool const whole = grid.whole_picture != 0;
         int32_t const tiles = grid.tile_count;
-        int32_t left = tiles;
+        int32_t const units = WorkUnits(grid); // whole pictures: the time goes by their size
+        int32_t left = units;
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
-            left = tiles - it->second.job->TilesDone();
+            left = whole ? (it->second.job->TilesDone() > 0 ? 0 : units) : tiles - it->second.job->TilesDone();
         double const spt = SecondsPerTile(grid.scale);
         // Saved automatically: the write after the last tile is part of the wait.
         QueueItem const* shown = m_queue.Find(m_current);
         double const write = s.saveAutomatically && shown && !shown->pasted ? SecondsPerWrite() : 0.0;
-        std::wstring const count = tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
+        std::wstring const count = whole       ? std::wstring(Str(L"WholePictureCount"))
+                                   : tiles == 1 ? std::wstring(Str(L"TileCountOne"))
+                                                : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
                             : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left + write)}))
                                       : count;
@@ -1146,8 +1233,28 @@ namespace winrt::SRUpscale::implementation
             EstimateMemory(Ctx().engine, SelectedModel()->info, ActiveVae().info, s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT, JobAttention(), &grid,
                            estimate))
         {
+            auto const append = [&text](std::wstring const& sentence) { text += (text.ends_with(L'.') ? L" " : L". ") + sentence; };
             uint64_t const available = AvailableHostMemory();
-            if (available && estimate.host_job > available) text += L" " + std::wstring(StrF(L"HostMemoryWarning", {FormatBytes(estimate.host_job), FormatBytes(available)}));
+            if (available && estimate.host_job > available) append(std::wstring(StrF(L"HostMemoryWarning", {FormatBytes(estimate.host_job), FormatBytes(available)})));
+            if (whole)
+            {
+                // Flash's working memory grows with the picture: against the card's free memory. With the model loaded,
+                // what the engine needs beyond the working memory it holds already, as its own refusal counts it (with
+                // the margin it keeps free); else the model's memory too.
+                std::vector<int32_t> const devices = ModelGpus().devices;
+                int32_t const device = devices.empty() ? 0 : devices.front();
+                uint64_t const free = FreeDeviceMemory(Ctx().engine, device);
+                uint64_t need = estimate.device_total;
+                if (m_modelState == ModelState::Loaded)
+                {
+                    uint64_t held = 0;
+                    for (auto const& d : m_modelDevices)
+                        if (d.device == device) held += d.memory.scratch;
+                    uint64_t const scratch = estimate.device_scratch + (256ull << 20);
+                    need = scratch > held ? scratch - held : 0;
+                }
+                if (free && need > free) append(std::wstring(StrF(L"FlashMemoryWarning", {FormatBytes(need), FormatBytes(free)})));
+            }
         }
         show(text);
     }
@@ -1793,6 +1900,15 @@ namespace winrt::SRUpscale::implementation
         if (!m_composer || id != m_current || changed.empty()) return;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+        // A whole picture (Flash) arrives as one area: composed in bands of 1024 rows, several at once, each shown as it
+        // is done, with far less memory than one patch of the whole result. Tiles are never taller.
+        if (std::any_of(changed.begin(), changed.end(), [](srup_rect const& r) { return r.height > 1024; }))
+        {
+            std::vector<srup_rect> bands;
+            for (srup_rect const& r : changed)
+                for (int32_t y = 0; y < r.height; y += 1024) bands.push_back(srup_rect{r.x, r.y + y, r.width, std::min(1024, r.height - y)});
+            changed = std::move(bands);
+        }
         SyncAfter(); // a job that has just been made, or a preview's first tile
         PostOptions post = PostFor(id);
         uint64_t const generation = m_afterGeneration->load();
@@ -1983,7 +2099,9 @@ namespace winrt::SRUpscale::implementation
             m_previewOrder = nullptr;
             m_previewItem = 0;
             if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
-                ShowMessage(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}), InfoBarSeverity::Error);
+                ShowMessage(hstring(std::wstring(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)})) +
+                                    (FlashSelected() ? L" " + std::wstring(Str(L"MsgFlashNoMemory")) : std::wstring())),
+                            InfoBarSeverity::Error);
             else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)
                 ShowMessage(Str(L"MsgHostMemory"), InfoBarSeverity::Error);
             else if (!e.Ok() && !e.Cancelled() && !e.noModel)

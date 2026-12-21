@@ -20,6 +20,8 @@ namespace srup_app
         case OfficialId::Int8: return std::wstring(Str(L"DownloadNameInt8"));
         case OfficialId::Bf16: return std::wstring(Str(L"DownloadNameBf16"));
         case OfficialId::Taef1: return std::wstring(Str(L"DownloadNameTaef1"));
+        case OfficialId::FlashInt8: return std::wstring(Str(L"DownloadNameFlashInt8"));
+        case OfficialId::FlashBf16: return std::wstring(Str(L"DownloadNameFlashBf16"));
         default: return std::wstring(Str(L"DownloadNameVae"));
         }
     }
@@ -33,6 +35,8 @@ namespace srup_app
         case OfficialId::Int8: return std::wstring(StrF(L"DownloadInt8Command", {size}));
         case OfficialId::Bf16: return std::wstring(StrF(L"DownloadBf16Command", {size}));
         case OfficialId::Taef1: return std::wstring(StrF(L"DownloadTaef1Command", {size}));
+        case OfficialId::FlashInt8: return std::wstring(StrF(L"DownloadFlashInt8Command", {size}));
+        case OfficialId::FlashBf16: return std::wstring(StrF(L"DownloadFlashBf16Command", {size}));
         default: return std::wstring(StrF(L"DownloadVaeCommand", {size}));
         }
     }
@@ -77,6 +81,19 @@ namespace winrt::SRUpscale::implementation
         constexpr wchar_t kCommandFolder[] = L"command:folder";
         constexpr wchar_t kCommandInt8[] = L"command:int8";
         constexpr wchar_t kCommandBf16[] = L"command:bf16";
+        constexpr wchar_t kCommandFlashInt8[] = L"command:flash-int8";
+        constexpr wchar_t kCommandFlashBf16[] = L"command:flash-bf16";
+
+        wchar_t const* DownloadTag(OfficialId id)
+        {
+            switch (id)
+            {
+            case OfficialId::Bf16: return kCommandBf16;
+            case OfficialId::FlashInt8: return kCommandFlashInt8;
+            case OfficialId::FlashBf16: return kCommandFlashBf16;
+            default: return kCommandInt8;
+            }
+        }
 
         std::wstring FileNameOf(std::wstring const& path)
         {
@@ -144,7 +161,7 @@ namespace winrt::SRUpscale::implementation
                     break;
                 }
         std::vector<OfficialId> downloads;
-        for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
+        for (OfficialId id : kOfficialModels)
             if (!Installed(id)) downloads.push_back(id);
 
         hstring placeholder = m_catalog.folderMissing ? StrF(m_catalog.createError.empty() ? L"ModelComboFolderMissing" : L"ModelStatusCannotCreate",
@@ -196,7 +213,7 @@ namespace winrt::SRUpscale::implementation
         }
         items.Append(CommandItem(std::wstring(Str(L"ChooseFolderCommand")), L"", kCommandFolder));
         for (OfficialId id : downloads)
-            items.Append(CommandItem(DownloadCommandText(id), L"", id == OfficialId::Int8 ? kCommandInt8 : kCommandBf16));
+            items.Append(CommandItem(DownloadCommandText(id), L"", DownloadTag(id)));
 
         ModelCombo().SelectedIndex(selected);
         m_comboIndex = selected;
@@ -223,8 +240,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RunModelCommand(std::wstring const& tag)
     {
         if (tag == kCommandFolder) ChooseModelsFolder();
-        else if (tag == kCommandInt8) StartDownload(OfficialId::Int8);
-        else if (tag == kCommandBf16) StartDownload(OfficialId::Bf16);
+        else
+            for (OfficialId id : kOfficialModels)
+                if (tag == DownloadTag(id)) StartDownload(id);
     }
 
     // ---- folders -----------------------------------------------------------------------------------------------
@@ -294,9 +312,11 @@ namespace winrt::SRUpscale::implementation
     {
         if (id == OfficialId::Vae) return !m_catalog.vae.path.empty();
         if (id == OfficialId::Taef1) return !m_catalog.tinyVae.path.empty();
-        srup_precision const precision = id == OfficialId::Int8 ? SRUP_PRECISION_INT8_CONVROT : SRUP_PRECISION_BF16;
+        bool const int8 = id == OfficialId::Int8 || id == OfficialId::FlashInt8;
+        srup_precision const precision = int8 ? SRUP_PRECISION_INT8_CONVROT : SRUP_PRECISION_BF16;
+        srup_generation const generation = id == OfficialId::FlashInt8 || id == OfficialId::FlashBf16 ? SRUP_GEN_FLASH : SRUP_GEN_B;
         for (auto const& m : m_catalog.transformers)
-            if (m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
+            if (m.info.generation == generation && m.info.precision == precision) return true;
         return false;
     }
 
@@ -329,7 +349,7 @@ namespace winrt::SRUpscale::implementation
             r.createFolder = Ctx().IsDefaultModelsFolder(folder); // the same rule as the scan (RescanModels)
             return r;
         };
-        bool const model = id == OfficialId::Int8 || id == OfficialId::Bf16;
+        bool const model = IsOfficialModel(id);
         if (model && !Installed(OfficialId::Vae))
         {
             auto vae = DownloadState(OfficialId::Vae);
@@ -489,7 +509,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         if (folder) actions.push_back({Str(L"ChooseFolderCommand"), [this] { ChooseModelsFolder(); }});
         if (downloads)
-            for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
+            for (OfficialId id : kOfficialModels)
                 if (!Installed(id) && !DownloadState(id)) actions.push_back({hstring(DownloadCommandText(id)), [this, id] { StartDownload(id); }});
         return actions;
     }

@@ -231,10 +231,19 @@ namespace winrt::SRUpscale::implementation
             officialRow(OfficialId::Taef1, std::wstring(Str(L"Taef1RowMissing")), std::wstring(Str(L"Taef1RowMissingCaption")));
 
         // Not installed: offered for download, with the graphics memory each needs (UI design 7).
-        for (OfficialId id : {OfficialId::Int8, OfficialId::Bf16})
+        for (OfficialId id : kOfficialModels)
             if (!m_host->Installed(id))
-                officialRow(id, std::wstring(Str(id == OfficialId::Int8 ? L"OfficialInt8Title" : L"OfficialBf16Title")),
-                            std::wstring(StrF(id == OfficialId::Int8 ? L"OfficialInt8Caption" : L"OfficialBf16Caption", {FormatBytes(Official(id).deviceBytes)})));
+            {
+                wchar_t const* const title = id == OfficialId::Int8        ? L"OfficialInt8Title"
+                                             : id == OfficialId::Bf16      ? L"OfficialBf16Title"
+                                             : id == OfficialId::FlashInt8 ? L"OfficialFlashInt8Title"
+                                                                           : L"OfficialFlashBf16Title";
+                wchar_t const* const caption = id == OfficialId::Int8        ? L"OfficialInt8Caption"
+                                               : id == OfficialId::Bf16      ? L"OfficialBf16Caption"
+                                               : id == OfficialId::FlashInt8 ? L"OfficialFlashInt8Caption"
+                                                                             : L"OfficialFlashBf16Caption";
+                officialRow(id, std::wstring(Str(title)), std::wstring(StrF(caption, {FormatBytes(Official(id).deviceBytes)})));
+            }
 
         if (c.transformers.empty() && !c.folderMissing && m_officialRows.empty())
         {

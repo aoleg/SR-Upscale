@@ -235,7 +235,9 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Waiting: return Str(L"QueueStateWaiting");
         case ItemState::Decoding: return Str(L"QueueStateDecoding");
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
-        case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
+        case ItemState::Running:
+            if (item.whole) return Str(L"QueueStateWhole"); // Flash: one pass, no tiles to count
+            return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {

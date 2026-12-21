@@ -258,13 +258,16 @@ namespace winrt::SRUpscale::implementation
         // The cards the model goes on: the chosen ones that are still there (Gpus.h). A different choice than the
         // model was loaded with unloads it and loads it again on the new cards.
         RefreshGpus();
-        GpuChoice const gpus = ChosenGpus();
+        GpuChoice const gpus = ModelGpus();
         m_gpuNote = {};
         if (gpus.dropped)
         {
             std::wstring const names = CardList(gpus.devices);
             m_gpuNote = names.empty() ? Str(L"ModelGpuMissing") : hstring(std::wstring(Str(L"ModelGpuMissing")) + L" " + std::wstring(StrF(L"ModelGpuUsing", {names})));
         }
+        if (IsFlash(m->info) && ChosenGpus().devices.size() > 1 && !gpus.devices.empty())
+            m_gpuNote = hstring((m_gpuNote.empty() ? std::wstring() : std::wstring(m_gpuNote) + L" ") +
+                                std::wstring(StrF(L"ModelGpuFlashOne", {CardName(gpus.devices.front())})));
         if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused &&
             m_loadedDevices == gpus.devices)
         {
@@ -366,6 +369,7 @@ namespace winrt::SRUpscale::implementation
             self->m_modelVram = m.total.weights + m.total.scratch;
             self->m_modelDevices = m.devices;
             self->UpdateModelStatus();
+            if (self->FlashSelected()) self->UpdateRunEstimate(); // its memory advisory counts the card's free memory
         });
     }
 
@@ -374,6 +378,19 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RefreshGpus() { m_gpus = ListGpus(Ctx().engine); }
 
     GpuChoice MainWindow::ChosenGpus() const { return ResolveGpus(Ctx().settings.gpus, m_gpus); }
+
+    GpuChoice MainWindow::ModelGpus() const
+    {
+        GpuChoice c = ChosenGpus();
+        if (FlashSelected() && c.devices.size() > 1) c.devices.resize(1); // the engine loads Flash on the first only
+        return c;
+    }
+
+    bool MainWindow::FlashSelected() const
+    {
+        ModelFile const* m = SelectedModel();
+        return m && IsFlash(m->info);
+    }
 
     // A card's name for the status line, "RTX 5060 Ti"; "GPU 1" when the engine did not list it.
     std::wstring MainWindow::CardName(int32_t device) const
@@ -524,15 +541,22 @@ namespace winrt::SRUpscale::implementation
             else text = Str(L"ModelStatusNotLoaded");
             break;
         }
-        if (!m_scaleNote.empty()) text = text + L" " + m_scaleNote;
-        if (!m_gpuNote.empty() && m_modelState != ModelState::NoEngine) text = text + L" " + m_gpuNote;
+        // The notes follow the status as sentences of their own.
+        auto const append = [&text](hstring const& note) {
+            std::wstring s(text);
+            if (!s.empty()) s += s.ends_with(L'.') ? L" " : L". ";
+            text = hstring(s + std::wstring(note));
+        };
+        if (!m_scaleNote.empty()) append(m_scaleNote);
+        if (!m_gpuNote.empty() && m_modelState != ModelState::NoEngine) append(m_gpuNote);
         UpdateDownloadUi();
         // Before a load: the checkpoint's estimate against the card's free memory (advisory, UI design 9).
         if ((m_modelState == ModelState::NotLoaded || m_modelState == ModelState::Ejected) && m_engine && !m_catalog.vae.path.empty())
             if (ModelFile const* m = SelectedModel())
             {
-                // Every card holds a whole copy of the models: each chosen card is checked, and the one that is short is named.
-                std::vector<int32_t> devices = ChosenGpus().devices;
+                // Every card holds a whole copy of the models: each chosen card is checked, and the one that is short is
+                // named. Flash: the first card only, for a 1024 x 1024 result (the run checks each picture's own size).
+                std::vector<int32_t> devices = ModelGpus().devices;
                 if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
                 if (EstimateMemory(Ctx().engine, m->info, ActiveVae().info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
