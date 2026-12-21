@@ -38,6 +38,13 @@ namespace winrt::SRUpscale::implementation
             EndCrashLog(); // a clean exit
         });
 
+        // Crash log on in the settings, but the program's folder could not be written at start (App.xaml.cpp): said once.
+        if (!Ctx().crashLogRefused.empty())
+            DispatcherQueue().TryEnqueue([weak = get_weak()] {
+                if (auto self = weak.get(); self && !self->m_closing)
+                    self->ShowMessage(StrF(L"MsgCrashLogOff", {CrashLogFolderText(Ctx().homeDir), Ctx().crashLogRefused}), InfoBarSeverity::Warning);
+            });
+
         // A start before this one that did not close (a crash, or ended from outside): noted in the log, and said once
         // when Windows recorded a crash for it. Reads the Windows event log: off the UI thread.
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {

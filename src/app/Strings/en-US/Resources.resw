@@ -60,6 +60,10 @@
   <data name="ConditionOnlyIfSmaller.Content" xml:space="preserve"><value>Only if smaller</value></data>
   <data name="ContinueVideo" xml:space="preserve"><value>Continue</value></data>
   <data name="CopyStatus" xml:space="preserve"><value>Copying the result…</value></data>
+  <data name="CrashLogFailed" xml:space="preserve"><value>The crash log stays off: it is kept only beside the program, in {0}, and SR Upscale cannot write there ({1}). To use it, move SR Upscale to a folder you can write to, such as one in your Documents.</value></data>
+  <data name="CrashLogNote.Text" xml:space="preserve"><value>Off by default: SR Upscale keeps no logs. On, SRUpscale.log beside SRUpscale.exe records what is known when the app ends unexpectedly: the time, the versions, the error and the program part it happened in, with paths left out. It stays on this PC and under 256 KB. Turning it off stops it; the log stays until you delete it.</value></data>
+  <data name="CrashLogSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Crash log beside the program</value></data>
+  <data name="CrashLogSwitch.Header" xml:space="preserve"><value>Crash log</value></data>
   <data name="CreateFolderFailedMessage" xml:space="preserve"><value>The program's models folder {0} does not exist and cannot be created: {1}. Choose a folder for the models elsewhere, or move SR Upscale to a folder you can write to.</value></data>
   <data name="CreateFolderFailedTitle" xml:space="preserve"><value>Models folder cannot be created</value></data>
   <data name="CreativityLabel.Text" xml:space="preserve"><value>Creativity</value></data>
@@ -181,6 +185,7 @@
   <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles of each picture. Each card holds its own copy of the model.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>When the source is black and white, toned prints such as sepia included, the result is saved with one channel: the model's slight tint goes, a print's tone goes too, and the files are smaller.</value></data>
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="MsgCrashLogOff" xml:space="preserve"><value>The crash log is on in Settings, but SR Upscale cannot write beside the program, in {0} ({1}), so it is off. To use it, move SR Upscale to a folder you can write to, such as one in your Documents.</value></data>
   <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
   <data name="SendToNote.Text" xml:space="preserve"><value>Select pictures or folders in Explorer, right-click, Send to, SR Upscale: they join the queue of the open window, or open one. Only this copy of SR Upscale is added.</value></data>
   <data name="SendToSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show SR Upscale in Explorer's Send to menu</value></data>

@@ -339,39 +339,74 @@ namespace srup_app
 
     // ---- the log ----
 
-    void StartCrashLog(std::wstring const& folder, char const* appVersion)
+    unsigned long StartCrashLog(std::wstring const& folder, char const* appVersion)
     {
-        if (g_folder[0]) return;
+        if (g_folder[0]) return 0;
         FILETIME created{}, ignored{};
         GetProcessTimes(GetCurrentProcess(), &created, &ignored, &ignored, &ignored);
         RunMark const self{GetCurrentProcessId(), FileTime64(created)};
         std::wstring const markName = RunMarkName(self);
-        std::vector<std::wstring> folders{folder};
-        wchar_t local[MAX_PATH];
-        if (DWORD const n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); n > 0 && n < MAX_PATH)
-            folders.push_back(std::wstring(local) + L"\\SR Upscale\\");
-        for (std::wstring const& f : folders)
+        // Beside the program only: no other folder (the owner's rule; Settings > Advanced says so when it cannot write).
+        if (folder.empty()) return ERROR_PATH_NOT_FOUND;
+        if (folder.size() + markName.size() + 1 >= _countof(g_markPath) || folder.size() + 16 >= _countof(g_logPath)) return ERROR_FILENAME_EXCED_RANGE;
+        std::wstring const mark = folder + markName, log = folder + kLogName;
+        HANDLE h = CreateFileW(mark.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return GetLastError();
+        // A log that is there already must take more lines (a read-only one would not); a missing one is made at the
+        // first line.
+        if (HANDLE l = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            l != INVALID_HANDLE_VALUE)
+            CloseHandle(l);
+        else if (DWORD const e = GetLastError(); e != ERROR_FILE_NOT_FOUND)
         {
-            if (f.empty() || f.size() + markName.size() + 1 >= _countof(g_markPath) || f.size() + 16 >= _countof(g_logPath)) continue;
-            if (f != folder) CreateDirectoryW(f.c_str(), nullptr);
-            std::wstring const mark = f + markName;
-            HANDLE h = CreateFileW(mark.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, nullptr);
-            if (h == INVALID_HANDLE_VALUE) continue;
-            g_mark = h;
-            wcscpy_s(g_folder, f.c_str());
-            wcscpy_s(g_markPath, mark.c_str());
-            wcscpy_s(g_logPath, (f + kLogName).c_str());
-            break;
+            CloseHandle(h);
+            DeleteFileW(mark.c_str());
+            return e;
         }
-        if (!g_folder[0]) return;
+        g_mark = h;
+        wcscpy_s(g_folder, folder.c_str());
+        wcscpy_s(g_markPath, mark.c_str());
+        wcscpy_s(g_logPath, log.c_str());
         RTL_OSVERSIONINFOW v{};
         v.dwOSVersionInfoSize = sizeof v;
         using RtlGetVersionFn = LONG(WINAPI*)(RTL_OSVERSIONINFOW*);
         if (auto const get = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"))) get(&v);
         _snprintf_s(g_about, sizeof g_about, _TRUNCATE, "SR Upscale %s, Windows %lu.%lu.%lu", appVersion ? appVersion : "?", v.dwMajorVersion,
                     v.dwMinorVersion, v.dwBuildNumber);
-        g_previousFilter = SetUnhandledExceptionFilter(OnUnhandledException);
-        g_previousTerminate = std::set_terminate(OnTerminate);
+        // Turned on again after StopCrashLog left them in a chain: they must not become their own previous handler.
+        if (LPTOP_LEVEL_EXCEPTION_FILTER const previous = SetUnhandledExceptionFilter(OnUnhandledException); previous != OnUnhandledException)
+            g_previousFilter = previous;
+        if (std::terminate_handler const previous = std::set_terminate(OnTerminate); previous != OnTerminate) g_previousTerminate = previous;
+        return 0;
+    }
+
+    void StopCrashLog()
+    {
+        if (!g_folder[0]) return;
+        // The handlers go back to the ones before them, unless another took their place since: then they stay in its
+        // chain and, with no log, only pass the crash on.
+        if (LPTOP_LEVEL_EXCEPTION_FILTER const current = SetUnhandledExceptionFilter(g_previousFilter); current != OnUnhandledException)
+            SetUnhandledExceptionFilter(current);
+        if (std::terminate_handler const current = std::set_terminate(g_previousTerminate); current != OnTerminate) std::set_terminate(current);
+        EndCrashLog();
+        g_folder[0] = L'\0';
+        g_logPath[0] = L'\0';
+        g_markPath[0] = L'\0';
+    }
+
+    void RemoveEarlierMarks(std::wstring const& folder)
+    {
+        if (folder.empty()) return;
+        WIN32_FIND_DATAW fd{};
+        HANDLE find = FindFirstFileW((folder + L"SRUpscale-*.running").c_str(), &fd);
+        if (find == INVALID_HANDLE_VALUE) return;
+        do
+        {
+            RunMark m;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !ParseRunMarkName(fd.cFileName, m)) continue;
+            DeleteFileW((folder + fd.cFileName).c_str()); // a running window holds its mark without sharing deletion: kept
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
     }
 
     void SetCrashLogEngine(char const* engineVersion)
