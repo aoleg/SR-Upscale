@@ -140,6 +140,7 @@ The gear at the top right.
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
 - **Preview tiles at most:** default 64 (16 in version 0.2.0 and earlier; a settings file written by those keeps its value). When the view holds more tiles, the preview computes this many, nearest the point you clicked.
 - Changing any of these discards the tiles already computed.
+- **Overlap tile stages:** on by default. While the model works on one tile, the VAE decodes the tile before it and encodes the tile after it, on the same card. Same pixels, 4 to 8 % faster per picture and 6 to 9 % per video frame on an RTX 5090, for 0.22 to 0.32 GiB more graphics memory; when that memory is not free, the run goes one stage at a time. A whole picture through Flash always goes one stage at a time.
 - **Graphics cards:** the NVIDIA cards in the PC, by name and memory; tick the ones to use (default: the first card). With several ticked, each card holds its own copy of the model, so each needs the free memory the model needs, and the cards share the tiles of every picture, each taking the next tile when it finishes one. The program then also uses more RAM: with the INT8 model and two cards, about 12 GB at its peak instead of 6 GB. Cards of different models compute slightly different pixels (a change about as small as switching FlashAttention-2 off), so a picture done on several cards is not bit-for-bit the same as one done on a single card, or as the same picture done again. A card the engine cannot use (older than RTX 30) is shown greyed out. Changing the cards reloads the model; tiles already computed are kept. The choice is remembered per card, so it still holds when the cards are numbered differently.
 
 ### Models
@@ -201,6 +202,7 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--vae-precision fp16|bf16`: the VAE's arithmetic. `fp16` (default) is faster; `bf16` gives the results of versions before the FP16 VAE. The `video` command takes it too.
+- `--tile-pipeline on|off`: overlap tile stages (see Overlap tile stages above), default `on`; the pixels are the same either way. The `video` command takes it too.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
 - `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
 - `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
