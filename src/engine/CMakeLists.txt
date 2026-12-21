@@ -89,15 +89,19 @@ if(SRUP_INT8)
         -Xcompiler=/Zc:preprocessor --diag-suppress=177 -O3)
     target_compile_options(srup_ck_int8 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
     if(SRUP_CONVROT_FAST)
-        # comfy-kitchen's fast ConvRot quantizer for rows of 3072 to 16384 columns (TMA loads, packed arithmetic),
-        # built the way its own CMakeLists.txt builds it: int8_linear.cu a second time with COMFY_BUILD_CONVROT_FAST,
-        # for the architectures it has images for; the standard quantizer dispatches to it.
+        # comfy-kitchen's fast ConvRot quantizer for rows of 3072 to 16384 columns, built as its own CMakeLists.txt
+        # builds it (int8_linear.cu a second time with COMFY_BUILD_CONVROT_FAST; the standard quantizer dispatches to
+        # it) but with the RTX 50 image made from the sm_89 code (cp.async loads, scalar arithmetic) instead of
+        # sm_120a's: there the TMA load compiles to a driver syscall that needs 13 KB of stack per thread, and the
+        # driver then reserves that for every thread the GPU holds (3.1 GiB on an RTX 5090, kept until the process
+        # ends). The paths give the same bits.
         add_library(srup_ck_convrot_fast OBJECT ${CK_CUDA}/ops/int8_linear.cu)
-        set_target_properties(srup_ck_convrot_fast PROPERTIES CUDA_ARCHITECTURES "86-real;89-real;120a-real")
+        set_target_properties(srup_ck_convrot_fast PROPERTIES CUDA_ARCHITECTURES "86-real;89-real")
         target_compile_definitions(srup_ck_convrot_fast PRIVATE COMFY_BUILD_CONVROT_FAST
             "COMFY_CONVROT_CCS=86\\,89\\,120")
         target_include_directories(srup_ck_convrot_fast PRIVATE ${CK_CUDA})
-        target_compile_options(srup_ck_convrot_fast PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>)
+        target_compile_options(srup_ck_convrot_fast PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:${CK_NVCC_FLAGS}>
+            $<$<COMPILE_LANGUAGE:CUDA>:--generate-code=arch=compute_89$<COMMA>code=sm_120>)
         target_compile_definitions(srup_ck_int8 PRIVATE COMFY_HAVE_CONVROT_BF16)
         srup_link_kernel_objects(srup_ck_convrot_fast srup_engine)
     endif()
