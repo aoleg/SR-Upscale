@@ -11,16 +11,38 @@ This is a native Windows, pure C++ AI upscale tool. No Python dependencies, no c
 - Small for what it does, because it does not carry the cuBLASLt DLL (about 460 MB on its own): the whole zip is about 80 MB.
 - INT8 weights stay INT8 on the GPU. The transformer's linear layers multiply in INT8 on the tensor cores, so the weights take about 4.2 GB of GPU memory instead of 8.2 GB.
 - Optional INT8 attention (Settings > Engine) makes each tile about 7 % faster with no visible quality cost (measured on an RTX 5090, INT8 model, ×4).
+- Videos too: the same still-image model, one frame after another. See [VIDEO.md](VIDEO.md).
 
 ## Supported models
 
 Currently, Kandinsky ImageSR 2.0 by Kandinsky Lab, BF16 and INT8 checkpoints. Go for the INT8 one unless you have a beefy GPU and want to squeeze the last drop of quality (that your bare eye won't see anyway, but who am I to babysit you).
 
-The INT8 model needs about 6.5 GB of free GPU memory, the BF16 model about 10.2 GB. The repacked checkpoints from art0123/Kandinsky-SR on Hugging Face work too, at ×2 and ×4 only. Finished tiles are kept in system RAM, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
+Also Kandinsky ImageSR 2.0 Flash (2B), the smaller and faster sibling, INT8 (ConvRot) only. That's on purpose: if your card can run the 2B model in BF16, it can run the full 4B model in INT8, and you're better off with that. Flash is for small GPUs and long jobs, such as video; for stills, the full model keeps more detail.
 
-Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.26 s with the INT8 model, 0.36 s with BF16.
+The INT8 model needs about 6.5 GB of free GPU memory, the BF16 model about 10.2 GB, Flash about 4.1 GB. The repacked checkpoints from art0123/Kandinsky-SR on Hugging Face work too, at ×2 and ×4 only. Finished tiles are kept in system RAM, about 13 bytes per output pixel (180 MiB for a 5120×2880 result).
 
-The model weights are not part of SR Upscale and come with their own licence: see [kandinskylab/Kandinsky-ImageSR-2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) on Hugging Face.
+Speed on an RTX 5090, ×4, per 1024 px output tile: about 0.26 s with the INT8 model, 0.36 s with BF16, 0.18 s with Flash. These were measured before the FP16 VAE, which takes about another 24 ms off every tile.
+
+The model weights are not part of SR Upscale and come with their own licence: see [kandinskylab/Kandinsky-ImageSR-2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) and [kandinskylab/Kandinsky-ImageSR-2.0-Flash](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash) on Hugging Face.
+
+## Videos
+
+Open or drop a video, "it just works"; the Videos group in the left panel sets the size and the quality. How it works, how fast it is and what it writes: [VIDEO.md](VIDEO.md).
+
+## Timings and optimizations
+
+All measured on an RTX 5090. The point of most of these is that they cost nothing you can see.
+
+| What | What it gives |
+|---|---|
+| **CUTLASS and custom CUDA kernels** instead of cuBLASLt and cuDNN | An 80 MB zip instead of a half-gigabyte one, and each matrix multiply picked for its shape. Some INT8 shapes that comfy-kitchen's heuristic sent to a half-rate kernel now run on the full-rate one, with bit-identical output. |
+| **INT8 weights stay INT8** (W8A8 on the tensor cores) | 4.2 GB of weights instead of 8.2 GB; 0.26 s per tile instead of 0.36 s. |
+| **FP16 VAE, accumulating in FP16** | The VAE takes 71 ms per tile instead of 94; whole pictures are 6 to 10 % faster. GeForce cards run tensor-core math that accumulates in FP32 at half rate, and BF16 has no other kind. FP16 accumulating in FP16 runs at full rate. Checked against a float32 VAE, it comes out closer to it than the BF16 reference does. BF16 stays selectable (`--vae-precision bf16` in the command-line tool). |
+| **Fitted tiles,** 896 to 1152 px a side | The tile size is worked out for each picture, tile overlap included, so a picture slightly over a tile boundary doesn't get a whole extra row of tiles. A Full HD frame at ×1 takes 2 tiles instead of 6: 0.81 s instead of 1.68 s. The old 1024 grid stays in Settings > Engine and gives earlier versions' results bit for bit. |
+| **Flash instead of the 4B model** | 0.18 s per tile instead of 0.26 s; an 8192 × 8192 result in 20 s instead of 28 s. |
+| **INT8 attention** (optional) | About 7 % per tile. |
+| **Everything after the model on the CPU** | Color fix, Fidelity, Restore colors and Sharpen show at once and cost no GPU time; Upscale reuses the preview's tiles. |
+| **Models loaded once per batch** (command line, `--out-dir`) | Two pictures in 7.2 s instead of 9.5 s as two calls. |
 
 ## What it's built on
 
@@ -57,8 +79,8 @@ Tip: upscaled pictures embed the upscaling parameters, in all three output forma
 - **Creativity:** 0 to 8, default 4. How much new fine detail the model draws. Lower keeps the original look; higher adds pores, hair and texture, and also sharpens the noise already in the picture. Each step is one of the model authors' nine calibrated presets for the scale; there is nothing in between.
 - **No Seed, no Denoise:** the model is one deterministic step, so a seed would change nothing: the same picture with the same settings gives the same result. AGSoft's Denoise mixes noise in before that step; that greys and alters the picture and removes no noise, so it is not here.
 - **Fidelity:** 0 to 1, default 0. A per-pixel mix of the upscaled result with the original enlarged with bicubic: 0 is the upscale alone, 1 is the bicubic original. Use it to tone the model down.
-- **Restore colors:** Auto, Always or Never, default Never. Corrects the colours of faded prints: a small colour model looks at the whole picture once and works out one correction for it (curves and a colour balance) that takes away the cast and gives a print its blacks and whites back. It changes colours and tones, never detail. Auto judges how sure it is that the picture needs it: it corrects clear fades in full, leaves alone clean photographs and pictures with only a slight cast (which may simply be the look of the period), and gives the uncertain cases in between a share of the correction to match. Always corrects every colour picture in full. Black-and-white and toned pictures are left as they are in both. The estimate is made once per picture, on the CPU, from the picture the model upscales. With a colorizer chosen as the Color model instead, the same three modes give black-and-white pictures colours; no colorizers ship for now: see [The colorizers](#the-colorizers).
-  - **Color model:** the colour models in the program's `res\color` folder: Faded prints (the default), Faded prints 2, Kodachrome look, Print film look and Stock photo look (see [The colour models](#the-colour-models)); then, under the heading Colorize black and white, any colorizers in `res\colorize` (none ship for now; see [The colorizers](#the-colorizers)). One or the other applies, never both.
+- **Restore colors:** Auto, Always or Never, default Never. Corrects the colours of faded prints: a small colour model looks at the whole picture once and works out one correction for it (curves and a colour balance) that takes away the cast and gives a print its blacks and whites back. It changes colours and tones, never detail. Auto judges how sure it is that the picture needs it: it corrects clear fades in full, leaves alone clean photographs and pictures with only a slight cast (which may simply be the look of the period), and gives the uncertain cases in between a share of the correction to match. Always corrects every colour picture in full. Black-and-white and toned pictures are left as they are in both. The estimate is made once per picture, on the CPU, from the picture the model upscales. With a colorizer chosen as the Color model instead, the same three modes give black-and-white pictures colours; the colorizers are a separate download: see [The colorizers](#the-colorizers).
+  - **Color model:** the colour models in the program's `res\color` folder: Faded prints (the default), Faded prints 2, Kodachrome look, Print film look and Stock photo look (see [The colour models](#the-colour-models)); then, under the heading Colorize black and white, any colorizers in `res\colorize` (a separate download; see [The colorizers](#the-colorizers)). One or the other applies, never both.
   - **Keep tone:** 0 to 1, default 0 (called Keep tint up to version 0.2.1). How much of the original is given back. With a colour model, the original's tint; the model already keeps a quarter of it, and brightness and contrast are corrected either way. With a colorizer, the original's own colours: a sepia print's toning, a colour photo's colours.
 - **Sharpen:** 0 to 2, default 0.20, applied after the model. **Method:** Edge-aware (bilateral), the default, sharpens texture and fine detail but leaves strong edges alone, so they get no halo; Unsharp mask is the classic, at a 0.5 px radius; Deconvolution reverses a slight blur; High pass works at a wider radius (2 px), so it adds local contrast more than crispness; Wavelet / multiscale sharpens three scales of detail, the finest the most.
 - **Color fix:** None, Wavelet or AdaIN. Pulls the colours back to the original's if the model shifted them. Wavelet takes the colours from the original and keeps the model's detail; AdaIN matches the per-channel average and contrast of the whole picture, so on a partial preview it is approximate until every tile is done.
@@ -90,11 +112,11 @@ All of them work with Auto. What none of them can do: one correction covers the 
 
 ### The colorizers
 
-The engine and the app can colour black-and-white photographs with DDColor (Kang et al., ICCV 2023), ported to CUDA. The support is there; the models are not. I didn't ship them in their current shape, and the work on them is ongoing.
+The engine and the app can colour black-and-white photographs with DDColor (Kang et al., ICCV 2023), ported to CUDA. Colorizing is still a gimmick: it gives a picture the look of a coloring book. With DDColor, I pushed it to the limits of its architecture. Maybe another solution emerges; for now, consider this a toy.
 
-The problem is twofold. First, the colours are worked out at 512 × 512 and then stretched over the upscaled picture, which gives it a coloring-book look: flat patches of colour with soft edges, laid over detail they know nothing about. Second, and worse, real black-and-white photographs shot on silver film don't follow the tone curves of later chemistry or of monochrome digital photos, which these models learned from. The result looks like an early 20th-century coloured postcard. So far the results don't meet the bar, so I decided not to ship them for now.
+The problem is twofold. First, the colours are worked out at 512 × 512 and then stretched over the upscaled picture, which gives it a coloring-book look: flat patches of colour with soft edges, laid over detail they know nothing about. Second, and worse, real black-and-white photographs shot on silver film don't follow the tone curves of later chemistry or of monochrome digital photos, which these models learned from. The result looks like an early 20th-century coloured postcard. The bar is still low.
 
-If colorizer files are present in `res\colorize`, they appear in the Color model list under Colorize black and white; otherwise the list shows the colour models only.
+The colorizers don't come with the zip; download them from the app itself, in Settings > Models: Natural and Artistic (DDColor's own weights) and Old photos (fine-tuned from them), about 460 MB each. They go into `res\colorize` and appear in the Color model list under Colorize black and white; with none there, the list shows the colour models only.
 
 ## Settings
 
@@ -107,6 +129,7 @@ The gear at the top right.
 - **INT8 attention (approximate, faster):** off by default. Runs attention on the INT8 tensor cores (SageAttention): Q and K are quantized to INT8 per block and V per channel, with the softmax kept in float32. About 7 % faster per tile on an RTX 5090, with either model. It is not the reference's arithmetic: it measures up to 0.6 dB further from the reference on small pictures, and a side-by-side check by eye found no difference.
 - **FlashAttention-2:** on by default. Off, the reference's own (memory-efficient) attention kernel runs instead; same quality, slower.
 - **Fused INT8 kernels (INT8 checkpoints):** on by default. Off, an INT8 checkpoint is expanded to BF16 when it loads, the AGSoft way: it then needs as much GPU memory as the BF16 model. Greyed out for a BF16 model.
+- **Tiles:** Fitted to the picture (the default) or 1024 grid. Fitted tiles are 896 to 1152 pixels a side, chosen for each picture with the overlap taken into account: usually fewer or smaller tiles than the 1024 grid. The 1024 grid gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
 - **Preview tiles at most:** default 64 (16 in version 0.2.0 and earlier; a settings file written by those keeps its value). When the view holds more tiles, the preview computes this many, nearest the point you clicked.
 - Changing any of these discards the tiles already computed.
@@ -163,13 +186,14 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--scale 1|2|4`: default 4 (the app's default is 2x).
 - `--creativity 0..8`: default 4.
 - `--overlap 0.25`: tile overlap, as a fraction of the tile: above 0 and below 1.
+- `--tiling fitted|grid1024`: fitted tiles (default) or the 1024 grid of earlier versions (see Tiles above).
 - `--attention flash2|mea|int8`: FlashAttention-2 (default), the reference's own kernel, or INT8 attention.
 - `--int8 fused|dequant`: for INT8 checkpoints. `fused` (default) keeps the weights in INT8; `dequant` expands them to BF16 at load.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
 - `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
 - `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
 - `--no-record`: write the result without the parameter record.
-- `--colorize <colorizer file>`: colours the result with a colorizer file (none ship for now; see [The colorizers](#the-colorizers)), as Always in the app: the colours are predicted from the source before the upscaler loads and put on the upscaled result. `--colorize-strength 0..2`: the share of the predicted colours, default 1 (0 is grey, above 1 more saturated). Needs a graphics card.
+- `--colorize <colorizer file>`: colours the result with a colorizer file (a separate download; see [The colorizers](#the-colorizers)), as Always in the app: the colours are predicted from the source before the upscaler loads and put on the upscaled result. `--colorize-strength 0..2`: the share of the predicted colours, default 1 (0 is grey, above 1 more saturated). Needs a graphics card.
 
 An existing output file is overwritten, but never the input picture: an output path that names the input is refused. An option the command does not know (a typo such as `--sacle`), or a value that is not a number or is out of range (`--scale 2.5`, `--seed x`), stops it with an error and exit code 2. Fidelity, Restore colors (except a colorizer, `--colorize`), Sharpen, Color fix and Resize before are app-only (`color` below does Restore colors on its own). Ctrl+C stops a run within a fraction of a second. Notes about colour profiles go to stderr, and the timings and GPU memory use go to stdout.
 
@@ -195,7 +219,7 @@ Restores the colours of a faded print without upscaling it, with any of the app'
 srupscale-cli colorize <input image> <output.png> --model <colorizer file> [--gpu 0] [--strength 0..2]
 ```
 
-Colours a picture with a colorizer file (none ship for now; see [The colorizers](#the-colorizers)) without upscaling it, as Always in the app; `--strength` as `--colorize-strength` above. It needs a graphics card and prints how long the load, the prediction and the colouring took.
+Colours a picture with a colorizer file (a separate download; see [The colorizers](#the-colorizers)) without upscaling it, as Always in the app; `--strength` as `--colorize-strength` above. It needs a graphics card and prints how long the load, the prediction and the colouring took.
 
 Other commands and options in the usage text are for development.
 
