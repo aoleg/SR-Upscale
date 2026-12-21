@@ -478,6 +478,13 @@
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Most preview tiles computed under the viewport</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="VaePrecisionCombo.Header" xml:space="preserve"><value>VAE precision</value></data>
+  <data name="VaePrecisionCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>VAE precision</value></data>
+  <data name="VaePrecisionFp16.Content" xml:space="preserve"><value>FP16 (faster, default)</value></data>
+  <data name="VaePrecisionBf16.Content" xml:space="preserve"><value>BF16 (as before)</value></data>
+  <data name="VaePrecisionNote.Text" xml:space="preserve"><value>BF16 gives the same results as before FP16 became the default. A change loads the model again and discards computed tiles; an unfinished video continues only with the precision it was started with.</value></data>
+  <data name="MsgVaePrecision" xml:space="preserve"><value> It was made with the VAE in {0}: VAE precision is set to it (Settings &gt; Advanced).</value></data>
+  <data name="VideoOtherVaePrecision" xml:space="preserve"><value>This video was started with the VAE in {0}, and VAE precision is now {1}. Choose {0} in Settings &gt; Advanced, then continue the video.</value></data>
   <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
   <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
   <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid (as earlier versions)</value></data>
@@ -564,7 +571,7 @@
   <data name="VideoFormatNoteMkv" xml:space="preserve"><value>MKV holds any sound and subtitles; some players and editors do not open it.</value></data>
   <data name="VideoFormatNoteMp4" xml:space="preserve"><value>MP4 plays almost everywhere.</value></data>
   <data name="VideoIntro.Text" xml:space="preserve"><value>How upscaled videos are written. The size (HD, Full HD, 2x or 4x) and the quality are chosen in the main window, in the Videos group.</value></data>
-  <data name="VideoJobKeeps" xml:space="preserve"><value>Its job keeps the size, the Creativity ({0}) and the model ({1}) it was started with. Discard the job to choose again.</value></data>
+  <data name="VideoJobKeeps" xml:space="preserve"><value>Its job keeps the size, the Creativity ({0}), the model ({1}) and the VAE precision ({2}) it was started with. Discard the job to choose again.</value></data>
   <data name="VideoMode2x" xml:space="preserve"><value>2x</value></data>
   <data name="VideoMode4x" xml:space="preserve"><value>4x</value></data>
   <data name="VideoModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Video size</value></data>

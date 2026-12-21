@@ -25,6 +25,8 @@ extern "C"
     {
         return Api().srup_engine_get_file_info(e, transformer, vae);
     }
+    srup_status srup_engine_get_vae_precision(const srup_engine* e, srup_vae_precision* out) { return Api().srup_engine_get_vae_precision(e, out); }
+    const char* srup_vae_precision_name(srup_vae_precision p) { return Api().srup_vae_precision_name(p); }
     srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel)
     {
         return Api().srup_engine_run(e, job, o, cancel);

@@ -51,6 +51,7 @@ namespace srup_app
         std::string modelFingerprint; // the transformer the job was started with (empty: none, or no job yet)
         std::string modelHeadline;    // and how the job file names it (MainWindow::VideoModelName)
         int32_t jobCreativity = -1;   // the Creativity the job was started with (-1: no job, or not known)
+        std::string jobVaePrecision;  // and the VAE's precision, "fp16" or "bf16" (empty: no job, or not known)
         // No job yet: the encoder settings cannot write `mode`'s size (VideoSizeCheck), so the video is not started;
         // the reason (UTF-16, the video module's message) is shown in the pane.
         bool sizeRefused = false;

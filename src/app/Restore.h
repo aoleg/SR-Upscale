@@ -43,6 +43,9 @@ namespace srup_app
         std::string modelPrecision;              // "bf16", "int8-convrot"
         std::string modelGeneration;             // "A", "B"
         std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
+        // The VAE's arithmetic, "fp16" or "bf16" ("vae.precision", record 1.2): it changes the pixels, so it is
+        // restored like the tile plan. A record without it was made with the BF16 VAE, the only one before.
+        std::string vaePrecision = "bf16";
         int32_t outputWidth = 0, outputHeight = 0;
         // Made in Auto (training buckets): options.buckets holds the mode's settings; options.scale and
         // options.creativity are the picture's (the scale its placement gave, the mode's Creativity), not the ordinary

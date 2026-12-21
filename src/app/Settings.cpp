@@ -96,6 +96,7 @@ namespace srup_app
         if (static_cast<int>(vd.container) < 0 || static_cast<int>(vd.container) > 2) vd.container = VideoContainer::Automatic;
         if (static_cast<int>(vd.encoder) < 0 || static_cast<int>(vd.encoder) > 2) vd.encoder = VideoEncoder::Automatic;
         if (static_cast<int>(vd.quality) < 0 || static_cast<int>(vd.quality) > 3) vd.quality = VideoQuality::High;
+        if (vaePrecision != VaePrecision::Fp16 && vaePrecision != VaePrecision::Bf16) vaePrecision = VaePrecision::Fp16;
         if (vd.afterInterrupted != AfterInterrupted::Ask && vd.afterInterrupted != AfterInterrupted::Leave)
             vd.afterInterrupted = AfterInterrupted::Ask;
         if (static_cast<int>(vd.mode) < 0 || static_cast<int>(vd.mode) > 3) vd.mode = VideoMode::FullHd;
@@ -205,6 +206,7 @@ namespace srup_app
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
         const char* kTiling[] = {"fitted", "grid1024"};
+        const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
         const char* kOutputFormat[] = {"png", "jpeg", "webp"};
@@ -277,6 +279,7 @@ namespace srup_app
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
+        kv("vae_precision", kVaePrecision[std::clamp(static_cast<int>(s.vaePrecision), 0, 1)]);
         kd("overlap", s.overlap);
         kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
         ki("tile_cap", s.tileCap);
@@ -369,6 +372,7 @@ namespace srup_app
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);
+            else if (key == "vae_precision") ParseEnum(v, s.vaePrecision, kVaePrecision);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
             else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));

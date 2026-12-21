@@ -24,6 +24,9 @@ namespace srup_app
     // How a picture is cut into tiles (srup_tiling): fitted to the picture (896 to 1152 px a side, the default), or the
     // 1024 grid of earlier versions, to reproduce their results.
     enum class Tiling { Fitted = 0, Grid1024 = 1 };
+    // The arithmetic of the VAE (srup_vae_precision; the same numbers): FP16, the engine's default, or BF16, which gives
+    // the results made before the FP16 VAE byte for byte. Chosen at load: a change loads the model again.
+    enum class VaePrecision { Fp16 = 0, Bf16 = 1 };
 
     struct WindowPlacement
     {
@@ -139,6 +142,7 @@ namespace srup_app
         bool flashAttention = true; // off = the reference kernel
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
+        VaePrecision vaePrecision = VaePrecision::Fp16;
         double overlap = 0.25;      // 0.05..0.75, step 0.05
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)

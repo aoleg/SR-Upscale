@@ -352,6 +352,7 @@ namespace srup_app
         r.modelGeneration = StringOr(root.Path({"model", "generation"}));
         r.engineAttention = StringOr(root.Path({"engine", "attention"}));
         r.engineInt8 = StringOr(root.Path({"engine", "int8_path"}));
+        r.vaePrecision = StringOr(root.Path({"vae", "precision"}), "bf16") == "fp16" ? "fp16" : "bf16";
         r.outputWidth = int32_t(IntIn(NumberOr(root.Path({"output", "width"}), 0), 0, INT32_MAX));
         r.outputHeight = int32_t(IntIn(NumberOr(root.Path({"output", "height"}), 0), 0, INT32_MAX));
         // The same limits as the settings file: whatever a damaged or hand-made record says, the options are valid.

@@ -92,6 +92,9 @@ namespace srup_app
         std::string fingerprint; // the transformer file's, as srup_file_info::fingerprint gives it
         std::string headline;
         int32_t creativity = -1; // "Creativity N" in the identity; -1 when it does not say
+        // The VAE's precision, "fp16" or "bf16": the identity names it after the VAE's fingerprint ("(fp16 VAE)") when
+        // it is not BF16, the only one before the FP16 VAE. Empty when the model is not known.
+        std::string vaePrecision;
         bool Known() const { return !fingerprint.empty(); }
     };
     FrameFunctionModel ModelOfFrameFunction(std::string const& identity);

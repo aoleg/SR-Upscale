@@ -118,6 +118,7 @@ namespace srup_app
             std::wstring transformer, vae;
             std::vector<int32_t> devices; // CUDA indices, at most SRUP_MAX_DEVICES, distinct; empty = {0}
             srup_int8_path int8 = SRUP_INT8_DEFAULT;
+            srup_vae_precision vaePrecision = SRUP_VAE_FP16;
         };
         struct LoadCallbacks
         {

@@ -240,6 +240,7 @@ namespace winrt::SRUpscale::implementation
         }
         std::wstring const vae = m_catalog.vae.path;
         bool const fused = Ctx().settings.int8Fused;
+        VaePrecision const vaePrecision = Ctx().settings.vaePrecision;
         // The cards the model goes on: the chosen ones that are still there (Gpus.h). A different choice than the
         // model was loaded with unloads it and loads it again on the new cards.
         RefreshGpus();
@@ -251,13 +252,13 @@ namespace winrt::SRUpscale::implementation
             m_gpuNote = names.empty() ? Str(L"ModelGpuMissing") : hstring(std::wstring(Str(L"ModelGpuMissing")) + L" " + std::wstring(StrF(L"ModelGpuUsing", {names})));
         }
         if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused &&
-            m_loadedDevices == gpus.devices)
+            m_loadedVaePrecision == vaePrecision && m_loadedDevices == gpus.devices)
         {
             finish(true);
             return;
         }
         if (m_modelState == ModelState::Loading && SamePath(m_loadingModel, m->path) && SamePath(m_loadingVae, vae) && m_loadingFused == fused &&
-            m_loadingDevices == gpus.devices)
+            m_loadingVaePrecision == vaePrecision && m_loadingDevices == gpus.devices)
             return; // `then` waits
 
         if (m_modelState == ModelState::Loading) m_engine->Cancel(m_loadRequest);
@@ -268,6 +269,7 @@ namespace winrt::SRUpscale::implementation
         m_loadingModel = m->path;
         m_loadingVae = vae;
         m_loadingFused = fused;
+        m_loadingVaePrecision = vaePrecision;
         m_loadingDevices = gpus.devices;
         m_loadedModel.clear();
         m_loadedVae.clear();
@@ -278,6 +280,7 @@ namespace winrt::SRUpscale::implementation
         options.transformer = m->path;
         options.vae = vae;
         options.int8 = Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        options.vaePrecision = vaePrecision == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
         options.devices = gpus.devices;
         auto request = std::make_shared<uint64_t>(0);
         std::wstring const model = m->path;
@@ -303,6 +306,7 @@ namespace winrt::SRUpscale::implementation
             m_loadedModel = model;
             m_loadedVae = vae;
             m_loadedFused = m_loadingFused;
+            m_loadedVaePrecision = m_loadingVaePrecision;
             m_loadedDevices = m_loadingDevices;
             m_modelVram = 0;
             m_modelDevices.clear();

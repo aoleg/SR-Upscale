@@ -72,6 +72,7 @@ namespace winrt::SRUpscale::implementation
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
         TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
+        VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
         BuildGpuList();
         auto const& b = s.options.buckets;
         TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
@@ -655,6 +656,13 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.tiling = TilingCombo().SelectedIndex() == 1 ? Tiling::Grid1024 : Tiling::Fitted;
+    }
+
+    // The main window loads the model again with it when the dialog closes (RefreshModelList, LoadSelectedModel).
+    void SettingsDialog::OnVaePrecisionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.vaePrecision = VaePrecisionCombo().SelectedIndex() == 1 ? VaePrecision::Bf16 : VaePrecision::Fp16;
     }
 
     void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)

@@ -32,6 +32,18 @@ namespace srup_app
         size_t const from = at + sizeof kTransformer - 1;
         size_t const end = identity.find_first_of(",; ", from);
         m.fingerprint = identity.substr(from, end == std::string::npos ? std::string::npos : end - from);
+        m.vaePrecision = "bf16";
+        static constexpr char kVae[] = "vae ";
+        if (size_t const v = identity.find(kVae, from); v != std::string::npos)
+        {
+            // "vae sha256:...; " or "vae sha256:... (fp16 VAE); "
+            size_t const close = identity.find_first_of(";,", v);
+            size_t const open = identity.find(" (", v);
+            static constexpr char kVaeTail[] = " VAE)";
+            if (open != std::string::npos && (close == std::string::npos || open < close))
+                if (size_t const tail = identity.find(kVaeTail, open); tail != std::string::npos && (close == std::string::npos || tail < close))
+                    m.vaePrecision = identity.substr(open + 2, tail - (open + 2));
+        }
         static constexpr char kWith[] = "F0 with ";
         size_t const colon = identity.find(": ");
         if (identity.rfind(kWith, 0) == 0 && colon != std::string::npos && colon < at)

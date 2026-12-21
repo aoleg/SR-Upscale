@@ -56,6 +56,8 @@
     X(srup_device_release)                                                                                             \
     X(srup_engine_trim)                                                                                                \
     X(srup_engine_get_file_info)                                                                                       \
+    X(srup_engine_get_vae_precision)                                                                                   \
+    X(srup_vae_precision_name)                                                                                         \
     X(srup_engine_get_memory)                                                                                          \
     X(srup_engine_get_device_count)                                                                                    \
     X(srup_engine_get_device_memory)                                                                                   \

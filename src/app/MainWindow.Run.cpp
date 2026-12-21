@@ -148,7 +148,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.scale)) + L"|" +
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(s.tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
-                         std::to_wstring(int(r.mode));
+                         std::to_wstring(int(r.mode)) + L"|v" + std::to_wstring(int(s.vaePrecision));
         if (automatic)
         {
             auto const& b = o.buckets;

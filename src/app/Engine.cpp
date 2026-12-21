@@ -307,6 +307,7 @@ namespace srup_app
                 o.devices = devices.data();
                 o.device_count = static_cast<int32_t>(devices.size());
                 o.int8 = options.int8;
+                o.vae_precision = options.vaePrecision;
                 o.progress = &LoadProgress::Callback;
                 o.progress_user = &progress;
                 m_devices = devices;

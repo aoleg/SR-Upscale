@@ -438,6 +438,8 @@ namespace winrt::SRUpscale::implementation
         void PlanVideoItem(srup_app::QueueItem& item);
         void RecheckVideoSizes();
         winrt::hstring VideoModeLabel(srup_app::VideoMode mode) const;
+        std::wstring VaePrecisionLabel(std::string const& name) const;
+        srup_app::VaePrecision CurrentVaePrecision() const;
         void SetVideoJobEncoding(srup_app::VideoItem& v, srup_app::VideoJobInfo const& info);
         void RefreshVideoSources(uint64_t id, bool reopen);
         winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
@@ -489,6 +491,7 @@ namespace winrt::SRUpscale::implementation
         double m_loadProgress = 0;
         std::wstring m_loadedModel, m_loadedVae, m_loadingModel, m_loadingVae;
         bool m_loadedFused = true, m_loadingFused = true; // the INT8 path the model was loaded with
+        srup_app::VaePrecision m_loadedVaePrecision = srup_app::VaePrecision::Fp16, m_loadingVaePrecision = srup_app::VaePrecision::Fp16;
         uint64_t m_loadRequest = 0;
         uint64_t m_modelVram = 0;                          // the model's memory on all its cards together
         std::vector<srup_app::DeviceMemory> m_modelDevices; // and on each card
@@ -528,6 +531,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::Tiling tiling = srup_app::Tiling::Fitted;
             std::wstring model;
             bool valid = false;
+            srup_app::VaePrecision vaePrecision = srup_app::VaePrecision::Fp16;
         } m_restoreUndo;
         std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);

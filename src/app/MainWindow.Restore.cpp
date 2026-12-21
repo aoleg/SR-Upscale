@@ -146,7 +146,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true};
+        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true, s.vaePrecision};
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -168,6 +168,12 @@ namespace winrt::SRUpscale::implementation
         if (r.tiling != s.tiling)
             tilingNote = std::wstring(Str(r.tiling == Tiling::Grid1024 ? L"MsgTilingGrid1024" : L"MsgTilingFitted"));
         s.tiling = r.tiling;
+
+        // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
+        VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;
+        std::wstring vaeNote;
+        if (vaePrecision != s.vaePrecision) vaeNote = std::wstring(StrF(L"MsgVaePrecision", {VaePrecisionLabel(r.vaePrecision)}));
+        s.vaePrecision = vaePrecision;
 
         // The model: the same file by fingerprint, else one of the same name and precision.
         int32_t match = -1;
@@ -191,6 +197,8 @@ namespace winrt::SRUpscale::implementation
         }
         CheckScaleForModel();
         UpdateScaleButtons();
+        // The same model with the other VAE precision: loaded again (a model chosen above is loaded with it already).
+        if (!vaeNote.empty() && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
 
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
@@ -210,7 +218,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + modelNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + engineNote;
         ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
                            {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
     }
@@ -222,6 +230,8 @@ namespace winrt::SRUpscale::implementation
         s.options = m_restoreUndo.options;
         s.overlap = m_restoreUndo.overlap;
         s.tiling = m_restoreUndo.tiling;
+        bool const vaeChanged = s.vaePrecision != m_restoreUndo.vaePrecision;
+        s.vaePrecision = m_restoreUndo.vaePrecision;
         std::wstring const model = m_restoreUndo.model;
         m_restoreUndo.valid = false;
         LoadOptionsToUi();
@@ -229,6 +239,7 @@ namespace winrt::SRUpscale::implementation
             if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
         CheckScaleForModel();
         UpdateScaleButtons();
+        if (vaeChanged && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();

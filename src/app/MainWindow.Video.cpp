@@ -278,6 +278,7 @@ namespace winrt::SRUpscale::implementation
         v.modelFingerprint = m.fingerprint;
         v.modelHeadline = m.headline;
         v.jobCreativity = m.creativity;
+        v.jobVaePrecision = m.vaePrecision;
     }
 
     // The model as the Model list names it when its file is there, else as the job file does; empty without a model.
@@ -287,6 +288,20 @@ namespace winrt::SRUpscale::implementation
         for (auto const& t : m_catalog.transformers)
             if (v.modelFingerprint == t.info.fingerprint) return DescribeModel(t.info);
         return v.modelHeadline.empty() ? Wide(v.modelFingerprint.substr(0, 19)) : Wide(v.modelHeadline);
+    }
+
+    // "FP16", "BF16" for the record's and the identity's "fp16", "bf16".
+    std::wstring MainWindow::VaePrecisionLabel(std::string const& name) const
+    {
+        std::wstring w = Wide(name);
+        for (auto& c : w) c = static_cast<wchar_t>(towupper(c));
+        return w;
+    }
+
+    // The VAE precision a job would be computed with now: the loaded model's, else the one chosen in Settings.
+    VaePrecision MainWindow::CurrentVaePrecision() const
+    {
+        return m_modelState == ModelState::Loaded ? m_loadedVaePrecision : Ctx().settings.vaePrecision;
     }
 
     // The fingerprint of the transformer a new video job would use: the loaded one, else the one chosen.
@@ -707,8 +722,15 @@ namespace winrt::SRUpscale::implementation
         case VideoJobProblem::NoModel: return std::wstring(model.empty() ? Str(L"VideoNoModel") : StrF(L"VideoNoModelNamed", {model}));
         case VideoJobProblem::ModelChanged: return std::wstring(model.empty() ? Str(L"VideoModelChanged") : StrF(L"VideoModelChangedNamed", {model}));
         case VideoJobProblem::OtherModel:
-            // CannotResume also covers other settings or files with the same model: the module's words then.
-            if (v && !v->modelFingerprint.empty() && v->modelFingerprint == ChosenModelKey()) return Wide(error);
+            // CannotResume also covers other settings or files with the same model: the module's words then, unless
+            // it is the VAE's precision (a job is bound to the one of its first frame), which Settings > Engine changes.
+            if (v && !v->modelFingerprint.empty() && v->modelFingerprint == ChosenModelKey())
+            {
+                std::string const now = CurrentVaePrecision() == VaePrecision::Bf16 ? "bf16" : "fp16";
+                if (!v->jobVaePrecision.empty() && v->jobVaePrecision != now)
+                    return std::wstring(StrF(L"VideoOtherVaePrecision", {VaePrecisionLabel(v->jobVaePrecision), VaePrecisionLabel(now)}));
+                return Wide(error);
+            }
             if (model.empty()) return std::wstring(Str(L"VideoOtherModel"));
             return std::wstring(StrF(L"VideoOtherModelNamed", {model}));
         default: return Wide(error);
@@ -996,7 +1018,7 @@ namespace winrt::SRUpscale::implementation
         {
             std::wstring const model = VideoModelName(item->video);
             kept = item->video.jobCreativity >= 0 && !model.empty()
-                       ? StrF(L"VideoJobKeeps", {std::to_wstring(item->video.jobCreativity), model})
+                       ? StrF(L"VideoJobKeeps", {std::to_wstring(item->video.jobCreativity), model, VaePrecisionLabel(item->video.jobVaePrecision)})
                        : Str(L"VideoModeKept");
         }
         VideoModeNote().Text(kept);
