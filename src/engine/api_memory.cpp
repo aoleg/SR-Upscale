@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "flash.h"
+#include "flash_pipeline.h"
 #include "int8_attention.h"
 #include "linear_backend.h"
 #include "w8a8.h"
