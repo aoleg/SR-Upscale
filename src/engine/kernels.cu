@@ -397,15 +397,14 @@ __global__ void bias_residual_kernel(const float* __restrict__ y, const B* __res
 }
 
 // ---- FP16 VAE path: conversions ----
-// The encoder's input as the BF16 path rounds it (bf16(2x - 1)), held in FP16 (exact: BF16 values in [-1, 1] above
-// 2^-24 are FP16 values).
+// The encoder's input, 2x - 1 rounded once from float32 to FP16 (never through BF16: the BF16 path's rounding copies
+// the reference's BF16 VAE, the FP16 path keeps the picture's precision).
 __global__ void pixels_to_vae_f16_kernel(const float* __restrict__ rgb, f16* __restrict__ out, int HW) {
     int p = blockIdx.x * blockDim.x + threadIdx.x;
     if (p >= HW) return;
     uint4 ro = make_uint4(0, 0, 0, 0);
     f16* o = reinterpret_cast<f16*>(&ro);
-    for (int c = 0; c < 3; ++c)
-        o[c] = __float2half_rn(__bfloat162float(__float2bfloat16(rgb[static_cast<size_t>(c) * HW + p] * 2.0f - 1.0f)));
+    for (int c = 0; c < 3; ++c) o[c] = __float2half_rn(rgb[static_cast<size_t>(c) * HW + p] * 2.0f - 1.0f);
     reinterpret_cast<uint4*>(out)[p] = ro;
 }
 __global__ void pixels_to_vae_split_f16_kernel(const float* __restrict__ rgb, f16* __restrict__ out, int HW) {
@@ -420,6 +419,7 @@ __global__ void pixels_to_vae_split_f16_kernel(const float* __restrict__ rgb, f1
     }
     reinterpret_cast<uint4*>(out)[p] = ro;
 }
+// The decoder's input, z / scaling rounded once from float32 to FP16.
 __global__ void latent_to_dec_f16_kernel(const float* __restrict__ z, f16* __restrict__ out, int hw, float scaling) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= 16 * hw) return;

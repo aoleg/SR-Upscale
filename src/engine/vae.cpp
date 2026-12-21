@@ -56,14 +56,18 @@ struct Loader {
     const SafeTensors& st;
     VaeLayout layout;
     size_t& bytes;
-    bool f16;  // weights and biases of the 16-bit operands in FP16 (each BF16-rounded value rounded once to FP16)
+    // FP16 path: every value keeps the file's own precision (a BF16 file's values are what they are; an F16 or F32
+    // file's are not rounded through BF16); the 16-bit operands are then rounded once to FP16. BF16 path: every value
+    // rounded to BF16 as the reference's BF16 VAE does.
+    bool f16;
 
     std::vector<float> get(const std::string& key, std::vector<int64_t>* shape = nullptr) {
         const std::string k = map_key(key, layout);
         const TensorInfo& ti = st.info(k);
         if (shape) *shape = ti.shape;
         auto v = st.read_f32(k);
-        for (float& x : v) x = round_bf16(x);  // the reference runs the VAE in BF16
+        if (!f16)
+            for (float& x : v) x = round_bf16(x);  // the reference runs the VAE in BF16
         return v;
     }
     DeviceBuffer up_bf16(const std::vector<float>& v) {
@@ -763,7 +767,7 @@ void Vae::encode_pass(const float* rgb, int H, int W, bf16* mode_out, float* lq_
     pm_reset();
     where_ = "enc";
     pm("input", "io", stream);
-    // input: 8-channel NHWC, BF16-rounded as in the reference
+    // input: 8-channel NHWC; BF16-rounded as in the reference (BF16 path) or rounded once to FP16 (FP16 path)
     const ConvW& cin = exact_input_ ? enc_conv_in_split_ : enc_conv_in;
     bf16* in = alloc<bf16>(static_cast<size_t>(H) * W * cin.Cpad);
     if (live()) {
