@@ -49,10 +49,11 @@ void launch(const typename Op::Arguments& a, void* ws, size_t ws_bytes, cudaStre
                                  " K=" + std::to_string(a.problem_size.k()));
 }
 
-// BF16 A (row-major) times B (LayoutB: ColumnMajor = [N,K] rows, RowMajor = [K,N] rows), C in ElementC
-template <class LayoutB, class ElementC, int TM, int TN, int TK, int WM, int WN, int WK, int Stages, class Swizzle>
+// BF16 (or FP16) A (row-major) times B (LayoutB: ColumnMajor = [N,K] rows, RowMajor = [K,N] rows), C in ElementC,
+// float32 accumulation
+template <class LayoutB, class ElementC, int TM, int TN, int TK, int WM, int WN, int WK, int Stages, class Swizzle,
+          class E = cutlass::bfloat16_t>
 struct Tc {
-    using E = cutlass::bfloat16_t;
     static constexpr int kAlignC = 128 / cutlass::sizeof_bits<ElementC>::value;
     using Epi = cutlass::epilogue::thread::LinearCombination<ElementC, kAlignC, float, float>;
     using Op = cutlass::gemm::device::GemmUniversal<E, RowMajor, E, LayoutB, ElementC, RowMajor, float,
@@ -65,8 +66,9 @@ struct Tc {
         const bool batched = d.batch > 1;
         return typename Op::Arguments(
             batched ? cutlass::gemm::GemmUniversalMode::kBatched : cutlass::gemm::GemmUniversalMode::kGemm,
-            cutlass::gemm::GemmCoord(d.M, d.N, d.K), batched ? d.batch : 1, {d.alpha, d.bias ? 1.0f : 0.0f}, d.A,
-            d.B, d.bias ? static_cast<const void*>(d.bias) : d.C, d.C, d.stride_a, d.stride_b,
+            cutlass::gemm::GemmCoord(d.M, d.N, d.K), batched ? d.batch : 1, {d.alpha, d.bias ? 1.0f : 0.0f},
+            static_cast<const void*>(d.A), static_cast<const void*>(d.B),
+            d.bias ? static_cast<const void*>(d.bias) : d.C, d.C, d.stride_a, d.stride_b,
             d.bias ? 0 : d.stride_c, d.stride_c, d.lda, d.ldb, d.bias ? 0 : d.ldc, d.ldc);
     }
     static bool try_run(const GemmDesc& d, void* ws, size_t ws_bytes, cudaStream_t s) {
@@ -113,6 +115,13 @@ using LinF32 = Tc<ColumnMajor, float, 128, 128, 32, 64, 64, 32, 3, Identity>;
 // output tiles over a long K, 16384, so stream-K; the faster of the two per row count on the RTX 5090)
 using NnSmall = Tc<RowMajor, bf16_t, 64, 64, 64, 32, 32, 64, 5, StreamK>;
 using NnLarge = Tc<RowMajor, bf16_t, 128, 128, 64, 64, 64, 64, 3, StreamK>;
+// The same shapes with FP16 operands (the FP16 VAE's attention), float32 accumulation
+using f16_t = cutlass::half_t;
+using HDP128x128 = Tc<ColumnMajor, f16_t, 128, 128, 32, 64, 64, 32, 3, Identity, f16_t>;
+using HDP64x64 = Tc<ColumnMajor, f16_t, 64, 64, 64, 32, 32, 64, 5, Identity, f16_t>;
+using HLinF32 = Tc<ColumnMajor, float, 128, 128, 32, 64, 64, 32, 3, Identity, f16_t>;
+using HNnSmall = Tc<RowMajor, f16_t, 64, 64, 64, 32, 32, 64, 5, StreamK, f16_t>;
+using HNnLarge = Tc<RowMajor, f16_t, 128, 128, 64, 64, 64, 64, 3, StreamK, f16_t>;
 
 }  // namespace
 
@@ -128,6 +137,20 @@ void Gemm::run(const GemmDesc& d, cudaStream_t stream) {
     if (d.in == InType::F32) {
         SRUP_REQUIRE(!d.trans_b && d.out == OutType::F32 && !d.bias, "gemm: float32 inputs need [K,N] B, F32 output");
         SimtF32::run(d, ws, wsb, stream);
+        return;
+    }
+    if (d.in == InType::F16) {
+        if (!d.trans_b) {
+            SRUP_REQUIRE(d.out == OutType::BF16 && !d.bias && d.batch == 1, "gemm: [K,N] B only plain FP16 output");
+            if (d.M <= 1024) HNnSmall::run(d, ws, wsb, stream, "NN FP16");
+            else HNnLarge::run(d, ws, wsb, stream, "NN FP16");
+        } else if (d.out == OutType::F32) {
+            HLinF32::run(d, ws, wsb, stream, "TN FP16, float32 output");
+        } else if (d.M < 128 || d.N < 128) {
+            HDP64x64::run(d, ws, wsb, stream, "TN FP16 small");
+        } else {
+            HDP128x128::run(d, ws, wsb, stream, "TN FP16");
+        }
         return;
     }
     if (!d.trans_b) {

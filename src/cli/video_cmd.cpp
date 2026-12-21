@@ -66,7 +66,7 @@ BOOL WINAPI on_ctrl(DWORD type) {
 struct VideoArgs {
     std::string in, out;
     std::string mode, codec = "h264", encoder = "auto", quality = "high", encoder_name, list_folder;
-    std::string transformer, vae, int8 = "fused";
+    std::string transformer, vae, int8 = "fused", vae_precision = "fp16";
     int bits = 0, creativity = 4, gpu = 0;
     bool resume = false, overwrite = false, no_audio = false, bicubic = false, rewrite = false, quiet = false;
     bool no_h265_switch = false; // refuse H.264 that the encoder cannot hold instead of switching to H.265 (for tests)
@@ -82,6 +82,7 @@ int usage_error(const std::string& m) {
                  "                    [--no-h265-switch]\n"
                  "                    [--stop-after <frames>] [--encoder-name <FFmpeg encoder>]\n"
                  "                    --transformer <file> --vae <file> [--creativity 0..8] [--gpu N] [--int8 fused|dequant]\n"
+                 "                    [--vae-precision fp16|bf16]\n"
                  "                    (or --bicubic: a bicubic stand-in for the model, no GPU)\n");
     return 2;
 }
@@ -115,6 +116,7 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--transformer") { if (!value(a.transformer)) return usage_error("--transformer needs a value"); }
         else if (k == "--vae") { if (!value(a.vae)) return usage_error("--vae needs a value"); }
         else if (k == "--int8") { if (!value(a.int8)) return usage_error("--int8 needs a value"); }
+        else if (k == "--vae-precision") { if (!value(a.vae_precision)) return usage_error("--vae-precision needs a value"); }
         else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); a.creativity = std::atoi(v.c_str()); }
         else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); a.gpu = std::atoi(v.c_str()); }
         else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); a.bits = std::atoi(v.c_str()); }
@@ -175,6 +177,7 @@ int cmd_video(const std::vector<std::string>& args) {
         return usage_error("--transformer and --vae are needed (or --bicubic for the stand-in)");
     if (a.creativity < 0 || a.creativity > 8) return usage_error("--creativity is 0 to 8");
     if (a.int8 != "fused" && a.int8 != "dequant") return usage_error("--int8 is fused or dequant");
+    if (a.vae_precision != "fp16" && a.vae_precision != "bf16") return usage_error("--vae-precision is fp16 or bf16");
     std::wstring jobFile = JobFileFor(spec.output);
     bool exists = GetFileAttributesW(jobFile.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (exists && !a.resume) {
@@ -199,6 +202,7 @@ int cmd_video(const std::vector<std::string>& args) {
         mo.vae = wide(a.vae);
         mo.device = a.gpu;
         mo.int8 = a.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+        mo.vae_precision = a.vae_precision == "bf16" ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
         F0Settings fs;
         fs.creativity = a.creativity;
         fs.engineNote = "INT8 path " + a.int8 + ", attention default";

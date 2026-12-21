@@ -34,6 +34,7 @@ Status LoadVideoModels(const VideoModelOptions& o, srup_engine** engine, Timeste
     eo.vae_path = o.vae.c_str();
     eo.device = o.device;
     eo.int8 = o.int8;
+    eo.vae_precision = o.vae_precision;
     srup_status s = srup_engine_load(&eo, nullptr, engine);
     if (s != SRUP_OK) {
         std::string m = std::string("Loading the models failed: ") + srup_status_name(s);
@@ -45,6 +46,6 @@ Status LoadVideoModels(const VideoModelOptions& o, srup_engine** engine, Timeste
     srup_file_info_init(&t);
     srup_engine_get_file_info(*engine, &t, nullptr);
     describe = std::string(t.precision == SRUP_PRECISION_BF16 ? "BF16" : "INT8 ConvRot") + " transformer on GPU " +
-               std::to_string(o.device);
+               std::to_string(o.device) + ", VAE in " + srup_vae_precision_name(o.vae_precision);
     return Status::Success();
 }

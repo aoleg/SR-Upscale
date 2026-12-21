@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <cuda_bf16.h>
+#include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
 #include "common.h"
@@ -15,6 +16,7 @@
 namespace srup {
 
 using bf16 = __nv_bfloat16;
+using f16 = __half;
 
 // Bytes held by DeviceBuffer objects, per device (CUDA ordinal; each buffer counts on the device it was allocated on).
 struct MemStats {
@@ -201,6 +203,8 @@ DeviceBuffer upload_vec(const std::vector<T>& v) {
     return upload(v.data(), v.size() * sizeof(T));
 }
 std::vector<uint16_t> to_bf16_host(const std::vector<float>& v);
+// One rounding of each value to FP16 (from double: weights summed exactly, then rounded once).
+std::vector<uint16_t> to_f16_host(const std::vector<float>& v);
 std::vector<float> download_f32(const float* d, size_t n);
 std::vector<uint16_t> download_bf16(const bf16* d, size_t n);
 std::vector<float> download_bf16_as_f32(const bf16* d, size_t n);

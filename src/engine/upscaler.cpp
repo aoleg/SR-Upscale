@@ -169,18 +169,20 @@ void bicubic_region(const float* img, int Hp, int Wp, int H, int W, int scale, i
     });
 }
 
-Upscaler::Upscaler(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8) {
-    open(transformer, vae, int8);
+Upscaler::Upscaler(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8,
+                   VaePrecision vae_precision) {
+    open(transformer, vae, int8, vae_precision);
 }
 
-void Upscaler::open(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8) {
+void Upscaler::open(const std::filesystem::path& transformer, const std::filesystem::path& vae, Int8Path int8,
+                    VaePrecision vae_precision) {
     if (!transformer.empty()) {
         tr_ = std::make_unique<Transformer>();
         tr_->open(transformer, int8);
     }
     if (!vae.empty()) {
         vae_ = std::make_unique<Vae>();
-        vae_->open(vae);
+        vae_->open(vae, vae_precision);
     }
     // The VAE and the transformer run one after the other on each tile and never at the same time (each call leases
     // the arena; see SharedArena), so they share one scratch arena, sized by the larger of the two.

@@ -12,6 +12,7 @@ struct VideoModelOptions {
     std::wstring transformer, vae;
     int32_t device = 0;  // CUDA device index
     srup_int8_path int8 = SRUP_INT8_DEFAULT;
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;
 };
 
 // Loads the engine (synchronous; the GPU lock is the caller's business). `table` receives the Creativity presets and

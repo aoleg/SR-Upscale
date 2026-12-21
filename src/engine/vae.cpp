@@ -56,6 +56,7 @@ struct Loader {
     const SafeTensors& st;
     VaeLayout layout;
     size_t& bytes;
+    bool f16;  // weights and biases of the 16-bit operands in FP16 (each BF16-rounded value rounded once to FP16)
 
     std::vector<float> get(const std::string& key, std::vector<int64_t>* shape = nullptr) {
         const std::string k = map_key(key, layout);
@@ -67,6 +68,13 @@ struct Loader {
     }
     DeviceBuffer up_bf16(const std::vector<float>& v) {
         auto h = to_bf16_host(v);
+        bytes += h.size() * 2;
+        return upload_vec(h);
+    }
+    // the operands' precision: BF16 or FP16
+    DeviceBuffer up16(const std::vector<float>& v) {
+        if (!f16) return up_bf16(v);
+        auto h = to_f16_host(v);
         bytes += h.size() * 2;
         return upload_vec(h);
     }
@@ -94,15 +102,15 @@ struct Loader {
                             w[((static_cast<size_t>(k) * c.C + ci) * c.R + r) * c.S + s];
         std::vector<float> br(c.Kpad, 0.0f);
         for (int k = 0; k < c.K; ++k) br[k] = b[k];
-        c.w = up_bf16(wr);
-        c.b = up_bf16(br);
+        c.w = up16(wr);
+        c.b = up16(br);
         c.b32 = up_f32(br);
         return c;
     }
     // Weights for conv3x3(pad 1) after nearest 2x upsampling, as the 4x4 kernel of a stride-2 transposed
     // convolution: output row 2i+a takes input rows i-1, i (a = 0) or i, i+1 (a = 1) with the 3x3 rows summed, which
     // in transposed-convolution taps (output row = 2p - 1 + r) is r = 0: W2, 1: W1+W2, 2: W0+W1, 3: W0 (columns the
-    // same). Sums are exact in double and rounded once to BF16. Layout [Cin, 4, 4, Cout].
+    // same). Sums are exact in double and rounded once to BF16 (or FP16). Layout [Cin, 4, 4, Cout].
     ConvW upconv(const std::string& prefix) {
         std::vector<int64_t> sh;
         auto w = get(prefix + ".weight", &sh);
@@ -114,7 +122,8 @@ struct Loader {
         if (sh.size() != 4 || sh[2] != 3 || sh[3] != 3 || c.C % 8 || c.K % 8)
             throw std::runtime_error("vae: unexpected upsample convolution shape for " + prefix);
         static const int taps[4][2] = {{2, -1}, {1, 2}, {0, 1}, {0, -1}};
-        std::vector<float> w4(static_cast<size_t>(c.C) * 16 * c.K);
+        std::vector<float> w4(f16 ? 0 : static_cast<size_t>(c.C) * 16 * c.K);
+        std::vector<uint16_t> w4h(f16 ? static_cast<size_t>(c.C) * 16 * c.K : 0);
         for (int ci = 0; ci < c.C; ++ci) {
             if ((ci & 31) == 0) check_cancel(current_cancel());  // about 60 ms for the 512-channel layers
             for (int r = 0; r < 4; ++r)
@@ -125,11 +134,18 @@ struct Loader {
                             for (int s0 : taps[s])
                                 if (r0 >= 0 && s0 >= 0)
                                     sum += w[((static_cast<size_t>(k) * c.C + ci) * 3 + r0) * 3 + s0];
-                        w4[((static_cast<size_t>(ci) * 4 + r) * 4 + s) * c.K + k] = round_double_to_bf16(sum);
+                        const size_t o = ((static_cast<size_t>(ci) * 4 + r) * 4 + s) * c.K + k;
+                        if (f16) w4h[o] = f64_to_f16(sum);
+                        else w4[o] = round_double_to_bf16(sum);
                     }
         }
-        c.w = up_bf16(w4);
-        c.b = up_bf16(b);
+        if (f16) {
+            bytes += w4h.size() * 2;
+            c.w = upload_vec(w4h);
+        } else {
+            c.w = up_bf16(w4);
+        }
+        c.b = up16(b);
         return c;
     }
     // Nearest BF16 value (ties to even) of a double, rounded once.
@@ -172,19 +188,22 @@ struct Loader {
         std::vector<float> b(qb);
         b.insert(b.end(), kb.begin(), kb.end());
         b.insert(b.end(), vb.begin(), vb.end());
-        a.qkv_w = up_bf16(w);
-        a.qkv_b = up_bf16(b);
-        a.out_w = up_bf16(get(prefix + ".to_out.0.weight"));
-        a.out_b = up_bf16(get(prefix + ".to_out.0.bias"));
+        a.qkv_w = up16(w);
+        a.qkv_b = up16(b);
+        a.out_w = up16(get(prefix + ".to_out.0.weight"));
+        a.out_b = up16(get(prefix + ".to_out.0.bias"));
         return a;
     }
 };
 
 }  // namespace
 
-Vae::Vae(const std::filesystem::path& file) { open(file); }
+const char* vae_precision_name(VaePrecision p) { return p == VaePrecision::Bf16 ? "bf16" : "fp16"; }
 
-void Vae::open(const std::filesystem::path& file) {
+Vae::Vae(const std::filesystem::path& file, VaePrecision p) { open(file, p); }
+
+void Vae::open(const std::filesystem::path& file, VaePrecision p) {
+    f16_ = p == VaePrecision::Fp16;
     SafeTensors st(file);
     info_ = require_vae(st);
     load(st);
@@ -245,7 +264,7 @@ std::string res_label(int H, int W, int C) {
 }  // namespace
 
 void Vae::load(const SafeTensors& st) {
-    Loader L{st, info_.layout, weight_bytes_};
+    Loader L{st, info_.layout, weight_bytes_, f16_};
     enc_conv_in = L.conv("encoder.conv_in");
     enc_down.resize(4);
     for (int i = 0; i < 4; ++i) {
@@ -370,16 +389,84 @@ void Vae::tap(const std::string& name, const bf16* p, int H, int W, int C, cudaS
 
 template <typename T>
 void Vae::gn_stats(const T* x, int H, int W, int C, const NormW& n, cudaStream_t stream) {
-    pm("gn_stats " + res_label(H, W, C) + (std::is_same_v<T, float> ? " f32in" : " bf16in"), "gn_stats", stream);
-    if (live()) group_norm_stats(x, H * W, C, kGroups, kEps, n.gamma.as<float>(), n.beta.as<float>(), gn_, stream);
+    pm("gn_stats " + res_label(H, W, C) + (std::is_same_v<T, float> ? " f32in" : f16_ ? " f16in" : " bf16in"), "gn_stats",
+       stream);
+    if (!live()) return;
+    if constexpr (std::is_same_v<T, float>)
+        group_norm_stats(x, H * W, C, kGroups, kEps, n.gamma.as<float>(), n.beta.as<float>(), gn_, stream);
+    else if (f16_)
+        group_norm_stats(reinterpret_cast<const f16*>(x), H * W, C, kGroups, kEps, n.gamma.as<float>(),
+                         n.beta.as<float>(), gn_, stream);
+    else
+        group_norm_stats(x, H * W, C, kGroups, kEps, n.gamma.as<float>(), n.beta.as<float>(), gn_, stream);
+}
+
+void Vae::gn_apply16(const void* x, bool x32, bf16* y, int n, int C, GnAct act, cudaStream_t stream) {
+    if (f16_) {
+        if (x32) group_norm_apply(static_cast<const float*>(x), reinterpret_cast<f16*>(y), n, C, act, gn_, stream);
+        else group_norm_apply(static_cast<const f16*>(x), reinterpret_cast<f16*>(y), n, C, act, gn_, stream);
+    } else {
+        if (x32) group_norm_apply(static_cast<const float*>(x), y, n, C, act, gn_, stream);
+        else group_norm_apply(static_cast<const bf16*>(x), y, n, C, act, gn_, stream);
+    }
+}
+
+void Vae::linear16(const bf16* X, const DeviceBuffer& Wt, const DeviceBuffer& b, bf16* Y, int M, int N, int K,
+                   cudaStream_t stream) {
+    if (!f16_) {
+        gemm_.linear(X, Wt.as<bf16>(), b.as<bf16>(), Y, M, N, K, stream);
+        return;
+    }
+    GemmDesc d;
+    d.M = M, d.N = N, d.K = K, d.A = X, d.lda = K, d.B = Wt.as<bf16>(), d.ldb = K, d.trans_b = true, d.C = Y, d.ldc = N;
+    d.bias = b.as<bf16>();
+    d.in = InType::F16;
+    gemm_.run(d, stream);
+}
+
+unsigned long long Vae::nonfinite() {
+    if (!nonfinite_) return 0;
+    unsigned long long n = 0;
+    SRUP_CUDA(cudaMemcpy(&n, nonfinite_.get(), sizeof n, cudaMemcpyDeviceToHost));
+    SRUP_CUDA(cudaMemset(nonfinite_.get(), 0, sizeof n));
+    return n;
+}
+
+void Vae::check16(const void* p, size_t n, cudaStream_t stream) {
+    if (!check_finite_ || !live()) return;
+    if (!nonfinite_) {
+        nonfinite_.alloc(sizeof(unsigned long long));
+        SRUP_CUDA(cudaMemset(nonfinite_.get(), 0, sizeof(unsigned long long)));
+    }
+    count_nonfinite16(p, n, f16_, nonfinite_.as<unsigned long long>(), stream);
+}
+
+void Vae::check32(const float* p, size_t n, cudaStream_t stream) {
+    if (!check_finite_ || !live()) return;
+    if (!nonfinite_) {
+        nonfinite_.alloc(sizeof(unsigned long long));
+        SRUP_CUDA(cudaMemset(nonfinite_.get(), 0, sizeof(unsigned long long)));
+    }
+    count_nonfinite32(p, n, nonfinite_.as<unsigned long long>(), stream);
 }
 
 int Vae::band_rows(const Conv2dArgs& a, int H, int P, size_t in_row_bytes) const {
     // One band when the whole prepared input fits the band budget; otherwise the band height whose launches add
     // up to the fewest waves of threadblocks (ties: fewer bands), so that banding costs no partial waves.
     if (static_cast<size_t>(H) * in_row_bytes <= kBandBytes) return P;
+    if (a.f16) {
+        // The FP16 kernels' waves differ from BF16's; their band is never taller than the BF16 kernels' choice, so
+        // that the band buffers, and the activation peak, do not grow with the precision.
+        Conv2dArgs b = a;
+        b.f16 = false;
+        const int rows_bf16 = band_rows(b, H, P, in_row_bytes);
+        return std::min(rows_bf16, band_rows_for(conv2d_launch_shape(a), a, H, P, in_row_bytes));
+    }
+    return band_rows_for(conv2d_launch_shape(a), a, H, P, in_row_bytes);
+}
+
+int Vae::band_rows_for(const ConvLaunchShape& ls, const Conv2dArgs& a, int H, int P, size_t in_row_bytes) const {
     const size_t budget = kBandBytes / 2;  // two band buffers
-    const ConvLaunchShape ls = conv2d_launch_shape(a);
     const int ntile = (a.K + ls.tile_n - 1) / ls.tile_n;
     int best = 1;
     long long best_waves = -1, best_bands = 0;
@@ -419,13 +506,14 @@ void Vae::conv_banded(const ConvW& cw, Prep prep, const void* src, bool src32, G
         a.res = static_cast<const bf16*>(res);
     }
     a.Q = Q, a.pad = pad, a.stride = stride;
+    a.f16 = f16_;
     const size_t in_row = static_cast<size_t>(W) * C;  // elements per input row
     const size_t out_row = static_cast<size_t>(Q) * cw.Kpad;
     const int rows = prep == Prep::None ? P : band_rows(a, H, P, in_row * 2);
-    const std::string label = conv_label(cw, H, W, P, stride) + (out32 ? " f32out" : " bf16out") + (res ? "+res" : "");
+    const std::string label = conv_label(cw, H, W, P, stride) + (out32 ? " f32out" : f16_ ? " f16out" : " bf16out") + (res ? "+res" : "");
     const std::string prep_label = (prep == Prep::Gn ? (act == GnAct::None ? "gn_apply " : "gn_apply_silu ")
                                                      : "to_bf16 ") +
-                                   res_label(H, W, C) + (src32 ? " f32in" : " bf16in");
+                                   res_label(H, W, C) + (src32 ? " f32in" : f16_ ? " f16in" : " bf16in");
     // Two band buffers, used in turn by two side streams, so that one band's preparation and the tail of its
     // convolution overlap the next band's (the bands write disjoint output rows). With one band everything runs on
     // the caller's stream.
@@ -468,11 +556,11 @@ void Vae::conv_banded(const ConvW& cw, Prep prep, const void* src, bool src32, G
             if (!multi) pm(prep_label, prep == Prep::Gn ? "gn_apply" : "layout", stream);
             if (live()) {
                 if (prep == Prep::Gn && src32)
-                    group_norm_apply(static_cast<const float*>(src) + first, buf, static_cast<int>(n), C, act, gn_,
-                                     st);
+                    gn_apply16(static_cast<const float*>(src) + first, true, buf, static_cast<int>(n), C, act, st);
                 else if (prep == Prep::Gn)
-                    group_norm_apply(static_cast<const bf16*>(src) + first, buf, static_cast<int>(n), C, act, gn_,
-                                     st);
+                    gn_apply16(static_cast<const bf16*>(src) + first, false, buf, static_cast<int>(n), C, act, st);
+                else if (f16_)
+                    f32_to_f16(static_cast<const float*>(src) + first, reinterpret_cast<f16*>(buf), n * C, st);
                 else
                     dit_f32_to_bf16(static_cast<const float*>(src) + first, buf, n * C, st);
             }
@@ -501,6 +589,8 @@ void Vae::conv_banded(const ConvW& cw, Prep prep, const void* src, bool src32, G
     }
     if (band[1]) afree(band[1]);
     if (band[0]) afree(band[0]);
+    if (out32) check32(static_cast<const float*>(out), static_cast<size_t>(P) * out_row, stream);
+    else check16(out, static_cast<size_t>(P) * out_row, stream);
 }
 
 void Vae::resnet(const ResnetW& r, Act& x, GnAct act, cudaStream_t stream) {
@@ -528,7 +618,8 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
     bf16* qkv = alloc<bf16>(static_cast<size_t>(L) * 3 * C);
     bf16* out = alloc<bf16>(static_cast<size_t>(L) * C);
     pm("attn_qkv_linear", "attn", stream, 2.0 * L * 3 * C * C);
-    if (live()) gemm_.linear(t, a.qkv_w.as<bf16>(), a.qkv_b.as<bf16>(), qkv, L, 3 * C, C, stream);
+    if (live()) linear16(t, a.qkv_w, a.qkv_b, qkv, L, 3 * C, C, stream);
+    const InType in = f16_ ? InType::F16 : InType::BF16;
     float* scores = alloc<float>(static_cast<size_t>(std::min(chunk, L)) * L);
     const float scale = 1.0f / std::sqrt(static_cast<float>(C));
     for (int r0 = 0; r0 < L; r0 += chunk) {
@@ -538,20 +629,28 @@ const bf16* Vae::attention_core(const AttnW& a, const bf16* t, int L, int chunk,
         s.A = qkv + static_cast<size_t>(r0) * 3 * C, s.lda = 3 * C;
         s.B = qkv + C, s.ldb = 3 * C, s.trans_b = true;
         s.C = scores, s.ldc = L, s.out = OutType::F32, s.alpha = scale;
+        s.in = in;
         pm("attn_qk", "attn", stream, 2.0 * rows * L * C);
         if (live()) gemm_.run(s, stream);
         pm("attn_softmax", "attn", stream);
-        if (live()) softmax_rows_inplace(scores, rows, L, stream);
+        if (live()) {
+            // float32 scores and softmax; the probabilities in the operands' precision for the PV product
+            if (f16_) softmax_rows_inplace_f16(scores, rows, L, stream);
+            else softmax_rows_inplace(scores, rows, L, stream);
+        }
         GemmDesc o;
         o.M = rows, o.N = C, o.K = L;
         o.A = reinterpret_cast<const bf16*>(scores), o.lda = 2 * static_cast<int64_t>(L);
         o.B = qkv + 2 * C, o.ldb = 3 * C, o.trans_b = false;
         o.C = out + static_cast<size_t>(r0) * C, o.ldc = C;
+        o.in = in;
+        if (f16_) o.alpha = 1.0f / kSoftmaxScaleF16;  // the FP16 probabilities are scaled by 2^14
         pm("attn_pv", "attn", stream, 2.0 * rows * L * C);
         if (live()) gemm_.run(o, stream);
     }
     afree(scores);
     afree(qkv);
+    check16(out, static_cast<size_t>(L) * C, stream);
     return out;
 }
 
@@ -560,16 +659,23 @@ void Vae::attention(const AttnW& a, Act& x, bool /*round_gn*/, cudaStream_t stre
     const int C = a.C;
     bf16* t = alloc<bf16>(static_cast<size_t>(L) * C);
     gn_stats(x.p, x.H, x.W, C, a.norm, stream);
-    pm("gn_apply " + res_label(x.H, x.W, C) + " bf16in", "gn_apply", stream);
-    if (live()) group_norm_apply(x.p, t, L, C, GnAct::None, gn_, stream);
+    pm("gn_apply " + res_label(x.H, x.W, C) + (f16_ ? " f16in" : " bf16in"), "gn_apply", stream);
+    if (live()) gn_apply16(x.p, false, t, L, C, GnAct::None, stream);
     // 1024 query rows per chunk: the 64 MiB of float32 scores stay in L2 between the score GEMM, the softmax and
     // the PV GEMM (2048: softmax 1.01 -> 0.59 ms per pass); the decoder's output is the same for any chunk size
     const bf16* o = attention_core(a, t, L, 1024, stream);
     pm("attn_out_linear", "attn", stream, 2.0 * L * C * C);
-    if (live()) gemm_.linear(o, a.out_w.as<bf16>(), a.out_b.as<bf16>(), t, L, C, C, stream);
+    if (live()) linear16(o, a.out_w, a.out_b, t, L, C, C, stream);
     afree(o);
-    pm("add " + res_label(x.H, x.W, C) + " bf16", "add", stream);
-    if (live()) add_bf16(t, x.p, t, static_cast<size_t>(L) * C, stream);
+    pm("add " + res_label(x.H, x.W, C) + (f16_ ? " f16" : " bf16"), "add", stream);
+    if (live()) {
+        if (f16_)
+            add_f16(reinterpret_cast<const f16*>(t), reinterpret_cast<const f16*>(x.p), reinterpret_cast<f16*>(t),
+                    static_cast<size_t>(L) * C, stream);
+        else
+            add_bf16(t, x.p, t, static_cast<size_t>(L) * C, stream);
+    }
+    check16(t, static_cast<size_t>(L) * C, stream);
     afree(x.p);
     x.p = t;
 }
@@ -607,7 +713,7 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
     bf16* t = alloc<bf16>(static_cast<size_t>(L) * C);
     gn_stats(x.p, x.H, x.W, C, a.norm, stream);
     pm("gn_apply " + res_label(x.H, x.W, C) + " f32in", "gn_apply", stream);
-    if (live()) group_norm_apply(x.p, t, L, C, GnAct::None, gn_, stream);
+    if (live()) gn_apply16(x.p, true, t, L, C, GnAct::None, stream);
     // the encoder's latent changes slightly with the chunk size (relative 6e-5 at 1024 rows), so it keeps 2048
     const bf16* o = attention_core(a, t, L, 2048, stream);
     afree(t);
@@ -616,11 +722,16 @@ void Vae::attention32(const AttnW& a, Act32& x, cudaStream_t stream) {
     d.M = L, d.N = C, d.K = C;
     d.A = o, d.lda = C, d.B = a.out_w.as<bf16>(), d.ldb = C, d.trans_b = true;
     d.C = y, d.ldc = C, d.out = OutType::F32;
+    d.in = f16_ ? InType::F16 : InType::BF16;
     pm("attn_out_linear", "attn", stream, 2.0 * L * C * C);
     if (live()) gemm_.run(d, stream);
     afree(o);
     pm("bias_residual " + res_label(x.H, x.W, C) + " f32", "add", stream);
-    if (live()) bias_residual_f32(y, a.out_b.as<bf16>(), x.p, y, static_cast<size_t>(L) * C, C, stream);
+    if (live()) {
+        if (f16_) bias_residual_f32(y, a.out_b.as<f16>(), x.p, y, static_cast<size_t>(L) * C, C, stream);
+        else bias_residual_f32(y, a.out_b.as<bf16>(), x.p, y, static_cast<size_t>(L) * C, C, stream);
+    }
+    check32(y, static_cast<size_t>(L) * C, stream);
     afree(x.p);
     x.p = y;
 }
@@ -656,7 +767,11 @@ void Vae::encode_pass(const float* rgb, int H, int W, bf16* mode_out, float* lq_
     const ConvW& cin = exact_input_ ? enc_conv_in_split_ : enc_conv_in;
     bf16* in = alloc<bf16>(static_cast<size_t>(H) * W * cin.Cpad);
     if (live()) {
-        if (exact_input_)
+        if (f16_ && exact_input_)
+            pixels_to_vae_input_split(rgb, reinterpret_cast<f16*>(in), H, W, stream);
+        else if (f16_)
+            pixels_to_vae_input(rgb, reinterpret_cast<f16*>(in), H, W, stream);
+        else if (exact_input_)
             pixels_to_vae_input_split(rgb, in, H, W, stream);
         else
             pixels_to_vae_input(rgb, in, H, W, stream);
@@ -719,7 +834,10 @@ void Vae::decode_pass(const float* z, int h, int w, float* rgb_out, bf16* bf16_o
     where_ = "dec";
     pm("input", "io", stream);
     bf16* in = alloc<bf16>(static_cast<size_t>(h) * w * dec_conv_in.Cpad);
-    if (live()) latent_to_decoder_input(z, in, h, w, kScaling, stream);
+    if (live()) {
+        if (f16_) latent_to_decoder_input(z, reinterpret_cast<f16*>(in), h, w, kScaling, stream);
+        else latent_to_decoder_input(z, in, h, w, kScaling, stream);
+    }
     Act x{alloc<bf16>(static_cast<size_t>(h) * w * dec_conv_in.Kpad), h, w, dec_conv_in.K};
     where_ = "dec.conv_in";
     conv_banded(dec_conv_in, Prep::None, in, false, GnAct::None, h, w, x.p, false, h, w, 1, 1, nullptr, stream);
@@ -748,8 +866,10 @@ void Vae::decode_pass(const float* z, int h, int w, float* rgb_out, bf16* bf16_o
                 UpConv2xArgs ua;
                 ua.x = x.p, ua.H = x.H, ua.W = x.W, ua.Cin = cw.C, ua.Cout = cw.K;
                 ua.w4 = cw.w.as<bf16>(), ua.bias = cw.b.as<bf16>(), ua.y = o;
+                ua.f16 = f16_;
                 upconv2x_bf16(ua, stream);
             }
+            check16(o, static_cast<size_t>(2 * x.H) * (2 * x.W) * cw.K, stream);
             afree(x.p);
             x = Act{o, 2 * x.H, 2 * x.W, cw.K};
         }
@@ -761,8 +881,15 @@ void Vae::decode_pass(const float* z, int h, int w, float* rgb_out, bf16* bf16_o
     afree(x.p);
     pm("output_to_pixels", "io", stream);
     if (live()) {
-        if (bf16_out) decoder_output_to_bf16_planar(o, dec_conv_out.Kpad, bf16_out, x.H, x.W, stream);
-        else decoder_output_to_pixels(o, dec_conv_out.Kpad, rgb_out, x.H, x.W, stream);
+        if (f16_ && bf16_out)
+            decoder_output_to_f16_planar(reinterpret_cast<const f16*>(o), dec_conv_out.Kpad, reinterpret_cast<f16*>(bf16_out),
+                                         x.H, x.W, stream);
+        else if (f16_)
+            decoder_output_to_pixels(reinterpret_cast<const f16*>(o), dec_conv_out.Kpad, rgb_out, x.H, x.W, stream);
+        else if (bf16_out)
+            decoder_output_to_bf16_planar(o, dec_conv_out.Kpad, bf16_out, x.H, x.W, stream);
+        else
+            decoder_output_to_pixels(o, dec_conv_out.Kpad, rgb_out, x.H, x.W, stream);
     }
     afree(o);
     pm("end", "", stream);

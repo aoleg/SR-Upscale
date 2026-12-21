@@ -45,6 +45,8 @@ EXPORTS
     srup_device_release
     srup_engine_trim
     srup_engine_get_file_info
+    srup_engine_get_vae_precision
+    srup_vae_precision_name
     srup_engine_get_memory
     srup_engine_get_device_count
     srup_engine_get_device_memory

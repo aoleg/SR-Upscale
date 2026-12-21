@@ -62,9 +62,10 @@ inline float window(const std::vector<float>& t, int i, bool first_one, bool sec
     return t[i];
 }
 
-// the pipeline's pixel value of a stored tile element: (clamp(v) + 1) * 0.5 in float32 (v already clamped)
-inline float tile_value(uint16_t b) {
-    const float v = bits_to_float(static_cast<uint32_t>(b) << 16);
+// the pipeline's pixel value of a stored tile element: (clamp(v) + 1) * 0.5 in float32 (v already clamped), v held in
+// BF16 or (the FP16 VAE) in FP16
+inline float tile_value(uint16_t b, bool f16) {
+    const float v = f16 ? f16_to_f32(b) : bits_to_float(static_cast<uint32_t>(b) << 16);
     return (v + 1.0f) * 0.5f;
 }
 
@@ -164,6 +165,11 @@ void Job::store(int i, std::unique_ptr<uint16_t[]> t) {
     done_.fetch_add(1);
 }
 
+bool Job::tiles_f16() const {
+    std::lock_guard lk(binding_mutex);
+    return binding.bound && binding.vae_precision == SRUP_VAE_FP16;
+}
+
 void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const {
     if (i < 0 || i >= grid_.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
     const size_t px = format_bytes(fmt);
@@ -172,11 +178,12 @@ void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) co
     const uint16_t* t = tile(i);
     if (!t) throw ApiError(SRUP_E_TILES_MISSING, "tile " + std::to_string(i) + " is not computed");
     const size_t n = grid_.tile_pixels();
+    const bool f16 = tiles_f16();
     parallel_for(th, [&](int y) {
         uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<size_t>(y) * stride;
         for (int x = 0; x < tw; ++x) {
             const size_t o = static_cast<size_t>(y) * tw + x;
-            put_pixel(fmt, row, x, tile_value(t[o]), tile_value(t[n + o]), tile_value(t[2 * n + o]));
+            put_pixel(fmt, row, x, tile_value(t[o], f16), tile_value(t[n + o], f16), tile_value(t[2 * n + o], f16));
         }
     });
 }
@@ -274,6 +281,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
     const std::vector<int> cols = covering(g.lefts, g.scale, TW, r.x, r.x + r.w);
 
     // which covering tiles are present; the final blend needs all of them
+    const bool f16 = tiles_f16();
     std::vector<const uint16_t*> stored(g.count(), nullptr);
     {
         std::shared_lock lk(m_);
@@ -351,7 +359,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                         const float wgt = hy * hx;
                         const size_t e = row_off + tx;
                         float v[3];
-                        for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e]);
+                        for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
                         const int j = x - r.x;
                         if (!any[j]) {
                             any[j] = 1;
