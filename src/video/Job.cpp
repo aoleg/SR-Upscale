@@ -367,6 +367,7 @@ namespace srup_video
             put("encoder_name", desc_.encoderName);
             put("identity", desc_.processorIdentity);
             put("encoding_for_size", desc_.h265ForSize ? "h265" : desc_.windowsForSize ? "windows" : "");
+            put("encoding_note", desc_.encodingNote);
             return WriteWholeFile(desc_.jobFile, o.str());
         }
 
@@ -427,6 +428,7 @@ namespace srup_video
                 desc_.spec.encode = sized.encode;
                 desc_.h265ForSize = sized.h265ForSize;
                 desc_.windowsForSize = sized.windowsForSize;
+                desc_.encodingNote = sized.note;
             }
             s = proc_.Begin(info, desc_.plan, desc_.processorIdentity);
             if (!s) return s;
@@ -476,6 +478,7 @@ namespace srup_video
             d.processorIdentity = Get(r, "identity");
             d.h265ForSize = Get(r, "encoding_for_size") == "h265";
             d.windowsForSize = Get(r, "encoding_for_size") == "windows";
+            d.encodingNote = Get(r, "encoding_note");
             d.source.path = d.spec.source;
             d.source.timeBase = ToRational(Get(r, "source_time_base"));
             d.source.frameRate = ToRational(Get(r, "source_frame_rate"));

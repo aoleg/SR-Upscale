@@ -77,8 +77,9 @@ namespace srup_video
         OutputPlan plan;
         std::string processorIdentity;
         std::string encoderName;  // FFmpeg's name of the encoder the job was started with
-        bool h265ForSize = false;    // the encoding was changed at creation because of the size (SizedEncoding)
-        bool windowsForSize = false;
+        bool h265ForSize = false;    // the encoding was changed at creation because of the size (SizedEncoding);
+        bool windowsForSize = false; // spec.encode holds what it was changed to, so a resume keeps it
+        std::string encodingNote;    // SizedEncoding::note, for the job's details; empty when nothing was changed
         // From the partial output, without changing it (InspectJob): the last whole piece's end
         int64_t lastPts = kNoTimestamp; // last video timestamp in a whole piece, in source.timeBase
         double secondsDone = 0.0;

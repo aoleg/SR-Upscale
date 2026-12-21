@@ -69,7 +69,7 @@ struct VideoArgs {
     std::string transformer, vae, int8 = "fused";
     int bits = 0, creativity = 4, gpu = 0;
     bool resume = false, overwrite = false, no_audio = false, bicubic = false, rewrite = false, quiet = false;
-    bool h265_if_too_large = false; // SizePolicy::h265WhenH264TooLarge (off in the app until the owner decides)
+    bool no_h265_switch = false; // refuse H.264 that the encoder cannot hold instead of switching to H.265 (for tests)
     long long stop_after = -1;
 };
 
@@ -79,7 +79,7 @@ int usage_error(const std::string& m) {
                  "usage: srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
                  "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume]\n"
                  "                    [--overwrite] [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet]\n"
-                 "                    [--h265-if-too-large]\n"
+                 "                    [--no-h265-switch]\n"
                  "                    [--stop-after <frames>] [--encoder-name <FFmpeg encoder>]\n"
                  "                    --transformer <file> --vae <file> [--creativity 0..8] [--gpu N] [--int8 fused|dequant]\n"
                  "                    (or --bicubic: a bicubic stand-in for the model, no GPU)\n");
@@ -122,7 +122,7 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--resume") a.resume = true;
         else if (k == "--overwrite") a.overwrite = true;
         else if (k == "--no-audio") a.no_audio = true;
-        else if (k == "--h265-if-too-large") a.h265_if_too_large = true;
+        else if (k == "--no-h265-switch") a.no_h265_switch = true;
         else if (k == "--bicubic") a.bicubic = true;
         else if (k == "--rewrite") a.rewrite = true;
         else if (k == "--quiet") a.quiet = true;
@@ -160,7 +160,7 @@ int cmd_video(const std::vector<std::string>& args) {
     else if (ext == L".mp4") spec.encode.container = Container::Mp4;
     else return usage_error("the output must end in .mp4 or .mkv (it sets the container)");
     spec.copyAudio = !a.no_audio;
-    spec.sizePolicy.h265WhenH264TooLarge = a.h265_if_too_large;
+    spec.sizePolicy.h265WhenH264TooLarge = !a.no_h265_switch;
     spec.overwrite = a.overwrite;
     spec.unfinishedListFolder = wide(a.list_folder);
     spec.encoderNameOverride = a.encoder_name;
@@ -222,7 +222,7 @@ int cmd_video(const std::vector<std::string>& args) {
     if (!s) {
         std::fprintf(stderr, "error: %s\n", s.message.c_str());
         if (s.code == Code::FrameSizeUnsupported)
-            std::fprintf(stderr, "(on the command line: --codec h265, --encoder windows, or a smaller --mode)\n");
+            std::fprintf(stderr, "(on the command line: --mode, --codec and --encoder)\n");
         return 1;
     }
     const JobDescription& d = job->Description();
@@ -232,8 +232,7 @@ int cmd_video(const std::vector<std::string>& args) {
                     d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode), d.encoderName.c_str(),
                     d.processorIdentity.c_str());
         if (exists) std::printf("the output holds %.2f s (%lld frames)\n", d.secondsDone, static_cast<long long>(d.framesDone));
-        if (d.h265ForSize) std::printf("note: H.265, because H.264 cannot hold %dx%d\n", d.plan.width, d.plan.height);
-        if (d.windowsForSize) std::printf("note: the Windows encoder, because the NVIDIA H.264 encoder cannot hold %dx%d\n", d.plan.width, d.plan.height);
+        if (!d.encodingNote.empty()) std::printf("note: %s\n", d.encodingNote.c_str());
     }
 
     g_job = job.get();

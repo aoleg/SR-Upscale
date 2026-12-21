@@ -85,7 +85,7 @@ namespace srup_video
         bool asked = false;         // read from the encoder on this machine; false: the table of known limits
 
         bool Fits(int32_t width, int32_t height) const;
-        std::string Text() const; // "4096 x 4096", "139,264 macroblocks of 16 x 16 (such as 8192 x 4352)"
+        std::string Text() const; // "4096 x 4096", "139,264 macroblocks of 16 x 16, such as 8192 x 4352"
     };
 
     // The table: what each encoder is known to take, without asking (no file, no GPU). Auto means NVIDIA.
@@ -98,29 +98,36 @@ namespace srup_video
 
     struct SizePolicy
     {
-        // H.264 that the encoder cannot hold at this size becomes H.265 (8-bit) on the NVIDIA encoder, when that can
-        // hold it. The owner has not decided yet: off. This is the one place where that choice is made.
-        bool h265WhenH264TooLarge = false;
-        bool askEncoders = true;          // false: the table only (no GPU), for showing a limit before a job
+        // H.264 that the chosen encoder cannot hold at this size is encoded with H.265 on the NVIDIA encoder instead
+        // (owner, 2026-12-21: "Switch to H.265"), when that can hold it; the user's setting is not changed. This is the
+        // one place where the choice is made; false refuses instead (Code::FrameSizeUnsupported).
+        bool h265WhenH264TooLarge = true;
+        bool askEncoders = true; // false: the table only (no GPU), for showing a size's encoding before a job
+        // Which encoders work, when the caller knows (ProbeEncoders, or the app's own probe); null: NVENC is asked
+        // (askEncoders) or taken as present, and the Windows encoder as present.
+        EncoderAvailability const* availability = nullptr;
         std::string smallerSize = "a smaller size"; // the size way out in the message, such as "2x or Full HD"
     };
 
     struct SizedEncoding
     {
         EncodeSettings encode;       // what the writer is to use: as asked unless a flag below says otherwise
-        bool h265ForSize = false;    // H.265 because H.264 cannot hold this size (only with h265WhenH264TooLarge)
-        bool windowsForSize = false; // Auto: the Windows encoder, because NVIDIA's H.264 cannot hold this size
+        bool h265ForSize = false;    // H.265 because the chosen H.264 encoder cannot hold this size
+        bool windowsForSize = false; // Auto without H.265 to switch to: the Windows encoder holds what NVIDIA's H.264 cannot
         FrameSizeLimit limit;        // of the encoder that will be used (refused: of the one asked for)
+        FrameSizeLimit askedLimit;   // of the encoder the settings chose (the one that could not hold the size)
+        std::string note;            // one line when the encoding was changed for the size, empty otherwise:
+                                     // "H.265 instead of H.264: the output is 4800 x 2880, the NVIDIA H.264 encoder takes at most 4096 x 4096."
     };
 
-    // Checks a frame size against the encoder the settings name, and decides the way out:
+    // Checks a frame size against the encoder the settings name, and decides what to do:
     //  - fits: the settings as asked;
-    //  - H.264 on Auto that NVIDIA's encoder cannot hold: H.265 if the policy says so, else the Windows encoder when
-    //    it can hold it (Auto's usual fallback);
-    //  - H.264 on NVIDIA: H.265 if the policy says so;
-    //  - else Code::FrameSizeUnsupported, with a message naming the size, the encoder's limit and the ways out (H.265
-    //    in Settings > Video when it can hold the size, the Windows encoder when it can, a smaller size).
-    // With the Windows encoder or H.265 asked, nothing is switched: those are the user's explicit choices.
+    //  - H.264 (NVIDIA or Auto) that does not fit: H.265 on NVIDIA, 8-bit, container kept, when the policy is on and
+    //    NVIDIA's H.265 holds the size; else, on Auto, the Windows encoder when it holds it (Auto's usual fallback);
+    //  - else Code::FrameSizeUnsupported, with a message naming the size, the limits that were tried and what remains
+    //    (H.265 when it could hold the size but is off, the Windows encoder when the user chose NVIDIA and it fits, a
+    //    smaller size).
+    // A Windows encoder or H.265 asked explicitly is never switched.
     Status ResolveEncodingForSize(EncodeSettings const& asked, int32_t width, int32_t height, SizePolicy const& policy, SizedEncoding& out);
 
     // MP4 unless a stream that would be copied (audio, subtitles) cannot be held by MP4; Mp4 and Mkv are kept as asked.
