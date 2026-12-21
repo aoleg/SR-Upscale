@@ -43,7 +43,11 @@ Measured with the release preset (CUDA 13.5, architectures 8.6, 8.9 and 12.0, 24
 
 nvcc writes the source paths into its objects, so an engine linked from cached objects is not byte for byte the one a build in its own folder would make, just as two normal builds in different folders differ; the cached objects come from the same sources, flags and compilers.
 
-The release workflow (`.github/workflows/release.yml`) keeps the folder in the GitHub Actions cache: it restores the newest saved copy, builds, removes the entries the build did not use, and saves the folder again only when it changed. GitHub lets a run restore caches of its own branch or tag and of the default branch only, so a tag build finds the kernels when a Run workflow on `main` has stored them first.
+The release workflow (`.github/workflows/release.yml`) keeps the folder in the GitHub Actions cache: it restores the newest saved copy, builds, removes the entries the build did not use, and saves the folder again only when it changed. GitHub lets a run restore caches of its own branch or tag and of the default branch only, so a tag build finds the kernels when a Run workflow on `main` has stored them first. The engine workflow (below) uses the same key and stores the folder after each run on `main` that compiled a kernel, which also fills it for tag builds.
+
+### Checks on pull requests
+
+Two workflows run on pull requests and on pushes to `main`. Engine (`.github/workflows/engine.yml`) runs when the engine, the command-line program, the public header or the build files change: it installs the CUDA Toolkit and builds with `build.cmd release` using the kernel cache; no GPU is used and nothing is published. App (`.github/workflows/app.yml`) runs when the application, its launcher, the header or the assets change, and builds them with `src\app\build-app.cmd Release`.
 
 ## Model files
 
