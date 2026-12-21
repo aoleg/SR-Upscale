@@ -292,8 +292,10 @@ namespace winrt::SRUpscale::implementation
         void OnRunDone(uint64_t id, uint64_t generation, srup_app::EngineError const& e);
         void CancelRun();
         void FinishRun(bool cancelled, bool stopped = false);
-        std::wstring SecondsPerTileKey() const;
-        double SecondsPerTile() const;
+        std::wstring SecondsPerTileKey(int32_t scale) const; // scale: the job's (in Auto, each picture's own)
+        double SecondsPerTile(int32_t scale) const;
+        int32_t JobScale(uint64_t id) const;  // the scale of the file's job, else the one set
+        double SecondsPerWrite() const;       // this session's average time to write a result, 0 before the first
         void UpdateRunProgress();
         void UpdateRunEstimate();
         void UpdateUpscaleUi();
@@ -419,6 +421,10 @@ namespace winrt::SRUpscale::implementation
         std::vector<uint64_t> m_runIds;
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
+        bool m_runSizesPending = false;     // the sizes of the run's files are being read: the bar shows activity
+        std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> m_writeStarted; // a run's result writes, timed
+        double m_writeSeconds = 0;          // the time of the writes measured in this session, and their number
+        int32_t m_writesMeasured = 0;
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
         size_t m_runSkipped = 0;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
