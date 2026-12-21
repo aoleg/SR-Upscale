@@ -37,8 +37,8 @@ All measured on an RTX 5090. The point of most of these is that they cost nothin
 |---|---|
 | **CUTLASS and custom CUDA kernels** instead of cuBLASLt and cuDNN | An 80 MB zip instead of a half-gigabyte one, and each matrix multiply picked for its shape. Some INT8 shapes that comfy-kitchen's heuristic sent to a half-rate kernel now run on the full-rate one, with bit-identical output. |
 | **INT8 weights stay INT8** (W8A8 on the tensor cores) | 4.2 GB of weights instead of 8.2 GB; 0.26 s per tile instead of 0.36 s. |
-| **FP16 VAE, accumulating in FP16** | The VAE takes 71 ms per tile instead of 94; whole pictures are 6 to 10 % faster. GeForce cards run tensor-core math that accumulates in FP32 at half rate, and BF16 has no other kind. FP16 accumulating in FP16 runs at full rate. Checked against a float32 VAE, it comes out closer to it than the BF16 reference does. BF16 stays selectable (`--vae-precision bf16` in the command-line tool). |
-| **Fitted tiles,** 896 to 1152 px a side | The tile size is worked out for each picture, tile overlap included, so a picture slightly over a tile boundary doesn't get a whole extra row of tiles. A Full HD frame at ×1 takes 2 tiles instead of 6: 0.81 s instead of 1.68 s. The old 1024 grid stays in Settings > Engine and gives earlier versions' results bit for bit. |
+| **FP16 VAE, accumulating in FP16** | The VAE takes 71 ms per tile instead of 94; whole pictures are 6 to 10 % faster. GeForce cards run tensor-core math that accumulates in FP32 at half rate, and BF16 has no other kind. FP16 accumulating in FP16 runs at full rate. Checked against a float32 VAE, it comes out closer to it than the BF16 reference does. BF16 stays selectable (Settings > Advanced > VAE precision, or `--vae-precision bf16` in the command-line tool). |
+| **Fitted tiles,** 896 to 1152 px a side | The tile size is worked out for each picture, tile overlap included, so a picture slightly over a tile boundary doesn't get a whole extra row of tiles. A Full HD frame at ×1 takes 2 tiles instead of 6: 0.81 s instead of 1.68 s. The old 1024 grid stays in Settings > Advanced and, with the BF16 VAE, gives earlier versions' results bit for bit. |
 | **Flash instead of the 4B model** | 0.18 s per tile instead of 0.26 s; an 8192 × 8192 result in 20 s instead of 28 s. |
 | **INT8 attention** (optional) | About 7 % per tile. |
 | **Everything after the model on the CPU** | Color fix, Fidelity, Restore colors and Sharpen show at once and cost no GPU time; Upscale reuses the preview's tiles. |
@@ -129,7 +129,6 @@ The gear at the top right.
 - **INT8 attention (approximate, faster):** off by default. Runs attention on the INT8 tensor cores (SageAttention): Q and K are quantized to INT8 per block and V per channel, with the softmax kept in float32. About 7 % faster per tile on an RTX 5090, with either model. It is not the reference's arithmetic: it measures up to 0.6 dB further from the reference on small pictures, and a side-by-side check by eye found no difference.
 - **FlashAttention-2:** on by default. Off, the reference's own (memory-efficient) attention kernel runs instead; same quality, slower.
 - **Fused INT8 kernels (INT8 checkpoints):** on by default. Off, an INT8 checkpoint is expanded to BF16 when it loads, the AGSoft way: it then needs as much GPU memory as the BF16 model. Greyed out for a BF16 model.
-- **Tiles:** Fitted to the picture (the default) or 1024 grid. Fitted tiles are 896 to 1152 pixels a side, chosen for each picture with the overlap taken into account: usually fewer or smaller tiles than the 1024 grid. The 1024 grid gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.
 - **Tile overlap:** 0.05 to 0.75 of a tile, default 0.25. How far neighbouring tiles overlap so their seams blend. More overlap means more tiles and a longer run.
 - **Preview tiles at most:** default 64 (16 in version 0.2.0 and earlier; a settings file written by those keeps its value). When the view holds more tiles, the preview computes this many, nearest the point you clicked.
 - Changing any of these discards the tiles already computed.
@@ -160,6 +159,9 @@ The file format: PNG (the default), JPEG or WebP (lossless).
 Every result stores the settings it was made with, whatever the format, so opening it again restores them: a PNG in a text chunk of its own, a JPEG or WebP in its XMP metadata, beside the source's own (other programs show and decode the file as usual). Save as offers all three types, whatever is set here; a name typed with `.png`, `.jpg` or `.webp` is saved in that type.
 
 ### Advanced
+
+- **Tiles:** Fitted to the picture (the default) or 1024 grid. Fitted tiles are 896 to 1152 pixels a side, chosen for each picture with the overlap taken into account: usually fewer or smaller tiles than the 1024 grid. The 1024 grid, with VAE precision BF16, gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.
+- **VAE precision:** FP16 (faster, the default) or BF16 (as before). FP16 takes about a quarter less time in the VAE and comes out closer to a float32 VAE; BF16 gives the same results as before FP16 became the default. A change loads the model again and discards computed tiles; an unfinished video continues only with the precision it was started with. A result's record names the precision, and a restored picture uses the one it was made with.
 
 Settings for *Resize before > Auto (training buckets)*, which prepares a set for training a LoRA. They and the mode itself are described in [TRAIN.md](TRAIN.md).
 

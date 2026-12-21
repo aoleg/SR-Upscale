@@ -461,6 +461,16 @@ for these implementations of WebM shall terminate as of the date such
 litigation is filed.
 ```
 
+## FFmpeg
+
+Source: https://ffmpeg.org ; the code these files were built from is https://github.com/FFmpeg/FFmpeg/tree/945159fc5ba05803b630b64bfe62ace6d50b85ad (n8.1.3-1018-g945159fc5b, release branch 8.1). Used by the video functions only: reading a video (demuxing, decoding, deinterlacing), encoding the result with the NVIDIA or the Windows encoder, and writing MP4 and MKV files. SR Upscale does not compile any FFmpeg source into its own programs: it links FFmpeg dynamically and ships it unmodified, as `avcodec-62.dll`, `avfilter-11.dll`, `avformat-62.dll`, `avutil-60.dll`, `swresample-6.dll` and `swscale-9.dll` in `res\`. They are loaded when the first video is opened.
+
+The DLLs come from the prebuilt package `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip` (SHA-256 `ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e`) of https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45 , made with the build scripts at https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45 . `cmake/fetch-ffmpeg.ps1` downloads the package and checks that SHA-256. It is the LGPL variant: configured with `--enable-version3` and without `--enable-gpl` or `--enable-nonfree`, so FFmpeg here is under the GNU Lesser General Public License, version 3 or later. Its text is shipped as `licenses\FFmpeg-LICENSE.txt`; it builds on the GNU General Public License, version 3: https://www.gnu.org/licenses/gpl-3.0.txt .
+
+You may replace these DLLs with your own build of the same FFmpeg library versions (the same file names): SR Upscale uses FFmpeg's public interface only.
+
+The package's maker compiled further libraries into these DLLs, each under its own licence: iconv, zlib, libxml2, libvmaf, HarfBuzz, FreeType, FriBidi, the Vulkan and OpenCL headers, shaderc, dav1d, libvorbis, rav1e, librsvg, liblzma, the LCEVC decoder, AMF, libaom, nv-codec-headers, Game Music Emu, Kvazaar, aribb24, libaribcaption, libass, libbluray, libjxl, LAME, Opus, libplacebo, librist, libssh, Theora, libvpx, libwebp, ZeroMQ, libvpl, OpenAPV, OpenCORE AMR, OpenH264, OpenJPEG, libopenmpt, SDL2, Snappy, the SoX resampler, SRT, SVT-AV1, TwoLAME, uavs3d, VA-API, VVenC and zimg. Their versions, sources and build recipes are in the build scripts named above. An FFmpeg built for SR Upscale alone, without them, is planned.
+
 ## NVIDIA CUDA Runtime
 
 This program statically links the NVIDIA CUDA Runtime library (cudart_static). Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rights reserved. This library is redistributed under the terms of the NVIDIA CUDA Toolkit End User License Agreement: https://docs.nvidia.com/cuda/eula/index.html

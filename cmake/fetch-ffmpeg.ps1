@@ -8,8 +8,8 @@
 # FFmpeg's release/8.1 branch at commit 945159fc5ba05803b630b64bfe62ace6d50b85ad (22 commits before the n8.1.4 tag),
 # variant win64-lgpl-shared-8.1. Matching source: https://github.com/FFmpeg/FFmpeg/tree/945159fc5ba05803b630b64bfe62ace6d50b85ad
 # and, for the libraries the package links in statically and the configure line, the build scripts at
-# https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45 . Before a release FFmpeg is built from source
-# instead (plan V1b); this package is for development only.
+# https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45 . Release 0.3.0 ships this package
+# (THIRD_PARTY_NOTICES.md names it); an FFmpeg built from source for SR Upscale alone is planned (plan V1b).
 #
 # Usage: fetch-ffmpeg.ps1 [-Destination <folder>]   (default: build\ffmpeg beside this script's parent folder)
 # Afterwards <folder>\include, <folder>\lib (import libraries, *.lib) and <folder>\bin (the DLLs only) exist, and

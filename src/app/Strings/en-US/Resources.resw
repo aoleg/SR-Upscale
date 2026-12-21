@@ -488,7 +488,7 @@
   <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
   <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
   <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid (as earlier versions)</value></data>
-  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side, chosen for each picture: usually fewer or smaller tiles than the 1024 grid. The 1024 grid gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.</value></data>
+  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side, chosen for each picture: usually fewer or smaller tiles than the 1024 grid. The 1024 grid, with VAE precision BF16, gives the results of earlier versions bit for bit. A picture whose settings are restored uses the tiles it was made with.</value></data>
   <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
