@@ -355,9 +355,11 @@ namespace srup_app
             return true;
         }
 
-        // F0, the model's frames, run on the app's engine: each call goes to the engine's thread in turn with the
-        // pictures' runs and the viewer's stills. A frame whose engine is not the one Begin saw (another model was
-        // loaded, or the model was ejected) fails, so that a file never mixes models.
+        // F0, the model's frames, run on the app's engine: Begin and each frame's run go to the engine's thread in turn
+        // with the pictures' runs and the viewer's stills; the rest of a frame (resample, blend) stays on the job's
+        // thread, and the next frame's run is queued while this one is blended (F0Processor's look-ahead). A run whose
+        // engine is not the one Begin saw (another model was loaded, or the model was ejected) fails, so that a file
+        // never mixes models.
         class EngineF0 final : public sv::FrameProcessor
         {
         public:
@@ -379,7 +381,7 @@ namespace srup_app
                     // and says so for the rest.
                     sv::F0Settings settings = m_settings;
                     ReadTimesteps(transformer, settings.timesteps);
-                    m_f0 = std::make_unique<sv::F0Processor>(engine, std::move(settings));
+                    m_f0 = std::make_unique<sv::F0Processor>(engine, std::move(settings), EngineRuns());
                     m_load = load;
                     status = m_f0->Begin(source, plan, identity);
                 });
@@ -389,28 +391,45 @@ namespace srup_app
 
             sv::Status Process(sv::Frame const& in, sv::Frame& out, std::atomic<bool> const& cancel) override
             {
-                sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
-                bool const ran = m_call([&](srup_engine* engine, uint64_t load, wchar_t const*) {
-                    if (!engine || load != m_load || !m_f0)
-                    {
-                        m_problem = VideoJobProblem::ModelChanged;
-                        status = sv::Status::Error(sv::Code::Engine, "The model was changed or ejected while the video was made.");
-                        return;
-                    }
-                    status = m_f0->Process(in, out, cancel);
-                });
-                if (!ran) m_problem = VideoJobProblem::ModelChanged;
-                return status;
+                return Process(in, nullptr, out, cancel);
             }
 
-            void End() override { m_f0.reset(); }
+            bool WantsNextFrame() const override { return true; }
+
+            sv::Status Process(sv::Frame const& in, sv::Frame const* next, sv::Frame& out, std::atomic<bool> const& cancel) override
+            {
+                if (!m_f0) return sv::Status::Error(sv::Code::Engine, "The engine is not available.");
+                return m_f0->Process(in, next, out, cancel);
+            }
+
+            void End() override { m_f0.reset(); } // joins the look-ahead
 
             VideoJobProblem Problem() const { return m_problem; }
 
         private:
+            // A frame's run on the engine's thread, refused when the engine is not the one Begin saw. From the job's
+            // thread or the look-ahead's worker, one at a time.
+            sv::F0Processor::EngineCall EngineRuns()
+            {
+                return [this](std::function<sv::Status(srup_engine*)> const& run) {
+                    sv::Status status = sv::Status::Error(sv::Code::Engine, "The engine is not available.");
+                    bool const ran = m_call([&](srup_engine* engine, uint64_t load, wchar_t const*) {
+                        if (!engine || load != m_load)
+                        {
+                            m_problem = VideoJobProblem::ModelChanged;
+                            status = sv::Status::Error(sv::Code::Engine, "The model was changed or ejected while the video was made.");
+                            return;
+                        }
+                        status = run(engine);
+                    });
+                    if (!ran) m_problem = VideoJobProblem::ModelChanged;
+                    return status;
+                };
+            }
+
             VideoEngineCall m_call;
             sv::F0Settings m_settings;
-            std::unique_ptr<sv::F0Processor> m_f0; // used on the engine's thread only
+            std::unique_ptr<sv::F0Processor> m_f0; // created on the engine's thread (Begin), then used on the job's
             uint64_t m_load = 0;
             std::atomic<VideoJobProblem> m_problem{VideoJobProblem::None};
         };

@@ -289,6 +289,8 @@ namespace srup_video
             bool ended_ = false;
             bool alreadyComplete_ = false;
             std::atomic<bool> pause_{false}, stop_{false}, cancel_{false};
+            Frame ahead_;           // read ahead for the processor (WantsNextFrame), made next
+            bool aheadEnd_ = false; // the reader has reached the end of the source
             mutable std::mutex mutex_;
             JobProgress progress_;
             std::deque<std::chrono::steady_clock::time_point> times_;
@@ -721,16 +723,39 @@ namespace srup_video
                     src = std::move(pending_);
                     pending_ = Frame{};
                 }
+                else if (!ahead_.Empty())
+                {
+                    src = std::move(ahead_);
+                    ahead_ = Frame{};
+                }
                 else
                 {
-                    s = reader_->Next(src);
+                    s = aheadEnd_ ? Status::Error(Code::EndOfStream, "") : reader_->Next(src);
                     if (s.code == Code::EndOfStream) return Complete();
                     if (!s) return Fail(s);
                 }
                 if (writer_->AlreadyWritten(src.pts)) continue;
+                // the frame after this one, for a processor that starts on it early; a read error waits until that
+                // frame's turn (this one is made first)
+                Frame const* next = nullptr;
+                if (proc_.WantsNextFrame())
+                {
+                    while (ahead_.Empty() && !aheadEnd_)
+                    {
+                        Status r = reader_->Next(ahead_);
+                        if (r.code == Code::EndOfStream || !r)
+                        {
+                            ahead_ = Frame{};
+                            aheadEnd_ = r.code == Code::EndOfStream;
+                            break;
+                        }
+                        if (writer_->AlreadyWritten(ahead_.pts)) ahead_ = Frame{};
+                    }
+                    if (!ahead_.Empty()) next = &ahead_;
+                }
                 auto const t1 = Clock::now();
                 Frame made;
-                s = proc_.Process(src, made, cancel_);
+                s = proc_.Process(src, next, made, cancel_);
                 if (s.code == Code::Cancelled && stop_)
                 {
                     pending_ = std::move(src);

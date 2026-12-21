@@ -49,6 +49,17 @@ namespace srup_video
         // Code::Cancelled when it is set.
         virtual Status Process(Frame const& in, Frame& out, std::atomic<bool> const& cancel) = 0;
 
+        // Look-ahead: a processor that answers true is given, with each frame, the frame the next call will bring (null
+        // at the end of the source), to start on it while it finishes this one. The result for `in` must be what
+        // Process(in, out, cancel) gives. `next` is valid during the call; a frame's pixels are shared, so a copy of
+        // the Frame keeps them. The next call may bring another frame (after an error, say): the work is then dropped.
+        virtual bool WantsNextFrame() const { return false; }
+        virtual Status Process(Frame const& in, Frame const* next, Frame& out, std::atomic<bool> const& cancel)
+        {
+            (void)next;
+            return Process(in, out, cancel);
+        }
+
         virtual void End() {}
     };
 
