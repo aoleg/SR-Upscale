@@ -43,20 +43,25 @@ namespace srup_app
                 }
         }
 
-        bool FindVae(EngineApi const& api, IdentifyCache& cache, fs::path const& folder, int depth, ModelFile& out)
+        // A VAE file goes to `vae`, or to `tiny` when it is TAEF1, each only while still empty.
+        void Take(ModelFile& vae, ModelFile& tiny, fs::path const& f, srup_file_info const& info)
+        {
+            ModelFile& slot = info.vae_layout == SRUP_VAE_TAEF1 ? tiny : vae;
+            if (slot.path.empty()) slot = {f.wstring(), info};
+        }
+
+        // The VAE below `folder` (TAEF1 too, if there is one): true when the VAE was found.
+        bool FindVae(EngineApi const& api, IdentifyCache& cache, fs::path const& folder, int depth, ModelFile& out, ModelFile& tiny)
         {
             std::vector<fs::path> files;
             CollectFiles(folder, depth, files);
             for (auto const& f : files)
             {
                 srup_file_info info{};
-                if (cache.Identify(api, f.wstring(), info) && info.kind == SRUP_FILE_VAE)
-                {
-                    out = {f.wstring(), info};
-                    return true;
-                }
+                if (cache.Identify(api, f.wstring(), info) && info.kind == SRUP_FILE_VAE) Take(out, tiny, f, info);
+                if (!out.path.empty() && !tiny.path.empty()) break;
             }
-            return false;
+            return !out.path.empty();
         }
 
         // A subfolder of `parent` named "vae" in any letter case (SwarmUI writes "VAE").
@@ -115,13 +120,13 @@ namespace srup_app
                 srup_file_info info{};
                 if (!cache.Identify(api, f.wstring(), info)) continue;
                 if (info.kind == SRUP_FILE_TRANSFORMER) c.transformers.push_back({f.wstring(), info});
-                else if (info.kind == SRUP_FILE_VAE && c.vae.path.empty() && !vaeFolderManual) c.vae = {f.wstring(), info};
+                else if (info.kind == SRUP_FILE_VAE && !vaeFolderManual) Take(c.vae, c.tinyVae, f, info);
             }
         }
 
         if (vaeFolderManual)
         {
-            if (!vaeFolder.empty() && FindVae(api, cache, vaeFolder, 2, c.vae)) c.vaeFolder = vaeFolder;
+            if (!vaeFolder.empty() && FindVae(api, cache, vaeFolder, 2, c.vae, c.tinyVae)) c.vaeFolder = vaeFolder;
             return c;
         }
         if (!c.vae.path.empty())
@@ -129,7 +134,7 @@ namespace srup_app
             c.vaeFolder = fs::path(c.vae.path).parent_path().wstring();
             return c;
         }
-        if (!vaeFolder.empty() && FindVae(api, cache, vaeFolder, 2, c.vae))
+        if (!vaeFolder.empty() && FindVae(api, cache, vaeFolder, 2, c.vae, c.tinyVae))
         {
             c.vaeFolder = vaeFolder;
             return c;
@@ -139,7 +144,7 @@ namespace srup_app
         for (int up = 0; up <= 3 && !at.empty(); ++up)
         {
             fs::path const vae = VaeSubfolder(at);
-            if (!vae.empty() && FindVae(api, cache, vae, 2, c.vae))
+            if (!vae.empty() && FindVae(api, cache, vae, 2, c.vae, c.tinyVae))
             {
                 c.vaeFolder = vae.wstring();
                 return c;

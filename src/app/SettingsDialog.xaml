@@ -111,6 +111,9 @@
                 <ToggleSwitch x:Name="Int8FusedSwitch" x:Uid="Int8FusedSwitch" Toggled="OnEngineChanged" />
                 <TextBlock x:Uid="EngineNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ToggleSwitch x:Name="FastVaeSwitch" x:Uid="FastVaeSwitch" Toggled="OnFastVaeToggled" />
+                <TextBlock x:Uid="FastVaeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="160" />

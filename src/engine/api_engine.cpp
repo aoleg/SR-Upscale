@@ -515,7 +515,8 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t want = scratch_device_bytes(fused, s.attention, e.vinfo.vae_layout == SRUP_VAE_TAEF1) +
+                                  (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);
@@ -1053,7 +1054,8 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         SpillGuard spill_guard;
         {  // the scratch arena and tile buffers, unless already held: refuse at once instead of spilling
             const bool fused = e->int8 == 1;
-            const uint64_t want = scratch_device_bytes(fused, s.attention) + (sl.ran ? 0 : run_extra_bytes(fused));
+            const uint64_t want = scratch_device_bytes(fused, s.attention, e->vinfo.vae_layout == SRUP_VAE_TAEF1) +
+                                  (sl.ran ? 0 : run_extra_bytes(fused));
             const uint64_t held = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
             if (want > held + 64 * (1ull << 20)) {  // it will grow: a colouriser's cached working memory goes first
                 trim_others(sl.device);

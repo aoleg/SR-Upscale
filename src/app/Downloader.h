@@ -17,9 +17,9 @@
 
 namespace srup_app
 {
-    // The files the application offers for download: the official set only (UI design 7). The URLs name the upstream
-    // commit, so the files cannot change under the hashes.
-    enum class OfficialId { Int8 = 0, Bf16 = 1, Vae = 2 };
+    // The files the application offers for download: the official set only (UI design 7), and TAEF1, the optional
+    // fast VAE (Settings > Engine). The URLs name the upstream commit, so the files cannot change under the hashes.
+    enum class OfficialId { Int8 = 0, Bf16 = 1, Vae = 2, Taef1 = 3 };
 
     struct OfficialFile
     {

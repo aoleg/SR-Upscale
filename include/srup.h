@@ -116,7 +116,12 @@ typedef enum srup_generation {
     SRUP_GEN_B = 2  /* official */
 } srup_generation;
 typedef enum srup_precision { SRUP_PRECISION_BF16 = 0, SRUP_PRECISION_INT8_CONVROT = 1 } srup_precision;
-typedef enum srup_vae_layout { SRUP_VAE_NONE = 0, SRUP_VAE_BFL = 1, SRUP_VAE_DIFFUSERS = 2 } srup_vae_layout;
+typedef enum srup_vae_layout {
+    SRUP_VAE_NONE = 0,
+    SRUP_VAE_BFL = 1,
+    SRUP_VAE_DIFFUSERS = 2,
+    SRUP_VAE_TAEF1 = 3 /* the tiny autoencoder TAEF1 (madebyollin/taef1): faster, less faithful */
+} srup_vae_layout;
 
 #define SRUP_SCALE_X1 0x1u
 #define SRUP_SCALE_X2 0x2u

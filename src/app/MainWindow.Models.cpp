@@ -19,6 +19,7 @@ namespace srup_app
         {
         case OfficialId::Int8: return std::wstring(Str(L"DownloadNameInt8"));
         case OfficialId::Bf16: return std::wstring(Str(L"DownloadNameBf16"));
+        case OfficialId::Taef1: return std::wstring(Str(L"DownloadNameTaef1"));
         default: return std::wstring(Str(L"DownloadNameVae"));
         }
     }
@@ -31,6 +32,7 @@ namespace srup_app
         {
         case OfficialId::Int8: return std::wstring(StrF(L"DownloadInt8Command", {size}));
         case OfficialId::Bf16: return std::wstring(StrF(L"DownloadBf16Command", {size}));
+        case OfficialId::Taef1: return std::wstring(StrF(L"DownloadTaef1Command", {size}));
         default: return std::wstring(StrF(L"DownloadVaeCommand", {size}));
         }
     }
@@ -281,11 +283,17 @@ namespace winrt::SRUpscale::implementation
         return Ctx().ModelsFolder();
     }
 
+    ModelFile const& MainWindow::ActiveVae() const
+    {
+        return Ctx().settings.fastVae && !m_catalog.tinyVae.path.empty() ? m_catalog.tinyVae : m_catalog.vae;
+    }
+
     // ---- downloads ---------------------------------------------------------------------------------------------
 
     bool MainWindow::Installed(OfficialId id) const
     {
         if (id == OfficialId::Vae) return !m_catalog.vae.path.empty();
+        if (id == OfficialId::Taef1) return !m_catalog.tinyVae.path.empty();
         srup_precision const precision = id == OfficialId::Int8 ? SRUP_PRECISION_INT8_CONVROT : SRUP_PRECISION_BF16;
         for (auto const& m : m_catalog.transformers)
             if (m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
@@ -298,8 +306,8 @@ namespace winrt::SRUpscale::implementation
         return m_downloader->Find(static_cast<int>(id));
     }
 
-    // A model is saved into the models folder, the VAE into the VAE folder; a model also fetches the VAE when none is
-    // found, first, since it is small and every model needs it (UI design 7).
+    // A model is saved into the models folder, the VAE and TAEF1 into the VAE folder; a model also fetches the VAE when
+    // none is found, first, since it is small and every model needs it (UI design 7).
     void MainWindow::StartDownload(OfficialId id)
     {
         if (!m_downloader)
@@ -321,12 +329,13 @@ namespace winrt::SRUpscale::implementation
             r.createFolder = Ctx().IsDefaultModelsFolder(folder); // the same rule as the scan (RescanModels)
             return r;
         };
-        if (id != OfficialId::Vae && !Installed(OfficialId::Vae))
+        bool const model = id == OfficialId::Int8 || id == OfficialId::Bf16;
+        if (model && !Installed(OfficialId::Vae))
         {
             auto vae = DownloadState(OfficialId::Vae);
             if (!vae || vae->state != Downloader::State::Done) m_downloader->Start(request(OfficialId::Vae, VaeTarget()));
         }
-        m_downloader->Start(request(id, id == OfficialId::Vae ? VaeTarget() : Ctx().ModelsFolder()));
+        m_downloader->Start(request(id, model ? Ctx().ModelsFolder() : VaeTarget()));
     }
 
     void MainWindow::PauseDownload(OfficialId id)
@@ -388,7 +397,7 @@ namespace winrt::SRUpscale::implementation
             text = StrF(L"MsgDownloadCannotWrite", {name, s.folder, s.detail});
             if (!SameFolder(s.folder, Ctx().DefaultModelsFolder()))
                 actions.push_back({Str(L"UseAppModelsFolder"), [this, id] {
-                                       if (id == OfficialId::Vae) ChangeVaeFolder(Ctx().DefaultModelsFolder());
+                                       if (id == OfficialId::Vae || id == OfficialId::Taef1) ChangeVaeFolder(Ctx().DefaultModelsFolder());
                                        else ChangeModelsFolder(L"");
                                        if (m_downloader) m_downloader->Forget(static_cast<int>(id));
                                        StartDownload(id);

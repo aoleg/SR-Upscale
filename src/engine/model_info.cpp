@@ -182,6 +182,28 @@ bool identify_transformer(const SafeTensors& st, TransformerInfo& t, std::string
 }
 
 bool identify_vae(const SafeTensors& st, VaeInfo& v, std::string& why) {
+    if (st.has("encoder.layers.0.weight") && st.has("decoder.layers.0.weight")) {
+        // a tiny autoencoder (diffusers AutoencoderTiny, as TAEF1): the latent is the encoder's last output and the
+        // decoder's first input
+        const auto* dec_in = st.find("decoder.layers.0.weight");
+        const auto* enc_out = st.find("encoder.layers.14.weight");
+        if (!enc_out || dec_in->shape.size() != 4 || enc_out->shape.size() != 4) {
+            why = "unknown tiny autoencoder layout";
+            return false;
+        }
+        v.layout = VaeLayout::Taef1;
+        v.dtype = dec_in->dtype;
+        v.latent_channels = static_cast<int>(dec_in->shape[1]);
+        if (enc_out->shape[0] != v.latent_channels) {
+            why = "encoder output does not match the decoder's latent channels";
+            return false;
+        }
+        if (v.dtype != DType::F32 && v.dtype != DType::BF16 && v.dtype != DType::F16) {
+            why = std::string("unsupported VAE dtype ") + dtype_name(v.dtype);
+            return false;
+        }
+        return true;
+    }
     const auto* conv_in_dec = st.find("decoder.conv_in.weight");
     const auto* conv_out_enc = st.find("encoder.conv_out.weight");
     const auto* conv_in_enc = st.find("encoder.conv_in.weight");
@@ -298,7 +320,11 @@ std::string describe(const ModelInfo& info) {
     } else if (info.kind == FileKind::Vae) {
         const auto& v = info.vae;
         o << "kind:        VAE\n";
-        o << "layout:      " << (v.layout == VaeLayout::BFL ? "BFL (Flux original keys)" : "diffusers") << "\n";
+        o << "layout:      "
+          << (v.layout == VaeLayout::BFL         ? "BFL (Flux original keys)"
+              : v.layout == VaeLayout::Taef1 ? "tiny autoencoder (TAEF1: faster, less faithful)"
+                                             : "diffusers")
+          << "\n";
         o << "dtype:       " << dtype_name(v.dtype) << "\n";
         o << "latent:      " << v.latent_channels << " channels";
         if (v.latent_channels != 16) o << "  -> REJECTED: this model needs the 16-channel Flux VAE";

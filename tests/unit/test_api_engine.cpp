@@ -77,6 +77,15 @@ std::vector<Tensor> transformer_like(const std::string& norm_shape, size_t norm_
             {b + "feed_forward.in_layer.weight", "BF16", "[1,1]", 2}};
 }
 
+// The tensors identify_vae looks for in a tiny autoencoder (diffusers AutoencoderTiny), `latent` channels.
+std::vector<Tensor> tiny_vae_like(int latent) {
+    const std::string L = std::to_string(latent);
+    const size_t n = static_cast<size_t>(64) * latent * 9 * 4;
+    return {{"encoder.layers.0.weight", "F32", "[64,3,3,3]", 64 * 27 * 4},
+            {"encoder.layers.14.weight", "F32", "[" + L + ",64,3,3]", n},
+            {"decoder.layers.0.weight", "F32", "[64," + L + ",3,3]", n}};
+}
+
 std::wstring wpath(const fs::path& p) { return p.wstring(); }
 
 }  // namespace
@@ -118,6 +127,43 @@ TEST(identify_file_with_head_size_that_does_not_divide_model_dim_is_unusable) {
     CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
     CHECK(info.kind != SRUP_FILE_TRANSFORMER);
     CHECK(std::string(info.reason).find("multiple") != std::string::npos);
+}
+
+TEST(identify_file_knows_the_tiny_autoencoder_taef1) {
+    const fs::path p = scratch_dir() / "taef1_like.safetensors";
+    write_file(p, safetensors_bytes(tiny_vae_like(16)));
+    srup_file_info info;
+    srup_file_info_init(&info);
+    CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
+    CHECK(info.kind == SRUP_FILE_VAE);
+    CHECK(info.vae_layout == SRUP_VAE_TAEF1);
+    CHECK(info.device_bytes > 0 && info.device_bytes < (64ull << 20));
+}
+
+TEST(identify_file_rejects_a_tiny_autoencoder_with_four_latent_channels) {
+    const fs::path p = scratch_dir() / "taesd_like.safetensors";
+    write_file(p, safetensors_bytes(tiny_vae_like(4)));  // TAESD, for Stable Diffusion 1 and 2
+    srup_file_info info;
+    srup_file_info_init(&info);
+    CHECK(srup_identify_file(wpath(p).c_str(), &info) == SRUP_OK);
+    CHECK(info.kind != SRUP_FILE_VAE);
+    CHECK(std::string(info.reason).find("16-channel") != std::string::npos);
+}
+
+TEST(memory_estimate_with_taef1_needs_less_than_with_the_flux_vae) {
+    srup_file_info t, flux, tiny;
+    srup_file_info_init(&t), srup_file_info_init(&flux), srup_file_info_init(&tiny);
+    t.kind = SRUP_FILE_TRANSFORMER, t.precision = SRUP_PRECISION_BF16;
+    t.device_bytes = t.device_bytes_dequant = 8ull << 30;
+    flux.kind = tiny.kind = SRUP_FILE_VAE;
+    flux.vae_layout = SRUP_VAE_DIFFUSERS, tiny.vae_layout = SRUP_VAE_TAEF1;
+    flux.device_bytes = 232ull << 20, tiny.device_bytes = 6ull << 20;
+    srup_memory_estimate a{}, b{};
+    a.size = b.size = sizeof a;
+    CHECK(srup_estimate_memory(&t, &flux, SRUP_INT8_DEFAULT, SRUP_ATTENTION_DEFAULT, nullptr, &a) == SRUP_OK);
+    CHECK(srup_estimate_memory(&t, &tiny, SRUP_INT8_DEFAULT, SRUP_ATTENTION_DEFAULT, nullptr, &b) == SRUP_OK);
+    CHECK(b.device_scratch + (512ull << 20) < a.device_scratch);  // the arena: 400 MiB instead of 1056
+    CHECK(b.device_total < a.device_total);
 }
 
 TEST(safetensors_rejects_shapes_that_wrap_the_size_check) {

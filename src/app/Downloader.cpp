@@ -33,6 +33,12 @@ namespace srup_app
              L"vae/diffusion_pytorch_model.safetensors",
              L"Kandinsky-ImageSR-2.0-VAE.safetensors", 167666902ull,
              "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3", 0},
+            // madebyollin/taef1 (MIT), checked against the file downloaded on 2026-12-20
+            {OfficialId::Taef1,
+             L"https://huggingface.co/madebyollin/taef1/resolve/b1b2d00e9e440cfbf3dedb34266864da86016ceb/"
+             L"diffusion_pytorch_model.safetensors",
+             L"taef1.safetensors", 9848636ull,
+             "47a6c2bff850da04b267cab70fe3553fef57255eb9a8e76852baa0a87850e54d", 0},
         };
         return files;
     }

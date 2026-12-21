@@ -21,6 +21,8 @@ add_library(srup_engine STATIC
     conv2d.cu
     kernels.cu
     vae.cpp
+    taef1.cpp
+    taef1_kernels.cu
     dit.cpp
     dit_kernels.cu
     image_io.cpp

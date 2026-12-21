@@ -103,6 +103,7 @@ namespace srup_app
         bool flashAttention = true; // off = the reference kernel
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
+        bool fastVae = false;       // TAEF1 instead of the VAE once it is in the list (faster; a little darker, grainier)
         double overlap = 0.25;      // 0.05..0.75, step 0.05
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
