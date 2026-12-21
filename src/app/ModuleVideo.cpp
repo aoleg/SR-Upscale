@@ -81,6 +81,20 @@ namespace srup_app
             }
         }
 
+        // A test aid: SRUP_NO_H265_SWITCH set refuses a size the chosen H.264 encoder cannot hold instead of
+        // switching to H.265 (the module's SizePolicy, as the CLI's --no-h265-switch), so the refusal can be seen.
+        bool NoH265Switch()
+        {
+            static bool const off = [] {
+                char* v = nullptr;
+                size_t n = 0;
+                bool const set = _dupenv_s(&v, &n, "SRUP_NO_H265_SWITCH") == 0 && v;
+                std::free(v);
+                return set;
+            }();
+            return off;
+        }
+
         sv::EncodeSettings EncodeOf(ResolvedVideo const& r)
         {
             sv::EncodeSettings e;
@@ -159,6 +173,9 @@ namespace srup_app
             info.framesDone = d.framesDone;
             info.resumedBefore = d.resumedBefore;
             info.frameFunction = d.processorIdentity;
+            info.h265ForSize = d.h265ForSize;
+            info.windowsForSize = d.windowsForSize;
+            info.encodingNote = d.encodingNote;
             return info;
         }
 
@@ -680,7 +697,13 @@ namespace srup_app
                         return;
                     }
                     sv::EncoderAvailability a;
-                    if (sv::ProbeEncoders(a)) m_encoders = {a.nvidiaH264, a.nvidiaH265, a.nvidiaH265Main10, a.windowsH264};
+                    if (sv::ProbeEncoders(a))
+                    {
+                        m_encoders = {a.nvidiaH264, a.nvidiaH265, a.nvidiaH265Main10, a.windowsH264};
+                        std::lock_guard lock(m_mutex);
+                        m_availability = a;
+                        m_availabilityKnown = true;
+                    }
                 });
                 return m_encoders;
             }
@@ -714,6 +737,38 @@ namespace srup_app
                 height = plan.height;
                 Upright(info.rotation, width, height);
                 return true;
+            }
+
+            VideoSizeCheck CheckSize(VideoFacts const& source, VideoMode mode, ResolvedVideo const& encode) override
+            {
+                VideoSizeCheck c;
+                c.encode = encode;
+                sv::SourceInfo info;
+                std::string error;
+                sv::OutputPlan plan;
+                if (!encode.ok || !SourceOf(source.path, info, error) || !sv::PlanOutput(info, ModeOf(mode), plan)) return c;
+                sv::SizePolicy policy;
+                policy.askEncoders = false; // the table: no GPU while the user is choosing
+                policy.h265WhenH264TooLarge = !NoH265Switch();
+                {
+                    std::lock_guard lock(m_mutex);
+                    if (m_availabilityKnown) policy.availability = &m_availability; // set once, by Encoders()
+                }
+                sv::SizedEncoding r;
+                sv::Status const s = sv::CheckOutputSize(plan, EncodeOf(encode), policy, r);
+                if (!s)
+                {
+                    c.ok = false;
+                    c.refusal = s.message;
+                    return c;
+                }
+                c.h265ForSize = r.h265ForSize;
+                c.windowsForSize = r.windowsForSize;
+                c.note = r.note;
+                c.encode.codec = r.encode.codec == sv::Codec::H265 ? VideoCodec::H265 : VideoCodec::H264;
+                c.encode.bitDepth = r.encode.bitDepth;
+                c.encode.encoder = r.encode.encoder == sv::Encoder::Windows ? VideoEncoder::Windows : VideoEncoder::Nvidia;
+                return c;
             }
 
             bool PrepareStill(VideoFacts const& source, VideoMode mode, int32_t creativity, std::wstring const& transformer, uint8_t const* bgra,
@@ -836,6 +891,7 @@ namespace srup_app
                 js.copyAudio = spec.copyAudio;
                 js.unfinishedListFolder = m_listFolder;
                 js.overwrite = spec.overwrite;
+                js.sizePolicy.h265WhenH264TooLarge = !NoH265Switch();
                 std::unique_ptr<sv::Job> job;
                 s = sv::Job::Create(js, *processor, job); // starts the frame function (Begin), for its identity
                 if (!s)
@@ -924,6 +980,8 @@ namespace srup_app
             std::shared_ptr<SpeedBook> m_speeds = std::make_shared<SpeedBook>();
             std::once_flag m_encodersOnce;
             EncoderSupport m_encoders;
+            sv::EncoderAvailability m_availability; // ProbeEncoders' answer, for the size check (under m_mutex)
+            bool m_availabilityKnown = false;
         };
     }
 

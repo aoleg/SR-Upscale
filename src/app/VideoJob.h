@@ -63,6 +63,25 @@ namespace srup_app
         int64_t framesDone = 0;     // whole pieces' frames in the output
         bool resumedBefore = false; // the output already holds a join: it ends fragmented
         std::string frameFunction;  // what makes the frames, as the job file names it (model fingerprints, route)
+        // The encoding was changed for the output's size when the job was made (spec.encode holds what it uses):
+        // H.265, or the Windows encoder, because the chosen H.264 encoder cannot hold the size. The module's line.
+        bool h265ForSize = false;
+        bool windowsForSize = false;
+        std::string encodingNote;
+    };
+
+    // How a job started now at a size would be written (the video module's CheckOutputSize, from its table of encoder
+    // limits: no GPU): the settings as resolved; H.265 (or, on Automatic, the Windows encoder) when the chosen H.264
+    // encoder cannot hold the size (the owner's decision, 2026-12-21: for that video only, the setting unchanged);
+    // refused when nothing can.
+    struct VideoSizeCheck
+    {
+        bool ok = true;           // false: refused; `refusal` says the size, the limits and what to choose
+        ResolvedVideo encode;     // what the job will use
+        bool h265ForSize = false;
+        bool windowsForSize = false;
+        std::string note;         // UTF-8, the module's line when the encoding is changed, else empty
+        std::string refusal;      // UTF-8, the module's message when refused
     };
 
     // The model a frame function's identity names. F0's reads "F0 with the Flash model (INT8 ConvRot): transformer
@@ -168,6 +187,8 @@ namespace srup_app
         virtual bool Probe(std::wstring const& path, VideoFacts& out, std::string& error) = 0;
         // The output size of `mode` for a source (the module's PlanOutput). False when the mode cannot make it.
         virtual bool PlanSize(VideoFacts const& source, VideoMode mode, int32_t& width, int32_t& height) = 0;
+        // How a job of `mode` would be written with `encode` (ResolveVideo's answer for the settings). No GPU.
+        virtual VideoSizeCheck CheckSize(VideoFacts const& source, VideoMode mode, ResolvedVideo const& encode) = 0;
         // The encoders that work here; probed once, by the first call (it loads the encoders: not at start).
         virtual EncoderSupport Encoders() = 0;
         // Frames per second expected for such a job before it runs, from the frames this session has measured with
