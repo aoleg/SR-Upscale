@@ -13,6 +13,7 @@ EXPORTS
     srup_file_info_init
     srup_identify_file
     srup_grid_compute
+    srup_grid_compute_whole
     srup_grid_tile
     srup_grid_order_nearest
     srup_estimate_memory
