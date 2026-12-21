@@ -314,7 +314,7 @@ namespace winrt::SRUpscale::implementation
         void OnRunTile(uint64_t id, srup_tile_result const& t, bool fullRun);
         void OnRunDone(uint64_t id, uint64_t generation, srup_app::EngineError const& e);
         void CancelRun();
-        void FinishRun(bool cancelled);
+        void FinishRun(bool cancelled, bool stopped = false);
         std::wstring SecondsPerTileKey() const;
         double SecondsPerTile() const;
         void UpdateRunProgress();
@@ -493,7 +493,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
-        size_t m_runSaved = 0, m_runFailed = 0, m_runSkipped = 0;
+        size_t m_runSkipped = 0;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already

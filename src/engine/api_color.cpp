@@ -185,8 +185,11 @@ srup_status srup_color_apply(const srup_color_transform* t, const srup_color_app
         if (!size_ok(t) || t->size < offsetof(srup_color_transform, change) || (pixels && !rgb))
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_color_apply: bad argument");
         const srup_color_apply_options opt = read_struct(o, default_apply());
-        if (!(t->dmax > 0.0f)) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_color_apply: dmax must be positive");
-        color_apply(to_internal(*t), opt.weight, opt.keep_tint, rgb, pixels);
+        srup_color_transform full;
+        srup_color_transform_init(&full);
+        full = read_struct(t, full);  // a caller's older, shorter struct is not read past its end
+        if (!(full.dmax > 0.0f)) return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_color_apply: dmax must be positive");
+        color_apply(to_internal(full), opt.weight, opt.keep_tint, rgb, pixels);
         return SRUP_OK;
     });
 }

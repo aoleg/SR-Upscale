@@ -35,7 +35,11 @@ struct GemmDesc {
 
 class Gemm {
 public:
-    Gemm();
+    // The stream-K kernels' workspace: the VAE's attention (probabilities times V), and the transformer's linears with
+    // the stream-K test kernels. The other kernels need none (data-parallel tiles, no split-K).
+    static constexpr size_t kWorkspace = 64ull << 20;
+    // workspace_bytes 0 for a Gemm whose callers never run a stream-K kernel (one would throw): no GPU memory held
+    explicit Gemm(size_t workspace_bytes = kWorkspace);
     Gemm(const Gemm&) = delete;
     Gemm& operator=(const Gemm&) = delete;
 
