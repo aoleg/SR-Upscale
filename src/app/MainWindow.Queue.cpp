@@ -151,11 +151,11 @@ namespace winrt::SRUpscale::implementation
                 if (generation->load() != mine) co_return;
                 if (d.state == SRUP_RECORD_VALID || d.state == SRUP_RECORD_NEWER)
                 {
-                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine]() mutable {
+                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine, append]() mutable {
                         auto self = weak.get();
                         if (!self || generation->load() != mine) return;
                         self->RunStatusText().Text(L"");
-                        self->OnResultDropped(std::move(d));
+                        self->OnResultDropped(std::move(d), append);
                     });
                     co_return;
                 }

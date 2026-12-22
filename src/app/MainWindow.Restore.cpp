@@ -72,7 +72,7 @@ namespace winrt::SRUpscale::implementation
         return state == SRUP_RECORD_VALID || state == SRUP_RECORD_NEWER; // a damaged record makes an ordinary image
     }
 
-    void MainWindow::OnResultDropped(DroppedResult d)
+    void MainWindow::OnResultDropped(DroppedResult d, bool append)
     {
         // The row: the original with the dropped file as its saved result, or the result alone, shown as it is.
         QueueItem item;
@@ -80,7 +80,7 @@ namespace winrt::SRUpscale::implementation
         item.path = withOriginal ? d.original : d.path;
         AddPlan plan;
         plan.files.push_back(item);
-        bool const replacing = !m_running;
+        bool const replacing = !m_running && (!append || m_queue.Items().empty());
         if (replacing)
         {
             StopPreview();
@@ -88,10 +88,10 @@ namespace winrt::SRUpscale::implementation
             m_sizeById.clear();
             m_current = 0;
         }
-        auto added = m_queue.Add(std::move(plan), m_running);
+        auto added = m_queue.Add(std::move(plan), !replacing);
         if (added.empty())
         {
-            // Already in the queue (during a run): show it.
+            // Already in the queue (during a run, or handed over by another start): show it.
             for (auto const& q : m_queue.Items())
                 if (SamePath(q.path, item.path)) ShowItem(q.id);
             return;
@@ -115,10 +115,10 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
             return;
         }
-        if (m_running)
+        if (!replacing)
         {
-            // Settings do not change under a running job: the message offers them for later.
-            ShowMessageActions(StrF(L"MsgResultDuringRun", {name}), InfoBarSeverity::Informational,
+            // Settings do not change under a running job, nor under the files already queued: the message offers them.
+            ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
                                {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
             return;
         }

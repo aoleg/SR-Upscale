@@ -360,7 +360,7 @@ namespace winrt::SRUpscale::implementation
         int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t limit = INT32_MAX);
 
         // A dropped upscaled picture (MainWindow.Restore.cpp).
-        void OnResultDropped(DroppedResult d);
+        void OnResultDropped(DroppedResult d, bool append); // append: it joins a queue that has files, as in AddPaths
         void ApplyDroppedSettings(uint64_t id);
         void UndoRestore();
         void UseAsSource(uint64_t id);
