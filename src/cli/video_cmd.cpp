@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,13 @@ std::string narrow(const std::wstring& s) {
     std::string r(size_t(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
     return r;
+}
+
+// A path as typed, made absolute: the job file keeps it, and a resume may come from another folder.
+std::wstring absolute(const std::wstring& p) {
+    std::error_code ec;
+    const std::filesystem::path a = p.empty() ? std::filesystem::path() : std::filesystem::absolute(p, ec);
+    return ec ? p : a.wstring();
 }
 
 // The stand-in for the model: bicubic resampling to the output size (no model, no GPU).
@@ -137,8 +145,8 @@ int cmd_video(const std::vector<std::string>& args) {
     a.out = pos[1];
 
     JobSpec spec;
-    spec.source = wide(a.in);
-    spec.output = wide(a.out);
+    spec.source = absolute(wide(a.in));
+    spec.output = absolute(wide(a.out));
     if (a.mode.empty()) return usage_error("--mode is needed: hd, fullhd, 2x or 4x");
     if (!ParseMode(a.mode, spec.mode)) return usage_error("--mode is hd, fullhd, 2x or 4x");
     if (a.codec == "h264") spec.encode.codec = Codec::H264;
@@ -165,7 +173,7 @@ int cmd_video(const std::vector<std::string>& args) {
     spec.copyAudio = !a.no_audio;
     spec.sizePolicy.h265WhenH264TooLarge = !a.no_h265_switch;
     spec.overwrite = a.overwrite;
-    spec.unfinishedListFolder = wide(a.list_folder);
+    spec.unfinishedListFolder = absolute(wide(a.list_folder));
     spec.encoderNameOverride = a.encoder_name;
 
     Status s = LoadFFmpeg();
