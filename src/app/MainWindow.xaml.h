@@ -275,7 +275,8 @@ namespace winrt::SRUpscale::implementation
             srup_app::BwMeasure bw;
             srup_app::PictureMeasures measures;
         };
-        std::wstring JobKey() const;
+        std::wstring JobKey() const { return JobKey(m_current); }
+        std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,

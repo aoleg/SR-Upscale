@@ -138,7 +138,7 @@ namespace winrt::SRUpscale::implementation
     // ---- jobs --------------------------------------------------------------------------------------------------
 
     // Everything that makes the tiles: a change means a new job (UI design 5.3; engine API section 2).
-    std::wstring MainWindow::JobKey() const
+    std::wstring MainWindow::JobKey(uint64_t id) const
     {
         auto const& s = Ctx().settings;
         auto const& o = s.options;
@@ -160,12 +160,12 @@ namespace winrt::SRUpscale::implementation
             k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
                  std::to_wstring(int(r.condition));
         // A still of a video (MainWindow.Player.cpp): each frame is a picture of its own.
-        if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == m_current)
+        if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == id)
         {
             k += L"|frame " + std::to_wstring(m_stillPts);
             // made as the video's job makes its frames: at the video's size, with the model loaded
             for (QueueItem const& item : m_queue.Items())
-                if (item.id == m_current && item.kind == ItemKind::Video) k += L"|video " + std::to_wstring(int(item.video.mode)) + L"|" + m_loadedModel;
+                if (item.id == id && item.kind == ItemKind::Video) k += L"|video " + std::to_wstring(int(item.video.mode)) + L"|" + m_loadedModel;
         }
         return k;
     }
@@ -186,7 +186,7 @@ namespace winrt::SRUpscale::implementation
             if (then) then(false);
             return;
         }
-        std::wstring const key = JobKey();
+        std::wstring const key = JobKey(id);
         ItemWork& w = m_work[id];
         if (w.job && w.key == key)
         {
@@ -436,11 +436,10 @@ namespace winrt::SRUpscale::implementation
     // Drops the jobs that no longer match the settings, except a file in progress: their tiles cannot be used again.
     void MainWindow::DropStaleJobs()
     {
-        std::wstring const key = JobKey();
         for (auto& [id, w] : m_work)
         {
             if (id == m_runItem && m_running) continue;
-            if (w.job && w.key != key)
+            if (w.job && w.key != JobKey(id))
             {
                 w.job.reset();
                 w.input.reset();
@@ -704,7 +703,7 @@ namespace winrt::SRUpscale::implementation
             case RunPipeline::Action::Run:
             {
                 auto it = m_work.find(step.id);
-                if (!m_queue.Find(step.id) || it == m_work.end() || !it->second.job || it->second.key != JobKey())
+                if (!m_queue.Find(step.id) || it == m_work.end() || !it->second.job || it->second.key != JobKey(step.id))
                 {
                     // The settings changed since it was decoded: its job again, from the kept image.
                     m_pipeline.Reprepare(step.id);
