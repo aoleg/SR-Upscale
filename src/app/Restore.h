@@ -34,11 +34,18 @@ namespace srup_app
         UpscaleOptions options;                  // every field the record holds; the rest keep their defaults
         bool hasOverlap = false;
         double overlap = 0.25;
+        // The tile plan: "upscale.tiling" ("fitted-896-1152", "grid1024"); a record without it (before record 1.1)
+        // was made with the 1024 grid. tilingName: as recorded, "" when absent.
+        Tiling tiling = Tiling::Grid1024;
+        std::string tilingName;
         std::string sourceName, sourceSha256;    // the original
         std::string modelName, modelFingerprint; // the checkpoint that made it
         std::string modelPrecision;              // "bf16", "int8-convrot"
-        std::string modelGeneration;             // "A", "B", "F" (Flash)
+        std::string modelGeneration;             // "A", "B"
         std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
+        // The VAE's arithmetic, "fp16" or "bf16" ("vae.precision", record 1.2): it changes the pixels, so it is
+        // restored like the tile plan. A record without it was made with the BF16 VAE, the only one before.
+        std::string vaePrecision = "bf16";
         int32_t outputWidth = 0, outputHeight = 0;
         // Made in Auto (training buckets): options.buckets holds the mode's settings; options.scale and
         // options.creativity are the picture's (the scale its placement gave, the mode's Creativity), not the ordinary

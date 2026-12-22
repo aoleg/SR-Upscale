@@ -12,8 +12,9 @@ EXPORTS
     srup_cancel_destroy
     srup_file_info_init
     srup_identify_file
+    srup_get_timesteps
     srup_grid_compute
-    srup_grid_compute_whole
+    srup_grid_compute_ex
     srup_grid_tile
     srup_grid_order_nearest
     srup_estimate_memory
@@ -44,10 +45,13 @@ EXPORTS
     srup_device_release
     srup_engine_trim
     srup_engine_get_file_info
+    srup_engine_get_vae_precision
+    srup_vae_precision_name
     srup_engine_get_memory
     srup_engine_get_device_count
     srup_engine_get_device_memory
     srup_engine_reset_peak
+    srup_engine_choose_tiling
     srup_run_options_init
     srup_engine_run
     srup_color_model_load

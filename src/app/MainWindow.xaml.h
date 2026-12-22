@@ -18,7 +18,10 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "TestSources.h"
 #include "TreeCopy.h"
+#include "VideoJob.h"
+#include "VideoPlayer.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
 
@@ -59,6 +62,9 @@ namespace winrt::SRUpscale::implementation
         void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
+        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false);
+        void OnDownloadModelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&) { OpenSettings(true); }
 
         // Keyboard accelerators
         void OnAcceleratorOpen(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
@@ -99,6 +105,25 @@ namespace winrt::SRUpscale::implementation
 
         // Viewer, messages, queue
         void OnZoomModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        // The video player's controls (MainWindow.Player.cpp)
+        void OnPlayClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnFrameStepClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTimelineValueChanged(Windows::Foundation::IInspectable const&,
+                                    Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnTimelineKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnTimelineSizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+        void OnPauseVideoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnVideoModeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnVideoQualityChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnVideoEncodingClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPaneGroupExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
+        void OnPaneGroupCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
+        void OnRowContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCancelJobClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRowDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueContinueClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueDiscardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnQueueRewriteClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnIncludeSkippedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnQueueSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnQueueKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
@@ -139,11 +164,11 @@ namespace winrt::SRUpscale::implementation
         // srup_app::ModelsHost: the Settings dialog's view of the models and downloads (MainWindow.Models.cpp).
         srup_app::ModelCatalog const& Catalog() const override { return m_catalog; }
         bool CatalogPending() const override { return m_scanPending; }
-        bool Installed(srup_app::OfficialId id) const override;
-        std::optional<srup_app::Downloader::Status> DownloadState(srup_app::OfficialId id) const override;
-        void StartDownload(srup_app::OfficialId id) override;
-        void PauseDownload(srup_app::OfficialId id) override;
-        void CancelDownload(srup_app::OfficialId id) override;
+        bool Installed(srup_app::DownloadFile const& f) const override;
+        std::optional<srup_app::Downloader::Status> DownloadState(srup_app::DownloadFile const& f) const override;
+        void StartDownload(srup_app::DownloadFile const& f) override;
+        void PauseDownload(srup_app::DownloadFile const& f) override;
+        void CancelDownload(srup_app::DownloadFile const& f) override;
         void ChangeModelsFolder(std::wstring const& folder) override;
         void ChangeVaeFolder(std::wstring const& folder) override;
         void RescanModelsNow() override { RescanModels(false, true); }
@@ -183,9 +208,6 @@ namespace winrt::SRUpscale::implementation
         void RefreshModelMemory();
         void RefreshGpus();
         srup_app::GpuChoice ChosenGpus() const;
-        // The cards the selected model goes on: the chosen ones, or only the first of them for Flash (one card).
-        srup_app::GpuChoice ModelGpus() const;
-        bool FlashSelected() const; // the selected model is Flash: whole-picture jobs
         std::wstring CardName(int32_t device) const;
         std::wstring CardList(std::vector<int32_t> const& devices) const;
         std::wstring LoadedStatusText() const;
@@ -197,6 +219,7 @@ namespace winrt::SRUpscale::implementation
         void ChooseModelsFolder();
         void ChooseVaeFolder();
         std::wstring VaeTarget() const;
+        std::wstring ColorizeFolder() const;
         // The VAE the model loads with: TAEF1 when Settings > Engine asks for it and it is in the list, else the VAE.
         srup_app::ModelFile const& ActiveVae() const;
         void OnDownloadChanged(srup_app::Downloader::Status const& s, bool removed);
@@ -204,7 +227,8 @@ namespace winrt::SRUpscale::implementation
         void UpdateDownloadUi();
         void UpdateBannerActions(bool noModel, bool folderMissing);
         void NotifyModelsListener(bool catalogChanged);
-        std::vector<std::pair<winrt::hstring, std::function<void()>>> ModelActions(bool folder, bool downloads);
+        // The upscalers offered for download now: not installed and not under way, in catalogue order.
+        std::vector<srup_app::DownloadFile const*> OfferedUpscalers(bool firstRunOnly) const;
 
         // Upscaling (MainWindow.Run.cpp).
         struct ItemWork
@@ -271,17 +295,12 @@ namespace winrt::SRUpscale::implementation
         int32_t ColorizeDevice() const;
         bool ColorReady(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
-        // The tiles a file of this size will take with the current settings (0 when unknown or skipped); for Flash its
-        // progress units (QueueItem::whole).
+        // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions).
+        srup_app::UpscaleOptions OptionsFor(uint64_t id);
+        // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
-        // The grid for an input size and scale with the selected model: tiled, or one whole picture for Flash.
-        bool GridFor(srup_app::PixelSize input, int32_t scale, srup_grid& grid) const;
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
         bool CurrentGrid(srup_grid& grid) const;
-        // A file's tile counts from its job (whole-picture jobs: in progress units, QueueItem::whole).
-        static void SetItemTiles(srup_app::QueueItem& item, srup_app::EngineJob const& job);
-        // While a whole picture is being upscaled no tile arrives: its share of the bar follows the time measured.
-        void TickWholeProgress();
         // Auto with a copy of the folder tree: a line in the copy's report (Report.h).
         void AppendReport(uint64_t id, char const* status, std::wstring const& note);
         static std::wstring AutoDetail(srup_app::InputPlan const& plan);
@@ -383,6 +402,69 @@ namespace winrt::SRUpscale::implementation
         void SetViewerCursor(ViewCursor kind);
         void UpdateViewerCursor(Windows::Foundation::Point at);
         Windows::Foundation::Point ViewerPoint(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        // A picture is shown: a decoded file or a still of a video (m_image), or the player's frames.
+        bool ViewerHasPicture() const { return m_image != nullptr || (m_renderer && m_renderer->Streaming()); }
+
+        // The video player (MainWindow.Player.cpp): a video item's frames in the viewer, played where processed and
+        // shown as stills elsewhere, a still's "after" side made through the picture path (m_work, RequestPreview).
+        struct PlayerSources
+        {
+            std::shared_ptr<srup_app::FrameSource> before, after; // after: null when nothing is processed
+            // A test output whose processed part grows (SRUP_PLAYER_TEST): from `growFrom` seconds at `growRate`
+            // seconds of video per second, counted from `growStart` (steady seconds).
+            std::shared_ptr<srup_app::TestSourceBase> grow;
+            double growFrom = 0, growRate = 0, growStart = 0;
+        };
+        void OpenPlayer(uint64_t id);
+        void ClosePlayer();
+        void OnPlayerChanged();
+        void ShowStream(srup_app::VideoPlayer::Pair const& pair);
+        void ShowStill(srup_app::VideoFrame const& frame);
+        void LeaveStill();
+        void UpdatePlayerUi();
+        void UpdateTimeline();
+        void TogglePlay();
+        void StepFrame(int direction);
+        void SeekTo(double seconds);
+        void StartPlayerTicks();
+        void OnPlayerTick();
+        void OnPlayerTimer();
+        bool PlayerKeyDown(Windows::System::VirtualKey key, bool shift);
+        void OpenPlayerTest();
+        std::wstring PlayerTime(double seconds) const;
+
+        // Video items in the queue (MainWindow.Video.cpp): read with the video backend when added, made one at a time
+        // by a video job after the pictures; Pause keeps the job in memory, Stop (also on closing) leaves it to be
+        // continued; an unfinished job comes back when its source is opened again (FindVideoJob).
+        void SetupVideo();
+        void StopVideosForClose();
+        void ProbeVideos();
+        void OnVideoProbed(uint64_t id, bool ok, srup_app::VideoFacts facts, std::string error, std::wstring const& jobFile,
+                           srup_app::VideoJobInfo const& job);
+        static std::wstring FindVideoJob(std::shared_ptr<srup_app::VideoBackend> const& backend, std::wstring const& source,
+                                         std::wstring const& stem, srup_app::VideoJobInfo& info);
+        void AttachVideoJob(srup_app::QueueItem& q, std::wstring const& jobFile, srup_app::VideoJobInfo const& info);
+        void PlanVideoItem(srup_app::QueueItem& item);
+        void RecheckVideoSizes();
+        winrt::hstring VideoModeLabel(srup_app::VideoMode mode) const;
+        std::wstring VaePrecisionLabel(std::string const& name) const;
+        srup_app::VaePrecision CurrentVaePrecision() const;
+        void SetVideoJobEncoding(srup_app::VideoItem& v, srup_app::VideoJobInfo const& info);
+        void RefreshVideoSources(uint64_t id, bool reopen);
+        winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
+        bool AnyVideoToRun() const;
+        void StartVideoRun(uint64_t prefer = 0);
+        void RunNextVideo(uint64_t prefer);
+        void OnVideoTimer();
+        void FinishVideoRun(winrt::hstring const& status);
+        void StopVideo();
+        void ContinueVideo(uint64_t id);
+        void CancelVideoJob(uint64_t id);
+        winrt::fire_and_forget AskCancelVideoJob(uint64_t id);
+        static uint64_t RowIdOf(Windows::Foundation::IInspectable const& sender);
+        void OfferRewrite(std::wstring const& path);
+        void RewriteVideo(std::wstring const& path);
+        void UpdateVideoUi();
 
         HWND m_hwnd{nullptr};
         HWND m_forward{nullptr};                // message-only window that receives other starts' files
@@ -419,6 +501,7 @@ namespace winrt::SRUpscale::implementation
         double m_loadProgress = 0;
         std::wstring m_loadedModel, m_loadedVae, m_loadingModel, m_loadingVae;
         bool m_loadedFused = true, m_loadingFused = true; // the INT8 path the model was loaded with
+        srup_app::VaePrecision m_loadedVaePrecision = srup_app::VaePrecision::Fp16, m_loadingVaePrecision = srup_app::VaePrecision::Fp16;
         uint64_t m_loadRequest = 0;
         uint64_t m_modelVram = 0;                          // the model's memory on all its cards together
         std::vector<srup_app::DeviceMemory> m_modelDevices; // and on each card
@@ -443,8 +526,6 @@ namespace winrt::SRUpscale::implementation
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already
         std::chrono::steady_clock::time_point m_runStart{}, m_lastTileAt{};
-        std::chrono::steady_clock::time_point m_itemStart{}; // the running file's start (whole pictures: TickWholeProgress)
-        uint64_t m_keptPreview = 0; // a whole-picture preview of a file in the run, left to finish (StartRun)
         int32_t m_tilesSinceMark = 0; // tiles seen since m_lastTileAt (the time per tile is measured over one tile per card)
         std::set<std::wstring> m_reserved; // output names given in this run
         std::unique_ptr<srup_app::FolderFiles> m_treeSources; // copy of the folder tree: the source folders, read once per run
@@ -457,8 +538,10 @@ namespace winrt::SRUpscale::implementation
         {
             srup_app::UpscaleOptions options;
             double overlap = 0.25;
+            srup_app::Tiling tiling = srup_app::Tiling::Fitted;
             std::wstring model;
             bool valid = false;
+            srup_app::VaePrecision vaePrecision = srup_app::VaePrecision::Fp16;
         } m_restoreUndo;
         std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
@@ -471,7 +554,6 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
-        Microsoft::UI::Dispatching::DispatcherQueueTimer m_wholeTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;
         std::shared_ptr<srup_app::TileOrder> m_previewOrder;
         bool m_previewFocusSet = false;
@@ -507,6 +589,62 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_wheelAt = 0;
         uint64_t m_menuItemId = 0;                // the row the queue menu acts on (0: none, for a click below the rows)
         std::unique_ptr<srup_app::ViewRenderer> m_renderer;
+        std::unordered_map<uint64_t, PlayerSources> m_videoSources; // the frame sources of each video item
+        std::unique_ptr<srup_app::VideoPlayer> m_player;
+        uint64_t m_playerItem = 0;                  // the video item in the player (0: none)
+        uint64_t m_playerSerial = 0;                // the player's pair last shown
+        int64_t m_stillPts = srup_app::kNoPts;      // the frame shown as a still, its "after" through the picture path
+        bool m_settingTimeline = false;
+        bool m_playerTicking = false;
+        winrt::event_token m_playerTickToken{};
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_playerTimer{nullptr};
+        bool m_playPending = false;                 // play once the seek in progress has landed
+        double m_processedShown = -1;               // the processed end the timeline shows
+        std::wstring ProblemMessage(srup_app::VideoJobProblem problem, std::string const& error, srup_app::VideoItem const* v = nullptr) const;
+        void SetVideoModel(srup_app::VideoItem& v, std::string const& frameFunction);
+        std::wstring VideoModelName(srup_app::VideoItem const& v) const;
+        std::string ChosenModelKey() const;
+        double EstimateVideo(srup_app::QueueItem const& item, srup_app::VideoFacts const& facts, int32_t w, int32_t h) const;
+        void ReestimateVideos();
+        // The options pane's groups (PaneGroups.h): the rule on a change of the queue's kinds, and the headers' summaries.
+        void ApplyPaneGroupRule();
+        void UpdatePaneSummaries();
+        int m_queueKinds = 0; // srup_app::QueueKinds of the queue when the rule last looked
+        // The Creativity a new video job takes: the one slider's value, full range, no pin (video plan 12.8, owner's decision).
+        int32_t VideoCreativity() const;
+        // The rewrites of finished MP4s running (RewriteVideo): closing the window cancels them.
+        struct RewriteState
+        {
+            std::atomic<bool> cancel{false};
+            std::atomic<int> running{0};
+        };
+        std::shared_ptr<RewriteState> m_rewrites = std::make_shared<RewriteState>();
+        // What PrepareJob needs to make a video's still as its job makes the frame (VideoBackend::PrepareStill).
+        struct StillRequest
+        {
+            std::shared_ptr<srup_app::VideoBackend> backend;
+            srup_app::VideoFacts facts;
+            srup_app::VideoMode mode;
+            int32_t creativity;
+            std::wstring transformer;
+            std::shared_ptr<srup_app::ImagePyramid const> image;
+        };
+        int m_videoTicks = 0;
+        void OnVideoJobReady(uint64_t id, std::unique_ptr<srup_app::VideoJob> job, std::string error, srup_app::VideoJobProblem problem, bool resumed);
+        void StartVideoTimer(uint64_t id);
+        void ReopenPlayer(uint64_t id);
+        uint64_t m_videoCreating = 0; // the video item whose job is being created or continued on the thread pool
+        std::shared_ptr<srup_app::VideoBackend> m_videoBackend;          // the video module's, or the test one (FakeVideo.h)
+        std::shared_ptr<std::atomic<srup_app::Engine*>> m_videoEngine = std::make_shared<std::atomic<srup_app::Engine*>>(nullptr); // the jobs' way to m_engine
+        std::unordered_map<uint64_t, srup_app::VideoFacts> m_videoFacts; // what was read of each video item
+        std::set<uint64_t> m_videoProbing;          // video items being read
+        std::unique_ptr<srup_app::VideoJob> m_videoJob; // the job running or paused in memory (one at a time)
+        uint64_t m_videoItem = 0;                   // its item
+        bool m_videoRunning = false;                // a video run: the videos one after another
+        bool m_videoStopping = false;               // Stop asked, the job writing what it has in hand
+        std::set<uint64_t> m_videoTried;            // the videos this run has started (a failed one is not retried)
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_videoTimer{nullptr};
+        bool m_settingVideoMode = false;
         srup_app::ViewState m_view;
         std::shared_ptr<srup_app::ImagePyramid const> m_image; // the decoded current file
         uint64_t m_imageId = 0;

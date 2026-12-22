@@ -3,8 +3,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -118,6 +120,37 @@ inline float bf16_to_f32(uint16_t h) {
 }
 
 inline float round_bf16(float f) { return bf16_to_f32(f32_to_bf16(f)); }
+
+// IEEE half (FP16) <-> double/float on the host: one rounding to nearest even from double, subnormals kept, values
+// from 65520 up become infinity (as a float -> half conversion on the GPU does).
+inline uint16_t f64_to_f16(double v) {
+    if (v != v) return 0x7e00;
+    const uint16_t sign = std::signbit(v) ? 0x8000 : 0;
+    const double a = std::fabs(v);
+    if (a >= 65520.0) return sign | 0x7c00;
+    if (a < std::ldexp(1.0, -14)) return sign | static_cast<uint16_t>(std::nearbyint(std::ldexp(a, 24)));  // 2^-24 units
+    int e = 0;
+    const double m = std::frexp(a, &e);  // a = m 2^e, 0.5 <= m < 1: 11 significant bits are m 2^11
+    double q = std::nearbyint(std::ldexp(m, 11));
+    if (q == 2048.0) q = 1024.0, ++e;
+    const int exp = e - 1 + 15;
+    if (exp >= 31) return sign | 0x7c00;
+    return sign | static_cast<uint16_t>(exp << 10) | static_cast<uint16_t>(static_cast<int>(q) - 1024);
+}
+
+inline float f16_to_f32(uint16_t h) {
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16, exp = (h >> 10) & 0x1fu, man = h & 0x3ffu;
+    uint32_t u;
+    if (exp == 0) {
+        const float v = static_cast<float>(man) * 5.9604644775390625e-8f;  // man 2^-24, exact
+        return sign ? -v : v;
+    }
+    if (exp == 31) u = sign | 0x7f800000u | (man << 13);
+    else u = sign | ((exp + 112u) << 23) | (man << 13);
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
 
 class Stopwatch {
 public:

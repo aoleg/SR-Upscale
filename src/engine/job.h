@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -25,6 +26,7 @@ struct ModelBinding {
     std::string transformer_name, vae_name;  // file names, no folders
     float timestep = 0;
     std::string attention;                   // resolved backend name
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;  // the VAE's: the stored tiles hold BF16 or FP16 values
 };
 
 class Job {
@@ -33,16 +35,13 @@ public:
 
     const Grid& grid() const { return grid_; }
     const srup_job_settings& settings() const { return set_; }
-    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255 (whole: [3, H, W])
+    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255
 
     bool has(int i) const;
     int done() const { return done_.load(); }
-    // The tile's stored pixels (BF16 planar [3, 1024, 1024], clamp(v, -1, 1)), or null. Stable once stored.
+    // The tile's stored pixels (BF16 planar [3, tile_h, tile_w], clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, std::unique_ptr<uint16_t[]> t);
-    // A whole-picture job's result (float32 planar [3, outH, outW] in [0, 1]), or null. Stable once stored.
-    const float* whole() const;
-    void store_whole(std::unique_ptr<float[]> px);
 
     // Tile pixels of one tile in an output format.
     void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
@@ -56,15 +55,20 @@ public:
     mutable std::mutex binding_mutex;
 
 private:
-    void blend_whole(const srup_blend_options& o, int rx, int ry, int rw, int rh, bool partial, bool bicubic,
-                     CancelFlag cancel) const;
+    // The blend of the present tiles over r, one output row at a time: sink(y, rgb, any) with rgb interleaved
+    // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
+    using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
+    void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const;
+    bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
+    // The final blend of a Flash job's model layer: the blend, then the wavelet step (wavelet.h).
+    void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
 
     Grid grid_;
     srup_job_settings set_{};
     std::vector<float> padded_;
+    std::vector<float> win_x_, win_y_;  // hann(i, tile_w), hann(i, tile_h) of the blend
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;
-    std::unique_ptr<float[]> whole_;
     std::atomic<int> done_{0};
 };
 
@@ -72,6 +76,8 @@ private:
 const float* window_table();
 // Checks window_table() against the GPU kernel (test aid); returns the number of differing entries.
 int window_table_mismatches();
+// The host formula for hann(i, T) against the GPU kernel at length T (test aid): the number of differing entries.
+int window_formula_mismatches(int T);
 
 // Writes float32 pixel values in an output format (truncating conversion for 8-bit formats, as the reference).
 uint8_t to_u8(float v);

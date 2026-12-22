@@ -441,6 +441,12 @@ std::vector<uint16_t> to_bf16_host(const std::vector<float>& v) {
     return o;
 }
 
+std::vector<uint16_t> to_f16_host(const std::vector<float>& v) {
+    std::vector<uint16_t> o(v.size());
+    for (size_t i = 0; i < v.size(); ++i) o[i] = f64_to_f16(v[i]);
+    return o;
+}
+
 std::vector<float> download_f32(const float* d, size_t n) {
     std::vector<float> h(n);
     SRUP_CUDA(cudaMemcpy(h.data(), d, n * 4, cudaMemcpyDeviceToHost));

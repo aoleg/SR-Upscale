@@ -121,6 +121,101 @@ using ResOpt32 = ConvResKernel<cutlass::conv::IteratorAlgorithm::kOptimized, cut
 using ResAna32 = ConvResKernel<cutlass::conv::IteratorAlgorithm::kAnalytic, cutlass::gemm::GemmShape<128, 128, 32>,
                                cutlass::gemm::GemmShape<64, 64, 32>, kBigStages, float>::Op;
 
+// ---- FP16 operands, FP16 accumulator (Conv2dArgs::f16) ----------------------------------------------------------
+// The tensor cores sum FP16 products into an FP16 accumulator; the epilogue turns the accumulator into float32 and
+// adds the bias (and the residual) there, then rounds once to the output type.
+using EH = cutlass::half_t;
+using EpiH = cutlass::epilogue::thread::LinearCombination<EH, 8, EH, float>;
+using EpiH32 = cutlass::epilogue::thread::LinearCombination<float, 4, EH, float>;
+
+// z = Out(res + (float(acc) + bias)), one rounding (FP16 output) or none (float32 output).
+template <typename Out, int N>
+struct ResidualAddOpH {
+    static bool const kIsSingleSource = true;
+    using ElementOutput = Out;
+    using ElementC = Out;
+    using ElementAccumulator = EH;
+    using ElementCompute = float;
+    using ElementVector = Out;
+    static int const kElementsPerAccess = N;
+    static int const kCount = N;
+    using FragmentAccumulator = cutlass::Array<EH, N>;
+    using FragmentCompute = cutlass::Array<float, N>;
+    using FragmentC = cutlass::Array<Out, N>;
+    using FragmentOutput = cutlass::Array<Out, N>;
+    using ElementZ = Out;
+    using ElementT = Out;
+    using FragmentZ = cutlass::Array<Out, N>;
+    using FragmentT = cutlass::Array<Out, N>;
+    static bool const kIsHeavy = false;
+    static bool const kStoreZ = true;
+    static bool const kStoreT = false;
+    struct Params {};
+
+    CUTLASS_HOST_DEVICE ResidualAddOpH(Params const&) {}
+    CUTLASS_HOST_DEVICE bool is_source_needed() const { return true; }
+    CUTLASS_HOST_DEVICE void set_k_partition(int, int) {}
+
+    CUTLASS_DEVICE void operator()(FragmentZ& z, FragmentT&, FragmentAccumulator const& ab, FragmentC const& res,
+                                   FragmentCompute const& bias) const {
+        CUTLASS_PRAGMA_UNROLL
+        for (int i = 0; i < N; ++i) {
+            const float h = __fadd_rn(static_cast<float>(ab[i]), bias[i]);
+            z[i] = Out(__fadd_rn(static_cast<float>(res[i]), h));
+        }
+    }
+    CUTLASS_DEVICE void operator()(FragmentZ&, FragmentT&, FragmentAccumulator const&, FragmentCompute const&) const {}
+};
+
+template <cutlass::conv::IteratorAlgorithm Algo, typename TB, typename Warp, int Stages, typename Out = EH,
+          typename Epi = EpiH>
+struct ConvKernelH {
+    using Kernel = typename cutlass::conv::kernel::DefaultConv2dFprop<
+        EH, Layout, EH, Layout, Out, Layout, EH, cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80, TB, Warp,
+        cutlass::gemm::GemmShape<16, 8, 16>, Epi, cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<4>, Stages,
+        cutlass::arch::OpMultiplyAdd, Algo>::Kernel;
+    using Op = cutlass::conv::device::ImplicitGemmConvolution<Kernel>;
+};
+
+template <cutlass::conv::IteratorAlgorithm Algo, typename TB, typename Warp, int Stages, typename Out>
+struct ConvResKernelH {
+    using Kernel = typename cutlass::conv::kernel::DefaultConv2dFpropWithBroadcast<
+        EH, Layout, EH, Layout, Out, Layout, EH, cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80, TB, Warp,
+        cutlass::gemm::GemmShape<16, 8, 16>, ResidualAddOpH<Out, 128 / cutlass::sizeof_bits<Out>::value>,
+        cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<4>, Stages, cutlass::arch::OpMultiplyAdd,
+        Algo>::Kernel;
+    using Op = cutlass::conv::device::ImplicitGemmConvolution<Kernel>;
+};
+
+using TB128 = cutlass::gemm::GemmShape<128, 128, 32>;
+using W64 = cutlass::gemm::GemmShape<64, 64, 32>;
+constexpr auto kOpt = cutlass::conv::IteratorAlgorithm::kOptimized;
+constexpr auto kAna = cutlass::conv::IteratorAlgorithm::kAnalytic;
+
+using HBigOpt = ConvKernelH<kOpt, TB128, W64, kBigStages>::Op;
+using HBigAna = ConvKernelH<kAna, TB128, W64, kBigStages>::Op;
+using HSmallN = ConvKernelH<kOpt, cutlass::gemm::GemmShape<128, 32, 32>, cutlass::gemm::GemmShape<64, 32, 32>, 4>::Op;
+using HBigOpt32 = ConvKernelH<kOpt, TB128, W64, kBigStages, float, EpiH32>::Op;
+using HBigOpt32S4 = ConvKernelH<kOpt, TB128, W64, 4, float, EpiH32>::Op;
+using HBigAna32 = ConvKernelH<kAna, TB128, W64, kBigStages, float, EpiH32>::Op;
+using HSmallN32 = ConvKernelH<kOpt, cutlass::gemm::GemmShape<128, 32, 32>, cutlass::gemm::GemmShape<64, 32, 32>, 4,
+                              float, EpiH32>::Op;
+using HResOpt = ConvResKernelH<kOpt, TB128, W64, kBigStages, EH>::Op;
+using HResAna = ConvResKernelH<kAna, TB128, W64, kBigStages, EH>::Op;
+using HResOpt32 = ConvResKernelH<kOpt, TB128, W64, kBigStages, float>::Op;
+using HResAna32 = ConvResKernelH<kAna, TB128, W64, kBigStages, float>::Op;
+
+// The FP16 kernels with a K step of 64: about 3 % faster than 128x128x32 on the stride-1 layers with at least 64
+// input channels (measured in the VAE, RTX 5090: decode 34.3 against 35.2 ms of convolutions per 1024 tile); the
+// stride-2 and narrow-input layers keep 128x128x32.
+using TB128K64 = cutlass::gemm::GemmShape<128, 128, 64>;
+using W64K64 = cutlass::gemm::GemmShape<64, 64, 64>;
+using HDeepOpt = ConvKernelH<kOpt, TB128K64, W64K64, 3>::Op;
+using HDeepOpt32 = ConvKernelH<kOpt, TB128K64, W64K64, 3, float, EpiH32>::Op;
+using HDeepResOpt = ConvResKernelH<kOpt, TB128K64, W64K64, 3, EH>::Op;
+using HDeepResOpt32 = ConvResKernelH<kOpt, TB128K64, W64K64, 3, float>::Op;
+inline bool f16_deep(const Conv2dArgs& a) { return a.stride == 1 && a.C >= 64 && a.K > 32; }
+
 // Convolution + bias + residual (Conv2dArgs::res / res32).
 template <typename Op>
 cutlass::Status try_run_res(const Conv2dArgs& a, cudaStream_t stream) {
@@ -134,8 +229,9 @@ cutlass::Status try_run_res(const Conv2dArgs& a, cudaStream_t stream) {
     const void* bias = f32 ? static_cast<const void*>(a.bias32) : static_cast<const void*>(a.bias);
     const void* res = f32 ? static_cast<const void*>(a.res32) : static_cast<const void*>(a.res);
     void* y = f32 ? static_cast<void*>(a.y32) : static_cast<void*>(a.y);
-    typename Op::Arguments args(ps, {reinterpret_cast<Element*>(const_cast<bf16*>(a.x)), lx},
-                                {reinterpret_cast<Element*>(const_cast<bf16*>(a.w)), lw},
+    using In = typename Op::ElementA;  // BF16 or FP16 (the bits are in the 16-bit buffers)
+    typename Op::Arguments args(ps, {reinterpret_cast<In*>(const_cast<bf16*>(a.x)), lx},
+                                {reinterpret_cast<In*>(const_cast<bf16*>(a.w)), lw},
                                 {static_cast<Out*>(const_cast<void*>(res)), ly}, {static_cast<Out*>(y), ly}, {},
                                 cutlass::conv::SplitKMode::kSerial, const_cast<void*>(bias), nullptr, 0, 0);
     Op op;
@@ -161,10 +257,11 @@ cutlass::Status try_run(const Conv2dArgs& a, cudaStream_t stream) {
     const void* bias = f32 ? static_cast<const void*>(a.bias32) : static_cast<const void*>(a.bias);
     void* y = f32 ? static_cast<void*>(a.y32) : static_cast<void*>(a.y);
     float beta = bias ? 1.0f : 0.0f;
+    using In = typename Op::ElementA;
     typename Op::Arguments args{
         ps,
-        {reinterpret_cast<Element*>(const_cast<bf16*>(a.x)), lx},
-        {reinterpret_cast<Element*>(const_cast<bf16*>(a.w)), lw},
+        {reinterpret_cast<In*>(const_cast<bf16*>(a.x)), lx},
+        {reinterpret_cast<In*>(const_cast<bf16*>(a.w)), lw},
         {static_cast<Out*>(const_cast<void*>(bias ? bias : y)), bias ? lb : ly},
         {static_cast<Out*>(y), ly},
         {1.0f, beta}};
@@ -181,17 +278,23 @@ cutlass::Status try_run(const Conv2dArgs& a, cudaStream_t stream) {
 // Nearest 2x upsampling followed by a 3x3 convolution (pad 1), computed as a stride-2 transposed convolution with
 // a 4x4 kernel: CUTLASS strided dgrad, which runs the four output phases (2x2 taps each) as separate GEMM tiles and
 // writes each phase's pixels to their places in the output.
-template <cutlass::conv::IteratorAlgorithm Algo>
+template <cutlass::conv::IteratorAlgorithm Algo, typename E = Element, typename Acc = float, typename Epi = EpilogueOp,
+          typename TB = cutlass::gemm::GemmShape<128, 128, 32>, typename W = cutlass::gemm::GemmShape<64, 64, 32>,
+          int Stages = 4>
 struct UpKernel {
     using Kernel = typename cutlass::conv::kernel::DefaultConv2dDgrad<
-        Element, Layout, Element, Layout, Element, Layout, float, cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80,
-        cutlass::gemm::GemmShape<128, 128, 32>, cutlass::gemm::GemmShape<64, 64, 32>,
-        cutlass::gemm::GemmShape<16, 8, 16>, EpilogueOp, cutlass::conv::threadblock::StridedDgradIdentityThreadblockSwizzle<4>,
-        4, cutlass::arch::OpMultiplyAdd, Algo, cutlass::conv::StrideSupport::kStrided>::Kernel;
+        E, Layout, E, Layout, E, Layout, Acc, cutlass::arch::OpClassTensorOp, cutlass::arch::Sm80, TB, W,
+        cutlass::gemm::GemmShape<16, 8, 16>, Epi, cutlass::conv::threadblock::StridedDgradIdentityThreadblockSwizzle<4>,
+        Stages, cutlass::arch::OpMultiplyAdd, Algo, cutlass::conv::StrideSupport::kStrided>::Kernel;
     using Op = cutlass::conv::device::ImplicitGemmConvolution<Kernel>;
 };
 using UpOpt = UpKernel<cutlass::conv::IteratorAlgorithm::kOptimized>::Op;
 using UpAna = UpKernel<cutlass::conv::IteratorAlgorithm::kAnalytic>::Op;
+using HUpOpt = UpKernel<cutlass::conv::IteratorAlgorithm::kOptimized, EH, EH, EpiH>::Op;
+using HUpAna = UpKernel<cutlass::conv::IteratorAlgorithm::kAnalytic, EH, EH, EpiH>::Op;
+// FP16 upsampling in 256x128x32 tiles: 4.72 against 4.86 ms per 1024 decode (128x128x32, 4 stages)
+using HUpOpt256 = UpKernel<cutlass::conv::IteratorAlgorithm::kOptimized, EH, EH, EpiH, cutlass::gemm::GemmShape<256, 128, 32>,
+                           cutlass::gemm::GemmShape<64, 64, 32>, 3>::Op;
 
 template <typename Op>
 cutlass::Status try_run_up(const UpConv2xArgs& a, cudaStream_t stream) {
@@ -202,11 +305,12 @@ cutlass::Status try_run_up(const UpConv2xArgs& a, cudaStream_t stream) {
     Layout lw = Layout::packed({a.Cin, 4, 4, a.Cout});
     Layout ldx = Layout::packed({1, 2 * a.H, 2 * a.W, a.Cout});
     Layout lb{Layout::Stride(0)};
+    using E = typename Op::ElementA;
     typename Op::Arguments args{ps,
-                                {reinterpret_cast<Element*>(const_cast<bf16*>(a.x)), ldy},
-                                {reinterpret_cast<Element*>(const_cast<bf16*>(a.w4)), lw},
-                                {reinterpret_cast<Element*>(const_cast<bf16*>(a.bias)), lb},
-                                {reinterpret_cast<Element*>(a.y), ldx},
+                                {reinterpret_cast<E*>(const_cast<bf16*>(a.x)), ldy},
+                                {reinterpret_cast<E*>(const_cast<bf16*>(a.w4)), lw},
+                                {reinterpret_cast<E*>(const_cast<bf16*>(a.bias)), lb},
+                                {reinterpret_cast<E*>(a.y), ldx},
                                 {1.0f, 1.0f}};
     Op op;
     cutlass::Status st = op.can_implement(args);
@@ -245,7 +349,64 @@ int wave_of() {
 
 }  // namespace
 
+namespace {
+ConvLaunchShape launch_shape_f16(const Conv2dArgs& a) {
+    ConvLaunchShape r;
+    if (f16_deep(a)) {
+        if (a.res || a.res32) r.wave = a.y32 ? wave_of<HDeepResOpt32>() : wave_of<HDeepResOpt>();
+        else r.wave = a.y32 ? wave_of<HDeepOpt32>() : wave_of<HDeepOpt>();
+        return r;
+    }
+    if (a.res || a.res32) {
+        r.wave = a.y32 ? wave_of<HResOpt32>() : wave_of<HResOpt>();
+    } else if (a.K <= 32) {
+        r.tile_n = 32;
+        r.wave = a.y32 ? wave_of<HSmallN32>() : wave_of<HSmallN>();
+    } else {
+        r.wave = a.y32 ? (a.stride == 2 ? wave_of<HBigOpt32S4>() : wave_of<HBigOpt32>()) : wave_of<HBigOpt>();
+    }
+    return r;
+}
+
+template <typename Opt, typename Ana>
+cutlass::Status run_either(const Conv2dArgs& a, cudaStream_t stream) {
+    cutlass::Status st = try_run<Opt>(a, stream);
+    if (st != cutlass::Status::kSuccess) st = try_run<Ana>(a, stream);
+    return st;
+}
+
+void conv2d_f16(const Conv2dArgs& a, cudaStream_t stream) {
+    cutlass::Status st;
+    const char* what = "conv2d (FP16)";
+    const bool deep = f16_deep(a);
+    if (a.res || a.res32) {
+        SRUP_REQUIRE(a.y32 ? (a.res32 && a.bias32) : (a.res && a.bias), "conv2d: residual needs bias and output of its type");
+        if (deep) st = a.y32 ? try_run_res<HDeepResOpt32>(a, stream) : try_run_res<HDeepResOpt>(a, stream);
+        else st = a.y32 ? try_run_res<HResOpt32>(a, stream) : try_run_res<HResOpt>(a, stream);
+        if (st != cutlass::Status::kSuccess) st = a.y32 ? try_run_res<HResAna32>(a, stream) : try_run_res<HResAna>(a, stream);
+        what = "conv2d with residual (FP16)";
+    } else if (a.y32) {
+        st = cutlass::Status::kErrorNotSupported;
+        if (a.K <= 32) st = try_run<HSmallN32>(a, stream);
+        else if (deep) st = try_run<HDeepOpt32>(a, stream);
+        if (st != cutlass::Status::kSuccess)
+            st = a.stride == 2 ? run_either<HBigOpt32S4, HBigAna32>(a, stream) : run_either<HBigOpt32, HBigAna32>(a, stream);
+        what = "conv2d (FP16, float32 output)";
+    } else {
+        st = cutlass::Status::kErrorNotSupported;
+        if (a.K <= 32) st = try_run<HSmallN>(a, stream);
+        else if (deep) st = try_run<HDeepOpt>(a, stream);
+        if (st != cutlass::Status::kSuccess) st = run_either<HBigOpt, HBigAna>(a, stream);
+    }
+    if (st != cutlass::Status::kSuccess)
+        throw std::runtime_error(std::string("CUTLASS ") + what + " failed: " + cutlassGetStatusString(st) +
+                                 " (C=" + std::to_string(a.C) + " K=" + std::to_string(a.K) + ")");
+    SRUP_CHECK_LAUNCH();
+}
+}  // namespace
+
 ConvLaunchShape conv2d_launch_shape(const Conv2dArgs& a) {
+    if (a.f16) return launch_shape_f16(a);
     ConvLaunchShape r;
     if (a.res || a.res32) {
         r.wave = a.y32 ? wave_of<ResOpt32>() : wave_of<ResOpt>();
@@ -260,8 +421,9 @@ ConvLaunchShape conv2d_launch_shape(const Conv2dArgs& a) {
 
 void upconv2x_bf16(const UpConv2xArgs& a, cudaStream_t stream) {
     SRUP_REQUIRE(a.Cin % 8 == 0 && a.Cout % 8 == 0 && a.bias, "upconv2x: Cin and Cout must be multiples of 8, bias needed");
-    cutlass::Status st = try_run_up<UpOpt>(a, stream);
-    if (st != cutlass::Status::kSuccess) st = try_run_up<UpAna>(a, stream);
+    cutlass::Status st = a.f16 ? try_run_up<HUpOpt256>(a, stream) : try_run_up<UpOpt>(a, stream);
+    if (st != cutlass::Status::kSuccess && a.f16) st = try_run_up<HUpOpt>(a, stream);
+    if (st != cutlass::Status::kSuccess) st = a.f16 ? try_run_up<HUpAna>(a, stream) : try_run_up<UpAna>(a, stream);
     if (st != cutlass::Status::kSuccess)
         throw std::runtime_error(std::string("CUTLASS upconv2x failed: ") + cutlassGetStatusString(st) +
                                  " (Cin=" + std::to_string(a.Cin) + " Cout=" + std::to_string(a.Cout) + ")");
@@ -270,6 +432,10 @@ void upconv2x_bf16(const UpConv2xArgs& a, cudaStream_t stream) {
 
 void conv2d_bf16(const Conv2dArgs& a, cudaStream_t stream) {
     SRUP_REQUIRE(a.C % 8 == 0 && a.K % 8 == 0, "conv2d: C and K must be multiples of 8");
+    if (a.f16) {
+        conv2d_f16(a, stream);
+        return;
+    }
     cutlass::Status st;
     if (a.res || a.res32) {
         SRUP_REQUIRE(a.y32 ? (a.res32 && a.bias32) : (a.res && a.bias), "conv2d: residual needs bias and output of its type");

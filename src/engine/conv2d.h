@@ -1,4 +1,5 @@
-// 2-D convolution, NHWC BF16, float32 accumulation, CUTLASS implicit GEMM on tensor cores.
+// 2-D convolution, NHWC, CUTLASS implicit GEMM on tensor cores: BF16 operands with float32 accumulation, or (f16) FP16
+// operands with an FP16 accumulator, the bias and residual added in float32 in the epilogue.
 #pragma once
 
 #include <cuda_runtime.h>
@@ -24,6 +25,10 @@ struct Conv2dArgs {
     int pad = 1;  // top/left zero padding; bottom/right padding follows from P, Q
     int stride = 1;
     int pad_top = -1;  // top padding when it differs from pad (a band of rows), -1: pad
+    // FP16: x, w, bias, y and res hold FP16 values (in the 16-bit buffers above), the products are summed in FP16
+    // (twice the tensor-core rate of float32 accumulation on GeForce cards), and the epilogue adds the bias and the
+    // residual in float32: y = f16(res + (acc + bias)), y32 = res32 + (acc + bias32).
+    bool f16 = false;
 };
 
 // C and K must be multiples of 8.
@@ -44,6 +49,7 @@ struct UpConv2xArgs {
     const bf16* w4 = nullptr;    // [Cin, 4, 4, Cout]
     const bf16* bias = nullptr;  // [Cout]
     bf16* y = nullptr;           // [1, 2H, 2W, Cout]
+    bool f16 = false;            // FP16 operands, output and accumulator (see Conv2dArgs::f16)
 };
 void upconv2x_bf16(const UpConv2xArgs& a, cudaStream_t stream);
 

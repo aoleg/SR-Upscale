@@ -19,17 +19,21 @@
         <SelectorBar x:Name="SectionBar" x:Uid="SettingsSections" SelectionChanged="OnSectionChanged">
             <SelectorBarItem x:Name="ModelsSectionItem" x:Uid="ModelsSection" Tag="models" IsSelected="True" />
             <SelectorBarItem x:Name="OutputSectionItem" x:Uid="OutputSection" Tag="output" />
+            <SelectorBarItem x:Name="VideoSectionItem" x:Uid="VideoSection" Tag="video" />
             <SelectorBarItem x:Name="EngineSectionItem" x:Uid="EngineSection" Tag="engine" />
             <SelectorBarItem x:Name="AdvancedSectionItem" x:Uid="AdvancedSection" Tag="advanced" />
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
         </SelectorBar>
 
-        <!-- Models: the two folders, then every file found and the official files offered for download -->
+        <!-- Models: the two folders, every file found, then one download line (a choice of the files not yet here and
+             one Download button, however many files the catalogue holds) and the downloads under way -->
         <Grid x:Name="ModelsPanel" Grid.Row="1" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid ColumnSpacing="8">
@@ -54,9 +58,28 @@
             </Grid>
             <ListView x:Name="ModelList" x:Uid="ModelList" Grid.Row="2" SelectionMode="None" BorderThickness="1"
                       BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="4" />
-            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="RescanButton" x:Uid="RescanButton" Click="OnRescan" />
-            </StackPanel>
+            <Grid Grid.Row="3" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Uid="DownloadLabel" VerticalAlignment="Center" />
+                <ComboBox x:Name="DownloadCombo" x:Uid="DownloadCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectionChanged="OnDownloadChoiceChanged" />
+                <Button x:Name="DownloadButton" x:Uid="DownloadButton" Grid.Column="2" Style="{StaticResource AccentButtonStyle}"
+                        Click="OnDownloadClick" />
+            </Grid>
+            <TextBlock x:Name="DownloadNote" Grid.Row="4" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                       Margin="0,-4,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Grid Grid.Row="5" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="DownloadRows" Spacing="4" />
+                <Button x:Name="RescanButton" x:Uid="RescanButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnRescan" />
+            </Grid>
         </Grid>
 
         <!-- Output -->
@@ -103,6 +126,40 @@
             </StackPanel>
         </ScrollViewer>
 
+        <!-- Video: how an upscaled video is encoded. The output mode (HD, Full HD, 2x, 4x) is chosen per job in the main
+             window. The encoder list holds only the encoders that worked at start (SettingsDialog::UpdateVideoUi). -->
+        <ScrollViewer x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
+                <TextBlock x:Uid="VideoIntro" TextWrapping="Wrap" />
+                <ComboBox x:Name="VideoCodecCombo" x:Uid="VideoCodecCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoCodecH264" />
+                    <ComboBoxItem x:Name="VideoCodecH265Item" x:Uid="VideoCodecH265" />
+                </ComboBox>
+                <ComboBox x:Name="VideoBitDepthCombo" x:Uid="VideoBitDepthCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoBitDepth8" />
+                    <ComboBoxItem x:Name="VideoBitDepth10Item" x:Uid="VideoBitDepth10" />
+                </ComboBox>
+                <TextBlock x:Name="VideoCodecNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="VideoFormatCombo" x:Uid="VideoFormatCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged">
+                    <ComboBoxItem x:Uid="VideoFormatAuto" />
+                    <ComboBoxItem x:Uid="VideoFormatMp4" />
+                    <ComboBoxItem x:Uid="VideoFormatMkv" />
+                </ComboBox>
+                <TextBlock x:Name="VideoFormatNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ComboBox x:Name="VideoEncoderCombo" x:Uid="VideoEncoderCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnVideoChanged" />
+                <TextBlock x:Name="VideoEncoderNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <RadioButtons x:Name="AfterInterruptedRadios" x:Uid="AfterInterruptedRadios" SelectionChanged="OnAfterInterruptedChanged">
+                    <RadioButton x:Uid="AfterInterruptedAsk" />
+                    <RadioButton x:Uid="AfterInterruptedLeave" />
+                </RadioButtons>
+                <TextBlock x:Uid="AfterInterruptedNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </ScrollViewer>
+
         <!-- Engine -->
         <ScrollViewer x:Name="EnginePanel" Grid.Row="1" Visibility="Collapsed">
             <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
@@ -110,6 +167,10 @@
                 <ToggleSwitch x:Name="Int8AttentionSwitch" x:Uid="Int8AttentionSwitch" Toggled="OnEngineChanged" />
                 <ToggleSwitch x:Name="Int8FusedSwitch" x:Uid="Int8FusedSwitch" Toggled="OnEngineChanged" />
                 <TextBlock x:Uid="EngineNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The tile pipeline (srup_run_options.tile_pipeline): the same pixels; from the next run, no reload -->
+                <ToggleSwitch x:Name="TilePipelineSwitch" x:Uid="TilePipelineSwitch" Toggled="OnTilePipelineToggled" />
+                <TextBlock x:Uid="TilePipelineNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <ToggleSwitch x:Name="FastVaeSwitch" x:Uid="FastVaeSwitch" Toggled="OnFastVaeToggled" />
                 <TextBlock x:Uid="FastVaeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
@@ -140,10 +201,30 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Advanced: the training buckets of "Resize before" > "Auto (training buckets)" -->
+        <!-- Advanced: the tile plan, then the training buckets of "Resize before" > "Auto (training buckets)" -->
         <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
             <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
-                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ComboBox x:Name="TilingCombo" x:Uid="TilingCombo" Width="300" HorizontalAlignment="Left" SelectionChanged="OnTilingChanged">
+                    <ComboBoxItem x:Uid="TilingFitted" />
+                    <ComboBoxItem x:Uid="TilingGrid1024" />
+                </ComboBox>
+                <TextBlock x:Uid="TilingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The VAE's arithmetic (Settings.h: VaePrecision), in its order; chosen at load. INT8 is reserved in the
+                     engine and not offered. -->
+                <ComboBox x:Name="VaePrecisionCombo" x:Uid="VaePrecisionCombo" Width="300" HorizontalAlignment="Left"
+                          SelectionChanged="OnVaePrecisionChanged">
+                    <ComboBoxItem x:Uid="VaePrecisionFp16" />
+                    <ComboBoxItem x:Uid="VaePrecisionBf16" />
+                </ComboBox>
+                <TextBlock x:Uid="VaePrecisionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The crash log (CrashLog.h): off by default, beside the program only; when that folder cannot be
+                     written the switch goes back off and the note says why. -->
+                <ToggleSwitch x:Name="CrashLogSwitch" x:Uid="CrashLogSwitch" Toggled="OnCrashLogToggled" />
+                <TextBlock x:Name="CrashLogNote" x:Uid="CrashLogNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                           Margin="0,-8,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                 <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />
                 <ComboBox x:Name="TrainerCombo" x:Uid="TrainerCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">
                     <ComboBoxItem x:Uid="TrainerAiToolkit" />

@@ -45,6 +45,9 @@ namespace srup_app
     {
         m_tiles.clear();
         m_cacheBytes = 0;
+        m_streamBeforeBitmap = nullptr;
+        m_streamAfterBitmap = nullptr;
+        m_streamBeforeUploaded = m_streamAfterUploaded = nullptr;
         m_intermediate = nullptr;
         m_intermediateSize = {};
         m_target = nullptr;
@@ -90,7 +93,7 @@ namespace srup_app
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; // undrawn parts show the pane's own background
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; // each frame is cleared opaque first (SetBackground)
         desc.Scaling = DXGI_SCALING_STRETCH;
         if (FAILED(factory->CreateSwapChainForComposition(m_d3d.get(), &desc, nullptr, m_swapChain.put()))) return;
         if (auto native = m_panel.try_as<ISwapChainPanelNative>()) native->SetSwapChain(m_swapChain.get());
@@ -151,6 +154,74 @@ namespace srup_app
             }
             else ++it;
         }
+    }
+
+    void ViewRenderer::SetStreamFrames(std::shared_ptr<HostImage const> before, std::shared_ptr<HostImage const> after)
+    {
+        m_streamBefore = std::move(before);
+        m_streamAfter = std::move(after);
+    }
+
+    void ViewRenderer::ClearStream()
+    {
+        m_streamBefore = nullptr;
+        m_streamAfter = nullptr;
+        m_streamBeforeBitmap = nullptr;
+        m_streamAfterBitmap = nullptr;
+        m_streamBeforeUploaded = m_streamAfterUploaded = nullptr;
+    }
+
+    ID2D1Bitmap1* ViewRenderer::StreamBitmap(std::shared_ptr<HostImage const> const& frame, winrt::com_ptr<ID2D1Bitmap1>& bitmap,
+                                             HostImage const*& uploaded)
+    {
+        if (!frame || !frame->px) return nullptr;
+        if (uploaded == frame.get() && bitmap) return bitmap.get();
+        double const t0 = Now();
+        if (bitmap)
+        {
+            D2D1_SIZE_U const size = bitmap->GetPixelSize();
+            if (size.width != frame->w || size.height != frame->h) bitmap = nullptr;
+        }
+        if (!bitmap)
+        {
+            auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, kFormat);
+            if (FAILED(m_ctx->CreateBitmap(D2D1::SizeU(frame->w, frame->h), frame->px.get(), static_cast<UINT32>(frame->stride), &props,
+                                           bitmap.put())))
+                return nullptr;
+        }
+        else if (FAILED(bitmap->CopyFromMemory(nullptr, frame->px.get(), static_cast<UINT32>(frame->stride))))
+            return nullptr;
+        uploaded = frame.get();
+        ++m_stats.uploads;
+        m_stats.uploadMs += Now() - t0;
+        return bitmap.get();
+    }
+
+    // The player's frames: each one texture stretched over the displayed image (so a source with non-square pixels is
+    // shown at its display aspect), smoothed when reduced, "after" with no smoothing when enlarged (its pixels are output
+    // pixels), the "before" side enlarged with bicubic as for a still.
+    void ViewRenderer::DrawStream(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, float afterFrom)
+    {
+        D2D1_RECT_F const display = D2D1::RectF(0, 0, float(m_displayW), float(m_displayH));
+        if (ID2D1Bitmap1* before = StreamBitmap(m_streamBefore, m_streamBeforeBitmap, m_streamBeforeUploaded))
+        {
+            m_ctx->SetTransform(displayToTarget);
+            m_ctx->DrawBitmap(before, &display, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+            m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+        }
+        if (afterFrom >= targetVisible.right) return;
+        ID2D1Bitmap1* after = StreamBitmap(m_streamAfter, m_streamAfterBitmap, m_streamAfterUploaded);
+        if (!after) return;
+        D2D1_SIZE_U const size = after->GetPixelSize();
+        double const perPixel = std::min(m_displayW / size.width, m_displayH / size.height) * targetScale;
+        D2D1_RECT_F const clip = D2D1::RectF(std::max(afterFrom, targetVisible.left), targetVisible.top, targetVisible.right, targetVisible.bottom);
+        m_ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+        m_ctx->SetTransform(displayToTarget);
+        m_ctx->DrawBitmap(after, &display, 1.0f,
+                          perPixel < 1 - 1e-9 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr, nullptr);
+        m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+        m_ctx->PopAxisAlignedClip();
+        ++m_stats.tilesDrawn;
     }
 
     void ViewRenderer::InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
@@ -291,6 +362,11 @@ namespace srup_app
     // transparent (not computed yet) the source shows.
     void ViewRenderer::DrawBoth(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, float afterFrom)
     {
+        if (m_streamBefore)
+        {
+            DrawStream(displayToTarget, targetScale, targetVisible, afterFrom);
+            return;
+        }
         DrawLayer(*m_source, m_region, 0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale, targetVisible);
         if (!m_after || m_after->levels.empty() || afterFrom >= targetVisible.right) return;
         D2D1_RECT_F const clip = D2D1::RectF(std::max(afterFrom, targetVisible.left), targetVisible.top, targetVisible.right, targetVisible.bottom);
@@ -314,10 +390,11 @@ namespace srup_app
         m_ctx->SetTarget(m_target.get());
         m_ctx->BeginDraw();
         m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
-        m_ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+        m_ctx->Clear(m_background);
 
         ViewState v = view;
-        if (m_source && !m_source->levels.empty() && m_region.w > 0 && m_region.h > 0 && HasImage(v))
+        bool const content = m_streamBefore ? true : m_source && !m_source->levels.empty() && m_region.w > 0 && m_region.h > 0;
+        if (content && HasImage(v))
         {
             double const z = v.zoom;
             if (z < 1 - 1e-9)

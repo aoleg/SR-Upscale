@@ -12,6 +12,8 @@ namespace winrt::SRUpscale::implementation
         hstring Folder() const { return m_folder; }
         hstring StateText() const { return m_state; }
         void StateText(hstring const& value);
+        bool Resumable() const { return m_resumable; }
+        void Resumable(bool value);
 
         // What a screen reader says for the row: name, folder and state.
         hstring ToString() const;
@@ -24,6 +26,7 @@ namespace winrt::SRUpscale::implementation
         hstring m_name;
         hstring m_folder;
         hstring m_state;
+        bool m_resumable = false;
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_changed;
     };
 }

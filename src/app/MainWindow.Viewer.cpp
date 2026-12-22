@@ -54,6 +54,15 @@ namespace winrt::SRUpscale::implementation
         });
         panel.PointerWheelChanged({this, &MainWindow::OnViewerWheel});
         panel.KeyDown({this, &MainWindow::OnViewerKeyDown});
+        // What the picture leaves is black, or white in the light theme, drawn here: a change of theme (the buttons,
+        // or Windows' own while the app follows it) draws the view again in the new colour.
+        auto const themed = [this] {
+            bool const light = ViewerPanel().ActualTheme() == ElementTheme::Light;
+            m_renderer->SetBackground(light ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
+            RequestRender();
+        };
+        themed();
+        panel.ActualThemeChanged([themed](auto const&, auto const&) { themed(); });
 
         // The divider is a control of this application's own (Divider.cpp), created here because XAML only builds
         // registered types. It sits above the picture and below the bottom bar.
@@ -87,6 +96,7 @@ namespace winrt::SRUpscale::implementation
             if (m_renderPending) Media::CompositionTarget::Rendering(m_renderingToken);
             m_renderPending = false;
             ++*m_decodeGeneration; // a decode still running stops
+            ClosePlayer();
             m_renderer.reset();
         });
     }
@@ -200,6 +210,21 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateViewerGeometry()
     {
         if (!m_renderer) return;
+        if (m_renderer->Streaming() && m_player && !m_player->Current().after.Empty())
+        {
+            // The player's frames: shown at the size of the "after" frame (the output's), the source stretched over it.
+            HostImage const& before = *m_player->Current().before.image;
+            HostImage const& after = *m_player->Current().after.image;
+            m_shownReduction = 1;
+            m_renderer->SetGeometry({0, 0, double(before.w), double(before.h)}, after.w, after.h);
+            if (after.w != m_view.imageW || after.h != m_view.imageH) SetImage(m_view, after.w, after.h);
+            BeforeLabel().Visibility(Visibility::Visible);
+            AfterLabel().Visibility(Visibility::Visible);
+            if (m_divider) m_divider.as<Control>().Visibility(Visibility::Visible);
+            UpdateZoomUi();
+            RequestRender();
+            return;
+        }
         bool const shown = m_image != nullptr;
         bool const viewOnly = CurrentViewOnly();
         if (shown)
@@ -225,6 +250,25 @@ namespace winrt::SRUpscale::implementation
                     if (out.w == 0) out = plan.result; // skipped: nothing to show on the "after" side
                     limit = double(std::max(plan.result.w, plan.result.h)) / std::max(out.w, out.h);
                 }
+                // A still of a video: the whole frame, shown at the video's output size as its processed frames are
+                // (MainWindow.Player.cpp; the output's own once there is one, else the size planned for its mode). Its job
+                // makes the frame as the video's job does, not at the Stills scale: the reduction is from the job's
+                // output (until it is made, the size shown) to the size shown.
+                QueueItem const* video = m_queue.Find(m_current);
+                PixelSize shownSize{};
+                if (m_player && m_playerItem == m_current && m_player->AfterInfo())
+                    shownSize = {uint32_t(m_player->AfterInfo()->width), uint32_t(m_player->AfterInfo()->height)};
+                else if (video && video->kind == ItemKind::Video && video->video.outWidth > 0)
+                    shownSize = {uint32_t(video->video.outWidth), uint32_t(video->video.outHeight)};
+                if (video && video->kind == ItemKind::Video && shownSize.w > 0 && shownSize.h > 0)
+                {
+                    region = {0, 0, double(src.w), double(src.h)};
+                    out = shownSize;
+                    auto it = m_work.find(m_current);
+                    if (it != m_work.end() && it->second.job && it->second.key == JobKey())
+                        out = {uint32_t(it->second.job->Grid().output_width), uint32_t(it->second.job->Grid().output_height)};
+                    if (out.w > 0 && out.h > 0) limit = std::min(double(shownSize.w) / out.w, double(shownSize.h) / out.h);
+                }
             }
             m_shownReduction = std::min({1.0, kMaxShown / std::max(out.w, out.h), limit});
             double const dw = std::max(1.0, std::round(out.w * m_shownReduction)), dh = std::max(1.0, std::round(out.h * m_shownReduction));
@@ -248,12 +292,14 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::UpdateZoomUi()
     {
-        bool const shown = m_image != nullptr && HasImage(m_view);
+        bool const shown = ViewerHasPicture() && HasImage(m_view);
         FitButton().IsEnabled(shown);
         ActualButton().IsEnabled(shown);
         FitButton().IsChecked(shown && m_view.fit);
         ActualButton().IsChecked(shown && std::abs(m_view.zoom - 1) < 1e-6);
-        std::wstring percent = shown ? std::to_wstring(std::lround(m_view.zoom * m_shownReduction * 100)) : L"";
+        // A video's stills count in the video's output pixels, as its processed frames do (MainWindow.Player.cpp).
+        double const reduction = m_playerItem != 0 && m_playerItem == m_current ? 1.0 : m_shownReduction;
+        std::wstring percent = shown ? std::to_wstring(std::lround(m_view.zoom * reduction * 100)) : L"";
         ZoomText().Text(shown ? hstring(percent + L" %") : hstring());
         Automation::AutomationProperties::SetItemStatus(
             ViewerPanel(), shown ? StrF(m_view.fit ? L"ViewerStatusFit" : L"ViewerStatusZoom", {percent}) : hstring());
@@ -297,7 +343,7 @@ namespace winrt::SRUpscale::implementation
             SetViewerCursor(ViewCursor::Closed);
             return;
         }
-        bool const over = m_image && HasImage(m_view) && at.X >= m_view.ox && at.Y >= m_view.oy && at.X < m_view.ox + m_view.imageW * m_view.zoom &&
+        bool const over = ViewerHasPicture() && HasImage(m_view) && at.X >= m_view.ox && at.Y >= m_view.oy && at.X < m_view.ox + m_view.imageW * m_view.zoom &&
                           at.Y < m_view.oy + m_view.imageH * m_view.zoom;
         if (!over) SetViewerCursor(ViewCursor::Arrow);
         else if (!m_view.fit) SetViewerCursor(ViewCursor::Open);
@@ -395,7 +441,7 @@ namespace winrt::SRUpscale::implementation
         bool const click = !m_viewMoved;
         m_viewDragging = false;
         ViewerPanel().ReleasePointerCapture(e.Pointer());
-        if (click && m_image)
+        if (click && ViewerHasPicture())
         {
             // Tiles nearest the clicked point are computed first (UI design 5.3).
             double const z = m_view.zoom * m_shownReduction;
@@ -423,7 +469,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnViewerWheel(IInspectable const&, Input::PointerRoutedEventArgs const& e)
     {
         auto const props = e.GetCurrentPoint(ViewerPanel()).Properties();
-        if (props.IsHorizontalMouseWheel() || !m_image) return;
+        if (props.IsHorizontalMouseWheel() || !ViewerHasPicture()) return;
         auto const at = ViewerPoint(e);
         WheelZoom(m_view, props.MouseWheelDelta() / double(WHEEL_DELTA), at.X, at.Y);
         UpdateZoomUi();
@@ -437,7 +483,7 @@ namespace winrt::SRUpscale::implementation
     // content: zooms if it is over the viewer.
     bool MainWindow::ViewerWheelAt(Windows::Foundation::Point windowPoint, int delta)
     {
-        if (!m_image) return false;
+        if (!ViewerHasPicture()) return false;
         auto panel = ViewerPanel();
         auto origin = panel.TransformToVisual(nullptr).TransformPoint({0, 0});
         float const x = windowPoint.X - origin.X, y = windowPoint.Y - origin.Y;
@@ -449,10 +495,16 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
-    // Enter or Space toggles zoom, the arrow keys pan, plus and minus zoom by a wheel notch.
+    // Enter or Space toggles zoom, the arrow keys pan, plus and minus zoom by a wheel notch. A video has its own keys
+    // first (MainWindow.Player.cpp): Space plays, Left and Right step; there Shift with an arrow pans.
     void MainWindow::OnViewerKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
     {
-        if (!m_image) return;
+        if (PlayerKeyDown(e.Key(), GetKeyState(VK_SHIFT) < 0))
+        {
+            e.Handled(true);
+            return;
+        }
+        if (!ViewerHasPicture()) return;
         double const cx = m_view.viewW / 2, cy = m_view.viewH / 2;
         double const stepX = m_view.viewW / 10, stepY = m_view.viewH / 10;
         switch (static_cast<int>(e.Key()))

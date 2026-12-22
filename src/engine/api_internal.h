@@ -8,7 +8,6 @@
 
 #include "common.h"
 #include "srup.h"
-#include "tiling.h"
 
 namespace srup {
 
@@ -22,11 +21,6 @@ private:
     srup_status status_;
 };
 
-// The grid a caller's srup_grid describes (whole-picture or tiled; throws std::invalid_argument), and the struct of
-// a grid.
-Grid grid_from_struct(const srup_grid& g);
-srup_grid grid_to_struct(const Grid& g);
-
 // Records the message for srup_last_error_message on this thread and returns s.
 srup_status api_fail(srup_status s, const std::string& msg);
 void api_clear_error();
@@ -36,6 +30,10 @@ void api_set_message(const std::string& msg);
 srup_status api_status_from_current_exception();
 // True for CUDA errors after which the context is unusable.
 bool is_sticky_cuda_error(cudaError_t e);
+
+// The C struct of an engine grid.
+struct Grid;
+srup_grid grid_struct(const Grid& g);
 
 // Runs f (returning srup_status) with every exception mapped to a status.
 template <typename F>

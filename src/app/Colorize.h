@@ -65,7 +65,8 @@ namespace srup_app
         ~Colorizers(); // frees the loaded model: before the device is released
 
         // Lists every *.safetensors of `folder` (with a trailing backslash) whose metadata says it is a colorizer, in
-        // name order, from the file header only (nothing is loaded). Returns how many.
+        // name order, from the file header only (nothing is loaded). Returns how many. Called again (a colorizer
+        // downloaded), it adds the new files and keeps the entries there; UI thread only, safe beside a prediction.
         size_t Scan(EngineApi const& api, std::wstring const& folder);
 
         std::vector<Entry> const& Entries() const { return m_entries; }

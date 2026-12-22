@@ -1,4 +1,5 @@
-// The ImageSR diffusion transformer (50 blocks, width 2560) on the GPU, BF16 weights and activations.
+// The ImageSR diffusion transformer on the GPU: the 4B model (50 blocks, width 2560, BF16 weights and activations)
+// and Flash (47 blocks of their own widths, float32 residual stream, bridge, neighbourhood attention).
 #pragma once
 
 #include <filesystem>
@@ -31,8 +32,10 @@ Int8Path parse_int8_path(const std::string& name);
 
 class Transformer {
 public:
-    static constexpr int kLatent = 128;  // latent tile edge
+    static constexpr int kLatent = 128;  // latent edge of a 1024 px tile
     static constexpr int kTokens = (kLatent / 2) * (kLatent / 2);
+    static constexpr int kMaxLatent = 144;  // the largest latent edge (1152 px tiles)
+    static constexpr int kMaxTokens = (kMaxLatent / 2) * (kMaxLatent / 2);
 
     explicit Transformer(const std::filesystem::path& file, Int8Path int8 = Int8Path::Fused);
     // Two-phase form: open() loads into an empty transformer; if it throws, the object keeps what was loaded so far,
@@ -46,17 +49,19 @@ public:
     // Index of t in the file's baked timesteps; throws if t is not baked.
     int timestep_index(float t) const;
 
-    // lq: device fp32 planar [16, 128, 128] (scaled latent); pred: fp32 planar [16, 128, 128]. Not for Flash.
-    void predict(const float* lq, float t, float* pred, cudaStream_t stream);
+    // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w even, at most
+    // kMaxLatent.
+    void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream);
+    void predict(const float* lq, float t, float* pred, cudaStream_t stream) {
+        predict(lq, kLatent, kLatent, t, pred, stream);
+    }
 
-    // Flash (generation 'F') only: the whole latent in one pass. lq: device fp32 planar [16, lh, lw], lh and lw even
-    // and at least 2; pred: the same shape. Scratch grows with lh * lw (see flash_scratch_bytes).
-    bool flash() const { return info_.generation == 'F'; }
-    void predict_whole(const float* lq, int lh, int lw, float t, float* pred, cudaStream_t stream);
-    // Device scratch of predict_whole for a latent of lh x lw (the arena lease; attention needs none of its own).
-    static uint64_t flash_scratch_bytes(const TransformerInfo& info, int lh, int lw, bool w8a8);
-    // Test switch: the float32 neighbourhood attention kernel instead of the tensor-core one.
-    void set_flash_naive_attention(bool on) { flash_naive_ = on; }
+    // Flash over the whole picture (flash_pipeline.h): lq and pred as predict, h and w even and at most
+    // kFlashMaxLatent (a result of 8192 x 8192, the largest the model card names). The scratch grows with h * w.
+    static constexpr int kFlashMaxLatent = 1024;
+    void predict_whole(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream);
+    // predict_whole's lease of the scratch arena for an h x w latent.
+    static uint64_t flash_scratch_bytes(const TransformerInfo& info, int h, int w, bool w8a8);
 
     // Test aid: when set, predict() stores intermediate tensors under the reference's dump names.
     void set_debug_dump(SafeTensorsWriter* w, std::vector<int> blocks) {
@@ -67,16 +72,51 @@ public:
     // The scratch memory, by default the transformer's own; the upscaler gives the VAE and the transformer the same.
     void set_arena(std::shared_ptr<SharedArena> a) { arena_ = std::move(a); }
     void set_attention(AttentionKind k) { attention_ = k; }
+    // CUDA graphs: a predict() whose tile size, timestep, buffers and scratch match one of the last few replays
+    // that pass as one captured graph instead of launching its 650 or so kernels one by one (bit-identical; about
+    // 2 ms less per 1024 tile). Cancelling then takes effect between passes. On by default.
+    void set_graphs(bool on) { graphs_on_ = on; }
 
 private:
     CancelPoints cancel_points_{2};
+    // the captured passes, most recent first; the private stream they are captured on (callers may pass the legacy
+    // default stream, which cannot be captured)
+    struct GraphKey {
+        int lh = 0, lw = 0, idx = 0;
+        const float* lq = nullptr;
+        const float* pred = nullptr;
+        const char* scratch = nullptr;
+        AttentionKind attention = AttentionKind::Mea;
+        bool operator==(const GraphKey&) const = default;
+    };
+    class GraphCache {
+    public:
+        GraphCache() = default;
+        ~GraphCache();
+        GraphCache(const GraphCache&) = delete;
+        GraphCache& operator=(const GraphCache&) = delete;
+        cudaGraphExec_t find(const GraphKey& k);
+        void add(const GraphKey& k, cudaGraphExec_t exec);
+        cudaStream_t capture_stream();
+
+    private:
+        static constexpr size_t kEntries = 4;
+        std::vector<std::pair<GraphKey, cudaGraphExec_t>> entries_;
+        cudaStream_t stream_ = nullptr;
+    };
+    GraphCache graphs_;
+    bool graphs_on_ = true;
+    bool capturing_ = false;  // while capturing: no cancel points (they synchronize on events)
+    void cancel_point(cudaStream_t stream) {
+        if (!capturing_) cancel_points_.point(stream);
+    }
+    // the kernels of one pass, on the scratch already laid out by predict()
+    void predict_pass(const float* lq, int lh, int lw, int idx, float* pred, cudaStream_t stream);
     struct Block {
-        // Flash: each block's head count and feed-forward width (the 4B: heads_ and F_); the attention's inner width
-        // I = heads * 128 (the 4B: D)
-        int heads = 0, F = 0;
+        int heads = 0, ff = 0;      // this block's attention heads and feed-forward width (I = heads x 128)
         DeviceBuffer qkv_w, qkv_b;  // [3I, D], [3I]
         DeviceBuffer o_w, o_b;      // [D, I], [D]
-        DeviceBuffer ff_in, ff_out; // [F, D], [D, F]
+        DeviceBuffer ff_in, ff_out; // [ff, D], [D, ff]
         // W8A8: the same four weights in INT8 ([N, K], rotated) with one fp32 scale per output row
         DeviceBuffer qkv_q, o_q, ffi_q, ffo_q;
         DeviceBuffer qkv_s, o_s, ffi_s, ffo_s;
@@ -86,11 +126,19 @@ private:
     };
     void load(const SafeTensors& st, Int8Path int8);
     void linear(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws,
-                const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream, int M = kTokens);
-    // A per-tile BF16 linear (kTokens rows, Flash: M) on the library linear_backend() names.
-    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int N, int K, cudaStream_t stream,
-                     int M = kTokens);
-    void attention(const bf16* qkv, bf16* out, cudaStream_t stream);
+                const bf16* bias, bf16* Y, int L, int N, int K, cudaStream_t stream);
+    // gelu(linear(X)) without bias, the feed-forward input: with INT8 weights the GELU runs in the GEMM's epilogue
+    void linear_gelu(const bf16* X, const DeviceBuffer& w, const DeviceBuffer& wq, const DeviceBuffer& ws, bf16* Y,
+                     int L, int N, int K, cudaStream_t stream);
+    // A per-tile BF16 linear (L token rows) on the library linear_backend() names.
+    void tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int L, int N, int K,
+                     cudaStream_t stream);
+    void attention(const bf16* qkv, bf16* out, int L, cudaStream_t stream);
+    // Flash's blocks on the float32 residual x32_ (tokens th x tw, timestep row idx), ending with the output
+    // LayerNorm (modulation final_mod) of the last block's result in h_.
+    void flash_blocks(int th, int tw, int idx, const bf16* final_mod, cudaStream_t stream);
+    // The RoPE table for an h x w token grid (rebuilt when the grid changes).
+    void rope_for(int th, int tw, cudaStream_t stream);
     void tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,
              cudaStream_t stream);
     bool tap_block(int b) const;
@@ -103,10 +151,10 @@ private:
     DeviceBuffer emb_w_, emb_b_;   // [D, 64], [D]
     DeviceBuffer out_w_, out_b_;   // [64, D], [64]
     DeviceBuffer out_mod_;         // BF16 [T, 2D]: shift, scale
-    DeviceBuffer rope_;            // float2 [kTokens, 64] (not Flash: its table is per picture, in the arena)
-    DeviceBuffer bridge_w_, bridge_b_;  // Flash: BF16 [D, D], fp32 [D]
+    DeviceBuffer bridge_w_, bridge_b_;  // Flash: BF16 [D, D] and [D], added before block kFlashBridgeBlock
+    DeviceBuffer rope_;            // float2 [tokens, 64] of the last grid, room for kMaxTokens
+    int rope_h_ = 0, rope_w_ = 0;
     std::vector<Block> blocks_;
-    bool flash_naive_ = false;
 
     // scratch: one lease of the arena per predict(), laid out in a fixed order
     std::shared_ptr<SharedArena> arena_ = std::make_shared<SharedArena>();
@@ -114,6 +162,7 @@ private:
          *tok_out_ = nullptr;
     int8_t* xq_ = nullptr;
     float *xs_ = nullptr, *scores_ = nullptr, *v32_ = nullptr, *o32_ = nullptr, *lse_ = nullptr;
+    float* x32_ = nullptr;  // Flash: the float32 residual stream [L, D]
     void* att8_ = nullptr;
     // a workspace only for the stream-K test kernels (--gemm cutlass-sk): the default linears and the attention's
     // float32 products need none

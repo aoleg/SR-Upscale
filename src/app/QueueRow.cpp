@@ -13,6 +13,13 @@ namespace winrt::SRUpscale::implementation
         m_changed(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs(L"StateText"));
     }
 
+    void QueueRow::Resumable(bool value)
+    {
+        if (value == m_resumable) return;
+        m_resumable = value;
+        m_changed(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs(L"Resumable"));
+    }
+
     hstring QueueRow::ToString() const
     {
         std::wstring s(m_name);

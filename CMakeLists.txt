@@ -7,7 +7,7 @@ if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
     set(CMAKE_CUDA_ARCHITECTURES 86 89 120)
 endif()
 
-project(SRUpscale VERSION 0.2.5 LANGUAGES CXX CUDA)
+project(SRUpscale VERSION 0.3.4 LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,7 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
 option(SRUP_FLASH_ATTENTION "Build the FlashAttention-2 forward kernel" ON)
 option(SRUP_INT8 "Build the fused INT8 ConvRot path (comfy-kitchen kernels)" ON)
+option(SRUP_CONVROT_FAST "With SRUP_INT8: comfy-kitchen's fast ConvRot quantizer for rows of 3072 to 16384 columns" ON)
 
 find_package(CUDAToolkit 12.8 REQUIRED)
 
@@ -33,8 +34,12 @@ include(cmake/KernelCache.cmake)
 # libwebp for lossless WebP output
 include(cmake/libwebp.cmake)
 
+# FFmpeg (LGPL, shared, delay-loaded) for the video module
+include(cmake/ffmpeg.cmake)
+
 add_subdirectory(src/engine)
 add_subdirectory(src/dll)
+add_subdirectory(src/video)
 add_subdirectory(src/cli)
 
 # The deliverable folder, filled by the release preset: the command-line program and the licence texts at the top, the engine DLL in res\ beside the desktop application (src\app\build-app.cmd puts
@@ -60,7 +65,7 @@ if(SRUP_RELEASE_DIR)
         ${SRUP_COLORIZE_COPY}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
-                "${CMAKE_SOURCE_DIR}/TRAIN.md" "${SRUP_RELEASE_DIR}"
+                "${CMAKE_SOURCE_DIR}/TRAIN.md" "${CMAKE_SOURCE_DIR}/VIDEO.md" "${SRUP_RELEASE_DIR}"
         # the README's pictures, at the same relative path as in the repository
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/img" "${SRUP_RELEASE_DIR}/img"
         DEPENDS srupscale srupengine
@@ -73,6 +78,9 @@ if(SRUP_RELEASE_DIR)
 endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/apihost/CMakeLists.txt)
     add_subdirectory(tests/apihost)
+endif()
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/video/CMakeLists.txt)
+    add_subdirectory(tests/video)
 endif()
 # Unit tests that need no GPU (tests/unit); run them with ctest from the build folder
 option(SRUP_TESTS "Build the unit tests in tests/unit" OFF)

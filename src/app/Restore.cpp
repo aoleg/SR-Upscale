@@ -278,6 +278,8 @@ namespace srup_app
             r.hasOverlap = true;
             r.overlap = ov->number;
         }
+        r.tilingName = StringOr(root.Path({"upscale", "tiling"}));
+        r.tiling = r.tilingName.rfind("fitted", 0) == 0 ? Tiling::Fitted : Tiling::Grid1024;
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
         o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);
@@ -350,6 +352,7 @@ namespace srup_app
         r.modelGeneration = StringOr(root.Path({"model", "generation"}));
         r.engineAttention = StringOr(root.Path({"engine", "attention"}));
         r.engineInt8 = StringOr(root.Path({"engine", "int8_path"}));
+        r.vaePrecision = StringOr(root.Path({"vae", "precision"}), "bf16") == "fp16" ? "fp16" : "bf16";
         r.outputWidth = int32_t(IntIn(NumberOr(root.Path({"output", "width"}), 0), 0, INT32_MAX));
         r.outputHeight = int32_t(IntIn(NumberOr(root.Path({"output", "height"}), 0), 0, INT32_MAX));
         // The same limits as the settings file: whatever a damaged or hand-made record says, the options are valid.

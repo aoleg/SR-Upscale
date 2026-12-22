@@ -34,15 +34,17 @@
 #include "upscaler.h"
 #include "w8a8.h"
 #include "model_info.h"
-#include "na2d_attention.h"
 #include "safetensors.h"
 #include "vae.h"
-#include <random>
+#include "wavelet.h"
+#include "flash_kernels.h"
 
 #include "../app/ResultNames.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
+
+int cmd_video(const std::vector<std::string>& args); // video_cmd.cpp
 
 namespace {
 
@@ -281,14 +283,38 @@ void print_vae_profile(const std::vector<std::vector<Vae::ProfileEntry>>& runs) 
     std::printf("total\t%.3f\n", total);
 }
 
+// --vae-precision fp16|bf16 (default fp16)
+VaePrecision vae_precision_opt(const Opts& o) {
+    const std::string p = o.get("vae-precision", "fp16");
+    if (p == "fp16") return VaePrecision::Fp16;
+    if (p == "bf16") return VaePrecision::Bf16;
+    throw UsageError("--vae-precision takes fp16 or bf16", false);
+}
+
+// --tile-pipeline on|off (default on): srup_run_options.tile_pipeline
+int32_t tile_pipeline_opt(const Opts& o) {
+    const std::string p = o.get("tile-pipeline", "on");
+    if (p == "on") return 1;
+    if (p == "off") return 0;
+    throw UsageError("--tile-pipeline takes on or off", false);
+}
+
+// --check-finite: the count of values that are not finite in the VAE's tensors of the last pass
+void report_finite(Vae& vae, bool on) {
+    if (on) std::printf("non-finite values in the VAE's tensors (%s): %llu\n", vae_precision_name(vae.precision()),
+                        vae.nonfinite());
+}
+
 int cmd_vae_encode(const std::vector<std::string>& args) {
-    Opts o = parse_opts("vae-encode", args, {"exact-input", "profile"}, {"in", "key", "vae", "dump", "reps", "out"});
+    Opts o = parse_opts("vae-encode", args, {"exact-input", "profile", "check-finite"},
+                        {"in", "key", "vae", "dump", "reps", "out", "vae-precision"});
     std::vector<int64_t> shape;
     DeviceBuffer rgb = load_f32(o.need("in"), o.get("key", "bicubic"), &shape);
     const int H = static_cast<int>(shape[shape.size() - 2]), W = static_cast<int>(shape.back());
-    Vae vae(upath(o.need("vae")));
+    Vae vae(upath(o.need("vae")), vae_precision_opt(o));
     vae.set_exact_input(o.has("exact-input"));
     vae.set_profile(o.has("profile"));
+    vae.set_check_finite(o.has("check-finite"));
     SafeTensorsWriter dbg;
     if (o.has("dump")) vae.set_debug_dump(&dbg);
     DeviceBuffer mode(static_cast<size_t>(16) * (H / 8) * (W / 8) * 2), lq(static_cast<size_t>(16) * (H / 8) * (W / 8) * 4);
@@ -307,6 +333,7 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
     }
     print_vae_timing("encode", W, H, times, resident);
     if (o.has("profile")) print_vae_profile(prof);
+    report_finite(vae, o.has("check-finite"));
     SafeTensorsWriter w;
     auto m = download_bf16(mode.as<bf16>(), mode.bytes() / 2);
     w.add("latent_mode", DType::BF16, {1, 16, H / 8, W / 8}, m.data(), m.size() * 2);
@@ -317,12 +344,13 @@ int cmd_vae_encode(const std::vector<std::string>& args) {
 }
 
 int cmd_vae_decode(const std::vector<std::string>& args) {
-    Opts o = parse_opts("vae-decode", args, {"profile"}, {"in", "key", "vae", "reps", "out"});
+    Opts o = parse_opts("vae-decode", args, {"profile", "check-finite"}, {"in", "key", "vae", "reps", "out", "vae-precision"});
     std::vector<int64_t> shape;
     DeviceBuffer z = load_f32(o.need("in"), o.get("key", "corrected"), &shape);
     const int h = static_cast<int>(shape[shape.size() - 2]), w = static_cast<int>(shape.back());
-    Vae vae(upath(o.need("vae")));
+    Vae vae(upath(o.need("vae")), vae_precision_opt(o));
     vae.set_profile(o.has("profile"));
+    vae.set_check_finite(o.has("check-finite"));
     DeviceBuffer rgb(static_cast<size_t>(3) * 64 * h * w * 4);
     const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     const size_t resident = mem_stats().current;
@@ -339,6 +367,7 @@ int cmd_vae_decode(const std::vector<std::string>& args) {
     }
     print_vae_timing("decode", 8 * w, 8 * h, times, resident);
     if (o.has("profile")) print_vae_profile(prof);
+    report_finite(vae, o.has("check-finite"));
     SafeTensorsWriter wr;
     wr.add_f32("decoded", {1, 3, 8 * h, 8 * w}, download_f32(rgb.as<float>(), rgb.bytes() / 4));
     wr.write(upath(o.need("out")));
@@ -383,125 +412,21 @@ const char* precision_label(const Transformer& tr) {
     return tr.w8a8() ? "INT8 ConvRot, W8A8 (INT8 weights resident)" : "INT8 ConvRot, dequantized to BF16 at load";
 }
 
-// predict with a Flash transformer: any latent of even sides, in one pass (--attention naive: the float32
-// neighbourhood attention kernel)
-int predict_flash(const Opts& o, Transformer& tr, DeviceBuffer& lq, const std::vector<int64_t>& shape, float t) {
-    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] >= 2 && shape[3] >= 2 &&
-                     shape[2] % 2 == 0 && shape[3] % 2 == 0,
-                 "predict: a Flash input latent must be [1, 16, h, w] with h and w even");
-    SRUP_REQUIRE(!o.has("graph"), "predict: --graph is for the 4B transformer");
-    const std::string att = o.get("attention", "");
-    SRUP_REQUIRE(att.empty() || att == "naive" || att == "na",
-                 "predict: a Flash transformer takes --attention naive or na (the default)");
-    tr.set_flash_naive_attention(att == "naive");
-    const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
-    SafeTensorsWriter dbg;
-    if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,34,35,46")));
-    const size_t n = static_cast<size_t>(16) * lh * lw;
-    DeviceBuffer pred(n * 4), corr(n * 4);
-    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
-    double best = 1e9;
-    for (int r = 0; r < reps; ++r) {
-        if (r == 1) tr.set_debug_dump(nullptr, {});
-        SRUP_CUDA(cudaDeviceSynchronize());
-        Stopwatch sw;
-        tr.predict_whole(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr);
-        SRUP_CUDA(cudaDeviceSynchronize());
-        best = std::min(best, sw.seconds());
-    }
-    dit_correct(lq.as<float>(), pred.as<float>(), t, corr.as<float>(), n, nullptr);
-    std::printf("predict t=%g, latent %d x %d (%d tokens): %.1f ms (best of %d), engine peak %.2f GiB, scratch %.2f GiB\n",
-                t, lh, lw, (lh / 2) * (lw / 2), best * 1e3, reps, mem_stats().peak / 1073741824.0,
-                Transformer::flash_scratch_bytes(tr.info(), lh, lw, tr.w8a8()) / 1073741824.0);
-    SafeTensorsWriter w;
-    const std::vector<int64_t> lshape = {1, 16, lh, lw};
-    w.add_f32("prediction", lshape, download_f32(pred.as<float>(), n));
-    w.add_f32("corrected", lshape, download_f32(corr.as<float>(), n));
-    w.write(upath(o.need("out")));
-    if (o.has("dump")) dbg.write(upath(o.get("dump")));
-    return 0;
-}
-
-// na-check: the tensor-core neighbourhood attention against the float32 kernel on random inputs (test aid)
-int cmd_na_check(const std::vector<std::string>& args) {
-    Opts o = parse_opts("na-check", args, {}, {"sizes", "heads", "reps", "gpu", "sharpness"});
-    const int heads = static_cast<int>(int_opt(o, "heads", 4, 1, 64));
-    const int reps = static_cast<int>(int_opt(o, "reps", 5, 1, 1000));
-    if (o.has("gpu")) SRUP_CUDA(cudaSetDevice(static_cast<int>(int_opt(o, "gpu", 0, 0, 64))));
-    std::vector<std::pair<int, int>> sizes;
-    {
-        std::string s = o.get("sizes", "31x31,40x57,68x76,128x128,1x1,2x9,7x30,16x16,33x8");
-        size_t p = 0;
-        while (p < s.size()) {
-            size_t e = s.find(',', p);
-            if (e == std::string::npos) e = s.size();
-            const std::string item = s.substr(p, e - p);
-            const size_t x = item.find('x');
-            SRUP_REQUIRE(x != std::string::npos, "na-check: sizes look like 31x31,40x57");
-            sizes.emplace_back(std::stoi(item.substr(0, x)), std::stoi(item.substr(x + 1)));
-            p = e + 1;
-        }
-    }
-    const int I = heads * 128;
-    // --sharpness k multiplies the scores: at 8 each query's weight sits on a few keys, so a key wrongly in or out of
-    // a window shows at full size
-    const float scale = static_cast<float>(real_opt(o, "sharpness", 1.0, 0.01, 100.0) / std::sqrt(128.0));
-    std::mt19937 rng(1234);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
-    int bad = 0;
-    for (const auto& [h, w] : sizes) {
-        const size_t L = static_cast<size_t>(h) * w;
-        std::vector<float> host(L * 3 * I);
-        for (auto& v : host) v = nd(rng);
-        DeviceBuffer qkv = upload_vec(to_bf16_host(host));
-        DeviceBuffer a(L * I * 2), b(L * I * 2);
-        const bf16* q = qkv.as<bf16>();
-        na2d_attention_bf16(q, q + I, q + 2 * I, 3 * I, a.as<bf16>(), I, h, w, heads, scale, true, nullptr);
-        double best = 1e9;
-        for (int r = 0; r < reps; ++r) {
-            SRUP_CUDA(cudaDeviceSynchronize());
-            Stopwatch sw;
-            na2d_attention_bf16(q, q + I, q + 2 * I, 3 * I, b.as<bf16>(), I, h, w, heads, scale, false, nullptr);
-            SRUP_CUDA(cudaDeviceSynchronize());
-            best = std::min(best, sw.seconds());
-        }
-        std::vector<uint16_t> ha(L * I), hb(L * I);
-        SRUP_CUDA(cudaMemcpy(ha.data(), a.get(), ha.size() * 2, cudaMemcpyDeviceToHost));
-        SRUP_CUDA(cudaMemcpy(hb.data(), b.get(), hb.size() * 2, cudaMemcpyDeviceToHost));
-        auto f = [](uint16_t u) {
-            const uint32_t x = static_cast<uint32_t>(u) << 16;
-            float r;
-            std::memcpy(&r, &x, 4);
-            return r;
-        };
-        double max_d = 0, sum_d = 0, sum_a = 0;
-        size_t nan = 0;
-        for (size_t i = 0; i < ha.size(); ++i) {
-            const float x = f(ha[i]), y = f(hb[i]);
-            if (!std::isfinite(y)) ++nan;
-            const double d = std::fabs(static_cast<double>(x) - y);
-            max_d = std::max(max_d, d);
-            sum_d += d;
-            sum_a += std::fabs(x);
-        }
-        const bool ok = nan == 0 && max_d < 0.02 * std::max(1.0, sum_a / ha.size() / 0.05);
-        bad += !ok;
-        std::printf("%4d x %-4d window %2d, %d heads: max |diff| %.5f, mean |diff| %.6f (mean |out| %.4f), %zu not "
-                    "finite, tensor cores %.3f ms  %s\n",
-                    h, w, na2d_window(h, w), heads, max_d, sum_d / ha.size(), sum_a / ha.size(), nan, best * 1e3,
-                    ok ? "ok" : "FAILED");
-    }
-    return bad ? 1 : 0;
-}
-
 // predict on a dumped tile: lq -> prediction, corrected latent, optionally the decoded tile
 int cmd_predict(const std::vector<std::string>& args) {
-    Opts o = parse_opts("predict", args, {"graph"},
+    Opts o = parse_opts("predict", args, {"graph", "no-graphs"},
                         {"in", "key", "t", "gemm", "transformer", "int8", "attention", "dump", "dump-blocks", "reps", "vae",
+                         "vae-precision",
                          "out"});
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
     DeviceBuffer lq = load_f32(in, o.get("key", "lq"), &shape);
+    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] > 0 && shape[3] > 0 &&
+                     shape[2] % 2 == 0 && shape[3] % 2 == 0 && shape[2] <= Transformer::kMaxLatent &&
+                     shape[3] <= Transformer::kMaxLatent,
+                 "predict: input latent must be [1, 16, h, w], h and w even and at most " +
+                     std::to_string(Transformer::kMaxLatent));
+    const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
     float t = 0.f;
     if (o.has("t")) {
         t = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
@@ -516,14 +441,12 @@ int cmd_predict(const std::vector<std::string>& args) {
     Transformer tr(upath(o.need("transformer")), int8_path(o));
     std::printf("transformer: generation %c, %zu timesteps, %s, weights %.2f GiB, load %.1f s\n", tr.info().generation,
                 tr.info().timesteps.size(), precision_label(tr), tr.weight_bytes() / 1073741824.0, load_sw.seconds());
-    if (tr.flash()) return predict_flash(o, tr, lq, shape, t);
-    SRUP_REQUIRE(shape.size() == 4 && shape[1] == 16 && shape[2] == Transformer::kLatent &&
-                     shape[3] == Transformer::kLatent,
-                 "predict: input latent must be [1, 16, 128, 128]");
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
+    // --no-graphs: every pass launched kernel by kernel; the --graph trial compares against exactly that
+    tr.set_graphs(!o.has("no-graphs") && !o.has("graph"));
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
-    const size_t n = static_cast<size_t>(16) * Transformer::kLatent * Transformer::kLatent;
+    const size_t n = static_cast<size_t>(16) * lh * lw;
     DeviceBuffer pred(n * 4), corr(n * 4);
     const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 100000));
     double best = 1e9;
@@ -531,7 +454,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         if (r == 1) tr.set_debug_dump(nullptr, {});
         SRUP_CUDA(cudaDeviceSynchronize());
         Stopwatch sw;
-        tr.predict(lq.as<float>(), t, pred.as<float>(), nullptr);
+        tr.predict(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
         best = std::min(best, sw.seconds());
     }
@@ -549,7 +472,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         for (int r = 0; r < std::max(reps, 3); ++r) {
             SRUP_CUDA(cudaDeviceSynchronize());
             Stopwatch sw;
-            tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+            tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
             SRUP_CUDA(cudaStreamSynchronize(cs));
             eager = std::min(eager, sw.seconds());
         }
@@ -557,7 +480,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         cudaGraph_t graph = nullptr;
         cudaGraphExec_t exec = nullptr;
         SRUP_CUDA(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal));
-        tr.predict(lq.as<float>(), t, gp.as<float>(), cs);
+        tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
         SRUP_CUDA(cudaStreamEndCapture(cs, &graph));
         SRUP_CUDA(cudaGraphInstantiate(&exec, graph, 0));
         const double cap_ms = cap_sw.seconds() * 1e3;
@@ -583,17 +506,17 @@ int cmd_predict(const std::vector<std::string>& args) {
         SRUP_CUDA(cudaStreamDestroy(cs));
     }
     SafeTensorsWriter w;
-    const std::vector<int64_t> lshape = {1, 16, Transformer::kLatent, Transformer::kLatent};
+    const std::vector<int64_t> lshape = {1, 16, lh, lw};
     w.add_f32("prediction", lshape, download_f32(pred.as<float>(), n));
     w.add_f32("corrected", lshape, download_f32(corr.as<float>(), n));
     if (o.has("vae")) {
         tr.release_scratch();
-        Vae vae(upath(o.get("vae")));
-        const int H = 8 * Transformer::kLatent;
-        DeviceBuffer rgb(static_cast<size_t>(3) * H * H * 4);
-        vae.decode(corr.as<float>(), Transformer::kLatent, Transformer::kLatent, rgb.as<float>(), nullptr);
+        Vae vae(upath(o.get("vae")), vae_precision_opt(o));
+        const int H = 8 * lh, W = 8 * lw;
+        DeviceBuffer rgb(static_cast<size_t>(3) * H * W * 4);
+        vae.decode(corr.as<float>(), lh, lw, rgb.as<float>(), nullptr);
         SRUP_CUDA(cudaDeviceSynchronize());
-        w.add_f32("decoded", {1, 3, H, H}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * H));
+        w.add_f32("decoded", {1, 3, H, W}, download_f32(rgb.as<float>(), static_cast<size_t>(3) * H * W));
     }
     w.write(upath(o.need("out")));
     if (o.has("dump")) dbg.write(upath(o.get("dump")));
@@ -606,7 +529,8 @@ const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-r
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
-                                                 "colorize-local-batch", "out-dir", "suffix", "type"};
+                                                 "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
+                                                 "vae-precision", "tile-pipeline"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -865,18 +789,11 @@ std::string json_escape(const std::string& s) {
 // What `upscale` sets once for any number of pictures: the job settings and the devices.
 struct UpscaleSetup {
     srup_job_settings js{};
+    bool auto_tiling = true;  // --tiling auto: fitted tiles, or the whole picture when the engine chooses it
     std::vector<int> gpus;
     std::string int8;
-    bool flash = false;  // a Flash transformer: whole-picture jobs on one GPU
+    srup_vae_precision vae_precision = SRUP_VAE_FP16;
 };
-
-// Flash upscales the whole picture on one GPU: the first of --gpu.
-void one_gpu_for_flash(UpscaleSetup& s) {
-    if (!s.flash || s.gpus.size() <= 1) return;
-    std::fprintf(stderr, "note: a Flash transformer upscales the whole picture on one GPU: GPU %d, the first of --gpu\n",
-                 s.gpus[0]);
-    s.gpus.resize(1);
-}
 
 UpscaleSetup upscale_setup(const Opts& o) {
     UpscaleSetup s;
@@ -888,15 +805,17 @@ UpscaleSetup upscale_setup(const Opts& o) {
     s.js.attention = attention_enum(o.get("attention", default_attention()));
     s.js.exact_input = o.has("exact-input") ? 1 : 0;
     s.js.seed = int_opt(o, "seed", 0, INT64_MIN, INT64_MAX);
+    {
+        const std::string tl = o.get("tiling", "auto");
+        s.auto_tiling = tl == "auto";
+        if (tl == "auto" || tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
+        else if (tl == "grid1024") s.js.tiling = SRUP_TILING_GRID1024;
+        else if (tl == "whole") s.js.tiling = SRUP_TILING_WHOLE;
+        else throw UsageError("--tiling takes auto, fitted, grid1024 or whole", false);
+    }
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
-    if (o.has("transformer")) {  // a Flash transformer upscales the whole picture at once: whole-picture jobs
-        srup_file_info ti;
-        srup_file_info_init(&ti);
-        if (srup_identify_file(upath(o.get("transformer")).wstring().c_str(), &ti) == SRUP_OK &&
-            ti.generation == SRUP_GEN_FLASH)
-            s.flash = true, s.js.whole_picture = 1;
-    }
+    s.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
     return s;
 }
 
@@ -953,6 +872,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
     eo.transformer_path = tpath.c_str();
     eo.vae_path = vpath.c_str();
     eo.int8 = s.int8 == "dequant" ? SRUP_INT8_DEQUANT : SRUP_INT8_FUSED;
+    eo.vae_precision = s.vae_precision;
     eo.device = s.gpus[0];
     if (s.gpus.size() > 1) {
         eo.devices = s.gpus.data();
@@ -986,6 +906,11 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
         std::printf("transformer: %s, engine weights and tables %.2f GiB on %zu GPUs (%s GiB)\n", label,
                     mem0.weights / 1073741824.0, s.gpus.size(), each.c_str());
     }
+    {
+        srup_vae_precision vp = SRUP_VAE_FP16;
+        api_check(srup_engine_get_vae_precision(eng, &vp), "VAE precision");
+        std::printf("vae: %s\n", srup_vae_precision_name(vp));
+    }
     std::fflush(stdout);  // the models are loaded: visible at once also when the output goes to a file or pipe
     le.t_load = sw.seconds();
     return le;
@@ -993,6 +918,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
 
 struct UpscaleResult {
     int W = 0, H = 0;
+    bool whole = false;  // the whole picture at once (Flash), not tiles
     TileTotals tt;
     double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0;
     srup_engine_memory mem{};
@@ -1000,16 +926,35 @@ struct UpscaleResult {
 
 // The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,
 // `chroma` holds the colour predicted before the engine loaded, or `colorize_now` predicts it after the run.
-UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, Prepared& p, const std::string& in,
+UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling, Prepared& p, const std::string& in,
                               const std::string& out, const OutputType& out_type, SourceChroma& chroma,
                               const std::function<void()>& colorize_now) {
     UpscaleResult r;
     srup_image* img = p.img.get();
+    {  // fitted tiles: the engine may take the whole picture at once instead (Flash, by the card's total memory)
+        srup_job_settings js{};
+        js.size = sizeof js;
+        api_check(srup_job_get_settings(p.job.get(), &js), "settings");
+        srup_grid g0{};
+        g0.size = sizeof g0;
+        api_check(srup_job_get_grid(p.job.get(), &g0), "grid");
+        srup_tiling plan = js.tiling;
+        if (auto_tiling)
+            api_check(srup_engine_choose_tiling(eng, g0.width, g0.height, g0.scale, js.tiling, &plan), "tiling");
+        if (plan != js.tiling) {
+            js.tiling = plan;
+            srup_job* whole = nullptr;
+            api_check(srup_job_create(img, &js, &whole), "job");
+            p.job.reset(whole);
+        }
+        r.whole = plan == SRUP_TILING_WHOLE;
+    }
     srup_job* job = p.job.get();
     Stopwatch sw;
     api_check(srup_engine_reset_peak(eng), "reset peak");
     srup_run_options ro;
     srup_run_options_init(&ro);
+    ro.tile_pipeline = tile_pipeline_opt(o);
     ro.user = &r.tt;
     ro.on_tile = [](void* user, srup_job*, const srup_tile_result* t) {
         auto* tt = static_cast<TileTotals*>(user);
@@ -1143,24 +1088,18 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
     const srup_job_settings& js = s.js;
     const TileTotals& tt = r.tt;
     const float t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
-    if (js.whole_picture) {
-        std::printf("%dx%d -> %dx%d, x%d, t=%f, the whole picture in one pass (Flash)\n", p.W0, p.H0, r.W, r.H, js.scale,
-                    t);
-        std::printf("time: read %.2f s, load models %.2f s, upscale %.2f s (bicubic %.2f, encode %.2f, predict %.2f, "
-                    "decode and colour fix %.2f), copy %.2f s, write %.2f s, total %.2f s\n",
-                    p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
-                    tt.decode / 1e3, r.t_blend, r.t_save, total_s);
-    } else {
+    if (r.whole)
+        std::printf("%dx%d -> %dx%d, x%d, t=%f, the whole picture at once\n", p.W0, p.H0, r.W, r.H, js.scale, t);
+    else
         std::printf("%dx%d -> %dx%d, x%d, t=%f, %d tiles\n", p.W0, p.H0, r.W, r.H, js.scale, t, tt.tiles);
-        std::printf("time: read %.2f s, load models %.2f s, tiles %.2f s (bicubic %.2f, encode %.2f, predict %.2f, decode %.2f), "
-                    "blend %.2f s, write %.2f s, total %.2f s\n",
-                    p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
-                    tt.decode / 1e3, r.t_blend, r.t_save, total_s);
-    }
+    std::printf("time: read %.2f s, load models %.2f s, tiles %.2f s (bicubic %.2f, encode %.2f, predict %.2f, decode %.2f), "
+                "blend %.2f s, write %.2f s, total %.2f s\n",
+                p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
+                tt.decode / 1e3, r.t_blend, r.t_save, total_s);
     if (o.has("colorize"))
         std::printf("colorize: prediction %.1f ms, apply to %dx%d %.1f ms (in the blend time), strength %.2f, tone %.2f\n",
                     chroma.predict_s * 1e3, r.W, r.H, r.t_colorize_apply * 1e3, chroma.strength, chroma.tone);
-    if (tt.tiles > 0 && !js.whole_picture)
+    if (tt.tiles > 0)
         std::printf("per tile: %.3f s (encode %.0f ms, predict %.0f ms, decode %.0f ms)\n", r.t_tiles / tt.tiles,
                     tt.encode / tt.tiles, tt.predict / tt.tiles, tt.decode / tt.tiles);
     const double gib = 1073741824.0;
@@ -1382,7 +1321,6 @@ int cmd_upscale_batch(const Opts& o) {
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     UpscaleSetup s = upscale_setup(o);
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
-    one_gpu_for_flash(s);
     {
         std::error_code ec;
         fs::create_directories(out_dir, ec);
@@ -1406,12 +1344,12 @@ int cmd_upscale_batch(const Opts& o) {
             std::error_code ec;
             fs::create_directories(it.out.parent_path(), ec);
             Prepared p = prepare_picture(in, s.js, out_type, name + ": ");
-            const UpscaleResult r = upscale_picture(o, le.eng.get(), p, in, out, out_type, none, no_colorize);
+            const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, in, out, out_type, none, no_colorize);
             ++done;
             tiles += r.tt.tiles;
             tile_s += r.t_tiles;
             std::printf("%s%s -> %s: %dx%d -> %dx%d, %s, %.1f s\n", head, name.c_str(), out.c_str(), p.W0, p.H0, r.W,
-                        r.H, s.flash ? "whole picture" : count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
+                        r.H, r.whole ? "whole picture" : count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
         } catch (const ApiFailure& e) {
             stopped = e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST;
             if (!stopped) ++failed;
@@ -1426,7 +1364,7 @@ int cmd_upscale_batch(const Opts& o) {
     std::printf("%s: %d upscaled, %d already there, %d failed", stopped ? "stopped" : "done", done, already, failed);
     if (not_done) std::printf(", %d not done", not_done);
     std::printf("; models loaded once in %.1f s; total %s", le.t_load, duration_text(sw_all.seconds()).c_str());
-    if (tiles) std::printf("; %.3f s per %s", tile_s / tiles, s.flash ? "picture" : "tile");
+    if (tiles) std::printf("; %.3f s per tile", tile_s / tiles);
     std::printf("\n");
     return failed || stopped ? 1 : 0;
 }
@@ -1459,7 +1397,6 @@ int cmd_upscale(const std::vector<std::string>& args) {
     Prepared p = prepare_picture(o.positional[0], s.js, out_type, "");
     // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
-    one_gpu_for_flash(s);
     SourceChroma chroma;
     // --colorize-after-run (a test of the application's order): the chroma predicted after the upscale, with the
     // upscaler and its working memory still on the card
@@ -1472,7 +1409,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
     };
     if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
     const LoadedEngine le = load_engine(o, s);
-    const UpscaleResult r = upscale_picture(o, le.eng.get(), p, o.positional[0], o.positional[1], out_type, chroma,
+    const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, o.positional[0], o.positional[1], out_type, chroma,
                                             colorize_now);
     print_upscale_report(o, s, p, le, r, chroma, sw_all.seconds());
     return 0;
@@ -1499,6 +1436,210 @@ int cmd_window_table(const std::vector<std::string>& args) {
         if (i + 1 < 1024) std::printf(",");
     }
     std::printf("\n};\n");
+    return 0;
+}
+
+// wavelet: Flash's wavelet step on the CPU (test aid). With --in, --scale and --blend: the whole-picture bicubic of
+// the input and the step applied to the tensor `blend` (float [1, 3, H*scale, W*scale]) of --blend, written to --out
+// as `bicubic` and `result`. With --size N: the time of the bicubic (N/4 to N, x4) and the step on an N x N picture.
+int cmd_wavelet(const std::vector<std::string>& args) {
+    Opts o = parse_opts("wavelet", args, {}, {"in", "scale", "blend", "out", "size", "reps"});
+    if (o.has("size")) {
+        const int N = static_cast<int>(int_opt(o, "size", 0, 4, 32768)), n = N / 4,
+                  reps = static_cast<int>(int_opt(o, "reps", 3, 1, 100000));
+        std::vector<float> img(static_cast<size_t>(3) * n * n), sr(static_cast<size_t>(3) * N * N), ref(sr.size());
+        uint32_t s = 12345;
+        auto rnd = [&] { return (s = s * 1664525u + 1013904223u) / 4294967296.0f; };
+        for (float& v : img) v = rnd();
+        double tb = 1e9, tw = 1e9;
+        for (int r = 0; r < reps; ++r) {
+            for (float& v : sr) v = rnd();
+            Stopwatch sw;
+            bicubic_region(img.data(), n, n, n, n, 4, 0, 0, N, N, ref.data());
+            tb = std::min(tb, sw.seconds());
+            Stopwatch sw2;
+            wavelet_correct(sr.data(), ref.data(), N, N);
+            tw = std::min(tw, sw2.seconds());
+        }
+        std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms, together %.0f ms (best of %d)\n", N, N, tb * 1e3,
+                    tw * 1e3, (tb + tw) * 1e3, reps);
+        return 0;
+    }
+    RgbImage in = load_image_srgb(upath(o.need("in")));
+    if (!o.has("scale")) throw UsageError("missing option --scale");
+    const int scale = static_cast<int>(int_opt(o, "scale", 0, 1, 4));
+    const int H = in.height, W = in.width, OH = H * scale, OW = W * scale;
+    std::vector<float> planar = to_planar_f32(in);
+    SafeTensors st(upath(o.need("blend")));
+    SRUP_REQUIRE(st.info("blend").numel() == static_cast<int64_t>(3) * OH * OW, "wavelet: blend is not 3 x H*scale x W*scale");
+    std::vector<float> sr = st.read_f32("blend"), ref(static_cast<size_t>(3) * OH * OW);
+    Stopwatch sw;
+    bicubic_region(planar.data(), H, W, H, W, scale, 0, 0, OW, OH, ref.data());
+    const double tb = sw.seconds();
+    SafeTensorsWriter w;
+    w.add_f32("bicubic", {1, 3, OH, OW}, ref);
+    Stopwatch sw2;
+    wavelet_correct(sr.data(), ref.data(), OW, OH);
+    std::printf("%d x %d: bicubic %.0f ms, wavelet step %.0f ms\n", OW, OH, tb * 1e3, sw2.seconds() * 1e3);
+    w.add_f32("result", {1, 3, OH, OW}, sr);
+    w.write(upath(o.need("out")));
+    return 0;
+}
+
+// w8a8-check: every block linear of an INT8 ConvRot file (test aid): the fused W8A8 linear against the BF16 product
+// with the weights dequantized as the engine loads them, on random activations of --tokens rows (relative L2), and
+// the W8A8 linear's time and rate. Per distinct shape: the worst relative error and the rate.
+int cmd_w8a8_check(const std::vector<std::string>& args) {
+    Opts o = parse_opts("w8a8-check", args, {}, {"transformer", "tokens", "reps", "out", "sweep"});
+    SRUP_REQUIRE(have_w8a8(), "w8a8-check: this build has no INT8 kernels");
+    SafeTensors st(upath(o.need("transformer")));
+    const TransformerInfo ti = require_transformer(st);
+    SRUP_REQUIRE(ti.precision == Precision::Int8ConvRot, "w8a8-check: not an INT8 ConvRot file");
+    const int M = static_cast<int>(int_opt(o, "tokens", 4096, 1, 1 << 20)), reps = static_cast<int>(int_opt(o, "reps", 5, 1, 100000));
+    const int D = ti.model_dim;
+    std::FILE* out = o.has("out") ? _wfopen(upath(o.get("out")).c_str(), L"w") : nullptr;
+    if (out) std::fprintf(out, "layer\tN\tK\trel_l2\tms\tTOPS\n");
+    Gemm gemm;
+    struct Agg { double worst = 0, ms = 0; int n = 0; };
+    std::map<std::pair<int, int>, Agg> shapes;
+    DeviceBuffer X, Y1, Y2, Wq, Wd, ws, xq, xs;
+    uint32_t seed = 99;
+    int layers = 0;
+    for (int b = 0; b < ti.blocks; ++b) {
+        const std::string p = "visual_transformer_blocks." + std::to_string(b) + ".";
+        std::vector<std::string> names;
+        if (ti.flash) names = {p + "self_attention.qkv", p + "self_attention.out_layer"};
+        else names = {p + "self_attention.to_query", p + "self_attention.to_key", p + "self_attention.to_value",
+                      p + "self_attention.out_layer"};
+        names.push_back(p + "feed_forward.in_layer");
+        names.push_back(p + "feed_forward.out_layer");
+        for (const std::string& name : names) {
+            const TensorInfo& wt = st.info(name + ".weight");
+            const int N = static_cast<int>(wt.shape[0]), K = static_cast<int>(wt.shape[1]);
+            std::vector<float> hx(static_cast<size_t>(M) * K);
+            for (float& v : hx) v = ((seed = seed * 1664525u + 1013904223u) / 4294967296.0f - 0.5f) * 2.0f;
+            X = upload_vec(to_bf16_host(hx));
+            Wq = upload(st.data(wt), wt.bytes());
+            ws = upload(st.data(name + ".weight_scale"), static_cast<size_t>(N) * 4);
+            Wd.ensure(static_cast<size_t>(N) * K * 2);
+            dit_dequant_convrot(Wq.as<int8_t>(), ws.as<float>(), N, K, ti.convrot_group, Wd.as<bf16>(), nullptr);
+            Y1.ensure(static_cast<size_t>(M) * N * 2);
+            Y2.ensure(Y1.bytes());
+            xq.ensure(static_cast<size_t>(M) * K);
+            xs.ensure(static_cast<size_t>(M) * 4);
+            gemm.linear(X.as<bf16>(), Wd.as<bf16>(), nullptr, Y2.as<bf16>(), M, N, K, nullptr);
+            // timed as the transformer runs them: back to back on the stream, no host synchronisation between
+            // calls (the stream-K configurations take their workspace from the stream-ordered pool)
+            auto run = [&] {
+                w8a8_linear(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), nullptr, Y1.as<bf16>(), xq.as<int8_t>(),
+                            xs.as<float>(), M, N, K, ti.convrot_group, nullptr);
+            };
+            // the best of five trials of --reps calls each (single trials vary by up to 2x under WDDM)
+            run();
+            double best = 1e9;
+            for (int trial = 0; trial < 5; ++trial) {
+                SRUP_CUDA(cudaDeviceSynchronize());
+                Stopwatch sw;
+                for (int r = 0; r < reps; ++r) run();
+                SRUP_CUDA(cudaDeviceSynchronize());
+                best = std::min(best, sw.seconds() / reps);
+            }
+            const auto a = download_bf16_as_f32(Y1.as<bf16>(), static_cast<size_t>(M) * N);
+            const auto c = download_bf16_as_f32(Y2.as<bf16>(), a.size());
+            // the tile configuration must not change the output: every configuration that takes the shape
+            for (int cfg = 0; cfg < 14 && o.has("sweep"); ++cfg) {
+                if (!w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y2.as<bf16>(), xq.as<int8_t>(),
+                                        xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr))
+                    continue;
+                const auto e = download_bf16_as_f32(Y2.as<bf16>(), a.size());
+                SRUP_REQUIRE(std::memcmp(e.data(), a.data(), a.size() * sizeof(float)) == 0,
+                             "w8a8-check: configuration " + std::to_string(cfg) + " differs on " + name);
+            }
+            double d2 = 0, r2 = 0;
+            for (size_t i = 0; i < a.size(); ++i) {
+                const double d = static_cast<double>(a[i]) - c[i];
+                d2 += d * d, r2 += static_cast<double>(c[i]) * c[i];
+            }
+            const double rel = std::sqrt(d2 / r2), tops = 2.0 * M * N * K / best * 1e-12;
+            // --sweep: every CUTLASS configuration on each distinct shape, once
+            if (o.has("sweep") && shapes.find({N, K}) == shapes.end()) {
+                std::printf("  sweep N %d K %d:", N, K);
+                for (int cfg = 0; cfg < 14; ++cfg) {
+                    if (!w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y1.as<bf16>(),
+                                            xq.as<int8_t>(), xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr)) {
+                        std::printf(" %d:-", cfg);
+                        continue;
+                    }
+                    SRUP_CUDA(cudaDeviceSynchronize());
+                    Stopwatch sc;
+                    for (int r = 0; r < reps; ++r)
+                        w8a8_linear_config(X.as<bf16>(), Wq.as<int8_t>(), ws.as<float>(), Y1.as<bf16>(),
+                                           xq.as<int8_t>(), xs.as<float>(), M, N, K, ti.convrot_group, cfg, nullptr);
+                    SRUP_CUDA(cudaDeviceSynchronize());
+                    std::printf(" %d:%.3f", cfg, sc.seconds() / reps * 1e3);
+                }
+                std::printf(" ms (heuristic %.3f)\n", best * 1e3);
+            }
+            Agg& g = shapes[{N, K}];
+            g.worst = std::max(g.worst, rel), g.ms += best * 1e3, ++g.n;
+            if (out) std::fprintf(out, "%s\t%d\t%d\t%.6f\t%.4f\t%.1f\n", name.c_str(), N, K, rel, best * 1e3, tops);
+            ++layers;
+        }
+    }
+    if (out) std::fclose(out);
+    double total = 0;
+    std::printf("%d linears at %d tokens (width %d):\n  N\tK\tlayers\tworst rel L2\tms each\tTOPS\n", layers, M, D);
+    for (const auto& [nk, g] : shapes) {
+        const double ms = g.ms / g.n;
+        total += g.ms;
+        std::printf("  %d\t%d\t%d\t%.5f\t%.3f\t%.0f\n", nk.first, nk.second, g.n, g.worst, ms,
+                    2.0 * M * nk.first * nk.second / (ms * 1e-3) * 1e-12);
+    }
+    std::printf("all linears: %.1f ms\n", total);
+    return 0;
+}
+
+// na-bench: Flash's neighbourhood attention on random Q, K, V (test aid): the fast kernel against the naive one
+// (relative L2 and the share of outputs within 4 BF16 steps) and the time of each.
+int cmd_na_bench(const std::vector<std::string>& args) {
+    Opts o = parse_opts("na-bench", args, {}, {"h", "w", "heads", "window", "reps"});
+    const int h = static_cast<int>(int_opt(o, "h", 56, 1, 1024)), w = static_cast<int>(int_opt(o, "w", 56, 1, 1024));
+    const int heads = static_cast<int>(int_opt(o, "heads", 20, 1, 64));
+    const int win = static_cast<int>(int_opt(o, "window", 31, 1, 255)), reps = static_cast<int>(int_opt(o, "reps", 20, 1, 100000));
+    const int L = h * w, I = heads * 128;
+    const size_t n = static_cast<size_t>(L) * 3 * I;
+    std::vector<float> hq(n);
+    uint32_t s = 7;
+    for (float& v : hq) v = ((s = s * 1664525u + 1013904223u) / 4294967296.0f - 0.5f) * 4.0f;  // scores of a few units
+    auto hb = to_bf16_host(hq);
+    DeviceBuffer qkv = upload_vec(hb), o1(static_cast<size_t>(L) * I * 2), o2(o1.bytes());
+    const bf16* p = qkv.as<bf16>();
+    const float scale = static_cast<float>(1.0 / std::sqrt(128.0));
+    double t[2] = {1e9, 1e9};
+    for (int k = 0; k < 2; ++k)
+        for (int r = 0; r < reps; ++r) {
+            SRUP_CUDA(cudaDeviceSynchronize());
+            Stopwatch sw;
+            (k == 0 ? na2d_naive_bf16 : na2d_fast_bf16)(p, p + I, p + 2 * I, 3 * static_cast<int64_t>(I),
+                                                         (k == 0 ? o1 : o2).as<bf16>(), I, h, w, heads, win, scale,
+                                                         nullptr);
+            SRUP_CUDA(cudaDeviceSynchronize());
+            t[k] = std::min(t[k], sw.seconds());
+        }
+    const auto a = download_bf16_as_f32(o1.as<bf16>(), static_cast<size_t>(L) * I);
+    const auto b = download_bf16_as_f32(o2.as<bf16>(), a.size());
+    double d2 = 0, r2 = 0;
+    size_t within = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double d = static_cast<double>(b[i]) - a[i];
+        d2 += d * d, r2 += static_cast<double>(a[i]) * a[i];
+        within += std::fabs(d) <= 4.0 * std::max(std::fabs(a[i]) * 0.0078125, 1e-6);
+    }
+    const double flop = 4.0 * L * heads * 128.0 * win * win;
+    std::printf("%d x %d tokens, %d heads, window %d: naive %.2f ms, fast %.2f ms (%.1f useful TFLOPS); fast vs naive "
+                "rel L2 %.2e, %.4f%% within 4 BF16 steps\n",
+                h, w, heads, win, t[0] * 1e3, t[1] * 1e3, flop / t[1] * 1e-12, std::sqrt(d2 / r2),
+                100.0 * within / a.size());
     return 0;
 }
 
@@ -1828,24 +1969,31 @@ void usage() {
         "  srupscale-cli gpu\n"
         "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
+        "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
         "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
         "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except the --colorize ones,\n"
         "                    --identity and --out-tensor]\n"
-        "                    [--t <t>] [--seed N] [--overlap 0.25] [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling auto|fitted|grid1024|whole]\n"
+        "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
-        "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>]\n"
+        "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
+        "                    [--tile-pipeline on|off]\n"
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
-        "      A Flash (2B) transformer upscales the whole picture in one pass, as its authors' pipeline does, with its\n"
-        "      own colour fix (wavelet, from the bicubic upscale): on one GPU (the first of --gpu); --overlap does not\n"
-        "      apply, nor --attention except naive (the test kernel of its neighbourhood attention).\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
         "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
         "      the XMP packet) unless --no-record.\n"
+        "      --tile-pipeline: on (the default) runs the transformer on one tile while the VAE decodes the tile before\n"
+        "      and encodes the tile after it: the same result, faster, for about 0.3 GiB more GPU memory (one stage at a\n"
+        "      time where that memory is not free); off runs one stage at a time.\n"
+        "      --tiling: fitted cuts the picture into tiles of 896-1152 pixels; auto (the default) does too, but with\n"
+        "      the Flash model takes the whole picture at once when the card is large enough (by its total memory) and\n"
+        "      the picture within Flash's limits (input sides up to 2048, result sides up to 8192). whole asks for\n"
+        "      that (Flash only); grid1024 is the reference's grid of 1024-pixel tiles.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"
@@ -1872,14 +2020,23 @@ void usage() {
         "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
+        "  srupscale-cli wavelet --in <image> --scale <s> --blend <file.safetensors> --out <file.safetensors> | --size <N>\n"
+        "  srupscale-cli na-bench [--h 56] [--w 56] [--heads 20] [--window 31] [--reps 20]\n"
+        "  srupscale-cli w8a8-check --transformer <INT8 ConvRot file> [--tokens 4096] [--reps 5] [--out <list.tsv>] [--sweep]\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
-        "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph]\n"
+        "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph] [--no-graphs]\n"
         "                    [--gemm cutlass|cutlass-sk]\n"
-        "                    A Flash transformer: any [1, 16, h, w] latent with even sides, [--attention na|naive],\n"
-        "                    [--dump-blocks 0,1,34,35,46] (the reference's names: patch_embed, blockNN_out, final_in)\n"
-        "  srupscale-cli na-check [--sizes 31x31,40x57,...] [--heads 4] [--reps 5] [--gpu N] [--sharpness 1]\n"
-        "                    the neighbourhood attention kernel against its naive version, on random data\n"
-        "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n");
+        "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
+        "                    [--vae-precision fp16|bf16] [--check-finite]\n"
+        "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
+        "                    [--encoder auto|nvidia|windows] [--quality compact|standard|high|maximum] [--resume] [--overwrite]\n"
+        "                    [--no-audio] [--bicubic] [--rewrite] [--list-folder <dir>] [--quiet] [--stop-after <frames>]\n"
+        "                    makes a video in one of the four output modes, audio and subtitles copied; the output is written\n"
+        "                    about once a second and named <name>.partial.<ext> until it is finished; after Ctrl+C or a crash\n"
+        "                    --resume continues where it stopped (an MP4 then ends fragmented; --rewrite makes it standard).\n"
+        "                    --transformer <file> --vae <file> [--creativity 0..8] [--gpu N] [--int8 fused|dequant]: the model makes\n"
+        "                    each frame as one picture (exact 2x and 4x at that scale; other sizes resampled, then scale 1);\n"
+        "                    --bicubic: a bicubic stand-in, no GPU.\n");
 }
 
 }  // namespace
@@ -1922,13 +2079,16 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "vae-encode") return cmd_vae_encode(args);
         if (cmd == "vae-decode") return cmd_vae_decode(args);
         if (cmd == "predict") return cmd_predict(args);
-        if (cmd == "na-check") return cmd_na_check(args);
         if (cmd == "upscale") return cmd_upscale(args);
         if (cmd == "color") return cmd_color(args);
         if (cmd == "colorize") return cmd_colorize(args);
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
+        if (cmd == "video") return cmd_video(args);
+        if (cmd == "wavelet") return cmd_wavelet(args);
+        if (cmd == "na-bench") return cmd_na_bench(args);
+        if (cmd == "w8a8-check") return cmd_w8a8_check(args);
         if (cmd == "help" || cmd == "--help" || cmd == "-h" || cmd == "/?") {
             usage();
             return 0;
