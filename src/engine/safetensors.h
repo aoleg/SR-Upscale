@@ -34,7 +34,8 @@ struct TensorInfo {
 class SafeTensors {
 public:
     SafeTensors() = default;
-    explicit SafeTensors(const std::filesystem::path& path) { open(path); }
+    // (delegating, so that the destructor closes the file when open() throws)
+    explicit SafeTensors(const std::filesystem::path& path) : SafeTensors() { open(path); }
     ~SafeTensors() { close(); }
     SafeTensors(const SafeTensors&) = delete;
     SafeTensors& operator=(const SafeTensors&) = delete;

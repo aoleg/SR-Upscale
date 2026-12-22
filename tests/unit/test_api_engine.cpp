@@ -535,3 +535,26 @@ TEST(image_write_takes_names_and_paths_close_to_the_windows_limits) {
             CHECK(DeleteFileW(p.c_str()));
         }
 }
+
+TEST(safetensors_closes_a_file_with_a_malformed_entry) {
+    // valid JSON, but an entry without its dtype, shape or offsets, or with one of the wrong type
+    int i = 0;
+    for (const char* entry : {"{}", "{\"dtype\":\"F32\"}", "{\"dtype\":\"F32\",\"shape\":[\"a\"]}",
+                              "{\"dtype\":\"F32\",\"shape\":[1]}",
+                              "{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[\"0\",4]}"}) {
+        const std::string json = std::string("{\"a\":") + entry + "}      ";
+        std::string bytes(8, '\0');
+        const uint64_t n = json.size();
+        std::memcpy(bytes.data(), &n, 8);
+        const fs::path p = scratch_dir() / ("malformed_" + std::to_string(i++) + ".safetensors");
+        write_file(p, bytes + json + std::string(4, '\0'));
+        bool threw = false;
+        try {
+            srup::SafeTensors st(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+        CHECK(DeleteFileW(p.c_str()));  // fails while the file is still open or mapped
+    }
+}
