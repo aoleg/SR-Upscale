@@ -558,3 +558,19 @@ TEST(safetensors_closes_a_file_with_a_malformed_entry) {
         CHECK(DeleteFileW(p.c_str()));  // fails while the file is still open or mapped
     }
 }
+
+// ---- a profile with both a lookup table and a matrix: the table counts, as in LittleCMS ---------------------------
+
+#include "image_io.h"
+
+TEST(image_load_prefers_an_icc_lookup_table_to_the_matrix) {
+    // Every pixel is 200, 40, 90. The profile's A2B0 table is sRGB; its matrix has red and green swapped, which would
+    // give 35, 201, 90.
+    const srup::RgbImage img = srup::load_image_srgb(data_file("icc_lut_and_swapped_matrix.png"));
+    CHECK(img.rgb.size() == 8 * 8 * 3);
+    const uint8_t* px = img.rgb.data();
+    std::printf("  %d, %d, %d\n", px[0], px[1], px[2]);
+    CHECK(px[0] >= 196 && px[0] <= 204);
+    CHECK(px[1] >= 36 && px[1] <= 44);
+    CHECK(px[2] >= 86 && px[2] <= 94);
+}

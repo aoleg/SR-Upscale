@@ -298,11 +298,16 @@ bool mscms_to_srgb(const std::vector<uint8_t>& icc, const uint8_t* in, BMFORMAT 
 }
 
 // RGB profile -> sRGB with the relative colorimetric intent (as the reference's LittleCMS call): matrix/TRC
-// profiles in the engine, others (lookup tables) through the Windows colour system. False: image unchanged.
+// profiles in the engine, others (lookup tables) through the Windows colour system. A profile with both is taken by
+// its table, as LittleCMS does (the matrix is only a rough or even deliberately wrong stand-in), and by its matrix
+// where Windows refuses it. False: image unchanged.
 bool icc_rgb_to_srgb(RgbImage& img, const std::vector<uint8_t>& icc) {
-    if (icc_matrix_trc_to_srgb(img, icc)) return true;
+    uint32_t sz = 0;
+    const bool table = find_tag(icc, 0x41324231u, &sz) || find_tag(icc, 0x41324230u, &sz);  // A2B1, A2B0
+    if (!table && icc_matrix_trc_to_srgb(img, icc)) return true;
     std::vector<uint8_t> out;
-    if (!mscms_to_srgb(icc, img.rgb.data(), BM_BGRTRIPLETS, 3, img.width, img.height, out)) return false;
+    if (!mscms_to_srgb(icc, img.rgb.data(), BM_BGRTRIPLETS, 3, img.width, img.height, out))
+        return table && icc_matrix_trc_to_srgb(img, icc);
     img.rgb.swap(out);
     return true;
 }
