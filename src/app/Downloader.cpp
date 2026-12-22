@@ -349,10 +349,14 @@ namespace srup_app
         st.total = r.bytes;
         Report(e, true);
 
-        std::error_code ec;
+        std::error_code ec, folderError;
         if (r.createFolder) fs::create_directories(r.folder, ec);
-        if (!fs::is_directory(r.folder))
+        // A drive that is not ready or a share that is gone is an error here, not an exception on this thread.
+        if (!fs::is_directory(r.folder, folderError))
+        {
+            if (!ec) ec = folderError;
             return fail(Failure::CannotWrite, ec ? SystemText(DWORD(ec.value())) : SystemText(ERROR_PATH_NOT_FOUND));
+        }
         std::wstring const part = (fs::path(r.folder) / PartName(r.fileName)).wstring();
         std::wstring const final = (fs::path(r.folder) / r.fileName).wstring();
 
