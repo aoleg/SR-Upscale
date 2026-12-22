@@ -1518,7 +1518,7 @@ int cmd_wavelet(const std::vector<std::string>& args) {
 // with the weights dequantized as the engine loads them, on random activations of --tokens rows (relative L2), and
 // the W8A8 linear's time and rate. Per distinct shape: the worst relative error and the rate.
 int cmd_w8a8_check(const std::vector<std::string>& args) {
-    Opts o = parse_opts("w8a8-check", args, {}, {"transformer", "tokens", "reps", "out", "sweep"});
+    Opts o = parse_opts("w8a8-check", args, {"sweep"}, {"transformer", "tokens", "reps", "out"});
     SRUP_REQUIRE(have_w8a8(), "w8a8-check: this build has no INT8 kernels");
     SafeTensors st(upath(o.need("transformer")));
     const TransformerInfo ti = require_transformer(st);
