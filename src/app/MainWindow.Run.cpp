@@ -999,7 +999,8 @@ namespace winrt::SRUpscale::implementation
             }
         }
         m_runIds.clear();
-        if (!cancelled && AnyVideoToRun())
+        // Not after a run that stopped early: its message stays, and the videos need the same model and card.
+        if (!cancelled && !stopped && AnyVideoToRun())
         {
             StartVideoRun(); // the videos after the pictures
             return;
