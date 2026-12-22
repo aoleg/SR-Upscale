@@ -50,6 +50,7 @@ namespace srup_video
     {
         constexpr int32_t kMaxSide = 8192;
         constexpr int kSeekTries = 8;
+        constexpr int kDamagedMost = 1000; // decoding errors with no frame between them: give up (a keyframe should have come)
         constexpr int kBehindMost = 25; // this many frames in a row behind the ones before: no longer a few bad timestamps
 
         Rational ToRational(AVRational r) { return {r.num, r.den}; }
@@ -292,6 +293,7 @@ namespace srup_video
             bool reachedLimit_ = false; // ... and every frame decodable from it was handed out
             bool atStart_ = true;       // decoding started at the beginning of the file (no seek since the open)
             Gate gate_;
+            int damaged_ = 0;          // decoding errors since the last frame
             int64_t lastDecodedPts_ = kNoTimestamp;
             int64_t forward_ = 0;      // frames handed on since the open or the last seek
             int behind_ = 0;           // frames in a row left out because their timestamps do not move forward
@@ -352,6 +354,7 @@ namespace srup_video
             firstDecoded_.reset();
             pending_.clear();
             lastDecodedPts_ = kNoTimestamp;
+            damaged_ = 0;
             behind_ = 0;
             forward_ = 0;
             startsAgain_ = false;
@@ -488,9 +491,16 @@ namespace srup_video
             for (;;)
             {
                 int r = avcodec_receive_frame(dec_, f);
-                if (r == 0) return Pull::Frame;
+                if (r == 0)
+                {
+                    damaged_ = 0;
+                    return Pull::Frame;
+                }
                 if (r != AVERROR_EOF && r != AVERROR(EAGAIN))
                 {
+                    // Some decoders (AV1) report a damaged packet here, not when it is sent: it is skipped too, unless it goes
+                    // on and on.
+                    if (r != AVERROR(ENOMEM) && ++damaged_ < kDamagedMost) continue;
                     error_ = Status::Error(Code::Decode, "Decoding the video failed (" + AvErrorText(r) + ").");
                     return Pull::Error;
                 }
