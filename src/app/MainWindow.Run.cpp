@@ -1785,6 +1785,7 @@ namespace winrt::SRUpscale::implementation
         ++*m_afterGeneration;
         if (m_composer) m_composer->Clear();
         m_afterStats = std::make_shared<ColorStats>();
+        m_afterStatsTiles = 0;
         if (!keepShown || !m_after)
         {
             m_after = nullptr;
@@ -1813,10 +1814,21 @@ namespace winrt::SRUpscale::implementation
                 Ctx().engine.srup_grid_tile(&g, index, 0, &info);
                 changed.push_back(info.visible);
             }
+            m_afterStatsTiles = int32_t(changed.size());
             ComposeAfter(m_current, std::move(changed));
             return;
         }
         if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
+    }
+
+    // AdaIN's statistics are measured at the first tile composed and kept while tiles arrive, so that every tile gets
+    // the same correction. Once no more are coming (a preview's end) they are measured over all that are present.
+    void MainWindow::RefreshAfterStats()
+    {
+        if (m_closing || OptionsFor(m_current).colorFix != ColorFix::AdaIN) return;
+        auto it = m_work.find(m_current);
+        if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+        if (it->second.job->TilesDone() != m_afterStatsTiles) ResyncAfter(true);
     }
 
     // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown,
@@ -2075,6 +2087,7 @@ namespace winrt::SRUpscale::implementation
         if (wanted.empty())
         {
             StopPreview();
+            RefreshAfterStats(); // a preview or a run that ended before its "done" could
             return;
         }
         if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return; // the running preview follows the view
@@ -2095,6 +2108,7 @@ namespace winrt::SRUpscale::implementation
             m_previewRequest = 0;
             m_previewOrder = nullptr;
             m_previewItem = 0;
+            RefreshAfterStats();
             if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY)
                 ShowMessage(StrF(L"MsgRunNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)}), InfoBarSeverity::Error);
             else if (e.status == SRUP_E_HOST_OUT_OF_MEMORY)

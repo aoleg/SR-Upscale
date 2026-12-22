@@ -40,7 +40,8 @@ namespace srup_app
     // engine's own final blend, byte for byte.
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel = nullptr);
 
-    // AdaIN's statistics (UI design 5.3): the input's own, and the model output's over the tiles present, sampled.
+    // AdaIN's statistics (UI design 5.3): the model output's over the tiles present, and the input's over the same area
+    // (with every tile present, the whole picture), sampled.
     ColorStats MeasureColorStats(EngineJob const& job);
 
     // One worker thread running functions in the order given: the viewer's patches must not overtake one another.

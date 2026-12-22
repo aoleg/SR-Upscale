@@ -258,11 +258,31 @@ namespace srup_app
         srup_image const* image = job.Image().get();
         int32_t const iw = api.srup_image_width(image), ih = api.srup_image_height(image);
         uint8_t const* rgb = api.srup_image_rgb8(image);
+        srup_grid const& g = job.Grid();
+        // With only some tiles present the original is measured where they are: one tile's colours stretched to the
+        // whole picture's would be wrong everywhere (a dark tile makes the picture burn out).
+        std::vector<srup_rect> present;
+        for (int32_t i = 0; i < g.tile_count; ++i)
+        {
+            if (!job.TileDone(i)) continue;
+            srup_tile_info info{};
+            info.size = sizeof(info);
+            if (api.srup_grid_tile(&g, i, 0, &info) == SRUP_OK) present.push_back(info.visible);
+        }
+        if (present.empty()) return st;
+        bool const whole = int32_t(present.size()) == g.tile_count;
+        auto const measured = [&](int32_t x, int32_t y) {
+            int32_t const ox = x * g.scale, oy = y * g.scale;
+            return std::any_of(present.begin(), present.end(), [&](srup_rect const& r) {
+                return ox >= r.x && ox < r.x + r.width && oy >= r.y && oy < r.y + r.height;
+            });
+        };
         double sum[3]{}, sq[3]{};
         double count = 0;
         for (int32_t y = 0; y < ih; y += 4)
             for (int32_t x = 0; x < iw; x += 4)
             {
+                if (!whole && !measured(x, y)) continue;
                 uint8_t const* p = rgb + (size_t(y) * iw + x) * 3;
                 for (int c = 0; c < 3; ++c)
                 {
@@ -282,7 +302,6 @@ namespace srup_app
         count = 0;
 
         // The model's output: every 8th row of the result, where a computed tile covers it.
-        srup_grid const& g = job.Grid();
         std::vector<float> row(size_t(g.output_width) * 3);
         std::vector<uint8_t> coverage(size_t(g.output_width));
         for (int32_t y = 0; y < g.output_height; y += 8)
