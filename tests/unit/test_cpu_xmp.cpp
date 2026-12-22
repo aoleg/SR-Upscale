@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "metadata.h"
 #include "record_xmp.h"
@@ -135,4 +136,79 @@ TEST(xmp_metadata_sets_orientation_and_size)
     CHECK(r.xmp.find("tiff:Orientation=\"1\"") != std::string::npos);
     CHECK(r.xmp.find("<tiff:ImageWidth>1600</tiff:ImageWidth>") != std::string::npos);
     CHECK(r.xmp.find("tiff:Orientation=\"6\"") == std::string::npos);
+}
+
+// ---- EXIF ----
+
+namespace {
+
+void Put16(std::vector<uint8_t>& b, size_t at, uint32_t v)
+{
+    if (b.size() < at + 2) b.resize(at + 2);
+    for (int k = 0; k < 2; ++k) b[at + k] = static_cast<uint8_t>(v >> (8 * k));
+}
+
+void Put32(std::vector<uint8_t>& b, size_t at, uint32_t v)
+{
+    if (b.size() < at + 4) b.resize(at + 4);
+    for (int k = 0; k < 4; ++k) b[at + k] = static_cast<uint8_t>(v >> (8 * k));
+}
+
+// One 12-byte IFD entry with count 1.
+void PutEntry(std::vector<uint8_t>& b, size_t at, uint32_t tag, uint32_t type, uint32_t value)
+{
+    Put16(b, at, tag);
+    Put16(b, at + 2, type);
+    Put32(b, at + 4, 1);
+    Put32(b, at + 8, value);
+}
+
+// A little-endian block with one IFD0 entry.
+std::vector<uint8_t> ExifWithOneEntry(uint32_t tag, uint32_t type, uint32_t value)
+{
+    std::vector<uint8_t> b{'I', 'I', 42, 0};
+    Put32(b, 4, 8);
+    Put16(b, 8, 1);
+    PutEntry(b, 10, tag, type, value);
+    Put32(b, 22, 0);
+    return b;
+}
+
+}  // namespace
+
+// An EXIF IFD whose interoperability entries all lead back to itself: every entry used to be followed at three depths,
+// so the time grew with the cube of their number (1000 entries, 12 KB, took over ten seconds).
+TEST(exif_with_many_interoperability_entries_is_copied_quickly)
+{
+    int const n = 1000;
+    SourceMetadata m;
+    m.exif = ExifWithOneEntry(0x8769, 4, 26);
+    Put16(m.exif, 26, n);
+    for (int i = 0; i < n; ++i) PutEntry(m.exif, 28 + 12 * static_cast<size_t>(i), 0xA005, 4, 26);
+    Put32(m.exif, 28 + 12 * static_cast<size_t>(n), 0);
+    auto const t0 = std::chrono::steady_clock::now();
+    ResultMetadata const r = result_metadata(m, 640, 480);
+    double const ms = MillisecondsSince(t0);
+    std::printf("  timing: %zu bytes of EXIF copied in %.1f ms\n", m.exif.size(), ms);
+    CHECK(ms < 2000.0);
+    CHECK(r.exif.size() == m.exif.size());
+}
+
+// The usual chain, IFD0 to the EXIF IFD to the interoperability IFD, is still followed.
+TEST(exif_sub_ifd_gets_the_result_size)
+{
+    SourceMetadata m;
+    m.exif = ExifWithOneEntry(0x8769, 4, 26);
+    Put16(m.exif, 26, 2);
+    PutEntry(m.exif, 28, 0xA002, 4, 4000);
+    PutEntry(m.exif, 40, 0xA005, 4, 56);
+    Put32(m.exif, 52, 0);
+    Put16(m.exif, 56, 1);
+    PutEntry(m.exif, 58, 0xA003, 4, 3000);
+    Put32(m.exif, 70, 0);
+    ResultMetadata const r = result_metadata(m, 640, 480);
+    CHECK(r.exif.size() == m.exif.size());
+    if (r.exif.size() != m.exif.size()) return;
+    CHECK(r.exif[36] == (640 & 0xFF) && r.exif[37] == (640 >> 8));
+    CHECK(r.exif[66] == (480 & 0xFF) && r.exif[67] == (480 >> 8));
 }

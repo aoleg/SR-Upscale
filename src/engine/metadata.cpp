@@ -108,6 +108,7 @@ private:
     std::vector<uint8_t>& b_;
     bool le_ = true;
     bool sub_ok_ = true;
+    int sub_ifds_ = 0;
     std::vector<Region> keep_;
 
     bool in(size_t off, size_t n) const { return off <= b_.size() && n <= b_.size() - off; }
@@ -160,7 +161,8 @@ private:
         return true;
     }
     void sub_ifd(size_t ifd, int width, int height, int depth) {
-        if (depth > 2 || !walk(ifd, keep_, nullptr)) {
+        // a file has three (EXIF, GPS, interoperability); a crafted one can have thousands of entries that lead back here
+        if (depth > 2 || ++sub_ifds_ > 8 || !walk(ifd, keep_, nullptr)) {
             sub_ok_ = false;
             return;
         }
