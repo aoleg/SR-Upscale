@@ -551,7 +551,7 @@
   <data name="TreeCopyFolderBrowse.Content" xml:space="preserve"><value>Browse...</value></data>
   <data name="TreeCopyRefusedContains" xml:space="preserve"><value>Not started: the copy of {0} ({1}) would contain {2}, which is being upscaled. Choose another place in Settings &gt; Output.</value></data>
   <data name="TreeCopyRefusedInside" xml:space="preserve"><value>Not started: the copy of {0} ({1}) would be inside {2}, which is being upscaled. Choose another place in Settings &gt; Output.</value></data>
-  <data name="TreeCopyRefusedNoName" xml:space="preserve"><value>Not started: {0} is a drive. Add a folder on it instead.</value></data>
+  <data name="TreeCopyRefusedNoName" xml:space="preserve"><value>Not started: {0} is a whole drive or network share. Add a folder on it instead.</value></data>
   <data name="TreeCopyRefusedSame" xml:space="preserve"><value>Not started: the copy of {0} ({1}) is itself being upscaled. Choose another place in Settings &gt; Output.</value></data>
   <data name="UndoButton" xml:space="preserve"><value>Undo</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Upscale</value></data>

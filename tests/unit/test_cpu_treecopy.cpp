@@ -46,3 +46,18 @@ TEST(tree_copy_video_takes_no_picture_name)
     CHECK(steps[1].id == 3 && steps[1].action == TreeCopyAction::Collision); // two pictures still collide
     CHECK(steps[1].firstSource == L"C:\\set\\clip.png");
 }
+
+// The copy of a share's root would be another share, which no program can create: refused like a drive's root.
+TEST(tree_copy_of_a_share_root_is_refused)
+{
+    Settings s;
+    s.outputLocation = OutputLocation::TreeCopy;
+    CHECK(CheckTreeCopy({L"\\\\nas\\photos"}, s).problem == TreeCopyProblem::NoFolderName);
+    CHECK(CheckTreeCopy({L"\\\\nas\\photos\\"}, s).problem == TreeCopyProblem::NoFolderName);
+    CHECK(CheckTreeCopy({L"D:\\"}, s).problem == TreeCopyProblem::NoFolderName);
+    CHECK(TreeCopyRootFor(L"\\\\nas\\photos\\set", s) == L"\\\\nas\\photos\\set_upscaled");
+    CHECK(CheckTreeCopy({L"\\\\nas\\photos\\set"}, s).problem == TreeCopyProblem::None);
+    CHECK(TreeCopyRootFor(L"D:\\set", s) == L"D:\\set_upscaled");
+    s.treeCopyFolder = L"E:\\out"; // a chosen folder can hold the copy of a whole share
+    CHECK(TreeCopyRootFor(L"\\\\nas\\photos", s) == L"E:\\out\\photos_upscaled");
+}

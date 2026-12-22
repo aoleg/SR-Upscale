@@ -114,6 +114,9 @@ namespace srup_app
         if (name.empty() || (name.size() == 2 && name[1] == L':')) return {}; // "D:\" or "D:"
         std::wstring const where = settings.treeCopyFolder.empty() ? std::wstring(ParentOf(root)) : settings.treeCopyFolder;
         if (where.empty()) return {};
+        // Beside a share's root, "\\nas\photos", there are only other shares.
+        if (settings.treeCopyFolder.empty() && root.size() > 2 && IsSep(root[0]) && IsSep(root[1]) && where.find_first_of(L"\\/", 2) == std::wstring::npos)
+            return {};
         return Join(where, std::wstring(name) + L"_" + settings.suffix);
     }
 

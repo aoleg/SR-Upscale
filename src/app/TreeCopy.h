@@ -26,7 +26,8 @@ namespace srup_app
     std::wstring SourceRootOf(QueueItem const& item);
 
     // The copy of a source root: "<where>\<root name>_<suffix>", where is Settings::treeCopyFolder, or the root's own
-    // parent folder when that is empty. Empty when the root has no name of its own (a drive root such as D:\).
+    // parent folder when that is empty. Empty when the root has no name of its own (a drive root such as D:\), or is
+    // a network share's root (\\nas\photos) and would be copied beside itself.
     std::wstring TreeCopyRootFor(std::wstring const& sourceRoot, Settings const& settings);
 
     // "<copy root>\<subfolders below the root>\<source stem><extension of the output format>": never numbered, so that
@@ -36,7 +37,7 @@ namespace srup_app
     enum class TreeCopyProblem
     {
         None,
-        NoFolderName, // the source root is a drive root: its copy would have no name
+        NoFolderName, // the source root is the root of a drive or a share: its copy would have no name or no place
         Same,         // the copy root is the source root
         Inside,       // the copy root lies inside the source root
         Contains,     // the source root lies inside the copy root
