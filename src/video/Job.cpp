@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -407,6 +408,9 @@ namespace srup_video
                 return Status::Error(Code::InvalidArgument, "The output " + FileNameUtf8(spec.output) + " exists already.");
             desc_.jobFile = JobFileFor(spec.output);
             desc_.partialPath = PartialPathFor(spec.output);
+            std::error_code ec; // both files must exist to be the same one: an error (one is missing) counts as no
+            if (std::filesystem::equivalent(spec.source, spec.output, ec) || std::filesystem::equivalent(spec.source, desc_.partialPath, ec))
+                return Status::Error(Code::InvalidArgument, "The output would overwrite the source " + FileNameUtf8(spec.source) + "; choose another output name.");
             if (Exists(desc_.jobFile))
                 return Status::Error(Code::InvalidArgument, "An unfinished job for " + FileNameUtf8(spec.output) + " exists; resume it or discard it.");
 
