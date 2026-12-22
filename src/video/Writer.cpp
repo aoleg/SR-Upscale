@@ -677,6 +677,17 @@ namespace srup_video
                 // codec that the muxer passes through as it is; the samples are copied unchanged either way.
                 if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
                     out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
+                // MKV append: the muxer needs the configuration of AAC sound to start, and ADTS sound (MPEG-TS) brings it only
+                // with its packets. This header is dropped as well, so any configuration does (AAC-LC, 48 kHz, stereo).
+                if (opt_.append && opt_.container == Container::Mkv && out->codecpar->codec_id == AV_CODEC_ID_AAC &&
+                    out->codecpar->extradata_size == 0)
+                {
+                    out->codecpar->extradata = static_cast<uint8_t*>(av_mallocz(2 + AV_INPUT_BUFFER_PADDING_SIZE));
+                    if (!out->codecpar->extradata) return Status::Error(Code::Internal, "Out of memory.");
+                    out->codecpar->extradata[0] = 0x11;
+                    out->codecpar->extradata[1] = 0x90;
+                    out->codecpar->extradata_size = 2;
+                }
                 out->time_base = in->time_base;
                 out->disposition = in->disposition;
                 av_dict_copy(&out->metadata, in->metadata, 0);
