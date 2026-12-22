@@ -238,6 +238,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::EngineJob> job;  // the tiles
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
+            srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
             bool preparing = false;
             std::wstring preparingKey;
             std::vector<std::function<void(bool)>> waiters;
@@ -280,7 +281,7 @@ namespace winrt::SRUpscale::implementation
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
-                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
+                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::UpscaleOptions const& options, srup_app::EngineError const& error,
                            std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors,
                            std::shared_ptr<ColorizePrepared const> colorize);
         // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's

@@ -356,14 +356,14 @@ namespace winrt::SRUpscale::implementation
                     if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
             }
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, error, automatic, colors, colorize);
+                if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize);
             });
         }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
           still, videoStillFailed);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
-                                   int64_t seed, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic,
+                                   int64_t seed, UpscaleOptions const& options, EngineError const& error, std::shared_ptr<AutoPrepared const> automatic,
                                    std::shared_ptr<ColorEstimates const> colors, std::shared_ptr<ColorizePrepared const> colorize)
     {
         if (m_closing) return;
@@ -398,6 +398,7 @@ namespace winrt::SRUpscale::implementation
             w.job = job;
             w.key = key;
             w.seed = seed;
+            w.options = options;
             w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
             w.chroma = colorize ? colorize->chroma : ChromaMaps{};
             w.bwResidue = colorize ? colorize->residue : -1.0;
@@ -1329,7 +1330,11 @@ namespace winrt::SRUpscale::implementation
                 std::filesystem::create_directories(dir, ec);
             }
         }
-        auto const& o = Ctx().settings.options;
+        // The operations as they are set now, the pre-resize as the job was made: it can have been changed while the
+        // tiles were computed.
+        UpscaleOptions o = Ctx().settings.options;
+        o.resize = w.options.resize;
+        o.buckets = w.options.buckets;
         PostOptions post = PostFor(id, true);
         EngineApi const& api = Ctx().engine;
         PixelSize const sourceSize{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
@@ -1607,7 +1612,8 @@ namespace winrt::SRUpscale::implementation
 
     PostOptions MainWindow::PostFor(uint64_t id, bool wait)
     {
-        UpscaleOptions const o = OptionsFor(id);
+        UpscaleOptions o = OptionsFor(id);
+        if (auto made = m_work.find(id); made != m_work.end() && made->second.job) o.resize = made->second.options.resize; // Auto leaves Sharpen off
         PostOptions post = PostOptionsFrom(o);
         if (o.colorRestore == ColorRestoreMode::Never) return post;
         auto it = m_work.find(id);
