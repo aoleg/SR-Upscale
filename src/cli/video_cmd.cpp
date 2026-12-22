@@ -206,6 +206,16 @@ int cmd_video(const std::vector<std::string>& args) {
         if (!a.quiet) std::printf("%s is finished already (there is no unfinished job for it)\n", a.out.c_str());
         return 0;
     }
+    // A job continues with its own source and mode, whatever is typed: another input is refused, not left out unsaid.
+    if (JobDescription was; exists && InspectJob(jobFile, was)) {
+        std::error_code ec;
+        if (GetFileAttributesW(was.spec.source.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            !std::filesystem::equivalent(was.spec.source, spec.source, ec)) {
+            std::fprintf(stderr, "error: the unfinished job for %s was started on %s, not on %s\n", a.out.c_str(),
+                         narrow(was.spec.source).c_str(), a.in.c_str());
+            return 1;
+        }
+    }
 
     // The frame function: the model through the engine (F0), or the bicubic stand-in. The models load before the job
     // is created or resumed, so that a load that fails leaves no files behind.
@@ -251,7 +261,7 @@ int cmd_video(const std::vector<std::string>& args) {
     if (!a.quiet) {
         std::printf("%s\n", FFmpegDescription().c_str());
         std::printf("%s %s: %dx%d -> %dx%d (%s), encoder %s\nframes: %s\n", exists ? "resuming" : "starting", a.out.c_str(),
-                    d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode), d.encoderName.c_str(),
+                    d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(d.spec.mode), d.encoderName.c_str(),
                     d.processorIdentity.c_str());
         if (exists) std::printf("the output holds %.2f s (%lld frames)\n", d.secondsDone, static_cast<long long>(d.framesDone));
         if (!d.encodingNote.empty()) std::printf("note: %s\n", d.encodingNote.c_str());
