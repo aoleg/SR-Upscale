@@ -1397,9 +1397,11 @@ namespace winrt::SRUpscale::implementation
                     }
                 }
                 // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
-                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose.
+                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose. Not when a
+                // colorizer has given the picture new colours.
+                bool const colorized = post.color.colorize && post.color.Active() && post.color.keepTint < 1;
                 std::vector<uint8_t> grey;
-                if (e.Ok() && greyAsGrey)
+                if (e.Ok() && greyAsGrey && !colorized)
                 {
                     srup_image const* const src = source.get();
                     int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
