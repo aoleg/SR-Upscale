@@ -342,6 +342,7 @@ namespace winrt::SRUpscale::implementation
         // keepShown: the old side stays until the new patches cover it; recolor: first the instant answer from
         // m_afterPlain (PostRecolor), then the exact patches.
         void ResyncAfter(bool keepShown = false, bool recolor = false);
+        void RefreshAfterStats(); // AdaIN: measured again when tiles have come since
         void PostRecolor();
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
@@ -546,6 +547,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
+        int32_t m_afterStatsTiles = 0; // the tiles present when m_afterStats was last started (UI thread)
         std::wstring m_afterSignature;
         std::wstring m_afterBase; // its part before the operations: same file, same job, same displayed size
         // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
