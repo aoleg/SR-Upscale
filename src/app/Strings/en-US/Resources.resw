@@ -626,6 +626,7 @@
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>
   <data name="VideoNoEncoder" xml:space="preserve"><value>No video encoder works on this computer, so {0} cannot be made.</value></data>
+  <data name="VideoDeviceLost" xml:space="preserve"><value>The graphics card stopped responding. The model is loaded again: continue the video then.</value></data>
   <data name="VideoNoModel" xml:space="preserve"><value>No model is loaded. Choose a model, then upscale the video again.</value></data>
   <data name="VideoModelChanged" xml:space="preserve"><value>The model changed during the video. Load the model it started with, then continue.</value></data>
   <data name="VideoNoModelNamed" xml:space="preserve"><value>No model loaded. Choose the video's model ({0}), then continue.</value></data>

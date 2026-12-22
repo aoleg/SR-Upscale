@@ -24,8 +24,9 @@ namespace srup_app
 
     // What a video job needs of the app's engine: a call on the engine's thread, in turn with the pictures' calls, with
     // the loaded engine (null when none), the number of its load and its transformer file (Engine::CallBlocking).
-    // False when there is no engine. Empty: the jobs have no engine (every frame comes from the bicubic stand-in).
-    using VideoEngineCall = std::function<bool(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const&)>;
+    // The function returns false when an engine call in it failed. False when there is no engine. Empty: the jobs have no
+    // engine (every frame comes from the bicubic stand-in).
+    using VideoEngineCall = std::function<bool(std::function<bool(srup_engine*, uint64_t load, wchar_t const* transformer)> const&)>;
 
     // srup_run_options.tile_pipeline for the frames of video jobs begun from now on (on by default).
     void SetVideoTilePipeline(bool on);

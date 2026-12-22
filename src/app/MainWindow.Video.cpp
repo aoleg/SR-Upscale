@@ -98,7 +98,7 @@ namespace winrt::SRUpscale::implementation
         bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
         // A job's frames go to the engine's thread in turn with the pictures' (Engine::CallBlocking), once there is one.
         auto engine = m_videoEngine;
-        VideoEngineCall const call = [engine](std::function<void(srup_engine*, uint64_t, wchar_t const*)> const& fn) {
+        VideoEngineCall const call = [engine](std::function<bool(srup_engine*, uint64_t, wchar_t const*)> const& fn) {
             Engine* e = engine->load();
             return e && e->CallBlocking(fn);
         };
@@ -715,18 +715,23 @@ namespace winrt::SRUpscale::implementation
         }
         case VideoJobState::Failed:
         {
-            std::wstring const error = ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
+            // The graphics device was lost in the job, and the model unloaded with it (Engine::StateChanged): the model loads
+            // again, for the videos after this one and for Continue.
+            bool const lost = m_modelState == ModelState::NotLoaded && m_videoBackend->NeedsModel();
+            std::wstring const error = lost ? std::wstring(Str(L"VideoDeviceLost"))
+                                            : ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
             bool const modelProblem = ModelProblem(m_videoJob->Problem());
             m_videoJob.reset();
             m_videoItem = 0;
             if (item)
             {
-                item->state = modelProblem && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
+                item->state = (modelProblem || lost) && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
                 item->error = error;
             }
             RefreshVideoSources(id, true);
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, error}));
+            if (lost) LoadSelectedModel();
             if (m_videoStopping) FinishVideoRun(L"");
             else RunNextVideo(0);
             return;

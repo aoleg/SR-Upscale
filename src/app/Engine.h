@@ -163,8 +163,9 @@ namespace srup_app
         // A video job's frame (VideoJob.h): runs `fn` on the engine thread, in turn with the other calls, with the
         // loaded engine (null when none), the number of the load it came from (it changes with every load and
         // eject) and the transformer file it was loaded from. Blocks the calling thread until `fn` has run, so never
-        // call it from the UI thread. False when the engine is shutting down and `fn` did not run.
-        bool CallBlocking(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const& fn);
+        // call it from the UI thread. False when the engine is shutting down and `fn` did not run. `fn` returns false when
+        // an engine call in it failed: if the device was lost, the model is unloaded, as by a Run.
+        bool CallBlocking(std::function<bool(srup_engine*, uint64_t load, wchar_t const* transformer)> const& fn);
 
     private:
         enum class Kind { Load, Run };
