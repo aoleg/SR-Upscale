@@ -2,12 +2,15 @@
 // No GPU is used. Test data is in tests/unit/data (SRUP_TEST_DATA).
 #include <windows.h>
 
+#include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -573,4 +576,70 @@ TEST(image_load_prefers_an_icc_lookup_table_to_the_matrix) {
     CHECK(px[0] >= 196 && px[0] <= 204);
     CHECK(px[1] >= 36 && px[1] <= 44);
     CHECK(px[2] >= 86 && px[2] <= 94);
+}
+
+// ---- blends of flat tiles -----------------------------------------------------------------------------------------
+
+#include "job.h"
+
+namespace {
+
+// A tile of one BF16 value in -1..1.
+std::unique_ptr<uint16_t[]> flat_tile(const srup::Job& job, float value) {
+    const size_t n = 3 * job.grid().tile_pixels();
+    auto t = std::make_unique<uint16_t[]>(n);
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, 4);
+    std::fill(t.get(), t.get() + n, static_cast<uint16_t>(bits >> 16));
+    return t;
+}
+
+std::vector<float> blend_f32(const srup::Job& job, srup_blend_mode mode, srup_rect region) {
+    std::vector<float> out(static_cast<size_t>(region.width) * region.height * 3, -1.0f);
+    srup_blend_options o;
+    srup_blend_options_init(&o);
+    o.region = region;
+    o.mode = mode;
+    o.format = SRUP_FORMAT_RGB_F32;
+    o.pixels = out.data();
+    o.stride = static_cast<size_t>(region.width) * 12;
+    job.blend(o, nullptr);
+    return out;
+}
+
+}  // namespace
+
+// ---- no dark spots where a tile's corners weigh next to nothing ---------------------------------------------------
+
+namespace {
+
+// The largest error of the blend of tiles that are all 0.5 (value 0).
+float flat_blend_error(int W, int H, double overlap, bool first_tile_only) {
+    const std::vector<uint8_t> px(static_cast<size_t>(W) * H * 3, 128);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.scale = 1;
+    s.overlap = overlap;
+    s.tiling = SRUP_TILING_GRID1024;
+    srup::Job job(px.data(), W, H, s);
+    CHECK(job.grid().count() >= 4);
+    for (int i = 0; i < (first_tile_only ? 1 : job.grid().count()); ++i) job.store(i, flat_tile(job, 0.0f));
+    const srup_rect r = first_tile_only ? srup_rect{0, 0, 1024, 1024} : srup_rect{0, 0, W, H};
+    float worst = 0.0f;
+    for (float v : blend_f32(job, first_tile_only ? SRUP_BLEND_PARTIAL : SRUP_BLEND_FINAL, r))
+        worst = std::max(worst, std::fabs(v - 0.5f));
+    std::printf("  overlap %g, %s: largest error %g of 0.5\n", overlap, first_tile_only ? "one tile" : "all tiles", worst);
+    return worst;
+}
+
+}  // namespace
+
+TEST(blend_has_no_dark_spots_where_tiles_meet_at_a_small_overlap) {
+    CHECK(flat_blend_error(2036, 2036, 0.008, false) < 1e-3f);
+    CHECK(flat_blend_error(2036, 2036, 0.01, false) < 1e-3f);
+    CHECK(flat_blend_error(1500, 1500, 0.25, false) < 1e-3f);
+}
+
+TEST(partial_blend_has_no_dark_corner_next_to_missing_tiles) {
+    CHECK(flat_blend_error(1500, 1500, 0.25, true) < 1e-3f);
 }

@@ -384,7 +384,8 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                     // a tile's first row or column next to a missing neighbour: the tile's own value
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = first[3 * j + c];
                 } else {
-                    const float d = std::max(ws[j], 1e-6f);
+                    // (the GPU blend and the reference divide by at least 1e-6, which darkens the pixels that weigh less)
+                    const float d = ws[j] > 0.0f ? ws[j] : 1e-6f;
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = acc[3 * j + c] / d;
                 }
             }
