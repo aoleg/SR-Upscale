@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <deque>
 
@@ -120,6 +121,8 @@ namespace srup_video
         bool MuxerTakes(char const* muxer, AVCodecID id)
         {
             AVOutputFormat const* of = av_guess_format(muxer, nullptr, nullptr);
+            // FFmpeg's MP4 muxer has a tag for TrueHD but refuses to start with it unless experimental features are allowed.
+            if (id == AV_CODEC_ID_TRUEHD && std::strcmp(muxer, "mp4") == 0) return false;
             return of && avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1;
         }
 
