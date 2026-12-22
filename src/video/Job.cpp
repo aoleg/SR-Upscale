@@ -960,7 +960,7 @@ namespace srup_video
         if (r < 0) return fail(Status::Error(Code::Mux, "The rewrite cannot start (" + detail::AvErrorText(r) + ")."));
         double total = in.fmt->duration > 0 ? double(in.fmt->duration) / AV_TIME_BASE : 0.0;
         AVPacket* pkt = av_packet_alloc();
-        while (pkt && av_read_frame(in.fmt, pkt) >= 0)
+        while (pkt && (r = av_read_frame(in.fmt, pkt)) >= 0)
         {
             AVStream* ist = in.fmt->streams[pkt->stream_index];
             int o = map[size_t(pkt->stream_index)];
@@ -980,7 +980,11 @@ namespace srup_video
                 return fail(Status::Error(Code::Mux, "The rewrite failed (" + detail::AvErrorText(r) + ")."));
             }
         }
+        if (!pkt) return fail(Status::Error(Code::Internal, "Out of memory."));
         av_packet_free(&pkt);
+        // Not the end but a read error: the copy is cut short and must not replace the file.
+        if (r != AVERROR_EOF || in.file.Failed())
+            return fail(Status::Error(Code::Io, "Reading " + FileNameUtf8(path) + " failed; the file is left as it was."));
         r = av_write_trailer(oc);
         if (r < 0) return fail(Status::Error(Code::Mux, "The rewrite cannot be finished (" + detail::AvErrorText(r) + ")."));
         avio_closep(&oc->pb);
