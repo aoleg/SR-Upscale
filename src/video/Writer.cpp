@@ -454,6 +454,7 @@ namespace srup_video
                 return failed_;
             }
             Status Drain(bool flush);       // encoder -> bsf -> muxer
+            Status QueueVideoPacket(AVPacket* pkt); // null: no more come
             Status WriteVideoPacket(AVPacket* pkt);
             Status WriteCopiesUpTo(int64_t ts, AVRational tb, bool all);
             Status Cut();
@@ -472,6 +473,7 @@ namespace srup_video
             AVRational encTimeBase_{1, 1};
             std::string encoderName_;
 
+            PacketPtr held_;               // MP4: the last video packet, until the next one tells its duration
             std::vector<Copy> copies_;
             std::deque<PacketPtr> queued_; // copied packets waiting for the video to reach them (out time base)
             int64_t originVideo_ = 0;      // origin in the video time base
@@ -546,6 +548,7 @@ namespace srup_video
                 sws_ = nullptr;
             }
             queued_.clear();
+            held_.reset();
             sink_.Close();
         }
 
@@ -877,7 +880,7 @@ namespace srup_video
                         av_bsf_send_packet(bsf_, nullptr);
                         while (av_bsf_receive_packet(bsf_, pkt) >= 0)
                         {
-                            result = WriteVideoPacket(pkt);
+                            result = QueueVideoPacket(pkt);
                             av_packet_unref(pkt);
                             if (!result) break;
                         }
@@ -898,20 +901,39 @@ namespace srup_video
                     }
                     while (av_bsf_receive_packet(bsf_, pkt) >= 0)
                     {
-                        result = WriteVideoPacket(pkt);
+                        result = QueueVideoPacket(pkt);
                         av_packet_unref(pkt);
                         if (!result) break;
                     }
                 }
                 else
                 {
-                    result = WriteVideoPacket(pkt);
+                    result = QueueVideoPacket(pkt);
                     av_packet_unref(pkt);
                 }
                 if (!result) break;
             }
             av_packet_free(&pkt);
+            if (flush && result) result = QueueVideoPacket(nullptr);
             return result;
+        }
+
+        // MP4: the muxer starts each fragment where the last frame of the one before ends. The encoders give no durations
+        // and the muxer would take the average one, which with a variable frame rate puts the first frame of a piece at a
+        // wrong time. So each packet is written when the next one has come, with the true distance as its duration.
+        Status WriterImpl::QueueVideoPacket(AVPacket* pkt)
+        {
+            if (opt_.container != Container::Mp4) return pkt ? WriteVideoPacket(pkt) : Status::Success();
+            PacketPtr last = std::move(held_);
+            if (pkt)
+            {
+                held_.reset(av_packet_alloc());
+                if (!held_) return Fail(Status::Error(Code::Internal, "Out of memory."));
+                av_packet_move_ref(held_.get(), pkt);
+                if (last && held_->dts != AV_NOPTS_VALUE && last->dts != AV_NOPTS_VALUE && held_->dts > last->dts)
+                    last->duration = held_->dts - last->dts;
+            }
+            return last ? WriteVideoPacket(last.get()) : Status::Success();
         }
 
         Status WriterImpl::WriteVideoPacket(AVPacket* pkt)
@@ -961,6 +983,14 @@ namespace srup_video
                 if (!all && av_compare_ts((*best)->dts, st->time_base, ts, tb) > 0) break;
                 PacketPtr p = std::move(*best);
                 queued_.erase(best);
+                // As for the video (QueueVideoPacket): a gap in the sound at the end of a piece.
+                if (opt_.container == Container::Mp4 && st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+                    for (auto const& q : queued_)
+                        if (q->stream_index == p->stream_index)
+                        {
+                            if (p->duration > 0 && q->dts > p->dts + p->duration) p->duration = q->dts - p->dts;
+                            break;
+                        }
                 Align(p.get());
                 int r = av_write_frame(oc_, p.get());
                 if (r < 0)
