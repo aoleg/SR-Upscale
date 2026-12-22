@@ -391,6 +391,8 @@ namespace winrt::SRUpscale::implementation
         {
             w.error = StrF(L"SkippedTooSmall", {std::to_wstring(automatic->plan.placement.tier)});
             w.key = key; // what the settings make of it: a later Prepare with the same settings answers at once
+            w.job.reset(); // DropStaleJobs left the one of a cancelled run: it was made for other settings, not for this key
+            w.input.reset();
         }
         if (ok)
         {
