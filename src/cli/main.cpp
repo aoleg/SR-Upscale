@@ -1210,7 +1210,12 @@ void scan_folder(const fs::path& dir, const fs::path& rel, bool recursive, const
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
                                 FIND_FIRST_EX_LARGE_FETCH);
-    if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot read the folder " + utf8_from_wide(dir.wstring()));
+    if (h == INVALID_HANDLE_VALUE) {
+        const std::string why = "cannot read the folder " + utf8_from_wide(dir.wstring());
+        if (rel.empty()) throw std::runtime_error(why);  // a folder given on the command line
+        std::fprintf(stderr, "note: %s; it is left out\n", why.c_str());
+        return;
+    }
     std::vector<std::wstring> files, dirs;
     do {
         std::wstring name = fd.cFileName;
