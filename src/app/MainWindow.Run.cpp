@@ -335,8 +335,17 @@ namespace winrt::SRUpscale::implementation
                 if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
                 else
                 {
-                    auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
-                    input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
+                    // The size box goes to 65536: a size there is no memory for fails this file, not the program.
+                    try
+                    {
+                        auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
+                        input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
+                    }
+                    catch (std::exception const&) // bad_alloc, or length_error
+                    {
+                        error.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                        error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+                    }
                 }
                 if (input) job = EngineJob::Create(api, input, js, error);
             }
