@@ -690,7 +690,10 @@ namespace srup_video
                 av_dict_copy(&oc_->metadata, src.fmt->metadata, 0);
                 for (char const* k : {"encoder", "major_brand", "minor_version", "compatible_brands", "creation_time"})
                     av_dict_set(&oc_->metadata, k, nullptr, 0);
-                for (unsigned i = 0; i < src.fmt->nb_chapters; ++i)
+                // MP4 append: the file has its chapters already, and the muxer would write them again as samples of its
+                // chapter track.
+                bool chapters = !opt_.append || opt_.container != Container::Mp4;
+                for (unsigned i = 0; chapters && i < src.fmt->nb_chapters; ++i)
                 {
                     AVChapter const* ch = src.fmt->chapters[i];
                     int64_t origin = av_rescale_q(originUs, AVRational{1, AV_TIME_BASE}, ch->time_base);

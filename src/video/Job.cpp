@@ -518,7 +518,8 @@ namespace srup_video
             if (!s || pos.scan.pieceStarts.empty()) return s;
             s = detail::ReadTail(partial, c, pos.scan, kTailPieces, pos.tail);
             if (!s) return s;
-            if (pos.tail.streams.size() != copies + 1 || !pos.tail.streams[0].video)
+            // An MP4 with chapters ends with one stream more: the muxer writes the chapters as a text track too.
+            if (pos.tail.streams.size() < copies + 1 || !pos.tail.streams[0].video)
                 return Status::Error(Code::CannotResume, "The output's streams do not match the job.");
             pos.videoUpTo = pos.tail.streams[0].lastPts;
             if (pos.videoUpTo == kNoTimestamp) return Status::Error(Code::CannotResume, "The output's last pieces hold no video.");
