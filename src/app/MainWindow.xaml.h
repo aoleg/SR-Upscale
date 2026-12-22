@@ -672,6 +672,8 @@ namespace winrt::SRUpscale::implementation
         HCURSOR m_viewCursor = nullptr;           // the viewer's own cursor while the pointer is over it (nullptr: WinUI's)
     private:
         std::shared_ptr<std::atomic<uint64_t>> m_addGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+        std::vector<std::wstring> m_scanPaths; // the paths of the add being scanned (empty: none), and whether it joins the queue
+        bool m_scanAppends = false;
         winrt::event_token m_closingToken{};
     };
 }

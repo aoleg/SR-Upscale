@@ -127,10 +127,19 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
-    // thread. A newer add makes an unfinished scan stop and its result be dropped.
+    // thread. A newer add makes an unfinished scan stop and its result be dropped; one that joins the queue takes the
+    // unfinished one's paths over first, so that files handed over one after the other all arrive.
     fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
+        append = append || m_running;
+        if (append && !m_scanPaths.empty())
+        {
+            paths.insert(paths.begin(), m_scanPaths.begin(), m_scanPaths.end());
+            append = m_scanAppends;
+        }
+        m_scanPaths = paths;
+        m_scanAppends = append;
         auto weak = get_weak();
         auto generation = m_addGeneration;
         uint64_t const mine = ++*generation;
@@ -154,6 +163,7 @@ namespace winrt::SRUpscale::implementation
                     dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine, append]() mutable {
                         auto self = weak.get();
                         if (!self || generation->load() != mine) return;
+                        self->m_scanPaths.clear();
                         self->RunStatusText().Text(L"");
                         self->OnResultDropped(std::move(d), append);
                     });
@@ -167,6 +177,7 @@ namespace winrt::SRUpscale::implementation
         dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
+            self->m_scanPaths.clear();
             self->RunStatusText().Text(L"");
             self->ApplyPlan(std::move(*plan), paths, append);
         });
