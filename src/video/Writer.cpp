@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <deque>
 #include <mutex>
@@ -1053,7 +1054,17 @@ namespace srup_video
                 c->lastDts = c->upTo;
             }
             // Given again after a seek, already in the file (resume), or not moving forward: dropped.
-            if (c->lastDts != kNoTimestamp && p->dts <= c->lastDts) return Status::Success();
+            if (c->lastDts != kNoTimestamp && p->dts < c->lastDts) return Status::Success();
+            if (p->dts == c->lastDts)
+            {
+                // MKV may hold several packets with one timestamp (TrueHD has 1200 a second, MKV's clock is 1 ms): only the
+                // same one again is dropped. A seek comes before any frame, so what it gives again is still queued.
+                if (!(oc_->oformat->flags & AVFMT_TS_NONSTRICT)) return Status::Success();
+                for (auto const& q : queued_)
+                    if (q->stream_index == p->stream_index && q->dts == p->dts && q->size == p->size &&
+                        std::memcmp(q->data, p->data, size_t(p->size)) == 0)
+                        return Status::Success();
+            }
             if (c->upTo != kNoTimestamp && p->pts <= c->upTo) return Status::Success();
             // One packet in, one out; a damaged header: the packet is dropped.
             if (c->bsf && (av_bsf_send_packet(c->bsf, p.get()) < 0 || av_bsf_receive_packet(c->bsf, p.get()) < 0)) return Status::Success();
