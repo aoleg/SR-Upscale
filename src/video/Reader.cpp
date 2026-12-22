@@ -123,7 +123,10 @@ namespace srup_video
             AVOutputFormat const* of = av_guess_format(muxer, nullptr, nullptr);
             // FFmpeg's MP4 muxer has a tag for TrueHD but refuses to start with it unless experimental features are allowed.
             if (id == AV_CODEC_ID_TRUEHD && std::strcmp(muxer, "mp4") == 0) return false;
-            return of && avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1;
+            if (of && avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1) return true;
+            // The Matroska muxer also writes any sound that has a WAV tag (WMA, ADPCM...), which the query does not say.
+            AVCodecTag const* const wav[] = {avformat_get_riff_audio_tags(), nullptr};
+            return std::strcmp(muxer, "matroska") == 0 && avcodec_get_type(id) == AVMEDIA_TYPE_AUDIO && av_codec_get_tag(wav, id) != 0;
         }
 
         int PickVideoStream(AVFormatContext* fmt)
