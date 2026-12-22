@@ -186,9 +186,7 @@ namespace winrt::SRUpscale::implementation
             }
             if (item.state != ItemState::Waiting || !m_videoProbing.insert(item.id).second) continue;
             // Where its output would go, without the number and the extension: an unfinished job is looked for there.
-            std::set<std::wstring> scratch;
-            std::wstring stem = OutputPathFor(item, Ctx().settings, nullptr, scratch, L".mp4");
-            stem.resize(stem.size() - 4);
+            std::wstring stem = OutputStemFor(item, Ctx().settings);
             [](std::shared_ptr<VideoBackend> backend, std::wstring path, std::wstring stem, uint64_t id, weak_ref<MainWindow> weak,
                Microsoft::UI::Dispatching::DispatcherQueue dispatcher) -> fire_and_forget {
                 co_await resume_background();
