@@ -195,6 +195,9 @@ namespace winrt::SRUpscale::implementation
         ResizeFitCombo().SelectedIndex(static_cast<int32_t>(o.resize.fit));
         ResizeConditionCombo().SelectedIndex(static_cast<int32_t>(o.resize.condition));
         ResizeExpander().IsExpanded(s.resizeExpanded);
+        VideosGroup().IsExpanded(s.videosOpen);
+        StillsGroup().IsExpanded(s.stillsOpen);
+        VideoQualityCombo().SelectedIndex(static_cast<int32_t>(s.video.quality));
         ParallelBox().Value(s.filesInParallel);
         SaveAutoSwitch().IsOn(s.saveAutomatically);
         m_loading = false;
@@ -202,6 +205,7 @@ namespace winrt::SRUpscale::implementation
         SyncValueControls();
         UpdateResizeUi();
         UpdateColorUi();
+        UpdateVideoUi(); // the Videos group shows its size, quality and encoding with the queue still empty
     }
 
     // ---- Restore colors ----------------------------------------------------------------------------------------
@@ -215,7 +219,7 @@ namespace winrt::SRUpscale::implementation
         // The colorizers of res\colorize\, listed from their files; each loads on the card at its first use, and is
         // freed whenever the upscaler's cards are released (before the upscaler loads, on Eject, on closing).
         auto colorizers = std::make_shared<Colorizers>();
-        colorizers->Scan(Ctx().engine, Ctx().exeDir + L"colorize\\");
+        colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
         m_colorizers = colorizers;
         if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
         UpdateColorUi();
@@ -326,6 +330,7 @@ namespace winrt::SRUpscale::implementation
         Scale2Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 2)));
         Scale4Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 4)));
         ScaleAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        UpdatePaneSummaries();
     }
 
     void MainWindow::OnScaleClick(IInspectable const& sender, RoutedEventArgs const&)
@@ -388,8 +393,10 @@ namespace winrt::SRUpscale::implementation
         double need = 0.0;
         for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo(), ColorRestoreCombo(), ColorModelCombo()})
         {
-            double const comboWidth = combo.ActualWidth();
-            if (comboWidth <= 0.0) continue;
+            // A drop-down in a closed group has no width: its row is a standard one (16 padding each side, the 108
+            // label column, 8 between), so the pane does not change width as the Stills group opens and closes.
+            double const comboWidth = combo.ActualWidth() > 0.0 ? combo.ActualWidth() : pane - (16.0 + 108.0 + 8.0 + 16.0);
+            if (pane <= 0.0) continue;
             double widest = 0.0;
             for (auto const& item : combo.Items())
             {
@@ -657,6 +664,12 @@ namespace winrt::SRUpscale::implementation
 
     Windows::Foundation::IAsyncAction MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&)
     {
+        OpenSettings(false);
+        co_return;
+    }
+
+    winrt::fire_and_forget MainWindow::OpenSettings(bool downloads, bool video)
+    {
         if (m_settingsOpen) co_return;
         m_settingsOpen = true;
         auto strong = get_strong();
@@ -664,7 +677,10 @@ namespace winrt::SRUpscale::implementation
         try
         {
             SRUpscale::SettingsDialog dialog;
-            get_self<implementation::SettingsDialog>(dialog)->SetHost(this);
+            auto impl = get_self<implementation::SettingsDialog>(dialog);
+            impl->SetHost(this);
+            if (downloads) impl->ShowDownloads();
+            else if (video) impl->ShowVideo();
             dialog.XamlRoot(Content().XamlRoot());
             dialog.RequestedTheme(RootGrid().RequestedTheme());
             auto result = co_await dialog.ShowAsync();
@@ -680,6 +696,8 @@ namespace winrt::SRUpscale::implementation
         RefreshModelList();
         UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
         OnJobOptionsChanged(); // overlap, the engine choices and the bucket settings make the tiles too
+        RecheckVideoSizes();   // the encoder chosen there decides which sizes can be written
+        UpdateVideoUi();       // the Videos group names the codec, container and encoder chosen there
     }
 
     void MainWindow::OnAcceleratorOpen(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)

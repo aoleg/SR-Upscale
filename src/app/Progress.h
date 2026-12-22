@@ -19,6 +19,7 @@ namespace srup_app
         int64_t tiles = 0;     // 0 when not known yet (or none)
         int64_t tilesDone = 0;
         bool writes = false;   // its result is written when it is upscaled (saving automatically)
+        double tileWeight = 1; // one tile's cost against a 1024 x 1024 tile (fitted tiles: by their area)
     };
 
     struct ProgressCount
@@ -27,13 +28,14 @@ namespace srup_app
         // every file is done, not when the last tile is.
         int64_t done = 0, total = 0;
         int64_t tilesLeft = 0;
+        double workLeft = 0;     // the tiles left, each weighed by its file's tileWeight
         bool writeAhead = false; // a result is still to be written
         bool known = false;      // false: the sizes are still being read, the bar shows activity instead of a value
     };
 
     ProgressCount CountProgress(std::vector<ProgressFile> const& files, bool sizesPending);
 
-    // The time left in seconds: the tiles left at the measured seconds per tile, plus one write when one is ahead (the
+    // The time left in seconds: the weighed tiles left at the measured seconds per 1024 x 1024 tile, plus one write when one is ahead (the
     // writes of earlier files run while later files are upscaled, so only the last one adds to the time). A write time
     // of 0 (none measured yet) adds nothing.
     double SecondsLeft(ProgressCount const& p, double secondsPerTile, double secondsPerWrite);

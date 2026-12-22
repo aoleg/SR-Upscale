@@ -1,3 +1,5 @@
+// From speedyrulz's fork (github.com/speedyrulz/SR-Upscale, v0.2.5, MIT), adapted for this engine: the result is
+// returned in BF16 (the job's tile format), and the transformer is this engine's (Transformer::predict_whole).
 #include "flash_pipeline.h"
 
 #include <algorithm>
@@ -8,7 +10,7 @@
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
-#include "flash_kernels.h"
+#include "flash_pipeline_kernels.h"
 #include "vae.h"
 
 namespace srup {
@@ -59,9 +61,9 @@ uint64_t flash_arena_bytes(const TransformerInfo& t, int H, int W, int s, bool w
     return std::max<uint64_t>(Transformer::flash_scratch_bytes(t, ph / 8, pw / 8, w8a8), vae_arena);
 }
 
-void flash_upscale(Transformer& tr, Vae& vae, const float* img, int H, int W, int s, float t, float* out,
+void flash_upscale(Transformer& tr, Vae& vae, const float* img, int H, int W, int s, float t, uint16_t* out,
                    FlashTimes* times, cudaStream_t stream) {
-    SRUP_REQUIRE(tr.flash(), "flash_upscale needs a Flash transformer");
+    SRUP_REQUIRE(tr.info().flash, "flash_upscale needs a Flash transformer");
     SRUP_REQUIRE(H >= 1 && W >= 1 && (s == 1 || s == 2 || s == 4), "flash_upscale: bad size or scale");
     tr.timestep_index(t);  // throws if t is not baked
     const int h = H * s, w = W * s;
@@ -154,7 +156,9 @@ void flash_upscale(Transformer& tr, Vae& vae, const float* img, int H, int W, in
         DeviceBuffer a(n * 4), b(n * 4);
         flash_wavelet(dec.as<float>(), pw, ph, ref.as<float>(), pw, ph, h, w, a.as<float>(), a.as<float>(),
                       b.as<float>(), stream);
-        SRUP_CUDA(cudaMemcpyAsync(out, a.get(), n * 4, cudaMemcpyDeviceToHost, stream));
+        // in the VAE's precision, as the job keeps its tiles (FP16 with the FP16 VAE; BF16, and with TAEF1)
+        flash_to_tile(a.as<float>(), b.as<uint16_t>(), n, vae.precision() == VaePrecision::Fp16, stream);  // b is free again
+        SRUP_CUDA(cudaMemcpyAsync(out, b.get(), n * 2, cudaMemcpyDeviceToHost, stream));
         SRUP_CUDA(cudaStreamSynchronize(stream));
     }
     ft.decode = sw.seconds();

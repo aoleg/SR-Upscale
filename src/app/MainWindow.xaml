@@ -49,6 +49,15 @@
                 </Button>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                <!-- Always there, so the downloads are found without knowing Settings: opens Settings at Models with the
+                     download choice focused, as the model drop-down's "Download models..." does -->
+                <Button x:Name="DownloadModelsButton" x:Uid="DownloadModelsButton" Click="OnDownloadModelsClick" AccessKey="D">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE896;" FontSize="16" />
+                        <TextBlock x:Uid="DownloadModelsButtonText" />
+                    </StackPanel>
+                </Button>
+                <Border Width="1" Margin="6,4,6,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <ToggleButton x:Name="EjectButton" x:Uid="EjectButton" Click="OnEjectClick" AccessKey="J" Width="40" Height="32" Padding="0">
                     <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
                               Data="M8,1.5 L14.5,9.5 L1.5,9.5 Z M1.5,11.5 L14.5,11.5 L14.5,14 L1.5,14 Z" />
@@ -84,6 +93,127 @@
 
             <!-- Options pane -->
             <Grid x:Name="OptionsPane" Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                <Grid.Resources>
+                    <!-- A group's header (video plan 12.4): flat, a divider line above, the chevron, the label, a summary to the
+                         right. The Expander wires it by its name (ExpanderHeader): one tab stop, Space or Enter toggles, and
+                         Narrator hears "expanded" or "collapsed". Its AutomationId is the one of the standard template: without
+                         it the Expander lists itself as its own child and a walk of the automation tree never ends. -->
+                    <Style x:Key="PaneGroupHeaderStyle" TargetType="ToggleButton">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <Setter Property="HorizontalAlignment" Value="Stretch" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="0,9,4,9" />
+                        <Setter Property="UseSystemFocusVisuals" Value="True" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                          BorderThickness="0,1,0,0" Padding="{TemplateBinding Padding}" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <VisualStateManager.VisualStateGroups>
+                                            <VisualStateGroup x:Name="CommonStates">
+                                                <VisualState x:Name="Normal" />
+                                                <VisualState x:Name="PointerOver">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Root.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="Pressed">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Root.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="Disabled" />
+                                                <VisualState x:Name="Checked">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="CheckedPointerOver">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                                        <Setter Target="Root.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="CheckedPressed">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                                        <Setter Target="Root.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="CheckedDisabled">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Chevron.Glyph" Value="&#xE70D;" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                            </VisualStateGroup>
+                                        </VisualStateManager.VisualStateGroups>
+                                        <FontIcon x:Name="Chevron" Glyph="&#xE76C;" FontSize="12" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Center"
+                                                          Foreground="{TemplateBinding Foreground}" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <!-- A group: its header, then its rows flush with the pane's other rows. Not boxed: "Resize before
+                         upscaling" keeps the standard style and stays the only box. -->
+                    <Style x:Key="PaneGroupStyle" TargetType="Expander">
+                        <!-- The standard style still supplies what this one leaves unset: padding and height are set here. -->
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="IsTabStop" Value="False" />
+                        <Setter Property="HorizontalAlignment" Value="Stretch" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Margin" Value="0,8,0,0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Expander">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <VisualStateManager.VisualStateGroups>
+                                            <VisualStateGroup x:Name="ExpandStates">
+                                                <VisualState x:Name="ExpandDown">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="ExpanderContent.Visibility" Value="Visible" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="CollapseDown" />
+                                                <VisualState x:Name="ExpandUp">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="ExpanderContent.Visibility" Value="Visible" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="CollapseUp" />
+                                            </VisualStateGroup>
+                                            <VisualStateGroup x:Name="ExpandDirectionStates">
+                                                <VisualState x:Name="Down" />
+                                                <VisualState x:Name="Up" />
+                                            </VisualStateGroup>
+                                        </VisualStateManager.VisualStateGroups>
+                                        <ToggleButton x:Name="ExpanderHeader" AutomationProperties.AutomationId="ExpanderToggleButton" Style="{StaticResource PaneGroupHeaderStyle}" Content="{TemplateBinding Header}"
+                                                      IsEnabled="{TemplateBinding IsEnabled}"
+                                                      IsChecked="{Binding Path=IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                                        <Border x:Name="ExpanderContentClip" Grid.Row="1">
+                                            <Border x:Name="ExpanderContent" Visibility="Collapsed" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" />
+                                            </Border>
+                                        </Border>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Grid.Resources>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
@@ -101,24 +231,8 @@
                         <!-- Downloads under way, paused or stopped: one line each with its progress -->
                         <StackPanel x:Name="DownloadPanel" Spacing="6" Visibility="Collapsed" />
 
-                        <TextBlock x:Uid="UpscaleHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,10,0,0" />
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="ScaleLabel" VerticalAlignment="Center" />
-                            <StackPanel x:Name="ScaleSwitch" Grid.Column="1" Orientation="Horizontal">
-                                <ToggleButton x:Name="Scale1Button" x:Uid="Scale1Button" Content="1x" Tag="1" Click="OnScaleClick" MinWidth="56" CornerRadius="4,0,0,4" />
-                                <ToggleButton x:Name="Scale2Button" x:Uid="Scale2Button" Content="2x" Tag="2" Click="OnScaleClick" MinWidth="56" CornerRadius="0" />
-                                <ToggleButton x:Name="Scale4Button" x:Uid="Scale4Button" Content="4x" Tag="4" Click="OnScaleClick" MinWidth="56" CornerRadius="0,4,4,0" />
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-
-                        <Grid ColumnSpacing="8">
+                        <!-- General: what both kinds of job use (video plan 12.2). -->
+                        <Grid x:Uid="CreativityRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="*" />
@@ -133,197 +247,311 @@
                                        ValueChanged="OnValueBoxChanged" />
                         </Grid>
 
-                        <Grid x:Name="SeedRow" ColumnSpacing="8" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="SeedLabel" VerticalAlignment="Center" />
-                            <NumberBox x:Name="SeedBox" x:Uid="SeedBox" Grid.Column="1" Minimum="-1" Maximum="9007199254740991" SmallChange="1"
-                                       SpinButtonPlacementMode="Hidden" ValueChanged="OnSeedChanged" />
-                            <Button x:Name="DiceButton" x:Uid="DiceButton" Grid.Column="2" Click="OnDiceClick" Width="36" Height="32" Padding="0">
-                                <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                          Data="F1 M3,1 L13,1 C14.1,1 15,1.9 15,3 L15,13 C15,14.1 14.1,15 13,15 L3,15 C1.9,15 1,14.1 1,13 L1,3 C1,1.9 1.9,1 3,1 Z M3,2.5 C2.7,2.5 2.5,2.7 2.5,3 L2.5,13 C2.5,13.3 2.7,13.5 3,13.5 L13,13.5 C13.3,13.5 13.5,13.3 13.5,13 L13.5,3 C13.5,2.7 13.3,2.5 13,2.5 Z M5,3.8 A1.2,1.2 0 1 1 4.99,3.8 Z M11,3.8 A1.2,1.2 0 1 1 10.99,3.8 Z M8,6.8 A1.2,1.2 0 1 1 7.99,6.8 Z M5,9.8 A1.2,1.2 0 1 1 4.99,9.8 Z M11,9.8 A1.2,1.2 0 1 1 10.99,9.8 Z" />
-                            </Button>
-                        </Grid>
-                        <TextBlock x:Name="SeedUsedText" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,0,0,0" />
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="64" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="FidelityLabel" VerticalAlignment="Center" />
-                            <Slider x:Name="FidelitySlider" x:Uid="FidelitySlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
-                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
-                            <NumberBox x:Name="FidelityValueBox" x:Uid="FidelityValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
-                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
-                                       ValueChanged="OnValueBoxChanged" />
-                        </Grid>
-
-                        <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="ColorRestoreLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <ComboBox x:Name="ColorRestoreCombo" x:Uid="ColorRestoreCombo" Grid.Column="1" HorizontalAlignment="Stretch"
-                                      SelectionChanged="OnComboChanged">
-                                <ComboBoxItem x:Uid="ColorRestoreAuto" />
-                                <ComboBoxItem x:Uid="ColorRestoreAlways" />
-                                <ComboBoxItem x:Uid="ColorRestoreNever" />
-                            </ComboBox>
-                        </Grid>
-                        <Grid x:Name="ColorModelRow" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="ColorModelLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <ComboBox x:Name="ColorModelCombo" x:Uid="ColorModelCombo" Grid.Column="1" HorizontalAlignment="Stretch"
-                                      SelectionChanged="OnComboChanged" />
-                        </Grid>
-                        <TextBlock x:Name="ColorizeAlwaysNote" x:Uid="ColorizeAlwaysNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-                        <Grid x:Name="KeepTintRow" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="64" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="KeepTintLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <Slider x:Name="KeepTintSlider" x:Uid="KeepTintSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
-                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
-                            <NumberBox x:Name="KeepTintValueBox" x:Uid="KeepTintValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
-                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
-                                       ValueChanged="OnValueBoxChanged" />
-                        </Grid>
-                        <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="64" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="SharpenLabel" VerticalAlignment="Center" />
-                            <Slider x:Name="SharpenSlider" x:Uid="SharpenSlider" Grid.Column="1" Minimum="0" Maximum="2" StepFrequency="0.05"
-                                    SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
-                            <NumberBox x:Name="SharpenValueBox" x:Uid="SharpenValueBox" Grid.Column="2" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.05"
-                                       SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
-                                       ValueChanged="OnValueBoxChanged" />
-                        </Grid>
-                        <!-- Open item (UI design 3.3): the method drop-down sits directly under the Sharpen slider, the owner's lean. -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="SharpenMethodLabel" VerticalAlignment="Center" />
-                            <ComboBox x:Name="SharpenMethodCombo" x:Uid="SharpenMethodCombo" Grid.Column="1" HorizontalAlignment="Stretch"
-                                      SelectionChanged="OnComboChanged">
-                                <ComboBoxItem x:Uid="SharpenBilateral" />
-                                <ComboBoxItem x:Uid="SharpenUnsharp" />
-                                <ComboBoxItem x:Uid="SharpenDeconvolution" />
-                                <ComboBoxItem x:Uid="SharpenHighPass" />
-                                <ComboBoxItem x:Uid="SharpenWavelet" />
-                            </ComboBox>
-                        </Grid>
-                        <TextBlock x:Name="SharpenAutoNote" x:Uid="SharpenAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="108" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="ColorFixLabel" VerticalAlignment="Center" />
-                            <ComboBox x:Name="ColorFixCombo" x:Uid="ColorFixCombo" Grid.Column="1" HorizontalAlignment="Stretch"
-                                      SelectionChanged="OnComboChanged">
-                                <ComboBoxItem x:Uid="ColorFixNone" />
-                                <ComboBoxItem x:Uid="ColorFixWavelet" />
-                                <ComboBoxItem x:Uid="ColorFixAdaIN" />
-                            </ComboBox>
-                        </Grid>
-
-                        <Expander x:Name="ResizeExpander" x:Uid="ResizeExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  Margin="0,6,0,0" Expanding="OnResizeExpanding" Collapsed="OnResizeCollapsed">
+                        <!-- The two groups (video plan 12): open and closed by the queue's kinds (PaneGroups.h) and by their headers. -->
+                        <Expander x:Name="VideosGroup" x:Uid="VideosGroup" Style="{StaticResource PaneGroupStyle}"
+                                  Expanding="OnPaneGroupExpanding" Collapsed="OnPaneGroupCollapsed">
                             <Expander.Header>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="VideosGroupLabel" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="VideosSummaryText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Expander.Header>
+                            <StackPanel Spacing="6" Padding="0,4,0,10">
+                                <!-- The size of a video: with a video current, its pixel sizes; without one, the plain names (MainWindow.Video.cpp). -->
+                                <Grid x:Name="VideoModeRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="VideoModeLabel" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="VideoModeCombo" x:Uid="VideoModeCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnVideoModeChanged" />
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="VideoQualityLabel" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="VideoQualityCombo" x:Uid="VideoQualityPaneCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnVideoQualityChanged">
+                                        <ComboBoxItem x:Uid="VideoQualitySmall" />
+                                        <ComboBoxItem x:Uid="VideoQualityBalanced" />
+                                        <ComboBoxItem x:Uid="VideoQualityHigh" />
+                                        <ComboBoxItem x:Uid="VideoQualityHighest" />
+                                    </ComboBox>
+                                </Grid>
+                                <!-- How the file is written (codec, container, encoder), set once in Settings > Video. -->
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Uid="ResizeHeader" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="ResizeStateText" Grid.Column="1" VerticalAlignment="Center"
+                                    <TextBlock x:Name="VideoEncodingText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <HyperlinkButton x:Name="VideoEncodingLink" x:Uid="VideoEncodingLink" Grid.Column="1" Padding="4,2" VerticalAlignment="Center"
+                                                     Click="OnVideoEncodingClick" />
                                 </Grid>
-                            </Expander.Header>
-                            <StackPanel Spacing="8">
-                                <ComboBox x:Name="ResizeModeCombo" x:Uid="ResizeModeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                    <ComboBoxItem x:Uid="ResizeNone" />
-                                    <ComboBoxItem x:Uid="ResizeWidth" />
-                                    <ComboBoxItem x:Uid="ResizeHeight" />
-                                    <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
-                                    <ComboBoxItem x:Uid="ResizeLongestSide" />
-                                    <ComboBoxItem x:Uid="ResizeShortestSide" />
-                                    <ComboBoxItem x:Uid="ResizeAuto" />
-                                </ComboBox>
-                                <TextBlock x:Name="ResizeAutoSummary" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                <!-- Why the encoding above is not the one chosen in Settings (H.265 for a size the H.264 encoder cannot
+                                     hold), or why this size cannot be written and what to choose. -->
+                                <TextBlock x:Name="VideoEncodingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <NumberBox x:Name="ResizeWidthBox" x:Uid="ResizeWidthBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
-                                           SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
-                                <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
-                                           SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
-                                <ComboBox x:Name="ResizeFitCombo" x:Uid="ResizeFitCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                    <ComboBoxItem x:Uid="FitProportional" />
-                                    <ComboBoxItem x:Uid="FitStretch" />
-                                    <ComboBoxItem x:Uid="FitCrop" />
-                                </ComboBox>
-                                <ComboBox x:Name="ResizeConditionCombo" x:Uid="ResizeConditionCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                    <ComboBoxItem x:Uid="ConditionAlways" />
-                                    <ComboBoxItem x:Uid="ConditionOnlyIfLarger" />
-                                    <ComboBoxItem x:Uid="ConditionOnlyIfSmaller" />
-                                </ComboBox>
-                                <TextBlock x:Name="ResizeResultText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                <TextBlock x:Name="VideoModeNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,0,0" />
+                                <!-- Empty and hidden: room for one line on Creativity in motion, should the owner want one (video plan 12.8). -->
+                                <TextBlock x:Name="VideoCreativityNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Expander>
 
-                        <Grid ColumnSpacing="8" Margin="0,6,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="FilesInParallelLabel" VerticalAlignment="Center" />
-                            <NumberBox x:Name="ParallelBox" x:Uid="ParallelBox" Grid.Column="1" Minimum="1" Maximum="8" SmallChange="1" Width="110"
-                                       SpinButtonPlacementMode="Inline" ValueChanged="OnParallelChanged" />
-                        </Grid>
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Uid="SaveAutomaticallyLabel" VerticalAlignment="Center" />
-                            <ToggleSwitch x:Name="SaveAutoSwitch" x:Uid="SaveAutoSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSaveAutoToggled" />
-                        </Grid>
+                        <Expander x:Name="StillsGroup" x:Uid="StillsGroup" Style="{StaticResource PaneGroupStyle}"
+                                  Expanding="OnPaneGroupExpanding" Collapsed="OnPaneGroupCollapsed">
+                            <Expander.Header>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="StillsGroupLabel" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StillsSummaryText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </Expander.Header>
+                            <StackPanel Spacing="6" Padding="0,4,0,10">
+                                <Grid x:Uid="ScaleRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ScaleLabel" VerticalAlignment="Center" />
+                                    <StackPanel x:Name="ScaleSwitch" Grid.Column="1" Orientation="Horizontal">
+                                        <ToggleButton x:Name="Scale1Button" x:Uid="Scale1Button" Content="1x" Tag="1" Click="OnScaleClick" MinWidth="56" CornerRadius="4,0,0,4" />
+                                        <ToggleButton x:Name="Scale2Button" x:Uid="Scale2Button" Content="2x" Tag="2" Click="OnScaleClick" MinWidth="56" CornerRadius="0" />
+                                        <ToggleButton x:Name="Scale4Button" x:Uid="Scale4Button" Content="4x" Tag="4" Click="OnScaleClick" MinWidth="56" CornerRadius="0,4,4,0" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+
+                                <Grid x:Name="SeedRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="SeedLabel" VerticalAlignment="Center" />
+                                    <NumberBox x:Name="SeedBox" x:Uid="SeedBox" Grid.Column="1" Minimum="-1" Maximum="9007199254740991" SmallChange="1"
+                                               SpinButtonPlacementMode="Hidden" ValueChanged="OnSeedChanged" />
+                                    <Button x:Name="DiceButton" x:Uid="DiceButton" Grid.Column="2" Click="OnDiceClick" Width="36" Height="32" Padding="0">
+                                        <PathIcon Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Data="F1 M3,1 L13,1 C14.1,1 15,1.9 15,3 L15,13 C15,14.1 14.1,15 13,15 L3,15 C1.9,15 1,14.1 1,13 L1,3 C1,1.9 1.9,1 3,1 Z M3,2.5 C2.7,2.5 2.5,2.7 2.5,3 L2.5,13 C2.5,13.3 2.7,13.5 3,13.5 L13,13.5 C13.3,13.5 13.5,13.3 13.5,13 L13.5,3 C13.5,2.7 13.3,2.5 13,2.5 Z M5,3.8 A1.2,1.2 0 1 1 4.99,3.8 Z M11,3.8 A1.2,1.2 0 1 1 10.99,3.8 Z M8,6.8 A1.2,1.2 0 1 1 7.99,6.8 Z M5,9.8 A1.2,1.2 0 1 1 4.99,9.8 Z M11,9.8 A1.2,1.2 0 1 1 10.99,9.8 Z" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock x:Name="SeedUsedText" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,0,0,0" />
+
+                                <Grid x:Uid="FidelityRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="FidelityLabel" VerticalAlignment="Center" />
+                                    <Slider x:Name="FidelitySlider" x:Uid="FidelitySlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="FidelityValueBox" x:Uid="FidelityValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+
+                                <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
+                                <Grid x:Uid="ColorRestoreRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ColorRestoreLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ComboBox x:Name="ColorRestoreCombo" x:Uid="ColorRestoreCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="ColorRestoreAuto" />
+                                        <ComboBoxItem x:Uid="ColorRestoreAlways" />
+                                        <ComboBoxItem x:Uid="ColorRestoreNever" />
+                                    </ComboBox>
+                                </Grid>
+                                <Grid x:Name="ColorModelRow" x:Uid="ColorModelRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ColorModelLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ComboBox x:Name="ColorModelCombo" x:Uid="ColorModelCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged" />
+                                </Grid>
+                                <TextBlock x:Name="ColorizeAlwaysNote" x:Uid="ColorizeAlwaysNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+                                <Grid x:Name="KeepTintRow" x:Uid="KeepTintRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="KeepTintLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="KeepTintSlider" x:Uid="KeepTintSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="KeepTintValueBox" x:Uid="KeepTintValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+                                <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+
+                                <Grid x:Uid="SharpenRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="SharpenLabel" VerticalAlignment="Center" />
+                                    <Slider x:Name="SharpenSlider" x:Uid="SharpenSlider" Grid.Column="1" Minimum="0" Maximum="2" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="SharpenValueBox" x:Uid="SharpenValueBox" Grid.Column="2" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+                                <!-- Open item (UI design 3.3): the method drop-down sits directly under the Sharpen slider, the owner's lean. -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="SharpenMethodLabel" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="SharpenMethodCombo" x:Uid="SharpenMethodCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="SharpenBilateral" />
+                                        <ComboBoxItem x:Uid="SharpenUnsharp" />
+                                        <ComboBoxItem x:Uid="SharpenDeconvolution" />
+                                        <ComboBoxItem x:Uid="SharpenHighPass" />
+                                        <ComboBoxItem x:Uid="SharpenWavelet" />
+                                    </ComboBox>
+                                </Grid>
+                                <TextBlock x:Name="SharpenAutoNote" x:Uid="SharpenAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+
+                                <Grid x:Uid="ColorFixRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ColorFixLabel" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="ColorFixCombo" x:Uid="ColorFixCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="ColorFixNone" />
+                                        <ComboBoxItem x:Uid="ColorFixWavelet" />
+                                        <ComboBoxItem x:Uid="ColorFixAdaIN" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <Expander x:Name="ResizeExpander" x:Uid="ResizeExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          Margin="0,6,0,0" Expanding="OnResizeExpanding" Collapsed="OnResizeCollapsed">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Uid="ResizeHeader" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="ResizeStateText" Grid.Column="1" VerticalAlignment="Center"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Spacing="8">
+                                        <ComboBox x:Name="ResizeModeCombo" x:Uid="ResizeModeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                            <ComboBoxItem x:Uid="ResizeNone" />
+                                            <ComboBoxItem x:Uid="ResizeWidth" />
+                                            <ComboBoxItem x:Uid="ResizeHeight" />
+                                            <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
+                                            <ComboBoxItem x:Uid="ResizeLongestSide" />
+                                            <ComboBoxItem x:Uid="ResizeShortestSide" />
+                                            <ComboBoxItem x:Uid="ResizeAuto" />
+                                        </ComboBox>
+                                        <TextBlock x:Name="ResizeAutoSummary" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <NumberBox x:Name="ResizeWidthBox" x:Uid="ResizeWidthBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
+                                                   SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
+                                        <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
+                                                   SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
+                                        <ComboBox x:Name="ResizeFitCombo" x:Uid="ResizeFitCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                            <ComboBoxItem x:Uid="FitProportional" />
+                                            <ComboBoxItem x:Uid="FitStretch" />
+                                            <ComboBoxItem x:Uid="FitCrop" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="ResizeConditionCombo" x:Uid="ResizeConditionCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                            <ComboBoxItem x:Uid="ConditionAlways" />
+                                            <ComboBoxItem x:Uid="ConditionOnlyIfLarger" />
+                                            <ComboBoxItem x:Uid="ConditionOnlyIfSmaller" />
+                                        </ComboBox>
+                                        <TextBlock x:Name="ResizeResultText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </Expander>
+
+                                <Grid x:Uid="ParallelRow" ColumnSpacing="8" Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="FilesInParallelLabel" VerticalAlignment="Center" />
+                                    <NumberBox x:Name="ParallelBox" x:Uid="ParallelBox" Grid.Column="1" Minimum="1" Maximum="8" SmallChange="1" Width="110"
+                                               SpinButtonPlacementMode="Inline" ValueChanged="OnParallelChanged" />
+                                </Grid>
+                                <Grid x:Uid="SaveAutoRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="SaveAutomaticallyLabel" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="SaveAutoSwitch" x:Uid="SaveAutoSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSaveAutoToggled" />
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
 
                 <StackPanel Grid.Row="1" Padding="16,8,16,12" Spacing="6"
                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-                    <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
-                            Height="36" Click="OnUpscaleClick" AccessKey="U">
-                        <TextBlock x:Name="UpscaleButtonText" x:Uid="UpscaleButtonText" />
-                    </Button>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="UpscaleButton" x:Uid="UpscaleButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                                Height="36" Click="OnUpscaleClick" AccessKey="U">
+                            <TextBlock x:Name="UpscaleButtonText" x:Uid="UpscaleButtonText" />
+                        </Button>
+                        <!-- Pause and Continue of the video being made (MainWindow.Video.cpp) -->
+                        <Button x:Name="PauseVideoButton" Grid.Column="1" Height="36" MinWidth="96" Click="OnPauseVideoClick" Visibility="Collapsed">
+                            <TextBlock x:Name="PauseVideoText" />
+                        </Button>
+                        <!-- The shown video's unfinished job: Cancel ends it, after a confirmation (MainWindow.Video.cpp) -->
+                        <Button x:Name="CancelJobButton" x:Uid="CancelJobButton" Grid.Column="2" Height="36" MinWidth="96"
+                                Click="OnCancelJobClick" Visibility="Collapsed">
+                            <TextBlock x:Uid="CancelJobButtonText" />
+                        </Button>
+                    </Grid>
                     <ProgressBar x:Name="RunProgress" x:Uid="RunProgress" Minimum="0" Maximum="1" Value="0" />
-                    <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <!-- Always two lines high, so Upscale does not move as the text changes ("done", a paused video, the
+                         progress). A file name in it is shortened to fit (TextFit.h); a longer message is cut after two
+                         lines, and the whole text is in the tooltip. -->
+                    <TextBlock x:Name="RunStatusText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
+                               LineHeight="16" LineStackingStrategy="BlockLineHeight" Height="32"
+                               TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               ToolTipService.ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 </StackPanel>
             </Grid>
 
@@ -348,6 +576,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel x:Name="MessageArea" Grid.Row="0" Spacing="4" Padding="8,8,8,0">
@@ -409,7 +638,53 @@
                     </Grid>
                 </Grid>
 
-                <Grid x:Name="QueuePanel" Grid.Row="2" Visibility="Collapsed" MaxHeight="220"
+                <!-- The video player's controls under the picture (MainWindow.Player.cpp): the whole video on the timeline, the
+                     processed part marked on its track. Shown for a video. -->
+                <Grid x:Name="VideoBar" Grid.Row="2" Visibility="Collapsed" Padding="8,4,12,4" ColumnSpacing="2"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid.Resources>
+                        <SolidColorBrush x:Key="SliderTrackFill" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFill" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="Transparent" />
+                    </Grid.Resources>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="FrameBackButton" x:Uid="FrameBackButton" Click="OnFrameStepClick" Tag="-1" Width="36" Height="32" Padding="0"
+                            Background="Transparent" BorderThickness="0">
+                        <FontIcon Glyph="&#xE892;" FontSize="14" />
+                    </Button>
+                    <Button x:Name="PlayButton" x:Uid="PlayButton" Grid.Column="1" Click="OnPlayClick" Width="36" Height="32" Padding="0"
+                            Background="Transparent" BorderThickness="0">
+                        <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="14" />
+                    </Button>
+                    <Button x:Name="FrameForwardButton" x:Uid="FrameForwardButton" Grid.Column="2" Click="OnFrameStepClick" Tag="1" Width="36"
+                            Height="32" Padding="0" Background="Transparent" BorderThickness="0">
+                        <FontIcon Glyph="&#xE893;" FontSize="14" />
+                    </Button>
+                    <Grid x:Name="TimelineHost" Grid.Column="3" Margin="8,0,10,0">
+                        <Rectangle x:Name="TimelineTrack" Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center"
+                                   Fill="{ThemeResource ControlStrongFillColorDisabledBrush}" IsHitTestVisible="False" />
+                        <Rectangle x:Name="TimelineProcessed" Height="4" RadiusX="2" RadiusY="2" Margin="9,0,0,0" Width="0" HorizontalAlignment="Left"
+                                   VerticalAlignment="Center" Fill="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False" />
+                        <Slider x:Name="TimelineSlider" x:Uid="TimelineSlider" VerticalAlignment="Center" Minimum="0" Maximum="1" StepFrequency="0.001"
+                                IsThumbToolTipEnabled="False" ValueChanged="OnTimelineValueChanged" PreviewKeyDown="OnTimelineKeyDown"
+                                SizeChanged="OnTimelineSizeChanged" />
+                    </Grid>
+                    <TextBlock x:Name="TimelineText" Grid.Column="4" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+
+                <Grid x:Name="QueuePanel" Grid.Row="3" Visibility="Collapsed" MaxHeight="220"
                       BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -440,6 +715,16 @@
                                 <MenuFlyoutItem x:Uid="QueueClearItem" Click="OnQueueClearClick">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueContinueItem" Click="OnQueueContinueClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem x:Uid="QueueDiscardItem" Click="OnQueueDiscardClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE894;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <!-- A finished video that ended a fragmented MP4: the offer's rewrite, at any time later (OffersRewrite). -->
+                                <MenuFlyoutItem x:Uid="QueueRewriteItem" Click="OnQueueRewriteClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AB;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                             </MenuFlyout>
                         </ListView.Resources>
                         <ListView.ItemTemplate>
@@ -448,12 +733,18 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                         <Run Text="{x:Bind Name}" /><Run Text="   " /><Run Text="{x:Bind Folder}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </TextBlock>
                                     <TextBlock Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <!-- An unfinished video job (MainWindow.Video.cpp) -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Visibility="{x:Bind Resumable, Mode=OneWay}">
+                                        <HyperlinkButton x:Uid="RowContinueButton" Padding="6,2,6,2" Click="OnRowContinueClick" />
+                                        <HyperlinkButton x:Uid="RowDiscardButton" Padding="6,2,6,2" Click="OnRowDiscardClick" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

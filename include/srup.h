@@ -1,4 +1,4 @@
-/* srup.h - SR Upscale engine, C interface (API version 3).
+/* srup.h - SR Upscale engine, C interface (API version 2).
 
    Conventions: every function returns srup_status unless it is a plain getter; nothing throws. Paths are UTF-16
    (wchar_t), every other string is UTF-8. Structs passed in or out start with `uint32_t size` (sizeof the struct;
@@ -30,9 +30,9 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-/* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP)
-   3: Flash (2B) transformers and whole-picture jobs (srup_job_settings.whole_picture, srup_grid_compute_whole) */
-#define SRUP_API_VERSION 3
+#define SRUP_API_VERSION 4 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+                              3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
+                              4: the tile pipeline (srup_run_options.tile_pipeline) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -115,17 +115,22 @@ typedef enum srup_file_kind { SRUP_FILE_UNKNOWN = 0, SRUP_FILE_TRANSFORMER = 1, 
 typedef enum srup_generation {
     SRUP_GEN_NONE = 0,
     SRUP_GEN_A = 1, /* art0123 repack */
-    SRUP_GEN_B = 2, /* official */
-    SRUP_GEN_FLASH = 3 /* official Flash (2B): neighbourhood attention over the whole picture in one pass; its jobs
-                          must be whole-picture jobs, and it runs on one device */
+    SRUP_GEN_B = 2  /* official */
 } srup_generation;
 typedef enum srup_precision { SRUP_PRECISION_BF16 = 0, SRUP_PRECISION_INT8_CONVROT = 1 } srup_precision;
 typedef enum srup_vae_layout {
     SRUP_VAE_NONE = 0,
     SRUP_VAE_BFL = 1,
     SRUP_VAE_DIFFUSERS = 2,
-    SRUP_VAE_TAEF1 = 3 /* the tiny autoencoder TAEF1 (madebyollin/taef1): faster, less faithful */
+    SRUP_VAE_TAEF1 = 3 /* the tiny autoencoder TAEF1 (madebyollin/taef1): faster, less faithful; runs in BF16 */
 } srup_vae_layout;
+/* Which model a transformer file holds (by its tensor names and shapes). */
+typedef enum srup_variant {
+    SRUP_VARIANT_NONE = 0,  /* not a usable transformer (VAEs, unknown files) */
+    SRUP_VARIANT_4B = 1,    /* Kandinsky ImageSR 2.0 (4B): 50 blocks of full width; generation tells official or repack */
+    SRUP_VARIANT_FLASH = 2, /* Kandinsky ImageSR 2.0 Flash (2B): 47 blocks of varying width, neighbourhood attention */
+    SRUP_VARIANT_OTHER = 3  /* another uniform shape the engine runs like the 4B model (such as a pruned 2.7B) */
+} srup_variant;
 
 #define SRUP_SCALE_X1 0x1u
 #define SRUP_SCALE_X2 0x2u
@@ -143,27 +148,60 @@ typedef struct srup_file_info {
     uint64_t device_bytes_dequant; /* INT8 files: weights with SRUP_INT8_DEQUANT; otherwise equal to device_bytes */
     char fingerprint[72];          /* "sha256:" + 64 hex digits of size, header and three 1 MiB data samples */
     char reason[256];              /* UTF-8: why the file is unknown or unusable */
+    srup_variant variant;          /* transformers; SRUP_VARIANT_NONE otherwise */
 } srup_file_info;
 SRUP_API void srup_file_info_init(srup_file_info* info);
 /* Reads the safetensors header and about 3 MiB of data; loads no weights. SRUP_OK also for an unrecognised file
    (kind SRUP_FILE_UNKNOWN, reason filled); errors only when the file cannot be read. */
 SRUP_API srup_status srup_identify_file(const wchar_t* path, srup_file_info* out);
 
+/* Timesteps, for a caller that sets srup_job_settings.timestep itself (such as video mode's sizes between the
+   scales). list SRUP_TIMESTEPS_BAKED: the values baked into the transformer file at `path`, in the file's order, found
+   as srup_engine_load finds them (header metadata, then a config.json beside the file, then the built-in lists);
+   reads the header and about 3 MiB of data, loads no weights; SRUP_E_UNSUPPORTED_FILE if the file is not a usable
+   transformer. list 1, 2 or 4: the nine Creativity presets (creativity 0 to 8) at that scale, the same for every
+   model; path is not read and may be NULL. *count gets how many values there are; out may be NULL with capacity 0 to
+   ask for the count only; otherwise capacity must be at least *count (SRUP_E_INVALID_ARGUMENT, *count still set). */
+#define SRUP_TIMESTEPS_BAKED 0
+SRUP_API srup_status srup_get_timesteps(const wchar_t* path, int32_t list, float* out, int32_t capacity,
+                                        int32_t* count);
+
+/* How a picture is cut into tiles. */
+typedef enum srup_tiling {
+    /* The default: tiles fitted to the picture. One tile size per job, width and height chosen separately from 896
+       to 1152 output pixels in steps of 32; the fewest tiles that cover the picture with neighbours overlapping by at
+       least overlap * 1024 output pixels (256 at the default 0.25); the last tile of a row or column flush with the
+       picture's edge; a picture smaller than 896 pixels on a side padded (replicate) up to 896 on that side. */
+    SRUP_TILING_FITTED = 0,
+    /* The reference's grid of 1024 x 1024 tiles with the overlap a fraction of the tile, as earlier versions (to
+       reproduce their results bit for bit). */
+    SRUP_TILING_GRID1024 = 1,
+    /* One tile, the whole picture, through the Flash model as its authors run it (fast.run_flash: the VAE in tiles of
+       at most 1024 pixels blended in latent and pixel space, one transformer pass over the whole latent, the colour
+       fix on the whole picture). Flash only, within its published limits: input sides up to 2048 pixels, result
+       sides up to 8192. Faster than tiles and closer to the reference, but its working memory grows with the
+       picture (about 15 GiB for an 8192 x 8192 result). srup_engine_choose_tiling picks it for SRUP_TILING_FITTED
+       when the card is large enough; asked for directly, srup_engine_run refuses it for the 4B model
+       (SRUP_E_UNSUPPORTED_SETTING) and for a picture beyond the limits. The grid has one tile: input the picture,
+       output the result, no padding. The record names the plan ("whole"). */
+    SRUP_TILING_WHOLE = 2
+} srup_tiling;
+
 typedef struct srup_grid {
     uint32_t size;
     int32_t width, height;               /* input size (after any pre-resize) */
     int32_t scale;                       /* 1, 2 or 4 */
     double overlap;                      /* (0, 1) */
-    int32_t tile;                        /* output tile edge, 1024 */
+    int32_t tile;                        /* output tile edge: the larger of tile_width and tile_height */
     int32_t input_tile;                  /* tile / scale */
-    int32_t stride;                      /* input pixels between tile origins */
+    int32_t stride;                      /* input pixels between tile origins (grid1024; fitted: the larger of the
+                                            column and row strides) */
     int32_t padded_width, padded_height; /* input after replicate padding to at least one tile */
     int32_t output_width, output_height; /* width * scale, height * scale: the result */
     int32_t rows, cols, tile_count;      /* tile index = row * cols + col */
-    /* API version 3 */
-    int32_t whole_picture;           /* 1: one "tile", the whole picture (Flash): tile, input_tile and stride are
-                                        0, padded_* equal width and height, rows = cols = tile_count = 1 */
-    int32_t tile_width, tile_height; /* output pixels of one tile: tile x tile, or the whole result */
+    /* Added with fitted tiles (a caller with an older, shorter struct gets them cut off and fitted tiling): */
+    int32_t tile_width, tile_height; /* output tile size; 1024 x 1024 with grid1024 */
+    srup_tiling tiling;              /* the plan; srup_grid_tile and srup_grid_order_nearest recompute it from here */
 } srup_grid;
 
 #define SRUP_BORDER_TOP 0x1u
@@ -174,17 +212,17 @@ typedef struct srup_grid {
 typedef struct srup_tile_info {
     uint32_t size;
     int32_t index, row, col;
-    srup_rect input;   /* crop of the padded input (input_tile square) */
-    srup_rect output;  /* the tile in output pixels (tile square; may reach into the padding) */
+    srup_rect input;   /* crop of the padded input (tile_width / scale x tile_height / scale) */
+    srup_rect output;  /* the tile in output pixels (tile_width x tile_height; may reach into the padding) */
     srup_rect visible; /* output clipped to the result */
     uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the window is flat */
     uint64_t seed;     /* derived from the job seed and (row, col); reserved for per-tile noise */
 } srup_tile_info;
 
+/* The tile plan of a job with these settings. srup_grid_compute is srup_grid_compute_ex with SRUP_TILING_FITTED. */
 SRUP_API srup_status srup_grid_compute(int32_t width, int32_t height, int32_t scale, double overlap, srup_grid* out);
-/* The grid of a whole-picture job (API version 3): one tile whose input is the picture and whose output is the
-   result (border: all four sides). */
-SRUP_API srup_status srup_grid_compute_whole(int32_t width, int32_t height, int32_t scale, srup_grid* out);
+SRUP_API srup_status srup_grid_compute_ex(int32_t width, int32_t height, int32_t scale, double overlap,
+                                          srup_tiling tiling, srup_grid* out);
 SRUP_API srup_status srup_grid_tile(const srup_grid* grid, int32_t index, int64_t job_seed, srup_tile_info* out);
 /* All tile indices (count must be tile_count), nearest first to the output pixel (x, y): distance to the centre of
    the tile's visible rectangle, ties by index. */
@@ -194,15 +232,13 @@ SRUP_API srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, i
 typedef struct srup_memory_estimate {
     uint32_t size;
     uint64_t device_weights; /* transformer + VAE as held on the GPU */
-    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces */
+    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces: for the grid's tile size, or for the
+                                largest fitted tile (1152 x 1152) without a grid; one stage at a time (the tile
+                                pipeline, srup_run_options.tile_pipeline, takes more where it is free) */
     uint64_t device_runtime; /* CUDA context and kernels (measured constant, approximate) */
     uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
     uint64_t host_job; /* the job's input copy and full tile cache for this grid (0 without a grid) */
 } srup_memory_estimate;
-/* A Flash transformer's working memory grows with the picture (about 39 KB per 16 x 16 output pixels with the
-   INT8 file, 36 KB with the BF16 one, plus the VAE's and the picture buffers): give its whole-picture grid; without
-   a grid the scratch figure is for a 1024 x 1024 result. A tiled grid with a Flash transformer, or a whole one with
-   another, is SRUP_E_INVALID_ARGUMENT. */
 /* Device and host memory a configuration needs. The engine never lets the driver place its memory in system RAM
    (Windows' "sysmem fallback", hundreds of times slower): srup_engine_load, and srup_engine_run when the scratch
    arena is not held, first check that what they still have to allocate fits in the GPU's free dedicated memory
@@ -268,24 +304,20 @@ typedef struct srup_job_settings {
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
-    /* API version 3. 1: the whole picture in one pass, as one tile (the grid of srup_grid_compute_whole); needed by
-       Flash transformers, refused by the others (SRUP_E_UNSUPPORTED_SETTING at the run). Overlap is then unused, and
-       attention too except SRUP_ATTENTION_NAIVE (the test kernel of neighbourhood attention). Default 0. */
-    int32_t whole_picture;
+    srup_tiling tiling;       /* default SRUP_TILING_FITTED; a caller with an older, shorter struct gets fitted */
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
 typedef struct srup_job srup_job;
-/* Copies the image (planar float32, padded). The grid follows from the image size, scale and overlap. */
+/* Copies the image (planar float32, padded). The grid follows from the image size, scale, overlap and tiling. */
 SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_settings* settings, srup_job** out);
 SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
 SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
 SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
-/* One computed tile's pixels: the full tile (tile_width x tile_height of the grid: the tile square, or the whole
-   result of a whole-picture job), row 0 = tile top. SRUP_E_TILES_MISSING if the tile is not computed. Any thread,
-   also inside the tile callback. */
+/* One computed tile's pixels: the full tile (tile_width x tile_height of the grid), row 0 = tile top. SRUP_E_TILES_MISSING if the
+   tile is not computed. Any thread, also inside the tile callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);
 
@@ -295,8 +327,7 @@ typedef enum srup_blend_mode {
 } srup_blend_mode;
 typedef enum srup_layer {
     SRUP_LAYER_MODEL = 0,  /* the upscaled tiles */
-    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity); in a
-                              whole-picture job the bicubic upscale of the picture */
+    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity) */
 } srup_layer;
 
 typedef struct srup_blend_options {
@@ -322,6 +353,20 @@ SRUP_API srup_status srup_job_blend(const srup_job* job, const srup_blend_option
 typedef struct srup_engine srup_engine;
 typedef void (*srup_progress_fn)(void* user, double fraction); /* 0..1, on the loading thread */
 
+/* The arithmetic of the VAE's convolutions (added with the FP16 VAE). */
+typedef enum srup_vae_precision {
+    /* The default: FP16 operands with an FP16 accumulator, about 1.5x the speed of BF16 on GeForce cards, closer to a
+       float32 VAE than BF16 is; the bias, the residual, the GroupNorm statistics and the attention's scores stay in
+       float32. */
+    SRUP_VAE_FP16 = 0,
+    /* BF16 operands with float32 accumulation: the engine's output before the FP16 VAE, byte for byte. */
+    SRUP_VAE_BF16 = 1,
+    /* Reserved (an INT8 VAE); srup_engine_load returns SRUP_E_UNSUPPORTED_SETTING. */
+    SRUP_VAE_INT8 = 2
+} srup_vae_precision;
+/* "fp16", "bf16" or "int8" (the record's name for it); "" for another value. */
+SRUP_API const char* srup_vae_precision_name(srup_vae_precision p);
+
 typedef struct srup_engine_options {
     uint32_t size;
     const wchar_t* transformer_path;
@@ -336,6 +381,10 @@ typedef struct srup_engine_options {
        SRUP_E_INVALID_ARGUMENT; the order sets the slot numbers (srup_engine_get_device_memory). */
     const int32_t* devices;
     int32_t device_count;
+    /* Added with the FP16 VAE: default SRUP_VAE_FP16 (a caller with an older, shorter struct gets it too). A job's
+       tiles are bound to the precision of its first tile, as to the model files: another engine's run of the same
+       job is refused with SRUP_E_MISMATCH. */
+    srup_vae_precision vae_precision;
 } srup_engine_options;
 SRUP_API void srup_engine_options_init(srup_engine_options* o);
 /* Synchronous: call from a worker thread. SRUP_CANCELLED or an error leaves nothing allocated. SRUP_E_BUSY if an
@@ -355,10 +404,12 @@ SRUP_API srup_status srup_engine_destroy(srup_engine* e);
 /* Resets the device: removes the process's CUDA context on it (any other CUDA user in the process loses its
    allocations; Direct3D is not affected). SRUP_E_BUSY while an engine uses this device. */
 SRUP_API srup_status srup_device_release(int32_t device);
-/* Frees the scratch arena and per-tile buffers (the next run allocates them again). */
+/* Frees the scratch arenas and per-tile buffers, the tile pipeline's too (the next run allocates them again). */
 SRUP_API srup_status srup_engine_trim(srup_engine* e);
 SRUP_API srup_status srup_engine_get_file_info(const srup_engine* e, srup_file_info* transformer,
                                                srup_file_info* vae);
+/* The VAE precision the engine was loaded with. */
+SRUP_API srup_status srup_engine_get_vae_precision(const srup_engine* e, srup_vae_precision* out);
 
 typedef struct srup_engine_memory {
     uint32_t size;
@@ -368,23 +419,35 @@ typedef struct srup_engine_memory {
 } srup_engine_memory;
 /* With several devices: the sum over all of them (device_free and device_total too). */
 SRUP_API srup_status srup_engine_get_memory(const srup_engine* e, srup_engine_memory* out);
-/* The devices of an engine, by slot (0 .. count - 1, in the order of srup_engine_options.devices). A Flash
-   transformer loads on the first listed device only: its count is 1. */
+/* The devices of an engine, by slot (0 .. count - 1, in the order of srup_engine_options.devices). */
 SRUP_API srup_status srup_engine_get_device_count(const srup_engine* e, int32_t* count);
 /* One device's figures; `device` (may be NULL) gets its CUDA index. */
 SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t slot, int32_t* device,
                                                    srup_engine_memory* out);
 SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
+/* The plan this engine would use for a picture of width x height at this scale when asked for `requested`, to put
+   in srup_job_settings.tiling before srup_job_create. SRUP_TILING_FITTED becomes SRUP_TILING_WHOLE when the engine's
+   transformer is Flash, the picture is within the model's published limits, and the whole picture's working memory
+   fits on every device of the engine by its total memory: weights, runtime and that working memory, plus the
+   memory checks' margin, 384 MiB and 5% of the card. The choice is by total memory, not the memory free at the
+   moment, so that the same picture gets the same plan (and result) on the same card; another program holding
+   memory then makes srup_engine_run refuse with SRUP_E_DEVICE_OUT_OF_MEMORY instead of falling back to tiles.
+   Other values are returned unchanged. */
+SRUP_API srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32_t height, int32_t scale,
+                                               srup_tiling requested, srup_tiling* out);
 
 typedef struct srup_tile_result {
     uint32_t size;
     int32_t index, row, col;
     srup_rect visible; /* output pixels the tile contributes to */
+    /* The bicubic input's time on the CPU and each stage's time. With the tile pipeline, the GPU time of each stage
+       (the upload counted with the encode), and the stages of neighbouring tiles overlap. */
     double bicubic_ms, encode_ms, predict_ms, decode_ms;
     int32_t device; /* CUDA index of the device that computed the tile */
 } srup_tile_result;
-/* After a tile is stored in the job; on the running thread; the GPU that computed it waits until it returns.
-   Pixels: srup_job_tile_pixels or srup_job_blend, both allowed here. */
+/* After a tile is stored in the job; on the running thread. Without the tile pipeline the GPU that computed it waits
+   until it returns; with it, the GPU goes on with the next tiles meanwhile. Pixels: srup_job_tile_pixels or
+   srup_job_blend, both allowed here. */
 typedef void (*srup_tile_fn)(void* user, srup_job* job, const srup_tile_result* tile);
 /* Pull order: asked before each tile, on the running thread; returns the next tile index, or -1 to stop (the run
    then returns SRUP_OK once the tiles in progress are done). An index the job already has, or one in progress on
@@ -398,14 +461,23 @@ typedef struct srup_run_options {
     srup_next_tile_fn next_tile; /* optional; when set, it decides the order instead of the list */
     srup_tile_fn on_tile;
     void* user; /* passed to next_tile and on_tile */
+    /* Added with API version 4. 1 (the default, also for a caller with an older, shorter struct): the tile pipeline.
+       On each device the transformer works on one tile while the VAE decodes the tile before it and encodes the tile
+       after it; the result is the same, byte for byte, about 5-8% faster, for about 0.3 GiB more VRAM (the VAE's own
+       scratch arena and a second tile's buffers). Where that memory is not free the run goes one stage at a time
+       instead (with several devices: all of them), as with 0. Whole pictures (SRUP_TILING_WHOLE) always run one stage
+       at a time. A run without the pipeline frees its memory. */
+    int32_t tile_pipeline;
 } srup_run_options;
 SRUP_API void srup_run_options_init(srup_run_options* o);
 /* Computes the listed (or pulled) tiles that the job does not have yet, in that order, and stores each in the job.
    Returns SRUP_OK when all listed tiles are present (or next_tile returned -1), SRUP_CANCELLED (finished tiles
-   kept, the tile in progress discarded), or an error (finished tiles kept). Binds the job to this engine's model
-   on its first tile.
-   Several devices: each device computes one tile at a time and takes the next one when it is done, so the tiles
-   are finished out of order. next_tile and on_tile are still called only on the calling thread, one call at a time.
+   kept, the tiles in progress discarded: one, or with the tile pipeline up to three per device; next_tile asks for
+   a tile while the device still works on the one before), or an error (finished tiles kept). Binds the job to this
+   engine's model on its first tile.
+   Several devices: each device computes one tile at a time (with the tile pipeline two, and asks for the next while
+   they are in progress) and takes the next one when it is done, so the tiles are finished out of order. next_tile
+   and on_tile are still called only on the calling thread, one call at a time.
    A cancel, an Eject or an error on one device stops all of them (the first error is returned). Tiles computed on
    different devices can differ slightly in their pixels (other kernels per GPU architecture). */
 SRUP_API srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_options* o, srup_cancel* cancel);

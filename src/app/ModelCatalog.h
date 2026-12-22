@@ -53,10 +53,8 @@ namespace srup_app
     ModelCatalog ScanModels(EngineApi const& api, IdentifyCache& cache, std::wstring const& modelsFolder, std::wstring const& vaeFolder,
                             bool vaeFolderManual);
 
-    // "INT8, official, 4.0 GB" or "INT8, Flash 2B, 2.1 GB": what the engine identified, for the model list.
+    // "INT8, official, 4.0 GB" or "Flash, INT8, 2.1 GB": what the engine identified, for the model list.
     std::wstring DescribeModel(srup_file_info const& info);
-    // Kandinsky ImageSR 2.0 Flash (2B): it upscales the whole picture in one pass (whole-picture jobs), on one card.
-    inline bool IsFlash(srup_file_info const& info) { return info.generation == SRUP_GEN_FLASH; }
     // "4.0 GB" (decimal units, as Explorer's sizes are read by most people; one decimal).
     std::wstring FormatBytes(uint64_t bytes);
     // Which scales (1, 2, 4) a checkpoint supports.

@@ -1,6 +1,9 @@
 // The crash log, SRUpscale.log: what is known when the application ends unexpectedly. It stays on this PC; nothing is
 // sent anywhere. Plain Win32 (no WinRT), so the unit tests compile it.
 //
+// Off unless Settings > Advanced > Crash log is on (the program keeps no logs otherwise), and only ever beside the
+// program (SRUpscale.exe, where SRUpscale.ini is): no other folder. When that folder cannot be written, there is no log.
+//
 // A crash that reaches the process is written at once: an exception no code caught (with the module and offset), and
 // std::terminate on the thread that started the log (with the exception's message; the C++ runtime keeps a terminate
 // handler per thread). One that ends the process without running any of its code (a C++/WinRT fail-fast, std::terminate
@@ -14,9 +17,15 @@
 
 namespace srup_app
 {
-    // Starts the log in `folder` (with a trailing backslash), or in %LOCALAPPDATA%\SR Upscale\ when that folder cannot be
-    // written, and from then on records crashes. Quick: call it first thing.
-    void StartCrashLog(std::wstring const& folder, char const* appVersion);
+    // Starts the log in `folder` (the program's, with a trailing backslash) and from then on records crashes. Quick: call
+    // it first thing, on the UI thread (std::terminate's handler is per thread). Returns 0, or the Windows error that kept
+    // it from writing there: its mark file cannot be made, or an existing log cannot be added to. Nothing is recorded then.
+    unsigned long StartCrashLog(std::wstring const& folder, char const* appVersion);
+    // Stops recording (the setting turned off), on the UI thread: this window's mark goes, the handlers stop writing.
+    // SRUpscale.log itself stays.
+    void StopCrashLog();
+    // With the log off: the marks earlier starts left in `folder` are removed unread (a running window's is kept).
+    void RemoveEarlierMarks(std::wstring const& folder);
     // Adds the engine's version to what a crash line says (once srupengine.dll has loaded).
     void SetCrashLogEngine(char const* engineVersion);
     // A line in the log, such as the message of an exception the window did not handle.
@@ -26,7 +35,13 @@ namespace srup_app
     int ReviewEarlierEnds();
     // A clean exit: this window's mark goes.
     void EndCrashLog();
-    // The log file; empty when no folder could be written.
+    // A folder as messages show it: without its trailing backslash.
+    inline std::wstring CrashLogFolderText(std::wstring folder)
+    {
+        while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L'/')) folder.pop_back();
+        return folder;
+    }
+    // The log file; empty while the log is off.
     std::wstring CrashLogPath();
 
     // ---- parts, for the tests ----

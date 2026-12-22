@@ -90,6 +90,19 @@ namespace srup_app
         jpegQuality = std::clamp(jpegQuality, 1, 100);
         // The suffix is a file name part: no path separators or characters Windows refuses.
         suffix = CleanSuffix(suffix);
+        auto& vd = video;
+        if (vd.codec != VideoCodec::H264 && vd.codec != VideoCodec::H265) vd.codec = VideoCodec::H264;
+        if (vd.h265BitDepth != 8 && vd.h265BitDepth != 10) vd.h265BitDepth = 10;
+        if (static_cast<int>(vd.container) < 0 || static_cast<int>(vd.container) > 2) vd.container = VideoContainer::Automatic;
+        if (static_cast<int>(vd.encoder) < 0 || static_cast<int>(vd.encoder) > 2) vd.encoder = VideoEncoder::Automatic;
+        if (static_cast<int>(vd.quality) < 0 || static_cast<int>(vd.quality) > 3) vd.quality = VideoQuality::High;
+        if (vaePrecision != VaePrecision::Fp16 && vaePrecision != VaePrecision::Bf16) vaePrecision = VaePrecision::Fp16;
+        if (vd.afterInterrupted != AfterInterrupted::Ask && vd.afterInterrupted != AfterInterrupted::Leave)
+            vd.afterInterrupted = AfterInterrupted::Ask;
+        if (static_cast<int>(vd.mode) < 0 || static_cast<int>(vd.mode) > 3) vd.mode = VideoMode::FullHd;
+        // H.265 needs the NVIDIA encoder: the Windows encoder makes H.264 only. The codec, the more visible choice, wins
+        // over a contradicting encoder (a file edited by hand).
+        if (vd.codec == VideoCodec::H265 && vd.encoder == VideoEncoder::Windows) vd.encoder = VideoEncoder::Automatic;
         overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
         threadCount = std::clamp(threadCount, 1, 64);
@@ -192,9 +205,17 @@ namespace srup_app
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
+        const char* kTiling[] = {"fitted", "grid1024"};
+        const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
         const char* kOutputFormat[] = {"png", "jpeg", "webp"};
+        const char* kVideoCodec[] = {"h264", "h265"};
+        const char* kVideoContainer[] = {"auto", "mp4", "mkv"};
+        const char* kVideoEncoder[] = {"auto", "nvidia", "windows"};
+        const char* kVideoQuality[] = {"small", "balanced", "high", "highest"};
+        const char* kAfterInterrupted[] = {"ask", "leave"};
+        const char* kVideoMode[] = {"hd", "fullhd", "2x", "4x"}; // the video module's names (ModeName)
     }
 
     std::string SerializeSettings(Settings const& s)
@@ -225,6 +246,8 @@ namespace srup_app
         kv("resize_fit", FitName(s.options.resize.fit));
         kv("resize_condition", ConditionName(s.options.resize.condition));
         kb("resize_expanded", s.resizeExpanded);
+        kb("stills_open", s.stillsOpen);
+        kb("videos_open", s.videosOpen);
         kv("bucket_trainer", kTrainer[std::clamp(static_cast<int>(s.options.buckets.trainer), 0, 1)]);
         ki("bucket_resolution", s.options.buckets.resolution);
         kv("bucket_too_small", kTooSmall[std::clamp(static_cast<int>(s.options.buckets.tooSmall), 0, 1)]);
@@ -246,11 +269,22 @@ namespace srup_app
         ki("jpeg_quality", s.jpegQuality);
         kw("tree_copy_folder", s.treeCopyFolder);
         kb("save_grey_as_greyscale", s.saveGreyAsGreyscale);
+        kv("video_codec", kVideoCodec[std::clamp(static_cast<int>(s.video.codec), 0, 1)]);
+        ki("video_h265_bit_depth", s.video.h265BitDepth);
+        kv("video_format", kVideoContainer[std::clamp(static_cast<int>(s.video.container), 0, 2)]);
+        kv("video_encoder", kVideoEncoder[std::clamp(static_cast<int>(s.video.encoder), 0, 2)]);
+        kv("video_quality", kVideoQuality[std::clamp(static_cast<int>(s.video.quality), 0, 3)]);
+        kv("video_after_interrupted", kAfterInterrupted[std::clamp(static_cast<int>(s.video.afterInterrupted), 0, 1)]);
+        kv("video_mode", kVideoMode[std::clamp(static_cast<int>(s.video.mode), 0, 3)]);
         kb("flash_attention", s.flashAttention);
         kb("int8_attention", s.int8Attention);
         kb("int8_fused", s.int8Fused);
+        kv("vae_precision", kVaePrecision[std::clamp(static_cast<int>(s.vaePrecision), 0, 1)]);
         kb("fast_vae", s.fastVae);
+        kb("tile_pipeline", s.tilePipeline);
+        kb("crash_log", s.crashLog);
         kd("overlap", s.overlap);
+        kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
         ki("tile_cap", s.tileCap);
         kv("gpus", JoinGpuList(s.gpus));
         if (s.window.valid)
@@ -307,6 +341,8 @@ namespace srup_app
             else if (key == "resize_fit") ParseEnum(v, s.options.resize.fit, kFit);
             else if (key == "resize_condition") ParseEnum(v, s.options.resize.condition, kCondition);
             else if (key == "resize_expanded") b(s.resizeExpanded);
+            else if (key == "stills_open") b(s.stillsOpen);
+            else if (key == "videos_open") b(s.videosOpen);
             else if (key == "bucket_trainer") ParseEnum(v, s.options.buckets.trainer, kTrainer);
             else if (key == "bucket_resolution" && ParseInt(v, i)) s.options.buckets.resolution = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "bucket_too_small") ParseEnum(v, s.options.buckets.tooSmall, kTooSmall);
@@ -329,11 +365,22 @@ namespace srup_app
             else if (key == "jpeg_quality" && ParseInt(v, i)) s.jpegQuality = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 1000));
             else if (key == "tree_copy_folder") s.treeCopyFolder = FromUtf8(v);
             else if (key == "save_grey_as_greyscale") b(s.saveGreyAsGreyscale);
+            else if (key == "video_codec") ParseEnum(v, s.video.codec, kVideoCodec);
+            else if (key == "video_h265_bit_depth" && ParseInt(v, i)) s.video.h265BitDepth = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 64));
+            else if (key == "video_format") ParseEnum(v, s.video.container, kVideoContainer);
+            else if (key == "video_encoder") ParseEnum(v, s.video.encoder, kVideoEncoder);
+            else if (key == "video_quality") ParseEnum(v, s.video.quality, kVideoQuality);
+            else if (key == "video_after_interrupted") ParseEnum(v, s.video.afterInterrupted, kAfterInterrupted);
+            else if (key == "video_mode") ParseEnum(v, s.video.mode, kVideoMode);
             else if (key == "flash_attention") b(s.flashAttention);
             else if (key == "int8_attention") b(s.int8Attention);
             else if (key == "int8_fused") b(s.int8Fused);
+            else if (key == "vae_precision") ParseEnum(v, s.vaePrecision, kVaePrecision);
             else if (key == "fast_vae") b(s.fastVae);
+            else if (key == "tile_pipeline") b(s.tilePipeline);
+            else if (key == "crash_log") b(s.crashLog);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
+            else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "gpus") s.gpus = SplitGpuList(v);
             else if (key == "window")

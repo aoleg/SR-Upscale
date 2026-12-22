@@ -173,6 +173,28 @@ namespace srup_app
         m_wake.notify_one();
     }
 
+    bool Engine::CallBlocking(std::function<void(srup_engine*, uint64_t, wchar_t const*)> const& fn)
+    {
+        std::mutex done;
+        std::condition_variable ran;
+        bool finished = false;
+        {
+            std::lock_guard lock(m_mutex);
+            if (m_stop) return false;
+            m_tasks.push_back([this, &fn, &done, &ran, &finished] {
+                fn(m_engine, m_engine ? m_load : 0, m_engine ? m_transformer.c_str() : L"");
+                std::lock_guard l(done);
+                finished = true;
+                ran.notify_all();
+            });
+        }
+        m_wake.notify_one();
+        // The worker runs everything queued before it stops, so the task runs.
+        std::unique_lock l(done);
+        ran.wait(l, [&] { return finished; });
+        return true;
+    }
+
     void Engine::WorkerMain()
     {
         SetThreadDescription(GetCurrentThread(), L"SR Upscale engine");
@@ -238,6 +260,7 @@ namespace srup_app
         {
             m_api.srup_engine_destroy(m_engine);
             m_engine = nullptr;
+            ++m_load;
         }
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
         if (release && m_deviceUsed)
@@ -284,6 +307,7 @@ namespace srup_app
                 o.devices = devices.data();
                 o.device_count = static_cast<int32_t>(devices.size());
                 o.int8 = options.int8;
+                o.vae_precision = options.vaePrecision;
                 o.progress = &LoadProgress::Callback;
                 o.progress_user = &progress;
                 m_devices = devices;
@@ -292,7 +316,11 @@ namespace srup_app
                 srup_status const status = m_api.srup_engine_load(&o, token, &engine);
                 result = CaptureError(m_api, status);
                 if (status == SRUP_OK)
+                {
                     m_engine = engine;
+                    m_transformer = options.transformer;
+                    ++m_load;
+                }
                 else
                     UnloadOnWorker(true); // the attempt's CUDA context
             }
@@ -333,6 +361,7 @@ namespace srup_app
                 RunContext context{[this](std::function<void()> fn) { PostToUi(std::move(fn)); }, request.order, shared};
                 srup_run_options o{};
                 m_api.srup_run_options_init(&o);
+                o.tile_pipeline = request.tilePipeline ? 1 : 0;
                 if (request.order)
                     o.next_tile = &RunContext::Next;
                 else if (!request.tiles.empty())

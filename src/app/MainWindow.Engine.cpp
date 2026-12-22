@@ -5,6 +5,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "EngineBridge.h"
 #include "CrashLog.h"
 #include "MemoryCheck.h"
 
@@ -25,6 +26,8 @@ namespace winrt::SRUpscale::implementation
         // destructor cancels what runs, unloads the model and waits (the engine's cancel latency, tens of ms).
         Closed([this](auto const&, auto const&) {
             m_closing = true;
+            StopVideosForClose(); // a video job writes what it has in hand and stays to be continued
+            m_videoEngine->store(nullptr);
             SetTaskbarIdentity(false);
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
             m_composer.reset();
@@ -34,6 +37,13 @@ namespace winrt::SRUpscale::implementation
             RemovePastedFiles();
             EndCrashLog(); // a clean exit
         });
+
+        // Crash log on in the settings, but the program's folder could not be written at start (App.xaml.cpp): said once.
+        if (!Ctx().crashLogRefused.empty())
+            DispatcherQueue().TryEnqueue([weak = get_weak()] {
+                if (auto self = weak.get(); self && !self->m_closing)
+                    self->ShowMessage(StrF(L"MsgCrashLogOff", {CrashLogFolderText(Ctx().homeDir), Ctx().crashLogRefused}), InfoBarSeverity::Warning);
+            });
 
         // A start before this one that did not close (a crash, or ended from outside): noted in the log, and said once
         // when Windows recorded a crash for it. Reads the Windows event log: off the UI thread.
@@ -82,6 +92,8 @@ namespace winrt::SRUpscale::implementation
             RefreshGpus();
             auto dispatcher = DispatcherQueue();
             m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
+            SetEngineBridge(Ctx().engine); // the video module's frame function calls the engine by name
+            m_videoEngine->store(m_engine.get());
             m_composer = std::make_unique<SerialWorker>();
             LoadColorModels();
             OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());
@@ -164,6 +176,14 @@ namespace winrt::SRUpscale::implementation
         if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
         CheckScaleForModel();
         UpdateModelUi();
+        // Video rows name their job's model as the list does, and estimate with the chosen one.
+        if (std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return q.kind == ItemKind::Video; }))
+        {
+            ReestimateVideos();
+            RefreshQueueRows();
+            UpdateSizesText();
+            UpdateVideoUi(); // the Videos group's line on what a started job keeps names the model too
+        }
         NotifyModelsListener(true); // the dialog shows the folders too, which the drop-down does not
         // A dropped result that came in during the scan: its settings, and the model it names, now (before loading,
         // so that a different recorded model is not loaded first and then replaced).
@@ -255,27 +275,25 @@ namespace winrt::SRUpscale::implementation
         }
         std::wstring const vae = ActiveVae().path;
         bool const fused = Ctx().settings.int8Fused;
+        VaePrecision const vaePrecision = Ctx().settings.vaePrecision;
         // The cards the model goes on: the chosen ones that are still there (Gpus.h). A different choice than the
         // model was loaded with unloads it and loads it again on the new cards.
         RefreshGpus();
-        GpuChoice const gpus = ModelGpus();
+        GpuChoice const gpus = ChosenGpus();
         m_gpuNote = {};
         if (gpus.dropped)
         {
             std::wstring const names = CardList(gpus.devices);
             m_gpuNote = names.empty() ? Str(L"ModelGpuMissing") : hstring(std::wstring(Str(L"ModelGpuMissing")) + L" " + std::wstring(StrF(L"ModelGpuUsing", {names})));
         }
-        if (IsFlash(m->info) && ChosenGpus().devices.size() > 1 && !gpus.devices.empty())
-            m_gpuNote = hstring((m_gpuNote.empty() ? std::wstring() : std::wstring(m_gpuNote) + L" ") +
-                                std::wstring(StrF(L"ModelGpuFlashOne", {CardName(gpus.devices.front())})));
         if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, m->path) && SamePath(m_loadedVae, vae) && m_loadedFused == fused &&
-            m_loadedDevices == gpus.devices)
+            m_loadedVaePrecision == vaePrecision && m_loadedDevices == gpus.devices)
         {
             finish(true);
             return;
         }
         if (m_modelState == ModelState::Loading && SamePath(m_loadingModel, m->path) && SamePath(m_loadingVae, vae) && m_loadingFused == fused &&
-            m_loadingDevices == gpus.devices)
+            m_loadingVaePrecision == vaePrecision && m_loadingDevices == gpus.devices)
             return; // `then` waits
 
         if (m_modelState == ModelState::Loading) m_engine->Cancel(m_loadRequest);
@@ -286,6 +304,7 @@ namespace winrt::SRUpscale::implementation
         m_loadingModel = m->path;
         m_loadingVae = vae;
         m_loadingFused = fused;
+        m_loadingVaePrecision = vaePrecision;
         m_loadingDevices = gpus.devices;
         m_loadedModel.clear();
         m_loadedVae.clear();
@@ -296,6 +315,7 @@ namespace winrt::SRUpscale::implementation
         options.transformer = m->path;
         options.vae = vae;
         options.int8 = Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        options.vaePrecision = vaePrecision == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
         options.devices = gpus.devices;
         auto request = std::make_shared<uint64_t>(0);
         std::wstring const model = m->path;
@@ -321,11 +341,13 @@ namespace winrt::SRUpscale::implementation
             m_loadedModel = model;
             m_loadedVae = vae;
             m_loadedFused = m_loadingFused;
+            m_loadedVaePrecision = m_loadingVaePrecision;
             m_loadedDevices = m_loadingDevices;
             m_modelVram = 0;
             m_modelDevices.clear();
             ok = true;
             RefreshModelMemory();
+            ReestimateVideos(); // a video's estimate is the speed measured with this model
         }
         else if (e.Cancelled())
         {
@@ -369,7 +391,6 @@ namespace winrt::SRUpscale::implementation
             self->m_modelVram = m.total.weights + m.total.scratch;
             self->m_modelDevices = m.devices;
             self->UpdateModelStatus();
-            if (self->FlashSelected()) self->UpdateRunEstimate(); // its memory advisory counts the card's free memory
         });
     }
 
@@ -378,19 +399,6 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RefreshGpus() { m_gpus = ListGpus(Ctx().engine); }
 
     GpuChoice MainWindow::ChosenGpus() const { return ResolveGpus(Ctx().settings.gpus, m_gpus); }
-
-    GpuChoice MainWindow::ModelGpus() const
-    {
-        GpuChoice c = ChosenGpus();
-        if (FlashSelected() && c.devices.size() > 1) c.devices.resize(1); // the engine loads Flash on the first only
-        return c;
-    }
-
-    bool MainWindow::FlashSelected() const
-    {
-        ModelFile const* m = SelectedModel();
-        return m && IsFlash(m->info);
-    }
 
     // A card's name for the status line, "RTX 5060 Ti"; "GPU 1" when the engine did not list it.
     std::wstring MainWindow::CardName(int32_t device) const
@@ -541,22 +549,15 @@ namespace winrt::SRUpscale::implementation
             else text = Str(L"ModelStatusNotLoaded");
             break;
         }
-        // The notes follow the status as sentences of their own.
-        auto const append = [&text](hstring const& note) {
-            std::wstring s(text);
-            if (!s.empty()) s += s.ends_with(L'.') ? L" " : L". ";
-            text = hstring(s + std::wstring(note));
-        };
-        if (!m_scaleNote.empty()) append(m_scaleNote);
-        if (!m_gpuNote.empty() && m_modelState != ModelState::NoEngine) append(m_gpuNote);
+        if (!m_scaleNote.empty()) text = text + L" " + m_scaleNote;
+        if (!m_gpuNote.empty() && m_modelState != ModelState::NoEngine) text = text + L" " + m_gpuNote;
         UpdateDownloadUi();
         // Before a load: the checkpoint's estimate against the card's free memory (advisory, UI design 9).
         if ((m_modelState == ModelState::NotLoaded || m_modelState == ModelState::Ejected) && m_engine && !m_catalog.vae.path.empty())
             if (ModelFile const* m = SelectedModel())
             {
-                // Every card holds a whole copy of the models: each chosen card is checked, and the one that is short is
-                // named. Flash: the first card only, for a 1024 x 1024 result (the run checks each picture's own size).
-                std::vector<int32_t> devices = ModelGpus().devices;
+                // Every card holds a whole copy of the models: each chosen card is checked, and the one that is short is named.
+                std::vector<int32_t> devices = ChosenGpus().devices;
                 if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
                 if (EstimateMemory(Ctx().engine, m->info, ActiveVae().info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,

@@ -6,8 +6,11 @@
 
 #include "AppContext.h"
 #include "Buckets.h"
+#include "MemoryCheck.h"
+#include "ModuleVideo.h"
 #include "Pickers.h"
 #include "SendTo.h"
+#include "CrashLog.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -42,6 +45,7 @@ namespace winrt::SRUpscale::implementation
         hstring tag = item ? unbox_value<hstring>(item.Tag()) : L"models";
         ModelsPanel().Visibility(tag == L"models" ? Visibility::Visible : Visibility::Collapsed);
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
+        VideoPanel().Visibility(tag == L"video" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
         AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
@@ -60,14 +64,20 @@ namespace winrt::SRUpscale::implementation
         FormatCombo().SelectedIndex(static_cast<int32_t>(s.outputFormat));
         JpegQualityBox().NumberFormatter(MakeValueFormatter(0)); // whole numbers: a typed 92.4 shows and counts as 92
         JpegQualityBox().Value(s.jpegQuality);
+        VideoFormatCombo().SelectedIndex(static_cast<int32_t>(s.video.container));
+        AfterInterruptedRadios().SelectedIndex(static_cast<int32_t>(s.video.afterInterrupted));
         FlashAttentionSwitch().IsOn(s.flashAttention);
         Int8AttentionSwitch().IsOn(s.int8Attention);
         Int8FusedSwitch().IsOn(s.int8Fused);
         FastVaeSwitch().IsOn(s.fastVae);
+        TilePipelineSwitch().IsOn(s.tilePipeline);
         OverlapValueBox().NumberFormatter(MakeValueFormatter(2));
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
+        TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
+        VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
+        CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
         auto const& b = s.options.buckets;
         TrainerCombo().SelectedIndex(static_cast<int32_t>(b.trainer));
@@ -78,6 +88,7 @@ namespace winrt::SRUpscale::implementation
         DetailSlider().Value(b.slider);
         m_loading = false;
         UpdateOutputUi();
+        UpdateVideoUi();
         UpdateMinimumTiers();
     }
 
@@ -147,12 +158,11 @@ namespace winrt::SRUpscale::implementation
         }
     }
 
-    // The checkpoints found, the VAE, and each official file not yet there with its Download button or its progress
-    // (UI design 8). The list comes from the main window's scan: what the engine identified, not file names.
+    // The checkpoints found and the VAE (UI design 8). The list comes from the main window's scan: what the engine
+    // identified, not file names. Downloads are one line under it, not a button per file (RefreshDownloadChoice).
     void SettingsDialog::RefreshModels()
     {
         ModelList().Items().Clear();
-        m_officialRows.clear();
         auto const& s = Ctx().settings;
         ModelsFolderBox().Text(Ctx().ModelsFolder());
         ModelsFolderReset().IsEnabled(!s.modelsFolder.empty());
@@ -173,79 +183,26 @@ namespace winrt::SRUpscale::implementation
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);
         }
+        // Each model with the graphics memory the engine's estimate gives for it with the engine settings here (UI
+        // design 7), before its path.
+        srup_int8_path const int8 = s.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT;
+        srup_attention const attention = s.int8Attention ? SRUP_ATTENTION_INT8 : s.flashAttention ? SRUP_ATTENTION_FLASH2 : SRUP_ATTENTION_MEA;
         for (auto const& m : c.transformers)
-            ModelList().Items().Append(ListRow(DescribeModel(m.info), m.path, nullptr, m.path));
-
-        auto officialRow = [this](OfficialId id, std::wstring const& title, std::wstring const& caption) {
-            OfficialRow r;
-            r.id = id;
-            StackPanel right;
-            right.Orientation(Orientation::Horizontal);
-            right.Spacing(8);
-            r.download = Button();
-            r.download.Content(box_value(StrF(L"DownloadButton", {FormatBytes(Official(id).bytes)})));
-            r.download.Click([this, id](auto const&, auto const&) {
-                if (m_host) m_host->StartDownload(id);
-            });
-            r.progress = StackPanel();
-            r.progress.Orientation(Orientation::Horizontal);
-            r.progress.Spacing(8);
-            r.bar = ProgressBar();
-            r.bar.Width(140);
-            r.bar.Maximum(1);
-            r.bar.VerticalAlignment(VerticalAlignment::Center);
-            r.pause = Button();
-            r.pause.Click([this, id](auto const&, auto const&) {
-                if (!m_host) return;
-                auto st = m_host->DownloadState(id);
-                if (st && (st->state == Downloader::State::Paused || st->state == Downloader::State::Failed)) m_host->StartDownload(id);
-                else m_host->PauseDownload(id);
-            });
-            r.cancel = Button();
-            r.cancel.Content(box_value(Str(L"DownloadCancel")));
-            r.cancel.Click([this, id](auto const&, auto const&) {
-                if (m_host) m_host->CancelDownload(id);
-            });
-            r.progress.Children().Append(r.bar);
-            r.progress.Children().Append(r.pause);
-            r.progress.Children().Append(r.cancel);
-            right.Children().Append(r.download);
-            right.Children().Append(r.progress);
-            Grid row = ListRow(title, caption, right);
-            // The caption becomes the download's state while one exists.
-            r.status = row.Children().GetAt(0).as<StackPanel>().Children().Size() > 1
-                           ? row.Children().GetAt(0).as<StackPanel>().Children().GetAt(1).as<TextBlock>()
-                           : TextBlock();
-            r.status.Tag(box_value(caption));
-            ModelList().Items().Append(row);
-            m_officialRows.push_back(r);
-        };
-
+        {
+            srup_memory_estimate e{};
+            std::wstring caption = m.path;
+            if (!c.vae.path.empty() && EstimateMemory(Ctx().engine, m.info, c.vae.info, int8, attention, nullptr, e) && e.device_total)
+                caption = std::wstring(StrF(L"ModelRowCaption", {FormatBytes(e.device_total), m.path}));
+            ModelList().Items().Append(ListRow(DescribeModel(m.info), caption, nullptr, m.path));
+        }
         if (!c.vae.path.empty())
             ModelList().Items().Append(ListRow(StrF(L"VaeRowTitle", {FormatBytes(c.vae.info.file_bytes)}).c_str(), c.vae.path, nullptr, c.vae.path));
-        else officialRow(OfficialId::Vae, std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")));
-        // TAEF1, the fast VAE (Settings > Engine): its row when found; its download while the switch asks for it.
+        else ModelList().Items().Append(ListRow(std::wstring(Str(L"VaeRowMissing")), std::wstring(Str(L"VaeRowMissingCaption")), nullptr));
+        // TAEF1, the fast VAE (Settings > Engine), when found; while missing it is offered with the other downloads.
         if (!c.tinyVae.path.empty())
             ModelList().Items().Append(ListRow(StrF(L"Taef1RowTitle", {FormatBytes(c.tinyVae.info.file_bytes)}).c_str(), c.tinyVae.path, nullptr, c.tinyVae.path));
-        else if (s.fastVae)
-            officialRow(OfficialId::Taef1, std::wstring(Str(L"Taef1RowMissing")), std::wstring(Str(L"Taef1RowMissingCaption")));
 
-        // Not installed: offered for download, with the graphics memory each needs (UI design 7).
-        for (OfficialId id : kOfficialModels)
-            if (!m_host->Installed(id))
-            {
-                wchar_t const* const title = id == OfficialId::Int8        ? L"OfficialInt8Title"
-                                             : id == OfficialId::Bf16      ? L"OfficialBf16Title"
-                                             : id == OfficialId::FlashInt8 ? L"OfficialFlashInt8Title"
-                                                                           : L"OfficialFlashBf16Title";
-                wchar_t const* const caption = id == OfficialId::Int8        ? L"OfficialInt8Caption"
-                                               : id == OfficialId::Bf16      ? L"OfficialBf16Caption"
-                                               : id == OfficialId::FlashInt8 ? L"OfficialFlashInt8Caption"
-                                                                             : L"OfficialFlashBf16Caption";
-                officialRow(id, std::wstring(Str(title)), std::wstring(StrF(caption, {FormatBytes(Official(id).deviceBytes)})));
-            }
-
-        if (c.transformers.empty() && !c.folderMissing && m_officialRows.empty())
+        if (c.transformers.empty() && !c.folderMissing)
         {
             TextBlock t;
             t.Text(Str(L"ModelListEmpty"));
@@ -253,26 +210,171 @@ namespace winrt::SRUpscale::implementation
             t.TextWrapping(TextWrapping::Wrap);
             ModelList().Items().Append(t);
         }
+        m_offered.clear(); // the list changed: the choice is made again
         UpdateDownloadRows();
     }
 
+    DownloadFile const* SettingsDialog::ChosenDownload() const
+    {
+        int32_t const i = const_cast<SettingsDialog*>(this)->DownloadCombo().SelectedIndex();
+        if (i < 0 || i >= static_cast<int32_t>(m_offered.size())) return nullptr;
+        return &DownloadAt(m_offered[i]);
+    }
+
+    // The files of the catalogue that are neither here nor under way, each "name, size, graphics memory", the
+    // suggested upscaler first (UI design 7). Rebuilt only when that set changes, so an open list is left alone.
+    void SettingsDialog::RefreshDownloadChoice()
+    {
+        if (!m_host) return;
+        if (m_host->CatalogPending() && DownloadCombo().Items().Size() > 0) return; // as it was until the scan is done
+        std::vector<int> offered;
+        if (!m_host->CatalogPending())
+            for (auto const& f : DownloadFiles())
+                if (!m_host->Installed(f) && !m_host->DownloadState(f)) offered.push_back(DownloadKey(f));
+        bool const changed = offered != m_offered || DownloadCombo().Items().Size() != offered.size();
+        if (changed)
+        {
+            DownloadFile const* before = ChosenDownload();
+            m_offered = offered;
+            bool const loading = m_loading;
+            m_loading = true;
+            DownloadCombo().Items().Clear();
+            int32_t select = m_offered.empty() ? -1 : 0;
+            for (size_t i = 0; i < m_offered.size(); ++i)
+            {
+                DownloadFile const& f = DownloadAt(m_offered[i]);
+                DownloadCombo().Items().Append(box_value(hstring(DownloadChoiceText(f))));
+                if (before && &f == before) select = static_cast<int32_t>(i);
+            }
+            DownloadCombo().SelectedIndex(select);
+            m_loading = loading;
+        }
+        bool const any = !m_offered.empty();
+        DownloadCombo().IsEnabled(any);
+        DownloadCombo().PlaceholderText(Str(any ? L"DownloadComboPlaceholder" : m_host->CatalogPending() ? L"ModelStatusScanning" : L"DownloadComboNone"));
+        DownloadFile const* chosen = ChosenDownload();
+        DownloadButton().IsEnabled(chosen != nullptr);
+        std::wstring note = chosen ? DownloadNoteText(*chosen) : std::wstring();
+        if (chosen && chosen->needs)
+            if (DownloadFile const* need = FindDownload(chosen->needs); need && !m_host->Installed(*need))
+                note += (note.empty() ? L"" : L" ") + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
+        DownloadNote().Text(note);
+        DownloadNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
+
+    void SettingsDialog::OnDownloadChoiceChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (!m_loading) RefreshDownloadChoice();
+    }
+
+    void SettingsDialog::OnDownloadClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (DownloadFile const* f = ChosenDownload(); f && m_host) m_host->StartDownload(*f);
+    }
+
+    void SettingsDialog::ShowVideo()
+    {
+        // The bar takes its section from the items' IsSelected as it loads (Models is marked so in the XAML).
+        ModelsSectionItem().IsSelected(false);
+        VideoSectionItem().IsSelected(true);
+        SectionBar().SelectedItem(VideoSectionItem());
+        Opened([weak = get_weak()](auto const&, auto const&) {
+            auto self = weak.get();
+            if (!self) return;
+            self->SectionBar().SelectedItem(self->VideoSectionItem());
+            self->VideoCodecCombo().Focus(FocusState::Programmatic);
+        });
+    }
+
+    void SettingsDialog::ShowDownloads()
+    {
+        SectionBar().SelectedItem(ModelsSectionItem());
+        Opened([weak = get_weak()](auto const&, auto const&) {
+            auto self = weak.get();
+            if (!self) return;
+            if (self->DownloadCombo().IsEnabled()) self->DownloadCombo().Focus(FocusState::Programmatic);
+            else self->ModelList().Focus(FocusState::Programmatic);
+        });
+    }
+
+    // The downloads under way, one line each as under the main window's model box; then the choice, which leaves out
+    // the files these lines show.
     void SettingsDialog::UpdateDownloadRows()
     {
-        for (auto& r : m_officialRows)
+        std::map<int, Downloader::Status> shown;
+        if (m_host)
+            for (auto const& f : DownloadFiles())
+                if (auto st = m_host->DownloadState(f); st && st->state != Downloader::State::Done) shown.emplace(DownloadKey(f), *st);
+        for (auto it = m_progressRows.begin(); it != m_progressRows.end();)
         {
-            auto st = m_host ? m_host->DownloadState(r.id) : std::nullopt;
-            bool const shown = st && st->state != Downloader::State::Done;
-            r.download.Visibility(shown ? Visibility::Collapsed : Visibility::Visible);
-            r.progress.Visibility(shown ? Visibility::Visible : Visibility::Collapsed);
-            if (r.status) r.status.Text(shown ? hstring(DownloadStatusText(*st)) : unbox_value_or<hstring>(r.status.Tag(), L""));
-            if (!shown) continue;
-            bool const active = st->state != Downloader::State::Paused && st->state != Downloader::State::Failed;
-            r.bar.IsIndeterminate(st->state == Downloader::State::Queued || st->state == Downloader::State::Connecting);
-            r.bar.Value(st->total ? double(st->done) / double(st->total) : 0.0);
-            r.bar.ShowPaused(st->state == Downloader::State::Paused);
-            r.bar.ShowError(st->state == Downloader::State::Failed);
-            r.pause.Content(box_value(Str(active ? L"DownloadPause" : st->state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+            if (shown.count(it->first))
+            {
+                ++it;
+                continue;
+            }
+            uint32_t index = 0;
+            if (DownloadRows().Children().IndexOf(it->second.panel, index)) DownloadRows().Children().RemoveAt(index);
+            it = m_progressRows.erase(it);
         }
+        for (auto const& [key, st] : shown)
+        {
+            auto found = m_progressRows.find(key);
+            if (found == m_progressRows.end())
+            {
+                DownloadFile const& f = DownloadAt(key);
+                ProgressRow r;
+                r.panel = Grid();
+                r.panel.ColumnSpacing(8);
+                for (auto width : {GridLengthHelper::FromValueAndType(1, GridUnitType::Star), GridLengthHelper::FromPixels(140), GridLengthHelper::Auto(),
+                                   GridLengthHelper::Auto()})
+                {
+                    ColumnDefinition c;
+                    c.Width(width);
+                    r.panel.ColumnDefinitions().Append(c);
+                }
+                r.status = TextBlock();
+                r.status.Style(NamedStyle(L"CaptionTextBlockStyle"));
+                r.status.TextTrimming(TextTrimming::CharacterEllipsis);
+                r.status.VerticalAlignment(VerticalAlignment::Center);
+                r.bar = ProgressBar();
+                r.bar.Maximum(1);
+                r.bar.VerticalAlignment(VerticalAlignment::Center);
+                Grid::SetColumn(r.bar, 1);
+                r.pause = Button();
+                Grid::SetColumn(r.pause, 2);
+                r.pause.Click([this, &f](auto const&, auto const&) {
+                    if (!m_host) return;
+                    auto now = m_host->DownloadState(f);
+                    if (now && (now->state == Downloader::State::Paused || now->state == Downloader::State::Failed)) m_host->StartDownload(f);
+                    else m_host->PauseDownload(f);
+                });
+                r.cancel = Button();
+                r.cancel.Content(box_value(Str(L"DownloadCancel")));
+                Grid::SetColumn(r.cancel, 3);
+                r.cancel.Click([this, &f](auto const&, auto const&) {
+                    if (m_host) m_host->CancelDownload(f);
+                });
+                r.panel.Children().Append(r.status);
+                r.panel.Children().Append(r.bar);
+                r.panel.Children().Append(r.pause);
+                r.panel.Children().Append(r.cancel);
+                Automation::AutomationProperties::SetName(r.panel, hstring(DownloadName(f)));
+                DownloadRows().Children().Append(r.panel);
+                found = m_progressRows.emplace(key, r).first;
+            }
+            ProgressRow& r = found->second;
+            bool const active = st.state != Downloader::State::Paused && st.state != Downloader::State::Failed;
+            hstring const text(DownloadStatusText(st));
+            r.status.Text(text);
+            ToolTipService::SetToolTip(r.status, box_value(text));
+            r.bar.IsIndeterminate(st.state == Downloader::State::Queued || st.state == Downloader::State::Connecting);
+            r.bar.Value(st.total ? double(st.done) / double(st.total) : 0.0);
+            r.bar.ShowPaused(st.state == Downloader::State::Paused);
+            r.bar.ShowError(st.state == Downloader::State::Failed);
+            r.pause.Content(box_value(Str(active ? L"DownloadPause" : st.state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+        }
+        DownloadRows().Visibility(m_progressRows.empty() ? Visibility::Collapsed : Visibility::Visible);
+        RefreshDownloadChoice();
     }
 
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseModelsFolder(IInspectable const&, RoutedEventArgs const&)
@@ -411,6 +513,108 @@ namespace winrt::SRUpscale::implementation
         Ctx().settings.saveGreyAsGreyscale = GreySwitch().IsOn();
     }
 
+    // ---- video -------------------------------------------------------------------------------------------------
+
+    // The controls from the settings and the encoders that started: H.265 and 10-bit only where the NVIDIA encoder makes
+    // them, the Windows encoder not with H.265, an encoder chosen earlier that did not start shown as Automatic (the
+    // setting itself is kept, so it applies again on a computer where it starts), and a line saying what a job gets.
+    void SettingsDialog::UpdateVideoUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto& v = Ctx().settings.video;
+        EncoderSupport const& enc = Ctx().videoEncoders;
+        bool const h265 = v.codec == VideoCodec::H265;
+        VideoCodecH265Item().IsEnabled(CanOfferH265(enc));
+        VideoCodecCombo().SelectedIndex(h265 ? 1 : 0);
+        VideoBitDepth10Item().IsEnabled(CanOfferTenBit(enc));
+        VideoBitDepthCombo().SelectedIndex(EffectiveBitDepth(v) == 10 ? 1 : 0);
+        VideoBitDepthCombo().IsEnabled(h265 && CanOfferTenBit(enc));
+        VideoCodecNote().Text(Str(!CanOfferH265(enc) ? L"VideoCodecNoteNoH265"
+                                  : !h265        ? L"VideoCodecNoteH264"
+                                  : CanOfferTenBit(enc) ? L"VideoCodecNoteH265"
+                                                        : L"VideoCodecNoteNoTenBit"));
+        VideoFormatNote().Text(Str(v.container == VideoContainer::Mp4   ? L"VideoFormatNoteMp4"
+                                   : v.container == VideoContainer::Mkv ? L"VideoFormatNoteMkv"
+                                                                        : L"VideoFormatNoteAuto"));
+
+        auto encoderName = [](VideoEncoder e) {
+            return Str(e == VideoEncoder::Nvidia ? L"VideoEncoderNvidia" : e == VideoEncoder::Windows ? L"VideoEncoderWindows" : L"VideoEncoderAuto");
+        };
+        // The list is made once: the encoders are probed at start, and replacing a combo box's items inside its own
+        // selection change brings WinUI down. Later updates only enable, disable and select.
+        if (m_videoEncoders.empty())
+        {
+            m_videoEncoders = {VideoEncoder::Automatic};
+            for (VideoEncoder e : ListedEncoders(enc)) m_videoEncoders.push_back(e);
+            for (VideoEncoder e : m_videoEncoders)
+            {
+                ComboBoxItem item;
+                item.Content(box_value(encoderName(e)));
+                VideoEncoderCombo().Items().Append(item);
+            }
+        }
+        int32_t selected = 0;
+        for (size_t i = 0; i < m_videoEncoders.size(); ++i)
+        {
+            // An encoder that cannot make the codec at all (Windows with H.265) is listed but cannot be chosen.
+            VideoEncoderCombo().Items().GetAt(static_cast<uint32_t>(i)).as<ComboBoxItem>().IsEnabled(
+                m_videoEncoders[i] == VideoEncoder::Automatic || EncoderCan(enc, m_videoEncoders[i], v.codec, 8));
+            if (m_videoEncoders[i] == v.encoder) selected = static_cast<int32_t>(i);
+        }
+        VideoEncoderCombo().SelectedIndex(selected);
+
+        // What a job gets now, with a source MP4 can hold.
+        ResolvedVideo const r = ResolveVideo(v, enc, {});
+        std::wstring note;
+        if (!r.ok) note = Str(L"VideoEncoderNoteNone");
+        else
+        {
+            if (v.encoder != VideoEncoder::Automatic && selected == 0)
+                note = std::wstring(StrF(L"VideoEncoderNoteMissing", {std::wstring(encoderName(v.encoder))})) + L" ";
+            else if (v.encoder == VideoEncoder::Automatic) note = std::wstring(Str(L"VideoEncoderNoteAuto")) + L" ";
+            if (h265 && enc.windowsH264) note += std::wstring(Str(L"VideoEncoderNoteWindowsH265")) + L" ";
+            std::wstring const codec = r.codec == VideoCodec::H265 ? std::wstring(StrF(L"VideoCodecNameH265", {std::to_wstring(r.bitDepth)}))
+                                                                   : std::wstring(Str(L"VideoCodecNameH264"));
+            note += StrF(L"VideoWrittenAs", {codec, std::wstring(encoderName(r.encoder))});
+            if (r.encoder == VideoEncoder::Windows) note += L" " + std::wstring(Str(L"VideoEncoderNoteWindowsSize"));
+        }
+        VideoEncoderNote().Text(note);
+        m_loading = was;
+    }
+
+    void SettingsDialog::OnVideoChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& v = Ctx().settings.video;
+        auto combo = sender.as<ComboBox>();
+        int32_t const i = combo.SelectedIndex();
+        if (i < 0) return;
+        if (combo == VideoCodecCombo())
+        {
+            v.codec = i == 1 ? VideoCodec::H265 : VideoCodec::H264;
+            // H.265 needs the NVIDIA encoder: a chosen Windows encoder goes back to Automatic (as Settings::Normalize does).
+            if (v.codec == VideoCodec::H265 && v.encoder == VideoEncoder::Windows) v.encoder = VideoEncoder::Automatic;
+        }
+        else if (combo == VideoBitDepthCombo())
+        {
+            // Only enabled with H.265, where it is the stored choice.
+            if (v.codec == VideoCodec::H265) v.h265BitDepth = i == 1 ? 10 : 8;
+        }
+        else if (combo == VideoFormatCombo() && i <= 2) v.container = static_cast<VideoContainer>(i);
+        else if (combo == VideoEncoderCombo() && static_cast<size_t>(i) < m_videoEncoders.size()) v.encoder = m_videoEncoders[i];
+        // The rebuild of the encoder list happens after this event, not inside it.
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            if (auto self = weak.get()) self->UpdateVideoUi();
+        });
+    }
+
+    void SettingsDialog::OnAfterInterruptedChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.video.afterInterrupted = AfterInterruptedRadios().SelectedIndex() == 1 ? AfterInterrupted::Leave : AfterInterrupted::Ask;
+    }
+
     // Explorer's Send to menu (SendTo.h): the shortcut is made or removed at once; when that fails the switch goes back
     // and the note says why.
     void SettingsDialog::OnSendToToggled(IInspectable const&, RoutedEventArgs const&)
@@ -427,6 +631,33 @@ namespace winrt::SRUpscale::implementation
         SendToSwitch().IsOn(!on);
         m_loading = false;
         SendToNote().Text(StrF(L"SendToFailed", {error}));
+    }
+
+    // The crash log (CrashLog.h), beside the program only. Turned on, it starts at once; when that folder cannot be
+    // written the switch goes back off and the note says why. Turned off, it stops at once; SRUpscale.log stays.
+    void SettingsDialog::OnCrashLogToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        auto& ctx = Ctx();
+        if (!CrashLogSwitch().IsOn())
+        {
+            StopCrashLog();
+            ctx.settings.crashLog = false;
+            CrashLogNote().Text(Str(L"CrashLogNote/Text"));
+            return;
+        }
+        if (unsigned long const error = StartCrashLog(ctx.homeDir, kAppVersion); error != 0)
+        {
+            m_loading = true;
+            CrashLogSwitch().IsOn(false);
+            m_loading = false;
+            ctx.settings.crashLog = false;
+            CrashLogNote().Text(StrF(L"CrashLogFailed", {CrashLogFolderText(ctx.homeDir), SystemErrorText(error)}));
+            return;
+        }
+        ctx.settings.crashLog = true;
+        ctx.crashLogRefused.clear();
+        CrashLogNote().Text(Str(L"CrashLogNote/Text"));
     }
 
     // ---- advanced: training buckets ------------------------------------------------------------------------------
@@ -453,6 +684,20 @@ namespace winrt::SRUpscale::implementation
         }
         MinimumTierCombo().SelectedIndex(selected);
         m_loading = was;
+    }
+
+    // The main window makes new jobs when the dialog closes (OnJobOptionsChanged): the tiles change with this.
+    void SettingsDialog::OnTilingChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.tiling = TilingCombo().SelectedIndex() == 1 ? Tiling::Grid1024 : Tiling::Fitted;
+    }
+
+    // The main window loads the model again with it when the dialog closes (RefreshModelList, LoadSelectedModel).
+    void SettingsDialog::OnVaePrecisionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.vaePrecision = VaePrecisionCombo().SelectedIndex() == 1 ? VaePrecision::Bf16 : VaePrecision::Fp16;
     }
 
     void SettingsDialog::OnBucketsChanged(IInspectable const& sender, SelectionChangedEventArgs const&)
@@ -500,6 +745,14 @@ namespace winrt::SRUpscale::implementation
         s.int8Fused = Int8FusedSwitch().IsOn();
     }
 
+    // The tile pipeline: from the next picture run, and from the next video job (SetVideoTilePipeline).
+    void SettingsDialog::OnTilePipelineToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.tilePipeline = TilePipelineSwitch().IsOn();
+        SetVideoTilePipeline(Ctx().settings.tilePipeline);
+    }
+
     // TAEF1 instead of the VAE: downloaded the first time the switch is turned on; the model loads again with it once
     // the dialog closes (the window's rescan) or the download has finished.
     void SettingsDialog::OnFastVaeToggled(IInspectable const&, RoutedEventArgs const&)
@@ -507,7 +760,8 @@ namespace winrt::SRUpscale::implementation
         if (m_loading) return;
         Ctx().settings.fastVae = FastVaeSwitch().IsOn();
         if (!m_host) return;
-        if (Ctx().settings.fastVae && !m_host->Installed(OfficialId::Taef1)) m_host->StartDownload(OfficialId::Taef1);
+        if (DownloadFile const* f = FindDownload("taef1"); f && Ctx().settings.fastVae && !m_host->Installed(*f) && !m_host->DownloadState(*f))
+            m_host->StartDownload(*f);
         RefreshModels(); // the TAEF1 row of the list, with the download's progress
     }
 

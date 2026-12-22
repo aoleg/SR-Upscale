@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <exception>
 #include <mutex>
 #include <thread>
@@ -48,6 +49,49 @@ void parallel_strided(int n, int nt, F&& fn) {
     } catch (...) {
         fail(std::current_exception());  // the threads started so far are joined below
     }
+    for (auto& t : th) t.join();
+    if (first) std::rethrow_exception(first);
+}
+
+// A team of nt threads (one of them the calling thread) running fn(k, sync) once each, k in [0, nt); sync() waits
+// until every thread of the team has reached it, so passes that read each other's results run one after another
+// without starting threads for each. fn must call sync() the same number of times in every thread. A thread that
+// cannot be started, or an exception in fn, makes sync() return false from then on in every thread (fn should then
+// return); every thread started is joined and the first exception is rethrown on the calling thread.
+template <typename F>
+void parallel_team(int nt, F&& fn) {
+    nt = std::max(1, nt);
+    std::atomic<bool> failed{false};
+    std::exception_ptr first;
+    std::mutex m;
+    auto fail = [&](std::exception_ptr e) {
+        std::lock_guard<std::mutex> lk(m);
+        if (!first) first = e;
+        failed.store(true);
+    };
+    std::barrier<> bar(nt);
+    auto sync = [&] {
+        bar.arrive_and_wait();
+        return !failed.load();
+    };
+    auto run = [&](int k) {
+        try {
+            fn(k, sync);
+        } catch (...) {
+            fail(std::current_exception());
+        }
+        bar.arrive_and_drop();  // the rest of the team no longer waits for this thread
+    };
+    std::vector<std::thread> th;
+    int started = 1;
+    try {
+        th.reserve(static_cast<size_t>(nt - 1));
+        for (int k = 1; k < nt; ++k, ++started) th.emplace_back(run, k);
+    } catch (...) {
+        fail(std::current_exception());
+        for (int k = started; k < nt; ++k) bar.arrive_and_drop();  // the threads that never started
+    }
+    run(0);
     for (auto& t : th) t.join();
     if (first) std::rethrow_exception(first);
 }

@@ -51,7 +51,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnOpenClick(IInspectable const&, RoutedEventArgs const&)
     {
         auto& s = Ctx().settings;
-        std::vector<FileFilter> filters{{std::wstring(Str(L"FilterImages")), ExtensionPattern(m_extensions)},
+        std::wstring const images = ExtensionPattern(m_extensions), videos = VideoExtensionPattern();
+        std::vector<FileFilter> filters{{std::wstring(Str(L"FilterImagesAndVideos")), images + L";" + videos},
+                                        {std::wstring(Str(L"FilterImages")), images},
+                                        {std::wstring(Str(L"FilterVideos")), videos},
                                         {std::wstring(Str(L"FilterAllFiles")), L"*.*"}};
         auto files = PickOpenFiles(m_hwnd, std::wstring(Str(L"OpenDialogTitle")), filters, s.lastOpenFolder, true);
         if (files.empty()) return;
@@ -205,11 +208,14 @@ namespace winrt::SRUpscale::implementation
             if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
         if (replacing)
         {
+            ClosePlayer();
+            m_videoSources.clear();
             StopPreview();
             m_work.clear(); // the tiles of the files replaced
             m_sizeById.clear();
             m_current = 0;
         }
+        ProbeVideos(); // the videos added are read; those kept get their frame sources back
         RefreshQueueRows();
         if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
         else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
@@ -230,14 +236,14 @@ namespace winrt::SRUpscale::implementation
     hstring MainWindow::StateText(QueueItem const& item) const
     {
         if (item.viewOnly) return Str(L"QueueStateResult");
+        if (item.kind == ItemKind::Video)
+            if (hstring video = VideoStateText(item); !video.empty()) return video;
         switch (item.state)
         {
         case ItemState::Waiting: return Str(L"QueueStateWaiting");
         case ItemState::Decoding: return Str(L"QueueStateDecoding");
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
-        case ItemState::Running:
-            if (item.whole) return Str(L"QueueStateWhole"); // Flash: one pass, no tiles to count
-            return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
+        case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
@@ -265,10 +271,12 @@ namespace winrt::SRUpscale::implementation
             if (auto it = m_rowById.find(item.id); it != m_rowById.end()) row = it->second;
             else row = make<QueueRow>(item.id, hstring(FileName(item.path)), hstring(item.relativeDir));
             row.StateText(StateText(item));
+            row.Resumable(item.kind == ItemKind::Video && item.state == ItemState::Paused);
             byId.emplace(item.id, row);
             rows.push_back(row);
         }
         m_rowById = std::move(byId);
+        ApplyPaneGroupRule();
         m_selectingRow = true;
         m_rows.ReplaceAll(rows);
         for (uint32_t i = 0; i < m_rows.Size(); ++i)
@@ -290,8 +298,12 @@ namespace winrt::SRUpscale::implementation
         else if (skipped > 1) text += StrF(L"QueueSkippedMany", {std::to_wstring(skipped)});
         QueueSummaryText().Text(text);
         IncludeSkippedButton().Visibility(skipped > 0 ? Visibility::Visible : Visibility::Collapsed);
-        QueuePanel().Visibility(n > 1 || skipped > 0 ? Visibility::Visible : Visibility::Collapsed);
+        // A single video with a job is listed too: its row has Continue and Discard.
+        bool const videoJob = std::any_of(m_queue.Items().begin(), m_queue.Items().end(),
+                                          [](QueueItem const& q) { return q.kind == ItemKind::Video && !q.video.jobFile.empty(); });
+        QueuePanel().Visibility(n > 1 || skipped > 0 || videoJob ? Visibility::Visible : Visibility::Collapsed);
         EmptyHint().Visibility(n == 0 ? Visibility::Visible : Visibility::Collapsed);
+        ApplyPaneGroupRule(); // the Stills and Videos groups follow the kinds of item in the queue
     }
 
     uint64_t MainWindow::SelectedItemId()
@@ -442,10 +454,19 @@ namespace winrt::SRUpscale::implementation
             return q.state == ItemState::Decoding || q.state == ItemState::Running || q.state == ItemState::Saving;
         };
         items.GetAt(0).as<MenuFlyoutItem>().IsEnabled(item && item->state == ItemState::Saved && !item->outputPath.empty());
-        items.GetAt(1).as<MenuFlyoutItem>().IsEnabled(item && !busy(*item));
+        // A paused video keeps its row (Queue::Remove): its job is discarded or continued, not dropped from the list.
+        items.GetAt(1).as<MenuFlyoutItem>().IsEnabled(item && !busy(*item) && !(item->kind == ItemKind::Video && item->state == ItemState::Paused));
         auto const& all = m_queue.Items();
         items.GetAt(2).as<MenuFlyoutItem>().IsEnabled(!m_queue.Skipped().empty() ||
                                                       std::any_of(all.begin(), all.end(), [&](QueueItem const& q) { return !busy(q); }));
+        // A video job: Continue when it is paused, Discard when it is not running.
+        bool const video = item && item->kind == ItemKind::Video;
+        bool const running = video && (item->state == ItemState::Running || (m_videoJob && m_videoItem == item->id && m_videoJob->State() == VideoJobState::Running));
+        items.GetAt(3).Visibility(video && item->state == ItemState::Paused ? Visibility::Visible : Visibility::Collapsed);
+        items.GetAt(4).Visibility(video && !item->video.jobFile.empty() && !running ? Visibility::Visible : Visibility::Collapsed);
+        // A finished video that ended a fragmented MP4: its rewrite as a standard MP4, also after the offer is gone.
+        bool const rewrite = video && OffersRewrite(*item, GetFileAttributesW(item->outputPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+        items.GetAt(5).Visibility(rewrite ? Visibility::Visible : Visibility::Collapsed);
     }
 
     void MainWindow::OnQueueKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
@@ -473,6 +494,8 @@ namespace winrt::SRUpscale::implementation
                 m_sizeById.erase(id);
                 if (id == m_previewItem) StopPreview();
                 m_work.erase(id);
+                if (id == m_playerItem) ClosePlayer();
+                m_videoSources.erase(id);
             }
         if (m_queue.Items().empty()) m_queue.Clear(); // also forgets the skipped files
         if (!m_queue.Find(m_current)) m_current = m_queue.Items().empty() ? 0 : m_queue.Items().front().id;
@@ -493,6 +516,8 @@ namespace winrt::SRUpscale::implementation
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
         m_work.erase(id);
+        if (id == m_playerItem) ClosePlayer();
+        m_videoSources.erase(id);
         if (m_current == id)
         {
             m_current = 0;
@@ -529,6 +554,8 @@ namespace winrt::SRUpscale::implementation
             ReleaseWork(previous);
         }
         QueueItem* item = m_queue.Find(id);
+        UpdateVideoUi();
+        if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)
         {
             m_current = 0;
@@ -541,6 +568,11 @@ namespace winrt::SRUpscale::implementation
             m_selectingRow = true;
             QueueList().SelectedItem(row->second);
             m_selectingRow = false;
+        }
+        if (item->kind == ItemKind::Video)
+        {
+            OpenPlayer(id);
+            return;
         }
         UpdateSizesText();
         LoadViewerImage(id);
@@ -583,7 +615,8 @@ namespace winrt::SRUpscale::implementation
         PixelSize const src = known->second;
         if (src.w == 0)
         {
-            ViewerSizeText().Text(StrF(L"ViewerUnreadable", {name}));
+            // A video that cannot be read says why on its row.
+            ViewerSizeText().Text(item->kind == ItemKind::Video ? hstring(name) : StrF(L"ViewerUnreadable", {name}));
             ResizeResultText().Text(L"");
             return;
         }
@@ -598,12 +631,21 @@ namespace winrt::SRUpscale::implementation
         InputPlan plan = PlanInput(src, o);
         if (auto w = m_work.find(m_current); w != m_work.end() && w->second.automatic && w->second.key == JobKey()) plan = w->second.plan;
         PixelSize const in = plan.input;
-        PixelSize const out = plan.result;
+        PixelSize out = plan.result;
+        // A video with processed frames: the output's size, at which its stills are shown too (MainWindow.Player.cpp).
+        bool const videoOutput = item->kind == ItemKind::Video && (item->video.outWidth > 0 || (m_player && m_playerItem == m_current && m_player->AfterInfo()));
+        if (item->kind == ItemKind::Video && item->video.outWidth > 0) out = {uint32_t(item->video.outWidth), uint32_t(item->video.outHeight)};
+        else if (videoOutput) out = {uint32_t(m_player->AfterInfo()->width), uint32_t(m_player->AfterInfo()->height)};
         auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
         // Auto: a picture too small for the minimum tier has no result size.
         hstring sizes = plan.skipped ? StrF(L"ViewerSizeSkipped", {name, std::to_wstring(src.w), std::to_wstring(src.h)})
                                      : StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
-        if (m_shownReduction < 1) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
+        if (m_shownReduction < 1 && !videoOutput) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
+        // A video whose size cannot be made: no output size to name.
+        if (item->kind == ItemKind::Video && !videoOutput && item->video.probed)
+            sizes = StrF(L"ViewerSizesVideoUnavailable", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::wstring(VideoModeLabel(item->video.mode))});
+        if (item->kind == ItemKind::Video)
+            if (std::wstring const model = VideoModelName(item->video); !model.empty()) sizes = StrF(L"ViewerSizesModel", {std::wstring(sizes), model});
         ViewerSizeText().Text(sizes);
         if (o.resize.mode == ResizeMode::None) ResizeResultText().Text(L"");
         else if (plan.automatic)

@@ -375,16 +375,31 @@ TEST(record_with_a_huge_version_number_is_damaged_not_an_internal_error) {
 
 // ---- review follow-ups ----------------------------------------------------------------------------------------------
 
-TEST(overlap_so_small_that_tiles_only_touch_is_rejected) {
+// Tiles that only touch leave a seam. The 1024 grid refuses an overlap that small; fitted tiles raise it to a pixel.
+TEST(a_tiny_overlap_never_gives_tiles_that_only_touch) {
     srup_grid g{};
     g.size = sizeof g;
-    CHECK(srup_grid_compute(1100, 600, 2, 1e-17, &g) == SRUP_E_INVALID_ARGUMENT);
+    CHECK(srup_grid_compute_ex(1100, 600, 2, 1e-17, SRUP_TILING_GRID1024, &g) == SRUP_E_INVALID_ARGUMENT);
+    for (int32_t scale : {1, 2, 4}) {
+        for (int32_t width = 1153; width <= 4700; ++width) {
+            CHECK(srup_grid_compute_ex(width, 200, scale, 1e-17, SRUP_TILING_FITTED, &g) == SRUP_OK);
+            CHECK(g.cols > 1);
+            for (int32_t c = 0; c + 1 < g.cols; ++c) {
+                srup_tile_info a{}, b{};
+                a.size = b.size = sizeof a;
+                CHECK(srup_grid_tile(&g, c, 0, &a) == SRUP_OK);
+                CHECK(srup_grid_tile(&g, c + 1, 0, &b) == SRUP_OK);
+                CHECK(a.input.x + g.tile_width / scale > b.input.x);
+            }
+        }
+    }
     std::vector<uint8_t> px(100 * 100 * 3, 128);
     srup_image* img = nullptr;
     CHECK(srup_image_from_pixels(100, 100, SRUP_FORMAT_RGB8, px.data(), 300, &img) == SRUP_OK);
     srup_job_settings s;
     srup_job_settings_init(&s);
     s.overlap = 1e-17;
+    s.tiling = SRUP_TILING_GRID1024;
     srup_job* job = nullptr;
     CHECK(srup_job_create(img, &s, &job) == SRUP_E_INVALID_ARGUMENT);
     if (job) srup_job_destroy(job);

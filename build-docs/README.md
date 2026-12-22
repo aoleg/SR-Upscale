@@ -47,7 +47,7 @@ The release workflow (`.github/workflows/release.yml`) keeps the folder in the G
 
 ### Checks on pull requests
 
-Three workflows run on pull requests and on pushes to `main`. Tests (`.github/workflows/tests.yml`) builds and runs the CPU unit tests (`tests\unit\run.cmd`) on every change. Engine (`.github/workflows/engine.yml`) runs when the engine, the command-line program, the public header, the tests or the build files change: it installs the CUDA Toolkit, builds with `build.cmd ci` using the kernel cache, and runs both unit test programs; no GPU is used. App (`.github/workflows/app.yml`) runs when the application, its launcher, the header or the assets change, and builds them with `src\app\build-app.cmd Release`.
+Three workflows run on pull requests and on pushes to `main`. Tests (`.github/workflows/tests.yml`) builds and runs the CPU unit tests (`tests\unit\run.cmd`) on every change. Engine (`.github/workflows/engine.yml`) runs when the engine, the video module, the command-line program, the public header, the tests or the build files change: it installs the CUDA Toolkit, builds with `build.cmd ci` using the kernel cache, and runs both unit test programs; no GPU is used. App (`.github/workflows/app.yml`) runs when the application, its launcher, the header or the assets change, and builds them with `src\app\build-app.cmd Release`.
 
 ## Model files
 

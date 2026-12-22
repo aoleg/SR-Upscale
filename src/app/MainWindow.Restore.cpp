@@ -36,7 +36,6 @@ namespace winrt::SRUpscale::implementation
         {
             std::wstring kind = r.modelPrecision == "bf16" ? L"BF16" : r.modelPrecision.rfind("int8", 0) == 0 ? L"INT8" : FromUtf8(r.modelPrecision);
             if (r.modelGeneration == "A") kind += L" art0123";
-            if (r.modelGeneration == "F") kind += L" Flash 2B";
             if (r.modelName.empty()) return kind;
             return kind.empty() ? FromUtf8(r.modelName) : kind + L" (" + FromUtf8(r.modelName) + L")";
         }
@@ -147,7 +146,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.model, true};
+        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true, s.vaePrecision};
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -163,8 +162,20 @@ namespace winrt::SRUpscale::implementation
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
+        // The tile plan the picture was made with (a record without one: the 1024 grid), so that the same settings make
+        // the same tiles; said when it changes the setting of Settings, Advanced.
+        std::wstring tilingNote;
+        if (r.tiling != s.tiling)
+            tilingNote = std::wstring(Str(r.tiling == Tiling::Grid1024 ? L"MsgTilingGrid1024" : L"MsgTilingFitted"));
+        s.tiling = r.tiling;
 
-        // The model: the same file by fingerprint, else one of the same name, precision and kind (Flash or not).
+        // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
+        VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;
+        std::wstring vaeNote;
+        if (vaePrecision != s.vaePrecision) vaeNote = std::wstring(StrF(L"MsgVaePrecision", {VaePrecisionLabel(r.vaePrecision)}));
+        s.vaePrecision = vaePrecision;
+
+        // The model: the same file by fingerprint, else one of the same name and precision.
         int32_t match = -1;
         for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
             if (!r.modelFingerprint.empty() && r.modelFingerprint == m_catalog.transformers[i].info.fingerprint) match = int32_t(i);
@@ -172,8 +183,7 @@ namespace winrt::SRUpscale::implementation
         {
             auto const& m = m_catalog.transformers[i];
             if (!r.modelName.empty() && _wcsicmp(FileNameOnly(m.path).c_str(), FromUtf8(r.modelName).c_str()) == 0 &&
-                (r.modelPrecision != "bf16") == (m.info.precision != SRUP_PRECISION_BF16) &&
-                (r.modelGeneration.empty() || (r.modelGeneration == "F") == IsFlash(m.info)))
+                (r.modelPrecision != "bf16") == (m.info.precision != SRUP_PRECISION_BF16))
                 match = int32_t(i);
         }
 
@@ -187,13 +197,14 @@ namespace winrt::SRUpscale::implementation
         }
         CheckScaleForModel();
         UpdateScaleButtons();
+        // The same model with the other VAE precision: loaded again (a model chosen above is loaded with it already).
+        if (!vaeNote.empty() && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
 
-        // The kernel choices are about the machine, not the picture: shown when they differ, not applied. Flash has
-        // one attention kernel of its own (neighbourhood attention): no choice to compare.
+        // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
         bool const int8Model = r.modelPrecision.rfind("int8", 0) == 0;
-        if ((!r.engineAttention.empty() && r.modelGeneration != "F" && r.engineAttention != attention) ||
+        if ((!r.engineAttention.empty() && r.engineAttention != attention) ||
             (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
@@ -207,7 +218,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + modelNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + engineNote;
         ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
                            {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
     }
@@ -218,6 +229,9 @@ namespace winrt::SRUpscale::implementation
         auto& s = Ctx().settings;
         s.options = m_restoreUndo.options;
         s.overlap = m_restoreUndo.overlap;
+        s.tiling = m_restoreUndo.tiling;
+        bool const vaeChanged = s.vaePrecision != m_restoreUndo.vaePrecision;
+        s.vaePrecision = m_restoreUndo.vaePrecision;
         std::wstring const model = m_restoreUndo.model;
         m_restoreUndo.valid = false;
         LoadOptionsToUi();
@@ -225,6 +239,7 @@ namespace winrt::SRUpscale::implementation
             if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
         CheckScaleForModel();
         UpdateScaleButtons();
+        if (vaeChanged && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();

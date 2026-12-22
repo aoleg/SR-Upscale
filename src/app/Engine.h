@@ -118,6 +118,7 @@ namespace srup_app
             std::wstring transformer, vae;
             std::vector<int32_t> devices; // CUDA indices, at most SRUP_MAX_DEVICES, distinct; empty = {0}
             srup_int8_path int8 = SRUP_INT8_DEFAULT;
+            srup_vae_precision vaePrecision = SRUP_VAE_FP16;
         };
         struct LoadCallbacks
         {
@@ -132,6 +133,7 @@ namespace srup_app
             std::shared_ptr<EngineJob> job;
             std::vector<int32_t> tiles;       // in this order; empty with no order: all tiles in grid order
             std::shared_ptr<TileOrder> order; // set: the run takes its tiles from it instead
+            bool tilePipeline = true;         // srup_run_options.tile_pipeline
         };
         struct RunCallbacks
         {
@@ -157,6 +159,12 @@ namespace srup_app
         void Trim();
         // The model's memory now, after the calls queued before it.
         void QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done);
+
+        // A video job's frame (VideoJob.h): runs `fn` on the engine thread, in turn with the other calls, with the
+        // loaded engine (null when none), the number of the load it came from (it changes with every load and
+        // eject) and the transformer file it was loaded from. Blocks the calling thread until `fn` has run, so never
+        // call it from the UI thread. False when the engine is shutting down and `fn` did not run.
+        bool CallBlocking(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const& fn);
 
     private:
         enum class Kind { Load, Run };
@@ -189,6 +197,8 @@ namespace srup_app
         srup_engine* m_engine = nullptr;
         std::vector<int32_t> m_devices;
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
+        uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
+        std::wstring m_transformer; // the file m_engine's transformer came from
         ReleaseGuard m_releaseGuard;
 
         State m_uiState = State::Empty;

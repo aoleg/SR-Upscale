@@ -74,6 +74,7 @@ namespace winrt::SRUpscale::implementation
     // window; anything else is ignored.
     void MainWindow::OpenCommandLineFiles()
     {
+        SetupVideo(); // the video jobs left unfinished come first, as paused items
         int count = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count);
         std::vector<std::wstring> paths;
@@ -83,7 +84,8 @@ namespace winrt::SRUpscale::implementation
         m_commandLineOpened = true;
         for (auto& p : m_forwardedEarly) paths.push_back(std::move(p));
         m_forwardedEarly.clear();
-        if (!paths.empty()) AddPaths(std::move(paths));
+        if (paths.empty()) OpenPlayerTest(); // a test video for the player, when asked for (MainWindow.Player.cpp)
+        else AddPaths(std::move(paths));
     }
 
     void MainWindow::StartForwarding()

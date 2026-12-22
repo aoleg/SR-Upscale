@@ -1,6 +1,11 @@
-// Flux autoencoder (16 latent channels) on the GPU, NHWC, CUTLASS convolutions on BF16 operands. The encoder keeps
-// its activations in float32 (each convolution rounds only its input to BF16); the decoder follows the reference's
-// BF16 autocast.
+// Flux autoencoder (16 latent channels) on the GPU, NHWC, CUTLASS convolutions in one of two precisions:
+// - Fp16 (the default): FP16 operands with an FP16 accumulator (twice the tensor-core rate of float32 accumulation on
+//   GeForce cards), the bias and residual added in float32; the decoder's activations in FP16; the mid-block
+//   attention with FP16 operands and float32 accumulation, its scores and softmax in float32.
+// - Bf16: BF16 operands with float32 accumulation; the decoder follows the reference's BF16 autocast. Kept so that
+//   earlier results can be reproduced byte for byte.
+// In both, the encoder keeps its activations in float32 (each convolution rounds only its input to 16 bits), its
+// input pixels are rounded to BF16 as the reference does, and the GroupNorm statistics are float32/double.
 #pragma once
 
 #include <array>
@@ -48,23 +53,28 @@ struct AttnW {
     int C = 0;
 };
 
+enum class VaePrecision { Fp16, Bf16 };
+const char* vae_precision_name(VaePrecision p);  // "fp16", "bf16"
+
 class Vae {
 public:
     static constexpr float kScaling = 0.3611f;
 
-    explicit Vae(const std::filesystem::path& file);
+    explicit Vae(const std::filesystem::path& file, VaePrecision p = VaePrecision::Fp16);
     Vae() = default;  // two-phase form, as Transformer
-    void open(const std::filesystem::path& file);
+    void open(const std::filesystem::path& file, VaePrecision p = VaePrecision::Fp16);
     ~Vae();
 
     const VaeInfo& info() const { return info_; }
+    VaePrecision precision() const { return f16_ ? VaePrecision::Fp16 : VaePrecision::Bf16; }
 
     // rgb: device fp32 planar [3, H, W] in [0,1] (H, W multiples of 8).
     // mode_out: BF16 planar [16, H/8, W/8]; lq_out: float32 planar latent * 0.3611.
     void encode(const float* rgb, int H, int W, bf16* mode_out, float* lq_out, cudaStream_t stream);
     // z: device fp32 planar [16, h, w] (scaled latent); rgb_out: fp32 planar [3, 8h, 8w] in [0,1]. With bf16_out
-    // set, the output goes there instead (rgb_out unused): BF16 planar [3, 8h, 8w] holding clamp(v, -1, 1), from
-    // which (v + 1) * 0.5 in float32 gives rgb_out's values exactly (half the size, lossless).
+    // set, the output goes there instead (rgb_out unused): 16-bit planar [3, 8h, 8w] holding clamp(v, -1, 1) in the
+    // VAE's precision (BF16 or FP16 bits), from which (v + 1) * 0.5 in float32 gives rgb_out's values exactly (half
+    // the size, lossless).
     void decode(const float* z, int h, int w, float* rgb_out, cudaStream_t stream, bf16* bf16_out = nullptr);
 
     size_t weight_bytes() const { return weight_bytes_; }
@@ -81,6 +91,10 @@ public:
 
     // Test aid: when set, encode() stores each stage's activation (float32 NHWC) under its diffusers module name.
     void set_debug_dump(SafeTensorsWriter* w) { dbg_ = w; }
+    // Test aid: when on, encode() and decode() count the values that are not finite in every convolution, attention
+    // and output tensor; nonfinite() returns the count since the last call to it (it synchronizes).
+    void set_check_finite(bool on) { check_finite_ = on; }
+    unsigned long long nonfinite();
 
     // Test aid: when on, encode() and decode() time every operation with CUDA events; take_profile() returns the
     // operations of the last call (name, category, milliseconds, arithmetic work in FLOP).
@@ -119,6 +133,13 @@ private:
     enum class Prep { None, Gn, ToBf16 };
     void conv_banded(const ConvW& cw, Prep prep, const void* src, bool src32, GnAct act, int H, int W, void* out,
                      bool out32, int P, int Q, int pad, int stride, const void* res, cudaStream_t stream);
+    // precision dispatch for the 16-bit activations (BF16 or FP16 bits in bf16-typed buffers)
+    void gn_apply16(const void* x, bool x32, bf16* y, int n, int C, GnAct act, cudaStream_t stream);
+    void linear16(const bf16* X, const DeviceBuffer& W, const DeviceBuffer& b, bf16* Y, int M, int N, int K,
+                  cudaStream_t stream);
+    void check16(const void* p, size_t n, cudaStream_t stream);
+    int band_rows_for(const ConvLaunchShape& ls, const Conv2dArgs& a, int H, int P, size_t in_row_bytes) const;
+    void check32(const float* p, size_t n, cudaStream_t stream);
     int band_rows(const Conv2dArgs& a, int H, int P, size_t in_row_bytes) const;
 
     // Activation memory: one arena. The first call of each kind and size runs a planning pass of the same code
@@ -151,6 +172,9 @@ private:
 
     VaeInfo info_;
     size_t weight_bytes_ = 0;
+    bool f16_ = true;  // VaePrecision::Fp16
+    bool check_finite_ = false;
+    DeviceBuffer nonfinite_;  // unsigned long long counter
 
     // encoder
     ConvW enc_conv_in, enc_conv_out;

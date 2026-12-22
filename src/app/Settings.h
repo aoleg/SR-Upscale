@@ -21,6 +21,12 @@ namespace srup_app
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
     // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
     enum class ColorRestoreMode { Never = 0, Auto = 1, Always = 2 };
+    // How a picture is cut into tiles (srup_tiling): fitted to the picture (896 to 1152 px a side, the default), or the
+    // 1024 grid of earlier versions, to reproduce their results.
+    enum class Tiling { Fitted = 0, Grid1024 = 1 };
+    // The arithmetic of the VAE (srup_vae_precision; the same numbers): FP16, the engine's default, or BF16, which gives
+    // the results made before the FP16 VAE byte for byte. Chosen at load: a change loads the model again.
+    enum class VaePrecision { Fp16 = 0, Bf16 = 1 };
 
     struct WindowPlacement
     {
@@ -75,6 +81,33 @@ namespace srup_app
         BucketSettings buckets; // with resize.mode Auto
     };
 
+    // Settings > Video (video plan, section 5, work package V5). How an upscaled video is encoded; the output mode (HD,
+    // Full HD, 2x, 4x) belongs to each job: `mode` here is only the one a new video starts with, the last one chosen in
+    // the options pane. VideoOptions.h resolves these choices against the encoders that work.
+    enum class VideoMode { Hd = 0, FullHd = 1, X2 = 2, X4 = 3 }; // as the video module's OutputMode
+    enum class VideoCodec { H264 = 0, H265 = 1 };
+    enum class VideoContainer { Automatic = 0, Mp4 = 1, Mkv = 2 }; // Automatic: MP4, or MKV when the source needs it
+    enum class VideoEncoder { Automatic = 0, Nvidia = 1, Windows = 2 }; // Windows: Media Foundation's H.264 on the CPU
+    // Named quality levels, smallest file first; the encoder settings behind each are calibrated by the video module.
+    enum class VideoQuality { Small = 0, Balanced = 1, High = 2, Highest = 3 };
+    // After a run that was interrupted (paused by closing the app, or a crash): offer the rewrite as a standard MP4 when
+    // the job is finished, or leave the fragmented file as it is.
+    enum class AfterInterrupted { Ask = 0, Leave = 1 };
+
+    struct VideoSettings
+    {
+        VideoCodec codec = VideoCodec::H264;
+        // The bit depth used with H.265: 8 or 10. H.264 is always 8-bit (VideoOptions.h: EffectiveBitDepth), so this keeps
+        // the user's H.265 choice while H.264 is selected.
+        int32_t h265BitDepth = 10;
+        VideoContainer container = VideoContainer::Automatic;
+        VideoEncoder encoder = VideoEncoder::Automatic;
+        VideoQuality quality = VideoQuality::High; // the level matching CRF 18 of the clip test
+        AfterInterrupted afterInterrupted = AfterInterrupted::Ask;
+        VideoMode mode = VideoMode::FullHd;
+        bool operator==(VideoSettings const&) const = default;
+    };
+
     struct Settings
     {
         // Main window
@@ -84,6 +117,9 @@ namespace srup_app
         int32_t filesInParallel = 2; // 1..8
         bool saveAutomatically = true;
         bool resizeExpanded = false;
+        // The options pane's groups (PaneGroups.h): open or closed as last left; at the first start Stills open.
+        bool stillsOpen = true;
+        bool videosOpen = false;
 
         // Settings dialog: models
         std::wstring modelsFolder;              // empty = "models" beside the executable; relative = inside the application's folder
@@ -99,12 +135,19 @@ namespace srup_app
         std::wstring treeCopyFolder;            // where a copy of a folder tree goes; empty = beside the source folder
         bool saveGreyAsGreyscale = false;       // a black-and-white source gives a one-channel result (Grey.h)
 
+        // Settings dialog: video
+        VideoSettings video;
+
         // Settings dialog: engine (owner's defaults, UI design section 8)
         bool flashAttention = true; // off = the reference kernel
         bool int8Attention = false;
         bool int8Fused = true;      // off = dequantized at load (INT8 files only)
+        VaePrecision vaePrecision = VaePrecision::Fp16;
         bool fastVae = false;       // TAEF1 instead of the VAE once it is in the list (faster; a little darker, grainier)
+        bool tilePipeline = true;   // srup_run_options.tile_pipeline: the same pixels, faster, more graphics memory
+        bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.25;      // 0.05..0.75, step 0.05
+        Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
         // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
@@ -121,7 +164,7 @@ namespace srup_app
         std::wstring lastSaveFolder;
         double divider = 0.5; // before | after divider, fraction of the viewer width
         double optionsPaneWidth = 0.0; // width of the options pane in effective pixels; 0 = the default (fits its contents)
-        std::map<std::wstring, double> secondsPerTile; // key: model fingerprint + "|x" + scale
+        std::map<std::wstring, double> secondsPerTile; // per 1024 x 1024 tile; key: model fingerprint + "|x" + scale
 
         // Clamps every value into its documented range; called after loading.
         void Normalize();

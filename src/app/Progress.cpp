@@ -17,6 +17,7 @@ namespace srup_app
             case ProgressFile::Stage::Upscaling:
                 p.done += tilesDone;
                 p.tilesLeft += tiles - tilesDone;
+                p.workLeft += double(tiles - tilesDone) * std::max(0.0, f.tileWeight);
                 p.writeAhead = p.writeAhead || f.writes;
                 break;
             case ProgressFile::Stage::Writing:
@@ -32,7 +33,7 @@ namespace srup_app
 
     double SecondsLeft(ProgressCount const& p, double secondsPerTile, double secondsPerWrite)
     {
-        double s = std::max(0.0, secondsPerTile) * double(p.tilesLeft);
+        double s = std::max(0.0, secondsPerTile) * p.workLeft;
         if (p.writeAhead) s += std::max(0.0, secondsPerWrite);
         return s;
     }

@@ -13,6 +13,7 @@ on:
     paths:
       - 'src/engine/**'
       - 'src/cli/**'
+      - 'src/video/**'
       - 'include/**'
       - 'tests/unit/**'
       - 'third_party/**'
@@ -28,6 +29,7 @@ on:
     paths:
       - 'src/engine/**'
       - 'src/cli/**'
+      - 'src/video/**'
       - 'include/**'
       - 'tests/unit/**'
       - 'third_party/**'
