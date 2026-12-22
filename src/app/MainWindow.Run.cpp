@@ -498,7 +498,9 @@ namespace winrt::SRUpscale::implementation
                 (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded ||
                  item.state == ItemState::Skipped))
                 ids.push_back(item.id);
-        if (QueueItem const* current = m_queue.Find(m_current); ids.empty() && current && !CurrentViewOnly() && current->kind == ItemKind::Picture)
+        // Not while its result is still being written (after a Cancel): the two writes would go to the same file.
+        if (QueueItem const* current = m_queue.Find(m_current); ids.empty() && current && !CurrentViewOnly() && current->kind == ItemKind::Picture &&
+                                                                current->state != ItemState::Saving)
             ids.push_back(m_current);
         if (ids.empty()) return;
         // Copy of the folder tree: results already there are done (resume), taken names are not upscaled, and a copy
@@ -531,7 +533,7 @@ namespace winrt::SRUpscale::implementation
         m_reportsFailed.clear();
         m_scanNote.clear();
         m_reportSkipped.clear();
-        m_reserved.clear();
+        if (m_writesPending.empty()) m_reserved.clear(); // a cancelled run's results still being written keep their names
         m_runStart = std::chrono::steady_clock::now();
         for (uint64_t id : m_runIds)
             if (QueueItem* item = m_queue.Find(id))
