@@ -30,6 +30,7 @@
 #include "dit.h"
 #include "dit_kernels.h"
 #include "image_io.h"
+#include "json.h"
 #include "linear_backend.h"
 #include "upscaler.h"
 #include "w8a8.h"
@@ -1251,6 +1252,24 @@ void scan_folder(const fs::path& dir, const fs::path& rel, bool recursive, const
     }
 }
 
+// True when `out` carries a record that names another source file than `in`: a result of a picture with the same stem
+// (photo.png beside photo.jpg), not of this one. A file without a readable record tells nothing.
+bool result_of_another(const fs::path& out, const fs::path& in) {
+    srup_record_state st = SRUP_RECORD_NONE;
+    srup_record* r = nullptr;
+    if (srup_image_read_record(out.c_str(), &st, &r) != SRUP_OK || !r) return false;
+    const std::string json = srup_record_json(r);
+    srup_record_destroy(r);
+    try {
+        const Json j = Json::parse(json);
+        const Json* source = j.find("source");
+        const Json* name = source ? source->find("name") : nullptr;
+        return name && _wcsicmp(wide_from_utf8(name->str()).c_str(), in.filename().c_str()) != 0;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 // "1 picture", "3 pictures"
 std::string count_text(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 
@@ -1304,6 +1323,8 @@ int cmd_upscale_batch(const Opts& o) {
         const std::wstring stem = srup_app::ResultStem(it.in.filename().wstring(), suffix);
         for (int n = 1;; ++n) {
             fs::path out = dir / srup_app::NumberedResultName(stem, n, ext);
+            std::error_code ec;
+            if (!overwrite && fs::exists(out, ec) && result_of_another(out, it.in)) continue;
             if (reserved.insert(path_key(out)).second) {
                 it.out = std::move(out);
                 break;
