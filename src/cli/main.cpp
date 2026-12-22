@@ -816,6 +816,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
     s.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
+    tile_pipeline_opt(o);  // read for each picture's run; a wrong value is refused here, before the models load
     return s;
 }
 
