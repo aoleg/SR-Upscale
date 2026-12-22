@@ -502,3 +502,36 @@ TEST(device_info_has_a_uuid_field_and_rejects_a_bad_index) {
     CHECK(srup_device_get_info(-1, &di) == SRUP_E_NO_DEVICE);
     CHECK(srup_device_get_info(1000, &di) == SRUP_E_NO_DEVICE);
 }
+
+// ---- a result's temporary file must not need a longer name than the result ----------------------------------------
+
+namespace {
+
+srup_status write_grey_result(const std::wstring& path, srup_file_type type) {
+    const std::vector<uint8_t> px(8 * 8 * 3, 128);
+    srup_image_write_options o;
+    srup_image_write_options_init(&o);
+    o.path = path.c_str();
+    o.file_type = type;
+    o.width = o.height = 8;
+    o.format = SRUP_FORMAT_RGB8;
+    o.pixels = px.data();
+    o.stride = 8 * 3;
+    return srup_image_write(&o);
+}
+
+}  // namespace
+
+TEST(image_write_takes_names_and_paths_close_to_the_windows_limits) {
+    const std::wstring dir = wpath(scratch_dir());
+    // a name of 240 characters (at most 255; "\\?\" lifts the limit on the path), and a path of 255 (at most 259)
+    std::vector<std::wstring> paths{L"\\\\?\\" + dir + L"\\" + std::wstring(236, L'n') + L".img"};
+    if (dir.size() < 220) paths.push_back(dir + L"\\" + std::wstring(255 - dir.size() - 5, L'p') + L".img");
+    for (const std::wstring& p : paths)
+        for (srup_file_type type : {SRUP_FILE_TYPE_PNG, SRUP_FILE_TYPE_JPEG, SRUP_FILE_TYPE_WEBP}) {
+            const srup_status st = write_grey_result(p, type);
+            if (st != SRUP_OK) std::printf("  type %d: %s\n", static_cast<int>(type), srup_last_error_message());
+            CHECK(st == SRUP_OK);
+            CHECK(DeleteFileW(p.c_str()));
+        }
+}

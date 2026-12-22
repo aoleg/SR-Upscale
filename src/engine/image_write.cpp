@@ -99,7 +99,7 @@ std::wstring temp_name_beside(const std::filesystem::path& target) {
     std::random_device rd;
     wchar_t buf[40];
     std::swprintf(buf, 40, L".%08x%08x.srup-tmp", rd(), rd());
-    return target.wstring() + buf;
+    return (target.parent_path() / buf).wstring();  // not the target's name with an ending: that can pass 255 characters
 }
 
 void check_target_free(const std::filesystem::path& target, bool overwrite) {
