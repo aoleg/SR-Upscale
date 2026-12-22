@@ -445,6 +445,7 @@ namespace srup_video
                 int64_t origin = 0;               // the origin in the source stream's time base
                 int64_t upTo = kNoTimestamp;      // resume: already in the file up to here (out time base)
                 int64_t lastDts = kNoTimestamp;   // last queued, out time base
+                AVBSFContext* bsf = nullptr;      // MP4, AAC with ADTS headers: takes them off
             };
 
             Status Fail(Status s)
@@ -537,6 +538,8 @@ namespace srup_video
             }
             if (enc_) avcodec_free_context(&enc_);
             if (bsf_) av_bsf_free(&bsf_);
+            for (auto& c : copies_)
+                if (c.bsf) av_bsf_free(&c.bsf);
             if (sws_)
             {
                 sws_freeContext(sws_);
@@ -682,6 +685,21 @@ namespace srup_video
                 c.out = out;
                 c.sourceTimeBase = in->time_base;
                 c.origin = av_rescale_q(originUs, AVRational{1, AV_TIME_BASE}, in->time_base);
+                // AAC without extradata has ADTS headers (MPEG-TS), which MP4 does not take; the muxer takes them off by
+                // itself only when it does not write fragments. (The Matroska muxer always does.)
+                if (opt_.container == Container::Mp4 && in->codecpar->codec_id == AV_CODEC_ID_AAC && in->codecpar->extradata_size == 0)
+                {
+                    AVBitStreamFilter const* f = av_bsf_get_by_name("aac_adtstoasc");
+                    r = f ? av_bsf_alloc(f, &c.bsf) : AVERROR_BSF_NOT_FOUND;
+                    if (r >= 0) r = avcodec_parameters_copy(c.bsf->par_in, in->codecpar);
+                    if (r >= 0) c.bsf->time_base_in = in->time_base;
+                    if (r >= 0) r = av_bsf_init(c.bsf);
+                    if (r < 0)
+                    {
+                        av_bsf_free(&c.bsf);
+                        return Status::Error(Code::Mux, "The AAC sound cannot be prepared for MP4 (" + AvErrorText(r) + ").");
+                    }
+                }
                 copies_.push_back(c);
             }
             // Chapters and the file's own metadata (not the old muxer's).
@@ -989,6 +1007,8 @@ namespace srup_video
             // Given again after a seek, already in the file (resume), or not moving forward: dropped.
             if (c->lastDts != kNoTimestamp && p->dts <= c->lastDts) return Status::Success();
             if (c->upTo != kNoTimestamp && p->pts <= c->upTo) return Status::Success();
+            // One packet in, one out; a damaged header: the packet is dropped.
+            if (c->bsf && (av_bsf_send_packet(c->bsf, p.get()) < 0 || av_bsf_receive_packet(c->bsf, p.get()) < 0)) return Status::Success();
             c->lastDts = p->dts;
             queued_.push_back(std::move(p));
             return Status::Success();
