@@ -799,6 +799,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     UpscaleSetup s;
     srup_job_settings_init(&s.js);
     s.js.scale = static_cast<int32_t>(int_opt(o, "scale", 4, 1, 4));
+    if (s.js.scale == 3) throw UsageError("--scale is 1, 2 or 4", false);
     s.js.creativity = static_cast<int32_t>(int_opt(o, "creativity", 4, 0, 8));
     if (o.has("t")) s.js.timestep = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
     s.js.overlap = overlap_opt(o);
