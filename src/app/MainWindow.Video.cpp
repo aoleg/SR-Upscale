@@ -704,7 +704,8 @@ namespace winrt::SRUpscale::implementation
             if (p.interrupted && Ctx().settings.video.afterInterrupted == AfterInterrupted::Ask && p.outputPath.size() > 4 &&
                 _wcsicmp(p.outputPath.c_str() + p.outputPath.size() - 4, L".mp4") == 0)
                 OfferRewrite(p.outputPath);
-            RunNextVideo(0);
+            if (m_videoStopping) FinishVideoRun(L""); // Stop came when there was nothing left to stop: the run ends here
+            else RunNextVideo(0);
             return;
         }
         case VideoJobState::Failed:
@@ -721,7 +722,8 @@ namespace winrt::SRUpscale::implementation
             RefreshVideoSources(id, true);
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, error}));
-            RunNextVideo(0);
+            if (m_videoStopping) FinishVideoRun(L"");
+            else RunNextVideo(0);
             return;
         }
         }
