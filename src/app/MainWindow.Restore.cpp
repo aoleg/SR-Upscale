@@ -159,6 +159,7 @@ namespace winrt::SRUpscale::implementation
             s.options.sharpen = before.sharpen;
             s.options.sharpenMethod = before.sharpenMethod;
         }
+        else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
