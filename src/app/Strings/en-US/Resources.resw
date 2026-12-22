@@ -20,7 +20,7 @@
   <data name="AboutTitleFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
-  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model. The preview shows rough colors first; the final ones are added once the whole picture is upscaled.</value></data>
+  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model.</value></data>
   <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the picture is not colored.</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
@@ -58,18 +58,30 @@
   <data name="ColorModelMissingNote" xml:space="preserve"><value>{0} is not installed: the colors are left as they are.</value></data>
   <data name="ColorModelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Color correction for faded prints, or a colorizer for black-and-white pictures.</value></data>
   <data name="ColorRestoreAlways.Content" xml:space="preserve"><value>Always</value></data>
+  <data name="ColorRestoreAlways.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Every picture, faded or not. A colorizer then recolors color photos too.</value></data>
   <data name="ColorRestoreAuto.Content" xml:space="preserve"><value>Auto</value></data>
-  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed.</value></data>
+  <data name="ColorRestoreAuto.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Only where needed: corrects faded colors, or colorizes only black-and-white pictures.</value></data>
+  <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed. Always: every picture, and a colorizer then recolors color photos too.</value></data>
   <data name="ColorRestoreCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreLabel.Text" xml:space="preserve"><value>Restore colors</value></data>
   <data name="ColorRestoreNever.Content" xml:space="preserve"><value>Never</value></data>
-  <data name="ColorRestoreRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed.</value></data>
-  <data name="ColorizeAlwaysNote.Text" xml:space="preserve"><value>Always also recolors color photos. Auto colors only black-and-white ones.</value></data>
+  <data name="ColorRestoreNever.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Leaves the colors as they are.</value></data>
+  <data name="ColorRestoreRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed. Always: every picture, and a colorizer then recolors color photos too.</value></data>
   <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model in the res\color folder.</value></data>
-  <data name="ColorizeHeading" xml:space="preserve"><value>Colorize black and white</value></data>
-  <data name="ColorizeHeadingNoGpu" xml:space="preserve"><value>Colorize (needs a graphics card)</value></data>
-  <data name="ColorizeItem" xml:space="preserve"><value>Colorize: {0}</value></data>
-  <data name="ColorizeItemNotFlash" xml:space="preserve"><value>Colorize: {0} (not with Flash)</value></data>
+  <data name="ColorGroupRestore" xml:space="preserve"><value>Restore faded colors</value></data>
+  <data name="ColorGroupColorize" xml:space="preserve"><value>Colorize</value></data>
+  <data name="ColorGroupColorizeNoGpu" xml:space="preserve"><value>Colorize (no graphics card)</value></data>
+  <data name="ColorGroupKandinsky" xml:space="preserve"><value>Kandinsky (best, slow)</value></data>
+  <data name="ColorGroupKandinskyNot4B" xml:space="preserve"><value>Kandinsky (needs 4B)</value></data>
+  <data name="ColorGroupDDColor" xml:space="preserve"><value>DDColor (fast, basic)</value></data>
+  <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
+  <data name="ColorDownloadDDColor" xml:space="preserve"><value>Download models...</value></data>
+  <data name="ColorizerLookArtistic" xml:space="preserve"><value>Colors black-and-white photographs in vivid, saturated colors.</value></data>
+  <data name="ColorizerLookNatural" xml:space="preserve"><value>Colors black-and-white photographs in calm, restrained colors.</value></data>
+  <data name="ColorizerLookOldPhotos" xml:space="preserve"><value>Colors old black-and-white photographs, especially film from the 1950s to the 1980s.</value></data>
+  <data name="ColorizerNameArtistic" xml:space="preserve"><value>Artistic</value></data>
+  <data name="ColorizerNameNatural" xml:space="preserve"><value>Natural</value></data>
+  <data name="ColorizerNameOldPhotos" xml:space="preserve"><value>Old photos</value></data>
   <data name="ConditionAlways.Content" xml:space="preserve"><value>Always</value></data>
   <data name="ConditionOnlyIfLarger.Content" xml:space="preserve"><value>Only if larger</value></data>
   <data name="ConditionOnlyIfSmaller.Content" xml:space="preserve"><value>Only if smaller</value></data>

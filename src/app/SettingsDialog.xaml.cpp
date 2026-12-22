@@ -246,6 +246,9 @@ namespace winrt::SRUpscale::implementation
                 DownloadCombo().Items().Append(box_value(hstring(DownloadChoiceText(f))));
                 if (before && &f == before) select = static_cast<int32_t>(i);
             }
+            if (!before && m_wanted)
+                for (size_t i = m_offered.size(); i-- > 0;)
+                    if (DownloadAt(m_offered[i]).kind == *m_wanted) select = static_cast<int32_t>(i); // the first of them
             DownloadCombo().SelectedIndex(select);
             m_loading = loading;
         }
@@ -286,8 +289,14 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
-    void SettingsDialog::ShowDownloads()
+    void SettingsDialog::ShowDownloads(std::optional<DownloadKind> wanted)
     {
+        if (wanted)
+        {
+            m_wanted = wanted;
+            m_offered.clear(); // the choice is made again
+            RefreshDownloadChoice();
+        }
         SectionBar().SelectedItem(ModelsSectionItem());
         Opened([weak = get_weak()](auto const&, auto const&) {
             auto self = weak.get();

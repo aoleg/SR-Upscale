@@ -64,7 +64,7 @@ namespace winrt::SRUpscale::implementation
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
-        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false);
+        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false, std::optional<srup_app::DownloadKind> wanted = {}); // `wanted`: chosen in the downloads
         void OnDownloadModelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&) { OpenSettings(true); }
 
         // Keyboard accelerators
@@ -97,6 +97,9 @@ namespace winrt::SRUpscale::implementation
         void OnSeedChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnDiceClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnComboChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnColorModelListOpened(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&) { m_colorListOpen = true; }
+        void OnColorModelListClosed(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnColorDownloadRow(int32_t row);
         void OnResizeNumberChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnResizeExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
         void OnResizeCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
@@ -538,8 +541,9 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
-        std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for its heading)
+        std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for a heading, "?..." for a download)
         std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)
+        bool m_colorListOpen = false;                         // dropped down, or closed by the choice being handled
         std::string m_missingColor;                           // the last id set that is not installed: its row stays
         bool m_closing = false;
         std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();

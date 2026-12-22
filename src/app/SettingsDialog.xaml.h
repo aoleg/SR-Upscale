@@ -16,7 +16,7 @@ namespace winrt::SRUpscale::implementation
         // The main window's models and downloads; set before the dialog is shown, released when it closes.
         void SetHost(srup_app::ModelsHost* host);
         // Opens at Models with the download choice focused (the model drop-down's "Download models...").
-        void ShowDownloads();
+        void ShowDownloads(std::optional<srup_app::DownloadKind> wanted = {}); // `wanted`: the first of these is chosen
         void ShowVideo(); // opened from the main window's Videos group
 
         void OnSectionChanged(Microsoft::UI::Xaml::Controls::SelectorBar const&, Microsoft::UI::Xaml::Controls::SelectorBarSelectionChangedEventArgs const&);
@@ -66,6 +66,7 @@ namespace winrt::SRUpscale::implementation
         HWND OwnerWindow();
         srup_app::ModelsHost* m_host = nullptr;
         // The download choice: the catalogue's files not yet here and not under way, as listed (by catalogue key).
+        std::optional<srup_app::DownloadKind> m_wanted;
         std::vector<int> m_offered;
         // One line per download under way: its state, a bar, Pause or Resume, Cancel.
         struct ProgressRow

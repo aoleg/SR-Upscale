@@ -390,11 +390,9 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Uid="ColorModelLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <ComboBox x:Name="ColorModelCombo" x:Uid="ColorModelCombo" Grid.Column="1" HorizontalAlignment="Stretch"
-                                              SelectionChanged="OnComboChanged" />
+                                              SelectionChanged="OnComboChanged" DropDownOpened="OnColorModelListOpened" DropDownClosed="OnColorModelListClosed" />
                                 </Grid>
                                 <TextBlock x:Name="ColorModelNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-                                <TextBlock x:Name="ColorizeAlwaysNote" x:Uid="ColorizeAlwaysNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
                                 <Grid x:Name="KeepTintRow" x:Uid="KeepTintRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
