@@ -239,7 +239,7 @@ namespace srup_app
         steps.reserve(run.size());
         for (auto const& item : queue)
         {
-            if (item.viewOnly || item.pasted) continue;
+            if (item.viewOnly || item.pasted || item.kind != ItemKind::Picture) continue;
             std::wstring const target = TreeCopyTarget(item, settings);
             if (target.empty()) continue; // refused before the run (no folder name)
             std::wstring key = Lower(target);

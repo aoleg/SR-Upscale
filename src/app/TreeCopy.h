@@ -120,8 +120,9 @@ namespace srup_app
 
     // Decides each file of a run at its start. `queue` is every item in queue order: the first file that claims a
     // result name has it, whether or not it is part of this run; `run` are the ids of the run. Items that are only
-    // viewed or pasted are left out (a pasted picture is not saved automatically). `sources` lists the source folders
-    // (for sidecars), `targets` the folders of the copy (for results already there).
+    // viewed or pasted are left out (a pasted picture is not saved automatically), and so are videos (OutputPathFor
+    // names theirs). `sources` lists the source folders (for sidecars), `targets` the folders of the copy (for results
+    // already there).
     std::vector<TreeCopyStep> PlanTreeCopy(std::vector<QueueItem> const& queue, std::vector<uint64_t> const& run,
                                            Settings const& settings, FolderFiles& sources, FolderFiles& targets);
 

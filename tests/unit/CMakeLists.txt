@@ -37,7 +37,8 @@ add_executable(srup_unit_cpu
     ${SRUP_ROOT}/src/app/Progress.cpp
     ${SRUP_ROOT}/src/app/SendTo.cpp
     ${SRUP_ROOT}/src/app/Queue.cpp
-    ${SRUP_ROOT}/src/app/ResultNames.cpp)
+    ${SRUP_ROOT}/src/app/ResultNames.cpp
+    ${SRUP_ROOT}/src/app/TreeCopy.cpp)
 target_include_directories(srup_unit_cpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRUP_ROOT}/include ${SRUP_ROOT}/src/engine
                                                  ${SRUP_ROOT}/src/app)
 target_compile_definitions(srup_unit_cpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
