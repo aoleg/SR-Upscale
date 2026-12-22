@@ -60,7 +60,8 @@ private:
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
     void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const;
     bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
-    // The final blend of a Flash job's model layer: the blend, then the wavelet step (wavelet.h).
+    // The final blend of a Flash job's model layer (also a partial one with every tile present): the blend, then the
+    // wavelet step (wavelet.h).
     void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
 
     Grid grid_;
