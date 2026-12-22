@@ -794,6 +794,14 @@ namespace srup_video
             r = avformat_write_header(oc_, &mo);
             av_dict_free(&mo);
             if (r < 0) return Status::Error(Code::Mux, "The output file cannot be started (" + AvErrorText(r) + ").");
+            if (opt_.container == Container::Mp4)
+            {
+                // MP4 keeps a track's start in milliseconds (edit list), so what a resume reads back can be up to 1 ms early.
+                auto ms = [](AVRational tb) { return av_rescale_q(1, AVRational{1, 1000}, tb); };
+                if (opt_.videoUpTo != kNoTimestamp) opt_.videoUpTo += ms(vst_->time_base);
+                for (auto& c : copies_)
+                    if (c.upTo != kNoTimestamp) c.upTo += ms(c.out->time_base);
+            }
             for (auto& c : copies_)
                 if (c.upTo != kNoTimestamp) c.lastDts = c.upTo;
 
