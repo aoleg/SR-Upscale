@@ -50,6 +50,7 @@ namespace srup_video
     {
         constexpr int32_t kMaxSide = 8192;
         constexpr int kSeekTries = 8;
+        constexpr int kBehindMost = 25; // this many frames in a row behind the ones before: no longer a few bad timestamps
 
         Rational ToRational(AVRational r) { return {r.num, r.den}; }
         bool ValidQ(AVRational r) { return r.num > 0 && r.den > 0; }
@@ -292,6 +293,9 @@ namespace srup_video
             bool atStart_ = true;       // decoding started at the beginning of the file (no seek since the open)
             Gate gate_;
             int64_t lastDecodedPts_ = kNoTimestamp;
+            int64_t forward_ = 0;      // frames handed on since the open or the last seek
+            int behind_ = 0;           // frames in a row left out because their timestamps do not move forward
+            bool startsAgain_ = false; // ... from the start of the file's time line on: another recording follows
             std::deque<FramePtr> pending_; // output-stage frames read ahead (by a seek) and still to hand out
             int64_t lastPts_ = kNoTimestamp;
             Status error_;
@@ -348,6 +352,9 @@ namespace srup_video
             firstDecoded_.reset();
             pending_.clear();
             lastDecodedPts_ = kNoTimestamp;
+            behind_ = 0;
+            forward_ = 0;
+            startsAgain_ = false;
             gate_ = {};
         }
 
@@ -557,8 +564,13 @@ namespace srup_video
                 if (lastDecodedPts_ != kNoTimestamp && pts <= lastDecodedPts_)
                 {
                     av_frame_unref(f); // a timestamp that does not move forward: the frame is not handed out
+                    ++behind_;
+                    if (behind_ >= kBehindMost && (forward_ >= kBehindMost || !atStart_) && info_.startPts != kNoTimestamp &&
+                        pts <= info_.startPts + 2 * kBehindMost * FrameDuration())
+                        startsAgain_ = true;
                     continue;
                 }
+                behind_ = 0;
                 f->pts = pts;
 
                 if (gate_.active && !gate_.decided)
@@ -590,6 +602,7 @@ namespace srup_video
                     }
                 }
                 lastDecodedPts_ = pts;
+                ++forward_;
                 return Pull::Frame;
             }
         }
@@ -754,6 +767,11 @@ namespace srup_video
             }
             FramePtr f = NewFrame();
             Pull p = NextOutput(f.get());
+            // Files joined end to end (cat, copy /b): the timestamps start again, and what follows would be left out silently.
+            if (startsAgain_ || (p == Pull::End && behind_ >= kBehindMost))
+                return Status::Error(Code::Unsupported, "The timestamps of " + FileNameUtf8(path_) +
+                                                            " start again partway (files joined end to end?); the video from there on cannot be "
+                                                            "read. Split the file there, or join the parts anew with a video tool.");
             if (p != Pull::Frame) return ErrorOf(p);
             Status s = Convert(f.get(), out);
             if (s) lastPts_ = out.pts;
