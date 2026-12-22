@@ -97,7 +97,9 @@
     X(srup_estimate_adapter_memory)                                                                                    \
     X(srup_engine_set_adapter)                                                                                         \
     X(srup_adapter_run_options_init)                                                                                   \
-    X(srup_engine_colorize)
+    X(srup_adapter_first_size)                                                                                         \
+    X(srup_engine_colorize)                                                                                            \
+    X(srup_engine_colorize_first)
 
 namespace srup_app
 {

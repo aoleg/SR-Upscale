@@ -261,6 +261,13 @@ namespace winrt::SRUpscale::implementation
             srup_app::ChromaMaps chroma;
             double bwResidue = -1;
             bool colorizing = false;
+            // For the viewer only, before a colour adapter's own colours are there: its first pass on `input`, stretched
+            // over the picture. Never in a result: they run over the borders of things. `overlayInput` is the input
+            // they belong to, `overlayAsked` the adapter whose were asked for (once: not again after a failure).
+            srup_app::ChromaMaps overlay;
+            srup_app::EngineImage overlayInput;
+            std::string overlayAsked;
+            bool overlayPending = false; // not there yet: until then the viewer keeps the colours it shows
             std::string colorDeclined; // the adapter whose colour step was cancelled or failed: not started by itself again
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
@@ -314,6 +321,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::EngineJob> job;
             int32_t done = 0, total = 0; // steps: the pass over the whole picture, then the tiles
             bool ofRun = false;          // the last step of a file of the run
+            std::shared_ptr<srup_app::Engine::LiveChroma> live; // the colours so far, for the viewer
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
         };
         std::vector<std::shared_ptr<ColorRun>> m_colorings; // in the order the engine takes them
@@ -329,6 +337,14 @@ namespace winrt::SRUpscale::implementation
         void StopColoringOf(uint64_t id);
         void CancelColoring();
         void ColorShown();
+        // The colours to come of the picture shown, for the viewer (MainWindow.Color.cpp): the overlay is made when it is
+        // missing, before the tiles, and what the viewer has of the colours so far: ColorStep::chroma and guard.
+        void EnsureOverlay(uint64_t id);
+        bool ColorsToCome(uint64_t id, ItemWork& w); // the adapter's step is still ahead of this file
+        bool PreviewColors(uint64_t id, ItemWork const& w, srup_app::ColorStep& color) const;
+        std::wstring ColorState(uint64_t id, ItemWork const& w) const; // for the viewer's signature
+        void SyncAfterSource();
+        void OnColorsChanged(srup_rect const& changed);
         void WithColors(uint64_t id, std::function<void(srup_app::EngineError const&)> then);
         void UpdateColoringUi();
         winrt::hstring ColoringText(ColorRun const& c, std::wstring const& name, std::wstring const& left = {}) const;
@@ -383,7 +399,10 @@ namespace winrt::SRUpscale::implementation
         // m_afterPlain (PostRecolor), then the exact patches.
         void ResyncAfter(bool keepShown = false, bool recolor = false);
         void RefreshAfterStats(); // AdaIN: measured again when tiles have come since
-        void PostRecolor();
+        // The instant answer to other colours: the part in view, or with `all` the rest after it, band by band.
+        void PostRecolor(bool all = false);
+        void RecolorRows(uint32_t y0);
+        void RecolorPart(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, std::function<void()> then = {});
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed); // several tiles at once
@@ -595,7 +614,12 @@ namespace winrt::SRUpscale::implementation
         // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
         // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
         std::shared_ptr<srup_app::HostImage> m_afterPlain;
+        int64_t m_patchesDue = 0; // patches with their part of m_afterPlain still to come: at 0 it is complete
+        // What the "after" side shows where no tile is computed yet: the source with the colours to come
+        // (SyncAfterSource), and the picture and part of it that belongs to.
+        std::wstring m_afterSourceKey, m_afterSourcePlace;
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
+        std::wstring m_sharpKey; // the Sharpen the "after" side shows
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;

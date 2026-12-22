@@ -1530,13 +1530,14 @@ void srup_adapter_run_options_init(srup_adapter_run_options* o) {
     std::memset(o, 0, sizeof *o);
     o->size = sizeof *o;
     o->tiling = SRUP_TILING_FITTED;
+    o->focus_x = o->focus_y = -1;
 }
 
-srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
-                                 const srup_adapter_run_options* opt, float* ab, size_t ab_count, srup_cancel* cancel) {
+static srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_adapter_run_options* opt,
+                            bool first_only, float* ab, size_t ab_count, srup_cancel* cancel) {
     return api_guard([&] {
         if (!e || !rgb || !ab) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb or ab is null");
-        if (width < 1 || height < 1 || ab_count < static_cast<size_t>(2) * width * height)
+        if (width < 1 || height < 1 || (!first_only && ab_count < static_cast<size_t>(2) * width * height))
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "ab needs 2 * width * height floats");
         srup_adapter_run_options d;
         srup_adapter_run_options_init(&d);
@@ -1557,8 +1558,16 @@ srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width
         select_device(sl.device);
         AdapterColorizeOptions co;
         co.fixed_tiles = o.tiling == SRUP_TILING_GRID1024;
+        co.first_only = first_only;
+        co.focus_x = o.focus_x, co.focus_y = o.focus_y;
+        if (first_only) {
+            int fw = 0, fh = 0;
+            adapter_first_size(e->adapter->recipe, width, height, fw, fh);
+            if (ab_count < static_cast<size_t>(2) * fw * fh)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "ab needs 2 floats for each pixel of srup_adapter_first_size");
+        }
         const AdapterPlan plan = adapter_plan(e->adapter->recipe, width, height, co.fixed_tiles);
-        const bool first = plan.first_w * plan.first_h > plan.tile_w * plan.tile_h;
+        const bool first = first_only || plan.first_w * plan.first_h > plan.tile_w * plan.tile_h;
         // held until the first tile is done: by then the working memory of both kinds of pass is allocated
         GrowthGate gate(sl.device);
         SpillGuard spill_guard;
@@ -1573,6 +1582,11 @@ srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width
                 if (done > 1) gate.release();
                 if (o.on_step) o.on_step(o.user, done, total);
             };
+            if (o.on_colors)
+                co.on_colors = [&](const AdapterColors& c) {
+                    const srup_adapter_colors s{sizeof(srup_adapter_colors), c.full_w, c.full_h, {c.x, c.y, c.w, c.h}, c.a, c.b};
+                    o.on_colors(o.user, &s);
+                };
             adapter_colorize(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, co, ab);
             sl.ran = true;
         } catch (const CudaError& ce) {
@@ -1581,6 +1595,16 @@ srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width
         }
         return SRUP_OK;
     });
+}
+
+srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
+                                 const srup_adapter_run_options* opt, float* ab, size_t ab_count, srup_cancel* cancel) {
+    return colorize(e, rgb, width, height, opt, false, ab, ab_count, cancel);
+}
+
+srup_status srup_engine_colorize_first(srup_engine* e, const float* rgb, int32_t width, int32_t height, float* ab,
+                                       size_t ab_count, srup_cancel* cancel) {
+    return colorize(e, rgb, width, height, nullptr, true, ab, ab_count, cancel);
 }
 
 }  // extern "C"

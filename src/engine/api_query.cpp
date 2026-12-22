@@ -436,6 +436,23 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
     });
 }
 
+srup_status srup_adapter_first_size(const srup_adapter_info* info, int32_t width, int32_t height, int32_t* first_width,
+                                    int32_t* first_height) {
+    return api_guard([&] {
+        if (!size_ok(info) || !first_width || !first_height || width < 1 || height < 1)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "info or a size is null, or the picture is empty");
+        srup_adapter_info d;
+        srup_adapter_info_init(&d);
+        AdapterRecipe r;
+        r.first_long_side = read_struct(info, d).first_long_side;
+        if (r.first_long_side < 16) throw ApiError(SRUP_E_INVALID_ARGUMENT, "info is not from srup_adapter_identify");
+        int w = 0, h = 0;
+        adapter_first_size(r, width, height, w, h);
+        *first_width = w, *first_height = h;
+        return SRUP_OK;
+    });
+}
+
 srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width, int32_t height, srup_tiling tiling,
                                     int32_t* count) {
     return api_guard([&] {

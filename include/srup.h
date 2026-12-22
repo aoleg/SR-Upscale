@@ -685,6 +685,10 @@ SRUP_API srup_status srup_estimate_adapter_memory(const srup_adapter_info* info,
                                                   srup_attention attention, const srup_grid* grid /* may be NULL */,
                                                   srup_memory_estimate* out);
 
+/* The size of the first pass's colours for a picture of this size: its shape, the long side first_long_side. */
+SRUP_API srup_status srup_adapter_first_size(const srup_adapter_info* info, int32_t width, int32_t height,
+                                             int32_t* first_width, int32_t* first_height);
+
 /* Puts the adapter at `path` beside the engine's transformer, in place of the one there (well under a second); path
    NULL only takes the one there away. With several devices it goes on the first only. It stays until it is taken away
    or the engine is destroyed; srup_engine_get_memory counts it with the weights.
@@ -696,6 +700,16 @@ SRUP_API srup_status srup_estimate_adapter_memory(const srup_adapter_info* info,
 SRUP_API srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const wchar_t* vae_path,
                                              srup_cancel* cancel);
 
+/* Colours of a part of the picture as they are so far (srup_adapter_run_options.on_colors). */
+typedef struct srup_adapter_colors {
+    uint32_t size;
+    /* The size the picture is coloured at, the same in every call: its own, or larger for one smaller than the
+       recipe's min_long_side. */
+    int32_t full_width, full_height;
+    srup_rect rect;
+    const float *a, *b; /* CIELAB a* and b*, rows of rect.width; valid during the call */
+} srup_adapter_colors;
+
 typedef struct srup_adapter_run_options {
     uint32_t size;
     /* SRUP_TILING_FITTED (the default): the fewest tiles from 896 to 1152 pixels, as an upscale's.
@@ -704,6 +718,13 @@ typedef struct srup_adapter_run_options {
     /* After each step, on the calling thread; `total` as srup_adapter_step_count. May be NULL. */
     void (*on_step)(void* user, int32_t done, int32_t total);
     void* user;
+    /* The tiles nearest this point of the picture are done first; -1 (the default): from the top left. The result is
+       the same. */
+    int32_t focus_x, focus_y;
+    /* For a preview, on the calling thread before on_step: the first pass's colours over the whole picture, a band of
+       rows at a time, then each tile's with what it changes around it, laid softly into them. After the last tile the
+       whole is the result but for rounding. May be NULL; it takes a little time on the CPU for every tile. */
+    void (*on_colors)(void* user, const srup_adapter_colors* c);
 } srup_adapter_run_options;
 SRUP_API void srup_adapter_run_options_init(srup_adapter_run_options* o);
 /* Colours a picture with the engine's adapter. rgb: interleaved float RGB, 0..1, rows of width * 3; its colours are not
@@ -711,10 +732,16 @@ SRUP_API void srup_adapter_run_options_init(srup_adapter_run_options* o);
    the b* plane, width x height each, for srup_colorize_apply at the picture's own size (never enlarge them: they
    follow the borders of this picture); ab_count is its length in floats, at least 2 * width * height.
    SRUP_E_NOT_FOUND without an adapter. Cancel, Eject, the memory check and lost devices as srup_engine_run;
-   SRUP_CANCELLED leaves the adapter in place and the engine ready. The host memory is about 30 bytes per pixel. */
+   SRUP_CANCELLED leaves the adapter in place and the engine ready. The host memory is about 35 bytes per pixel. */
 SRUP_API srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
                                           const srup_adapter_run_options* o, float* ab, size_t ab_count,
                                           srup_cancel* cancel);
+/* Only the first pass: the whole picture seen small, in well under a second. ab receives 2 * w * h floats (w x h from
+   srup_adapter_first_size). Stretched over the picture by srup_colorize_apply they show at once about what its colours
+   will be, but run over the borders of things: for a preview only, for instance of a picture still to be upscaled.
+   (A colour run makes its own from the finished upscale, whose colours come out stronger.) */
+SRUP_API srup_status srup_engine_colorize_first(srup_engine* e, const float* rgb, int32_t width, int32_t height,
+                                                float* ab, size_t ab_count, srup_cancel* cancel);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

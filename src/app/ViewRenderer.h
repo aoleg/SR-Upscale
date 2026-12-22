@@ -37,6 +37,9 @@ namespace srup_app
         // The upscaled side: a pyramid whose level 0 is drawn over the whole displayed image, transparent where nothing
         // is computed yet (the source shows there). nullptr: the "after" side shows the source too.
         void SetAfter(std::shared_ptr<ImagePyramid const> after);
+        // What the "after" side shows where nothing is computed yet, in place of the source: the source with the colours to
+        // come (`region` of it fills the displayed image). nullptr: the source.
+        void SetAfterSource(std::shared_ptr<ImagePyramid const> source, SourceRect region);
         // Level-0 pixels [x0, x1) x [y0, y1) of the "after" pyramid changed: its cached tiles there are uploaded again.
         void InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
         // A stream of frames (the video player) drawn in place of the pyramids: `before` stretched over the displayed
@@ -89,6 +92,7 @@ namespace srup_app
         // The texture of a stream frame, uploaded again when the frame changed or the device was recreated.
         ID2D1Bitmap1* StreamBitmap(std::shared_ptr<HostImage const> const& frame, winrt::com_ptr<ID2D1Bitmap1>& bitmap, HostImage const*& uploaded);
         Tile* GetTile(ImagePyramid const& src, uint64_t layer, int level, uint32_t tx, uint32_t ty);
+        void DropLayer(uint64_t layer); // its cached tiles
         void Trim();
 
         winrt::Microsoft::UI::Xaml::Controls::SwapChainPanel m_panel{nullptr};
@@ -106,6 +110,8 @@ namespace srup_app
         std::shared_ptr<ImagePyramid const> m_source;
         std::shared_ptr<ImagePyramid const> m_after;
         SourceRect m_region{};
+        std::shared_ptr<ImagePyramid const> m_afterSource;
+        SourceRect m_afterSourceRegion{};
         double m_displayW = 0, m_displayH = 0;
         std::shared_ptr<HostImage const> m_streamBefore, m_streamAfter;
         winrt::com_ptr<ID2D1Bitmap1> m_streamBeforeBitmap, m_streamAfterBitmap;

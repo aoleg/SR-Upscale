@@ -590,7 +590,12 @@ namespace winrt::SRUpscale::implementation
             // The same for an adapter; one chosen anew colours the shown file again even after a Cancel.
             StopColoring([this, &o](ColorRun const& c) { return c.waiters.empty() && (o.colorRestore == ColorRestoreMode::Never || c.adapter != o.colorModel); });
             if (m_engine && (o.colorRestore == ColorRestoreMode::Never || !SelectedAdapter())) m_engine->DropAdapter();
-            if (auto w = m_work.find(m_current); w != m_work.end()) w->second.colorDeclined.clear();
+            if (auto w = m_work.find(m_current); w != m_work.end())
+            {
+                w->second.colorDeclined.clear();
+                w->second.overlayAsked.clear();
+                w->second.overlayPending = false;
+            }
             UpdateModelStatus();
             UpdateRunEstimate();
             EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet

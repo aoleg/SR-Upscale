@@ -389,6 +389,8 @@ namespace srup_app
         co.y = place.y;
         co.full_width = place.fullWidth;
         co.full_height = place.fullHeight;
+        std::shared_lock<std::shared_mutex> reading;
+        if (color.guard) reading = std::shared_lock(*color.guard);
         if (color.colorize(color.chroma->ab.data(), color.chroma->width, color.chroma->height, &co, rgb, width, height) != SRUP_OK)
         {
             if (!original.empty()) std::copy(original.begin(), original.end(), rgb);

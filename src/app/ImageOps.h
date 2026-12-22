@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <shared_mutex>
 #include <vector>
 
 #include "Settings.h"
@@ -62,6 +63,7 @@ namespace srup_app
         srup_color_transform transform{};
         ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
         std::shared_ptr<ChromaPlanes const> chroma;      // for a colorizer
+        std::shared_ptr<std::shared_mutex> guard;        // set while `chroma` is still being made: held to read it
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
         bool Active() const

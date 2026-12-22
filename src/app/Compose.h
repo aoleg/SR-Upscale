@@ -5,7 +5,9 @@
 #pragma once
 
 #include "Engine.h"
+#include "ImageDecode.h"
 #include "ImageOps.h"
+#include "Sizes.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -35,6 +37,11 @@ namespace srup_app
     // apart): Restore colors applied, Sharpen not. The viewer's instant answer to a change of the colour settings,
     // at the size shown (fullWidth x fullHeight: the whole picture's, for a colorizer's chroma); the exact patches follow.
     void RecolorPlain(ColorStep const& color, uint8_t const* plain, size_t stride, int32_t fullWidth, int32_t fullHeight, AfterPatch& out);
+
+    // The part `region` of a source picture in `color`, whose chroma lies over that part: what the viewer shows where no
+    // tile is computed yet. At the source's own size (a very large one at a reduced level's), with its reduced levels.
+    // `placed` is where the region lies in the picture returned; nullptr when it does not fit in memory.
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed);
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.

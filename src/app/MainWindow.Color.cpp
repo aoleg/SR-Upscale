@@ -166,12 +166,28 @@ namespace winrt::SRUpscale::implementation
             planes.recipeVersion = version;
             planes.sha256 = adapters->Sha256(path);
         };
+        // The picture shown takes its colours tile by tile, those in view first.
+        if (id == m_current)
+        {
+            request.live = run->live = std::make_shared<Engine::LiveChroma>();
+            if (HasImage(m_view) && m_shownReduction > 0)
+            {
+                srup_grid const& g = job->Grid();
+                request.focusX = std::clamp(int32_t((m_view.viewW / 2 - m_view.ox) / m_view.zoom / m_shownReduction), 0, g.output_width - 1);
+                request.focusY = std::clamp(int32_t((m_view.viewH / 2 - m_view.oy) / m_view.zoom / m_shownReduction), 0, g.output_height - 1);
+            }
+        }
         Engine::ColorizeCallbacks callbacks;
-        callbacks.step = [this, weak = std::weak_ptr<ColorRun>(run)](int32_t done, int32_t total) {
+        callbacks.step = [this, weak = std::weak_ptr<ColorRun>(run)](int32_t done, int32_t total, srup_rect const& changed) {
             auto run = weak.lock();
             if (!run || m_closing || std::find(m_colorings.begin(), m_colorings.end(), run) == m_colorings.end()) return;
             run->done = done;
             run->total = total;
+            if (changed.width > 0 && run->item == m_current)
+            {
+                if (done <= 1) SyncAfter(); // the first pass: the whole picture's
+                else OnColorsChanged(changed);
+            }
             UpdateColoringUi();
         };
         callbacks.done = [this, run](EngineError const& e, ChromaMap chroma) { OnColored(run, e, chroma); };
@@ -248,20 +264,165 @@ namespace winrt::SRUpscale::implementation
         for (auto const& c : m_colorings)
             if (auto it = m_work.find(c->item); it != m_work.end()) it->second.colorDeclined = c->adapter;
         StopColoring();
+        SyncAfter(); // what the picture shown had of them goes
         if (!m_running && !m_videoRunning) RunStatusText().Text(Str(L"RunStatusCancelled"));
     }
 
     // The colour step of the picture shown, by itself: with the model loaded and nothing running, as preview tiles, and
-    // not again after a Cancel or a failure until the adapter is chosen again.
+    // not again after a Cancel or a failure until the adapter is chosen again. While tiles are missing: the overlay.
     void MainWindow::ColorShown()
     {
-        if (m_closing || m_running || m_videoRunning || m_ejected || !m_engine || m_modelState != ModelState::Loaded ||
-            !SamePath(m_loadedModel, Ctx().settings.model) || !CanSaveCurrent() || !NeedsColoring(m_current))
+        if (m_closing || m_running) return;
+        if (!NeedsColoring(m_current)) return EnsureOverlay(m_current);
+        if (m_videoRunning || m_ejected || !m_engine || m_modelState != ModelState::Loaded || !SamePath(m_loadedModel, Ctx().settings.model) ||
+            !CanSaveCurrent())
             return;
         Adapters::Entry const* adapter = SelectedAdapter();
         if (m_work[m_current].colorDeclined == adapter->info.id) return;
         if (ColorRun const* c = ColoringOf(m_current); c && c->adapter == adapter->info.id) return;
+        EnsureOverlay(m_current); // another adapter chosen: its colours to come, before the step itself
         StartColoring(m_current, nullptr);
+    }
+
+    // ---- the colours before they are finished ------------------------------------------------------------------
+
+    // The overlay of the picture shown, asked for before its tiles: the adapter's first pass on the input, well under a
+    // second. The viewer lays it over the source and over every tile that comes in, until the colour step.
+    void MainWindow::EnsureOverlay(uint64_t id)
+    {
+        Adapters::Entry const* adapter = SelectedAdapter();
+        ColorRestoreMode const mode = OptionsFor(id).colorRestore;
+        QueueItem const* item = m_queue.Find(id);
+        auto it = m_work.find(id);
+        if (m_closing || m_videoRunning || m_ejected || !m_engine || m_modelState != ModelState::Loaded || !SamePath(m_loadedModel, Ctx().settings.model) ||
+            !adapter || mode == ColorRestoreMode::Never || id != m_current || !item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end())
+            return;
+        ItemWork& w = it->second;
+        std::string const adapterId = adapter->info.id;
+        if (!w.job || !w.input || w.key != JobKey() || w.chroma.count(adapterId) ||
+            w.overlay.count(adapterId) || w.overlayAsked == adapterId || ColorizeWeight(mode, BwResidue(w)) <= 0)
+            return;
+        // Tiles under way already (the adapter was chosen just now): they stop, and go on after it.
+        bool const again = m_previewItem == id && m_previewRequest != 0;
+        if (again) StopPreview();
+        w.overlayAsked = adapterId;
+        w.overlayPending = true;
+        w.overlayInput = w.input;
+        m_engine->FirstColors({w.input, adapter->path, m_catalog.vae.path}, [this, id, adapterId, input = w.input](EngineError const& e, ChromaMap chroma) {
+            auto it = m_work.find(id);
+            if (m_closing || it == m_work.end() || it->second.overlayInput != input) return;
+            ItemWork& w = it->second;
+            if (w.overlayAsked == adapterId)
+            {
+                w.overlayPending = false;
+                if (e.Cancelled() || e.noModel) w.overlayAsked.clear();
+            }
+            // Only a preview: of a failure the colour step tells.
+            if (e.Ok() && chroma) w.overlay.insert_or_assign(adapterId, chroma);
+            if (id == m_current) SyncAfter();
+        });
+        if (again) RequestPreview();
+    }
+
+    bool MainWindow::ColorsToCome(uint64_t id, ItemWork& w)
+    {
+        Adapters::Entry const* adapter = SelectedAdapter();
+        ColorRestoreMode const mode = OptionsFor(id).colorRestore;
+        return adapter && mode != ColorRestoreMode::Never && !w.chroma.count(adapter->info.id) &&
+               (w.colorDeclined != adapter->info.id || ColoringOf(id)) &&
+               ColorizeWeight(mode, BwResidue(w)) > 0;
+    }
+
+    bool MainWindow::PreviewColors(uint64_t id, ItemWork const& w, ColorStep& color) const
+    {
+        Adapters::Entry const* adapter = SelectedAdapter();
+        if (!adapter) return false;
+        if (ColorRun const* c = ColoringOf(id); c && c->live && c->done >= 1 && c->job == w.job && c->adapter == adapter->info.id && c->live->planes.width > 0)
+        {
+            color.chroma = ChromaMap(c->live, &c->live->planes);
+            color.guard = std::shared_ptr<std::shared_mutex>(c->live, &c->live->mutex);
+            return true;
+        }
+        auto const overlay = w.overlay.find(adapter->info.id);
+        if (overlay == w.overlay.end()) return false;
+        color.chroma = overlay->second;
+        return true;
+    }
+
+    std::wstring MainWindow::ColorState(uint64_t id, ItemWork const& w) const
+    {
+        if (ColorReady(w)) return L",c";
+        ColorStep color;
+        if (!PreviewColors(id, w, color)) return {};
+        return color.guard ? L",l" + std::to_wstring(ColoringOf(id)->request) : L",o" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get()));
+    }
+
+    // A tile of the shown picture's colours is there.
+    void MainWindow::OnColorsChanged(srup_rect const& changed)
+    {
+        auto it = m_work.find(m_current);
+        if (it == m_work.end() || !it->second.job) return;
+        if (!m_afterPlain || m_patchesDue != 0) return ComposeAfter(m_current, changed);
+        srup_grid const& g = it->second.job->Grid();
+        double const fx = double(m_afterPlain->w) / g.output_width, fy = double(m_afterPlain->h) / g.output_height;
+        RecolorPart(uint32_t(std::floor(changed.x * fx)), uint32_t(std::floor(changed.y * fy)),
+                    std::min(m_afterPlain->w, uint32_t(std::ceil((changed.x + changed.width) * fx))),
+                    std::min(m_afterPlain->h, uint32_t(std::ceil((changed.y + changed.height) * fy))));
+    }
+
+    // Where no tile is computed yet the "after" side shows the source in the colours to come: a colorizer's, or an
+    // adapter's overlay. Made on a worker thread; the one before stays until then, unless it is another picture's.
+    void MainWindow::SyncAfterSource()
+    {
+        std::wstring key, place;
+        ColorStep color;
+        SourceRect region;
+        bool pending = false;
+        QueueItem const* item = m_queue.Find(m_current);
+        auto it = m_work.find(m_current);
+        UpscaleOptions const o = OptionsFor(m_current);
+        if (m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly && it != m_work.end() &&
+            o.colorRestore != ColorRestoreMode::Never)
+        {
+            ItemWork& w = it->second;
+            Adapters::Entry const* adapter = SelectedAdapter();
+            ChromaMaps const& maps = adapter ? w.overlay : w.chroma;
+            if (auto const chroma = maps.find(adapter ? std::string(adapter->info.id) : SelectedColorizer()); chroma != maps.end())
+            {
+                color.colorize = Ctx().engine.srup_colorize_apply;
+                color.chroma = chroma->second;
+                color.weight = ColorizeWeight(o.colorRestore, BwResidue(w));
+                color.keepTint = o.keepTint;
+            }
+            region = PlanInput({m_image->Width(), m_image->Height()}, o).region;
+            place = std::to_wstring(m_current) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(m_image.get())) + L"|" + std::to_wstring(region.x) + L"," +
+                    std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);
+            pending = adapter && w.overlayPending;
+            if (color.Active())
+                key = place + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get())) + L"|" + std::to_wstring(color.weight) + L"|" +
+                      std::to_wstring(color.keepTint);
+        }
+        if (key == m_afterSourceKey || (key.empty() && pending && place == m_afterSourcePlace)) return;
+        m_afterSourceKey = key;
+        if (key.empty() || place != m_afterSourcePlace)
+        {
+            m_renderer->SetAfterSource(nullptr, {});
+            RequestRender();
+        }
+        m_afterSourcePlace = place;
+        if (key.empty()) return;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::shared_ptr<ImagePyramid const> source, SourceRect region,
+           ColorStep color, std::wstring key) -> fire_and_forget {
+            co_await resume_background();
+            SourceRect placed;
+            std::shared_ptr<ImagePyramid> colored = ColorSource(*source, region, color, placed);
+            dispatcher.TryEnqueue([weak, colored, placed, key] {
+                auto self = weak.get();
+                if (!self || self->m_closing || self->m_afterSourceKey != key || !self->m_renderer) return;
+                self->m_renderer->SetAfterSource(colored, placed);
+                self->RequestRender();
+            });
+        }(get_weak(), DispatcherQueue(), m_image, region, color, key);
     }
 
     // Runs `then` once the finished upscale of `id` has its colours: at once when it needs none, else after the colour

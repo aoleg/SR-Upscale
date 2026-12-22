@@ -75,10 +75,12 @@ EXPORTS
     srup_adapter_info_init
     srup_adapter_identify
     srup_adapter_step_count
+    srup_adapter_first_size
     srup_estimate_adapter_memory
     srup_engine_set_adapter
     srup_adapter_run_options_init
     srup_engine_colorize
+    srup_engine_colorize_first
     srup_record_extra_init
     srup_job_record
     srup_record_json

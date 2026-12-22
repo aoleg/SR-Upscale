@@ -389,20 +389,51 @@ namespace srup_app
 
     uint64_t Engine::Colorize(ColorizeRequest request, ColorizeCallbacks callbacks)
     {
-        auto shared = std::make_shared<ColorizeCallbacks>(std::move(callbacks));
+        bool const valid = request.job != nullptr;
+        auto done = std::move(callbacks.done);
+        return QueueColors(valid, [this, request = std::move(request), callbacks = std::move(callbacks)](
+                                      srup_cancel* token, std::shared_ptr<ChromaPlanes>& chroma) { return ColorizeOnWorker(request, callbacks, token, chroma); },
+                           std::move(done));
+    }
+
+    uint64_t Engine::FirstColors(FirstColorsRequest request, std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done)
+    {
+        bool const valid = request.picture != nullptr;
+        return QueueColors(valid, [this, request = std::move(request)](srup_cancel* token, std::shared_ptr<ChromaPlanes>& chroma) {
+            if (EngineError const e = UseAdapterOnWorker(request.adapter, request.officialVae, token); !e.Ok()) return e;
+            int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
+            uint8_t const* bytes = m_api.srup_image_rgb8(request.picture.get());
+            std::vector<float> rgb(size_t(w) * h * 3);
+            for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = float(bytes[i]) / 255.0f;
+            srup_adapter_info info{};
+            m_api.srup_adapter_info_init(&info);
+            auto planes = std::make_shared<ChromaPlanes>();
+            EngineError e = CaptureError(m_api, m_api.srup_adapter_identify(request.adapter.c_str(), &info));
+            if (e.Ok()) e = CaptureError(m_api, m_api.srup_adapter_first_size(&info, w, h, &planes->width, &planes->height));
+            if (!e.Ok()) return e;
+            planes->ab.resize(size_t(planes->width) * planes->height * 2);
+            e = CaptureError(m_api, m_api.srup_engine_colorize_first(m_engine, rgb.data(), w, h, planes->ab.data(), planes->ab.size(), token));
+            chroma = std::move(planes);
+            return e;
+        }, std::move(done));
+    }
+
+    uint64_t Engine::QueueColors(bool valid, std::function<EngineError(srup_cancel*, std::shared_ptr<ChromaPlanes>&)> work,
+                                 std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done)
+    {
         srup_cancel* token = nullptr;
         EngineError error;
         uint64_t const id = Register(Kind::Colorize, token, error);
-        if (!token || !request.job)
+        if (!token || !valid)
         {
             if (token) Unregister(id);
             if (error.Ok()) error = CaptureError(m_api, SRUP_E_INVALID_ARGUMENT);
-            PostToUi([shared, error] {
-                if (shared->done) shared->done(error, nullptr);
+            PostToUi([done = std::move(done), error] {
+                if (done) done(error, nullptr);
             });
             return 0;
         }
-        Enqueue([this, request = std::move(request), shared, token, id] {
+        Enqueue([this, work = std::move(work), done = std::move(done), token, id] {
             EngineError result;
             std::shared_ptr<ChromaPlanes> chroma;
             if (!m_engine) result = NoModel();
@@ -412,7 +443,7 @@ namespace srup_app
                 ReportState(State::Running);
                 try
                 {
-                    result = ColorizeOnWorker(request, *shared, token, chroma);
+                    result = work(token, chroma);
                 }
                 catch (std::bad_alloc const&)
                 {
@@ -424,24 +455,28 @@ namespace srup_app
                 ReportState(m_engine ? State::Ready : State::Empty);
             }
             Unregister(id);
-            PostToUi([shared, result, chroma] {
-                if (shared->done) shared->done(result, chroma);
+            PostToUi([done, result, chroma] {
+                if (done) done(result, chroma);
             });
         });
         return id;
     }
 
+    // The adapter beside the model, put there at its first use.
+    EngineError Engine::UseAdapterOnWorker(std::wstring const& adapter, std::wstring const& officialVae, srup_cancel* token)
+    {
+        if (m_adapter == adapter) return {};
+        m_adapter.clear();
+        EngineError const e = CaptureError(
+            m_api, m_api.srup_engine_set_adapter(m_engine, adapter.c_str(), officialVae.empty() ? nullptr : officialVae.c_str(), token));
+        if (e.Ok()) m_adapter = adapter;
+        return e;
+    }
+
     EngineError Engine::ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
                                          std::shared_ptr<ChromaPlanes>& chroma)
     {
-        if (m_adapter != request.adapter)
-        {
-            m_adapter.clear();
-            EngineError const e = CaptureError(m_api, m_api.srup_engine_set_adapter(m_engine, request.adapter.c_str(),
-                                                                                    request.officialVae.empty() ? nullptr : request.officialVae.c_str(), token));
-            if (!e.Ok()) return e;
-            m_adapter = request.adapter;
-        }
+        if (EngineError const e = UseAdapterOnWorker(request.adapter, request.officialVae, token); !e.Ok()) return e;
         // The upscale as it is, before Color fix, Fidelity and Sharpen, which must not need a new run.
         srup_grid const& g = request.job->Grid();
         size_t const pixels = size_t(g.output_width) * g.output_height;
@@ -463,16 +498,54 @@ namespace srup_app
             Engine* self;
             ColorizeCallbacks const& callbacks;
             ChromaPlanes& planes;
-        } context{this, callbacks, *planes};
+            LiveChroma* live;
+            int32_t width, height; // the result's
+            srup_rect changed;
+        } context{this, callbacks, *planes, request.live.get(), g.output_width, g.output_height, {}};
         srup_adapter_run_options o{};
         m_api.srup_adapter_run_options_init(&o);
         o.tiling = request.tiling;
+        o.focus_x = request.focusX;
+        o.focus_y = request.focusY;
         o.user = &context;
         o.on_step = [](void* user, int32_t done, int32_t total) {
             auto& c = *static_cast<Context*>(user);
             c.planes.tiles = total - 1;
-            if (c.callbacks.step) c.self->PostToUi([step = c.callbacks.step, done, total] { step(done, total); });
+            if (c.live && done == 1) c.changed = {0, 0, c.width, c.height};
+            if (c.callbacks.step) c.self->PostToUi([step = c.callbacks.step, done, total, changed = c.changed] { step(done, total, changed); });
         };
+        if (request.live)
+            o.on_colors = [](void* user, srup_adapter_colors const* p) {
+                auto& c = *static_cast<Context*>(user);
+                if (!c.live) return;
+                int64_t const w = p->full_width, h = p->full_height;
+                size_t const n = size_t(w) * h;
+                srup_rect const r = p->rect;
+                try
+                {
+                    std::unique_lock writing(c.live->mutex);
+                    ChromaPlanes& to = c.live->planes;
+                    if (to.ab.empty()) to.ab.resize(n * 2);
+                    to.width = int32_t(w);
+                    to.height = int32_t(h);
+                    for (int32_t y = 0; y < r.height; ++y)
+                    {
+                        size_t const at = size_t(r.y + y) * w + r.x, from = size_t(y) * r.width;
+                        std::copy_n(p->a + from, r.width, to.ab.data() + at);
+                        std::copy_n(p->b + from, r.width, to.ab.data() + n + at);
+                    }
+                }
+                catch (std::bad_alloc const&)
+                {
+                    c.live = nullptr; // no memory for a preview: the colours come at the end
+                    c.changed = {};
+                    return;
+                }
+                // in the result's pixels: a small picture is coloured larger
+                int32_t const x0 = int32_t(int64_t(r.x) * c.width / w), y0 = int32_t(int64_t(r.y) * c.height / h);
+                int32_t const x1 = int32_t((int64_t(r.x + r.width) * c.width + w - 1) / w), y1 = int32_t((int64_t(r.y + r.height) * c.height + h - 1) / h);
+                c.changed = {x0, y0, x1 - x0, y1 - y0};
+            };
         EngineError const e = CaptureError(m_api, m_api.srup_engine_colorize(m_engine, rgb.data(), g.output_width, g.output_height, &o,
                                                                              planes->ab.data(), planes->ab.size(), token));
         if (!e.Ok()) return e;

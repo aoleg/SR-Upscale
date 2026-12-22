@@ -131,7 +131,7 @@ A colour adapter is a small addition to the 4B model (a LoRA, about 300 MB, in `
 
 The colours are plausible guesses, not the true ones. The model doesn't know what colour that coat was, and neither do I.
 
-What it needs: the 4B model, INT8 or BF16 (not Flash), and every tile of the upscale, so a partial preview stays grey. It takes a few seconds; on a large picture, about as long as the upscale did. The tiles follow Settings > Advanced > Tiles. Don't use it on faded colour photos: it makes the cast stronger. That is what the colour models are for.
+What it needs: the 4B model, INT8 or BF16 (not Flash), and every tile of the upscale. You don't have to wait for the colours, though: a rough version, made from the small picture, is on the "after" side before the first tile, and the tiles come in with it. It runs over edges here and there, so it is only ever a preview; once the upscale is complete, the final colours replace it tile by tile, starting with what you are looking at. That takes a few seconds; on a large picture, about as long as the upscale did. Sharpen comes last, once the colours are final. The tiles follow Settings > Advanced > Tiles. Don't use it on faded colour photos: it makes the cast stronger. That is what the colour models are for.
 
 ## Settings
 

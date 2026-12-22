@@ -401,6 +401,18 @@ namespace winrt::SRUpscale::implementation
             w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
             w.chroma = colorize ? colorize->chroma : ChromaMaps{};
             w.colorDeclined.clear();
+            // The overlay is the input's: another scale or Creativity keeps it.
+            EngineApi const& api = Ctx().engine;
+            auto const bytes = [&](EngineImage const& i) { return size_t(api.srup_image_width(i.get())) * api.srup_image_height(i.get()) * 3; };
+            if (w.overlayInput && w.overlayInput != input &&
+                (api.srup_image_width(w.overlayInput.get()) != api.srup_image_width(input.get()) || bytes(w.overlayInput) != bytes(input) ||
+                 std::memcmp(api.srup_image_rgb8(w.overlayInput.get()), api.srup_image_rgb8(input.get()), bytes(input)) != 0))
+            {
+                w.overlay.clear();
+                w.overlayInput = nullptr;
+                w.overlayAsked.clear();
+                w.overlayPending = false;
+            }
             w.bwResidue = colorize ? colorize->residue : -1.0;
             item->tileCount = job->Grid().tile_count;
             item->tileDone = job->TilesDone();
@@ -833,6 +845,7 @@ namespace winrt::SRUpscale::implementation
             });
             return;
         }
+        if (id == m_current) EnsureOverlay(id); // before the tiles: the engine takes its calls in order
         // All tiles, nearest the middle of the view first when the file is shown (UI design 5.3).
         srup_grid const& g = w.job->Grid();
         std::vector<int32_t> order(size_t(g.tile_count));
@@ -1646,14 +1659,15 @@ namespace winrt::SRUpscale::implementation
         {
             Adapters::Entry const* adapter = SelectedAdapter();
             if (!adapter) return post;
-            auto chroma = w.chroma.find(adapter->info.id);
-            if (chroma == w.chroma.end())
+            if (auto chroma = w.chroma.find(adapter->info.id); chroma != w.chroma.end()) post.color.chroma = chroma->second;
+            else if (wait) return post;
+            else
             {
-                if (!wait) EnsureColorEstimate(id);
-                return post;
+                EnsureColorEstimate(id);
+                if (ColorsToCome(id, w)) post.sharpen = 0; // the last step, once: after the colours
+                if (!PreviewColors(id, w, post.color)) return post; // the viewer's, until they are there
             }
             post.color.colorize = Ctx().engine.srup_colorize_apply;
-            post.color.chroma = chroma->second;
             post.color.weight = ColorizeWeight(o.colorRestore, BwResidue(w));
             post.color.keepTint = o.keepTint;
             return post;
@@ -1806,9 +1820,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SyncAfter()
     {
         if (!m_renderer || m_closing) return;
+        SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
-        std::wstring signature, base;
-        ItemWork const* work = nullptr;
+        std::wstring signature, base, colors;
+        ItemWork* work = nullptr;
+        double sharpen = o.sharpen;
         QueueItem const* item = m_queue.Find(m_current);
         if (m_image && item && HasImage(m_view))
         {
@@ -1817,20 +1833,32 @@ namespace winrt::SRUpscale::implementation
             if (work) signature += work->key + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(work->job.get()));
             else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
             base = signature;
-            signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(o.sharpen) + L"," +
+            if (work && ColorsToCome(m_current, *work)) sharpen = 0; // as PostFor
+            signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
-            if (work && ColorReady(*work)) signature += L",c";
+            if (work) signature += colors = ColorState(m_current, *work);
         }
         if (signature == m_afterSignature) return;
         // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
         bool const keep = work && !base.empty() && base == m_afterBase;
+        if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
         // Only Restore colors or Sharpen changed: the side before them is still good, and recoloured at once.
         std::wstring const plainKey = base.empty() ? std::wstring() : base + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
         m_plainKey = o.colorRestore != ColorRestoreMode::Never ? plainKey : std::wstring(); // what the patches from now on keep
+        std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
+        bool const colorsOnly = recolor && sharpKey == m_sharpKey;
+        m_sharpKey = sharpKey;
         m_afterSignature = signature;
         m_afterBase = base;
+        // An adapter's colours before they are finished: recoloured at once and no more, for its tiles come next.
+        if (colorsOnly && sharpen <= 0 && m_patchesDue == 0 && !colors.empty() && colors != L",c")
+        {
+            ++*m_afterGeneration; // the recolouring before it stops
+            PostRecolor(true);
+            return;
+        }
         ResyncAfter(keep, recolor);
     }
 
@@ -1838,6 +1866,7 @@ namespace winrt::SRUpscale::implementation
     {
         ++*m_afterGeneration;
         if (m_composer) m_composer->Clear();
+        m_patchesDue = 0;
         m_afterStats = std::make_shared<ColorStats>();
         m_afterStatsTiles = 0;
         if (!keepShown || !m_after)
@@ -1887,12 +1916,12 @@ namespace winrt::SRUpscale::implementation
 
     // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown,
     // over the part in view (all of it when that is small: a few milliseconds), without Sharpen; the exact patches
-    // follow on the same compositor thread, so they always land after it.
-    void MainWindow::PostRecolor()
+    // follow on the same compositor thread, so they always land after it. `all`: none follow, and the rest of the picture
+    // is recoloured too.
+    void MainWindow::PostRecolor(bool all)
     {
-        if (!m_composer || !m_afterPlain || !m_after) return;
+        if (!m_afterPlain) return;
         HostImage const& plain = *m_afterPlain;
-        if (plain.w != m_after->Width() || plain.h != m_after->Height() || plain.w == 0 || plain.h == 0) return;
         uint32_t x0 = 0, y0 = 0, x1 = plain.w, y1 = plain.h;
         if (uint64_t(plain.w) * plain.h > 4'000'000 && m_view.zoom > 0)
         {
@@ -1901,8 +1930,25 @@ namespace winrt::SRUpscale::implementation
             y0 = clampTo(std::floor(-m_view.oy / m_view.zoom), plain.h);
             x1 = clampTo(std::ceil((m_view.viewW - m_view.ox) / m_view.zoom), plain.w);
             y1 = clampTo(std::ceil((m_view.viewH - m_view.oy) / m_view.zoom), plain.h);
-            if (x1 <= x0 || y1 <= y0) return;
+            if (all) RecolorPart(x0, y0, x1, y1);
+            if (all) return RecolorRows(0);
         }
+        RecolorPart(x0, y0, x1, y1);
+    }
+
+    void MainWindow::RecolorRows(uint32_t y0)
+    {
+        if (!m_afterPlain || y0 >= m_afterPlain->h) return;
+        uint32_t const y1 = std::min(m_afterPlain->h, y0 + std::max(64u, 4'000'000u / std::max(1u, m_afterPlain->w)));
+        RecolorPart(0, y0, m_afterPlain->w, y1, [this, y1] { RecolorRows(y1); });
+    }
+
+    // One part of the "after" side at the size shown; `then` runs once it is on screen, unless something replaced it.
+    void MainWindow::RecolorPart(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, std::function<void()> then)
+    {
+        if (!m_composer || !m_afterPlain || !m_after || x1 <= x0 || y1 <= y0) return;
+        HostImage const& plain = *m_afterPlain;
+        if (plain.w != m_after->Width() || plain.h != m_after->Height() || x1 > plain.w || y1 > plain.h) return;
         auto patch = std::make_shared<AfterPatch>();
         patch->x = x0;
         patch->y = y0;
@@ -1915,11 +1961,14 @@ namespace winrt::SRUpscale::implementation
         uint64_t const generation = m_afterGeneration->load();
         uint32_t const plainW = plain.w, plainH = plain.h;
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), patch, pixels = std::move(pixels), color, generation,
-                          current = m_afterGeneration, plainW, plainH] {
+                          current = m_afterGeneration, plainW, plainH, then = std::move(then)] {
             if (current->load() != generation) return;
             RecolorPlain(color, pixels.data(), size_t(patch->w) * 4, int32_t(plainW), int32_t(plainH), *patch);
-            dispatcher.TryEnqueue([weak, patch, generation] {
-                if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
+            dispatcher.TryEnqueue([weak, patch, generation, then] {
+                auto self = weak.get();
+                if (!self) return;
+                self->OnAfterPatch(generation, *patch);
+                if (then && generation == self->m_afterGeneration->load()) then();
             });
         });
     }
@@ -1978,6 +2027,7 @@ namespace winrt::SRUpscale::implementation
         double const reduction = m_shownReduction;
         int32_t const threads = Ctx().settings.threadCount;
         bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while Restore colors is on
+        if (withPlain) m_patchesDue += int64_t(changed.size());
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
                           generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain]() mutable {
             if (current->load() != generation) return;
@@ -2024,6 +2074,7 @@ namespace winrt::SRUpscale::implementation
             std::memcpy(level.Row(patch.y + y) + size_t(patch.x) * 4, patch.bgra.data() + size_t(y) * patch.w * 4, size_t(patch.w) * 4);
         if (!patch.plain.empty())
         {
+            --m_patchesDue;
             if (!m_afterPlain || m_afterPlain->w != level.w || m_afterPlain->h != level.h)
             {
                 auto plain = std::make_shared<HostImage>();
@@ -2147,6 +2198,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return; // the running preview follows the view
         StopPreview();
+        EnsureOverlay(id); // before the tiles: the engine takes its calls in order
         m_previewItem = id;
         m_previewOrder = std::make_shared<TileOrder>();
         m_previewOrder->Set(wanted);

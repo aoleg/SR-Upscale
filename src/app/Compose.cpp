@@ -211,6 +211,51 @@ namespace srup_app
         }
     }
 
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed)
+    {
+        if (source.levels.empty() || region.w <= 0 || region.h <= 0) return nullptr;
+        size_t level = 0;
+        for (double area = region.w * region.h; area > 16e6 && level + 1 < source.levels.size(); area /= 4) ++level;
+        HostImage const& s = source.levels[level];
+        double const fx = double(s.w) / source.Width(), fy = double(s.h) / source.Height();
+        uint32_t const x0 = uint32_t(std::clamp(std::floor(region.x * fx), 0.0, s.w - 1.0)), y0 = uint32_t(std::clamp(std::floor(region.y * fy), 0.0, s.h - 1.0));
+        uint32_t const x1 = uint32_t(std::clamp(std::ceil((region.x + region.w) * fx), x0 + 1.0, double(s.w)));
+        uint32_t const y1 = uint32_t(std::clamp(std::ceil((region.y + region.h) * fy), y0 + 1.0, double(s.h)));
+        placed = {region.x * fx - x0, region.y * fy - y0, region.w * fx, region.h * fy};
+        try
+        {
+            auto out = std::make_shared<ImagePyramid>();
+            HostImage& d = out->levels.emplace_back();
+            if (!d.Allocate(x1 - x0, y1 - y0)) return nullptr;
+            constexpr uint32_t kBand = 512;
+            for (uint32_t y = 0; y < d.h; y += kBand)
+            {
+                AfterPatch band;
+                band.y = y;
+                band.w = d.w;
+                band.h = std::min(kBand, d.h - y);
+                RecolorPlain(color, s.Row(y0 + y) + size_t(x0) * 4, s.stride, int32_t(d.w), int32_t(d.h), band);
+                for (uint32_t i = 0; i < band.h; ++i)
+                {
+                    uint8_t const* from = s.Row(y0 + y + i) + size_t(x0) * 4;
+                    uint8_t const* colored = band.bgra.data() + size_t(i) * d.w * 4;
+                    uint8_t* to = d.Row(y + i);
+                    for (uint32_t x = 0; x < d.w; ++x)
+                    {
+                        uint8_t const a = from[x * 4 + 3]; // as transparent as the source
+                        for (int c = 0; c < 3; ++c) to[x * 4 + c] = std::min(colored[x * 4 + c], a);
+                        to[x * 4 + 3] = a;
+                    }
+                }
+            }
+            return BuildPyramid(*out, 512, [] { return false; }) ? out : nullptr;
+        }
+        catch (std::bad_alloc const&)
+        {
+            return nullptr;
+        }
+    }
+
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel)
     {
         srup_grid const& g = job.Grid();

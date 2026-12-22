@@ -20,7 +20,7 @@
   <data name="AboutTitleFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
-  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model. The colors are added once the whole picture is upscaled.</value></data>
+  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model. The preview shows rough colors first; the final ones are added once the whole picture is upscaled.</value></data>
   <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the picture is not colored.</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>

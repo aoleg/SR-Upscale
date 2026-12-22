@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -144,6 +145,13 @@ namespace srup_app
         // Queues a run of the job on the loaded model. Returns the request's id.
         uint64_t Run(RunRequest request, RunCallbacks callbacks);
 
+        // The colours of a colour run as they are so far, for the viewer: at first the first pass's, then tile after tile
+        // the result's. The engine thread writes them; `mutex` is held to read them. Empty until the first step.
+        struct LiveChroma
+        {
+            std::shared_mutex mutex;
+            ChromaPlanes planes;
+        };
         // Colours a job's result with a colour adapter (srup_engine_colorize).
         struct ColorizeRequest
         {
@@ -151,15 +159,26 @@ namespace srup_app
             std::wstring adapter;           // the adapter's file; put beside the model at its first use and kept there
             std::wstring officialVae;       // for a model loaded with TAEF1
             srup_tiling tiling = SRUP_TILING_FITTED;
+            std::shared_ptr<LiveChroma> live; // filled while it runs; may be null
+            int32_t focusX = -1, focusY = -1; // the tiles nearest this point of the result first
             std::function<void(ChromaPlanes&)> finish; // engine thread, after a success: what the record needs besides
         };
         struct ColorizeCallbacks
         {
-            std::function<void(int32_t done, int32_t total)> step; // the first is the whole picture's pass, then the tiles
+            // The first is the whole picture's pass, then the tiles. `changed`: where (in the result's pixels) the live
+            // colours are new, empty without them.
+            std::function<void(int32_t done, int32_t total, srup_rect const& changed)> step;
             std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done;
         };
         // Queues it like a run. Returns the request's id.
         uint64_t Colorize(ColorizeRequest request, ColorizeCallbacks callbacks);
+        // Only the first pass, on a picture that need not be upscaled (srup_engine_colorize_first): small, for a preview.
+        struct FirstColorsRequest
+        {
+            EngineImage picture;
+            std::wstring adapter, officialVae; // as ColorizeRequest's
+        };
+        uint64_t FirstColors(FirstColorsRequest request, std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done);
         // Takes the adapter off the card (no longer selected), after the calls queued before.
         void DropAdapter();
 
@@ -195,6 +214,10 @@ namespace srup_app
         void PostToUi(std::function<void()> fn);
         void ReportState(State state);   // engine thread
         void UnloadOnWorker(bool release); // engine thread
+        // Queues `work`, which makes a chroma with the loaded engine, and posts what came of it.
+        uint64_t QueueColors(bool valid, std::function<EngineError(srup_cancel*, std::shared_ptr<ChromaPlanes>&)> work,
+                             std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done);
+        EngineError UseAdapterOnWorker(std::wstring const& adapter, std::wstring const& officialVae, srup_cancel* token);
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
                                      std::shared_ptr<ChromaPlanes>& chroma);
         static EngineError NoModel();

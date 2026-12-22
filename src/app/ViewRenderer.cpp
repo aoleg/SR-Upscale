@@ -11,6 +11,8 @@ namespace srup_app
     {
         constexpr uint32_t kTile = 512;                    // tile size on the graphics card, before its border
         constexpr uint32_t kBorder = 8;                    // neighbours' pixels around each tile, for filtering
+        // The layers, bottom first: the top two bits of a cached tile's key.
+        constexpr uint64_t kSourceLayer = 0, kAfterSourceLayer = 1, kAfterLayer = 2;
         constexpr size_t kCacheBudget = 256ull << 20;      // tiles kept on the graphics card
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
@@ -145,9 +147,21 @@ namespace srup_app
     void ViewRenderer::SetAfter(std::shared_ptr<ImagePyramid const> after)
     {
         m_after = std::move(after);
+        DropLayer(kAfterLayer);
+    }
+
+    void ViewRenderer::SetAfterSource(std::shared_ptr<ImagePyramid const> source, SourceRect region)
+    {
+        m_afterSource = std::move(source);
+        m_afterSourceRegion = region;
+        DropLayer(kAfterSourceLayer);
+    }
+
+    void ViewRenderer::DropLayer(uint64_t layer)
+    {
         for (auto it = m_tiles.begin(); it != m_tiles.end();)
         {
-            if (it->first >> 63)
+            if (it->first >> 62 == layer)
             {
                 m_cacheBytes -= it->second.bytes;
                 it = m_tiles.erase(it);
@@ -229,9 +243,9 @@ namespace srup_app
         for (auto it = m_tiles.begin(); it != m_tiles.end();)
         {
             uint64_t const key = it->first;
-            if (key >> 63)
+            if (key >> 62 == kAfterLayer)
             {
-                int const level = static_cast<int>((key >> 48) & 0x7FFF);
+                int const level = static_cast<int>((key >> 48) & 0x3FFF);
                 uint32_t const ty = static_cast<uint32_t>((key >> 24) & 0xFFFFFF), tx = static_cast<uint32_t>(key & 0xFFFFFF);
                 // The tile's bordered area in level-0 pixels.
                 uint64_t const f = 1ull << level;
@@ -258,7 +272,7 @@ namespace srup_app
 
     ViewRenderer::Tile* ViewRenderer::GetTile(ImagePyramid const& src, uint64_t layer, int level, uint32_t tx, uint32_t ty)
     {
-        uint64_t const key = (layer << 63) | (uint64_t(level) << 48) | (uint64_t(ty) << 24) | tx;
+        uint64_t const key = (layer << 62) | (uint64_t(level) << 48) | (uint64_t(ty) << 24) | tx;
         if (auto it = m_tiles.find(key); it != m_tiles.end())
         {
             it->second.lastFrame = m_frame;
@@ -359,7 +373,7 @@ namespace srup_app
     }
 
     // The source everywhere, then the upscaled side over it right of `afterFrom` (target x). Where the upscaled side is
-    // transparent (not computed yet) the source shows.
+    // transparent (not computed yet) the source shows, in its colours to come when they are known.
     void ViewRenderer::DrawBoth(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, float afterFrom)
     {
         if (m_streamBefore)
@@ -367,12 +381,18 @@ namespace srup_app
             DrawStream(displayToTarget, targetScale, targetVisible, afterFrom);
             return;
         }
-        DrawLayer(*m_source, m_region, 0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale, targetVisible);
-        if (!m_after || m_after->levels.empty() || afterFrom >= targetVisible.right) return;
+        DrawLayer(*m_source, m_region, kSourceLayer, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale, targetVisible);
+        bool const after = m_after && !m_after->levels.empty();
+        bool const afterSource = m_afterSource && !m_afterSource->levels.empty() && m_afterSourceRegion.w > 0 && m_afterSourceRegion.h > 0;
+        if ((!after && !afterSource) || afterFrom >= targetVisible.right) return;
         D2D1_RECT_F const clip = D2D1::RectF(std::max(afterFrom, targetVisible.left), targetVisible.top, targetVisible.right, targetVisible.bottom);
         m_ctx->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
-        SourceRect const whole{0, 0, double(m_after->Width()), double(m_after->Height())};
-        DrawLayer(*m_after, whole, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, displayToTarget, targetScale, targetVisible);
+        if (afterSource)
+            DrawLayer(*m_afterSource, m_afterSourceRegion, kAfterSourceLayer, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale,
+                      targetVisible);
+        if (after)
+            DrawLayer(*m_after, {0, 0, double(m_after->Width()), double(m_after->Height())}, kAfterLayer, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                      displayToTarget, targetScale, targetVisible);
         m_ctx->PopAxisAlignedClip();
     }
 
