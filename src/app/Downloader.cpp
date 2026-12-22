@@ -575,6 +575,12 @@ namespace srup_app
                 DWORD const error = GetLastError();
                 st.failure = error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL ? Failure::DiskFull : Failure::CannotWrite;
                 st.detail = SystemText(error);
+                ULARGE_INTEGER avail{};
+                if (st.failure == Failure::DiskFull && GetDiskFreeSpaceExW(r.folder.c_str(), &avail, nullptr, nullptr))
+                {
+                    st.needed = r.bytes - have + kDiskMargin;
+                    st.available = avail.QuadPart;
+                }
                 return false;
             }
             have += got;
