@@ -51,6 +51,14 @@ inline void bicubic_tile(const float* img, int Hp, int Wp, int top, int left, in
     bicubic_tile(img, Hp, Wp, top, left, lq, lq, out, out, dst);
 }
 
+// One output sample of a bicubic enlargement from `in` to `out` samples: four input samples and their weights, as
+// PyTorch's CPU upsample_bicubic2d (A = -0.75, align_corners = false).
+struct CubicTaps {
+    int idx[4];
+    float w[4];
+};
+std::vector<CubicTaps> cubic_taps(int in, int out);
+
 class Upscaler {
 public:
     // transformer / vae may be empty paths only for identity runs.

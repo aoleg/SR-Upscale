@@ -24,6 +24,8 @@ add_library(srup_engine STATIC
     taef1.cpp
     taef1_kernels.cu
     dit.cpp
+    adapter.cpp
+    adapter_colorize.cpp
     dit_kernels.cu
     flash_kernels.cu
     flash_pipeline.cpp

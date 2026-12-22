@@ -21,6 +21,8 @@
 #include <shlwapi.h>
 #include <wincodec.h>
 
+#include "adapter.h"
+#include "adapter_colorize.h"
 #include "colorize.h"
 #include "common.h"
 #include "job.h"
@@ -412,10 +414,25 @@ const char* precision_label(const Transformer& tr) {
     return tr.w8a8() ? "INT8 ConvRot, W8A8 (INT8 weights resident)" : "INT8 ConvRot, dequantized to BF16 at load";
 }
 
+// Puts an adapter file beside the transformer's weights; refuses rather than let the driver place it in system memory.
+AdapterInfo load_adapter(Transformer& tr, const std::string& path) {
+    Stopwatch sw;
+    const SafeTensors st(upath(path));
+    const AdapterInfo info = read_adapter_info(st);
+    require_dedicated(st.file_size() + (size_t(110) << 20), size_t(256) << 20);  // its weights and a pass's extra scratch
+    SpillGuard guard;
+    tr.set_adapter(st, info);
+    std::printf("adapter: %s (%s), recipe %s version %d, %zu layers, weights %.0f MiB, load %.1f s\n", info.name.c_str(),
+                info.id.c_str(), info.recipe.name.c_str(), info.recipe.version, info.alphas.size(),
+                tr.adapter_bytes() / 1048576.0, sw.seconds());
+    return info;
+}
+
 // predict on a dumped tile: lq -> prediction, corrected latent, optionally the decoded tile
 int cmd_predict(const std::vector<std::string>& args) {
     Opts o = parse_opts("predict", args, {"graph", "no-graphs"},
                         {"in", "key", "t", "gemm", "transformer", "int8", "attention", "dump", "dump-blocks", "reps", "vae",
+                         "adapter",
                          "vae-precision",
                          "out"});
     const std::string in = o.need("in");
@@ -444,6 +461,8 @@ int cmd_predict(const std::vector<std::string>& args) {
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
     // --no-graphs: every pass launched kernel by kernel; the --graph trial compares against exactly that
     tr.set_graphs(!o.has("no-graphs") && !o.has("graph"));
+    const bool adapted = o.has("adapter");
+    if (adapted) load_adapter(tr, o.get("adapter"));
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
     const size_t n = static_cast<size_t>(16) * lh * lw;
@@ -454,7 +473,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         if (r == 1) tr.set_debug_dump(nullptr, {});
         SRUP_CUDA(cudaDeviceSynchronize());
         Stopwatch sw;
-        tr.predict(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr);
+        tr.predict(lq.as<float>(), lh, lw, t, pred.as<float>(), nullptr, adapted);
         SRUP_CUDA(cudaDeviceSynchronize());
         best = std::min(best, sw.seconds());
     }
@@ -472,7 +491,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         for (int r = 0; r < std::max(reps, 3); ++r) {
             SRUP_CUDA(cudaDeviceSynchronize());
             Stopwatch sw;
-            tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
+            tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs, adapted);
             SRUP_CUDA(cudaStreamSynchronize(cs));
             eager = std::min(eager, sw.seconds());
         }
@@ -480,7 +499,7 @@ int cmd_predict(const std::vector<std::string>& args) {
         cudaGraph_t graph = nullptr;
         cudaGraphExec_t exec = nullptr;
         SRUP_CUDA(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal));
-        tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs);
+        tr.predict(lq.as<float>(), lh, lw, t, gp.as<float>(), cs, adapted);
         SRUP_CUDA(cudaStreamEndCapture(cs, &graph));
         SRUP_CUDA(cudaGraphInstantiate(&exec, graph, 0));
         const double cap_ms = cap_sw.seconds() * 1e3;
@@ -1962,6 +1981,144 @@ int cmd_colorize(const std::vector<std::string>& args) {
     return 0;
 }
 
+// adapter-colorize --check-upscale: the upscale must not change with an adapter loaded, nor after a colour run. The
+// passes of one transformer with and without the adapter, at the same sizes, timesteps and buffers, are recorded as
+// graphs and replayed in turn; `check` compares each with what the first call kept.
+class UpscaleCheck {
+public:
+    UpscaleCheck(Upscaler& up, const std::string& picture, const AdapterRecipe& r) : up_(up), r_(r) {
+        const RgbImage in = load_image_srgb(upath(picture));
+        W_ = std::min(in.width, 700), H_ = std::min(in.height, 600);
+        const std::vector<float> all = to_planar_f32(in);
+        for (int c = 0; c < 3; ++c)
+            for (int y = 0; y < H_; ++y)
+                for (int x = 0; x < W_; ++x) img_.push_back(all[(static_cast<size_t>(c) * in.height + y) * in.width + x]);
+        const size_t n = static_cast<size_t>(16) * Transformer::kMaxLatent * Transformer::kMaxLatent;
+        z_.alloc(n * 4), v_.alloc(n * 4);
+        std::vector<float> z(n);
+        uint32_t s = 1;
+        for (float& v : z) s = s * 1664525u + 1013904223u, v = static_cast<float>(s >> 8) / 8388608.0f - 1.0f;
+        SRUP_CUDA(cudaMemcpy(z_.get(), z.data(), n * 4, cudaMemcpyHostToDevice));
+        SRUP_CUDA(cudaStreamCreateWithFlags(&s_, cudaStreamNonBlocking));
+    }
+    ~UpscaleCheck() { cudaStreamDestroy(s_); }
+    // whole upscales: the preset at x2 and scale 1 at the adapter's two timesteps; then single passes
+    void check(const char* when, bool adapter) {
+        size_t bad = 0, runs = 0;
+        UpscaleOptions u;
+        u.scale = 2;
+        bad += differs("x2", up_.run(img_, H_, W_, u, nullptr)), ++runs;
+        u.scale = 1;
+        for (float t : {r_.first_t, r_.tile_t}) {
+            u.t = t;
+            bad += differs("x1 t" + std::to_string(t), up_.run(img_, H_, W_, u, nullptr)), ++runs;
+        }
+        // alternating with adapted passes on the same buffers, so that a pass recorded for one could be replayed for the other
+        for (int round = 0; round < 2; ++round)
+            for (const auto& [lh, lw] : {std::pair{128, 128}, std::pair{112, 144}})
+                for (float t : {r_.first_t, r_.tile_t})
+                    for (bool on : {false, true, false}) {
+                        if (on && !adapter) continue;
+                        up_.transformer()->predict(z_.as<float>(), lh, lw, t, v_.as<float>(), s_, on);
+                        SRUP_CUDA(cudaStreamSynchronize(s_));
+                        const std::string key = std::to_string(lh) + "x" + std::to_string(lw) + " t" + std::to_string(t);
+                        bad += differs(key + (on ? " adapter" : ""), download_f32(v_.as<float>(), static_cast<size_t>(16) * lh * lw));
+                        ++runs;
+                    }
+        // the adapter does something: a switch that never went on would pass everything above
+        if (adapter)
+            for (const auto& [k, v] : kept_)
+                if (kept_.count(k + " adapter") && kept_[k + " adapter"] == v) ++bad, std::printf("  %s: the adapter changes nothing\n", k.c_str());
+        std::printf("upscale check, %s: %zu runs, %s\n", when, runs, bad ? "DIFFERENT" : "byte for byte the same");
+        failed = failed || bad;
+    }
+    bool failed = false;
+
+private:
+    size_t differs(const std::string& key, std::vector<float> v) {
+        const auto [it, first] = kept_.try_emplace(key, std::move(v));
+        if (first) return 0;
+        // `v` was only moved from when the entry is new
+        const std::vector<float>& a = it->second;
+        if (a.size() == v.size() && std::memcmp(a.data(), v.data(), a.size() * 4) == 0) return 0;
+        std::printf("  %s differs\n", key.c_str());
+        return 1;
+    }
+    Upscaler& up_;
+    const AdapterRecipe& r_;
+    int W_ = 0, H_ = 0;
+    std::vector<float> img_;
+    DeviceBuffer z_, v_;
+    cudaStream_t s_ = nullptr;
+    std::map<std::string, std::vector<float>> kept_;
+};
+
+// adapter-colorize (a test command until the engine's interface has adapters): colours a black-and-white picture at its
+// own size by an adapter's recipe. --dump-passes writes each pass's input, latents, output and a*b*.
+int cmd_adapter_colorize(const std::vector<std::string>& args) {
+    const Opts o = parse_opts("adapter-colorize", args, {"fixed-tiles", "no-graphs"},
+                              {"adapter", "transformer", "vae", "int8", "attention", "vae-precision", "gpu", "dump", "dump-passes",
+                               "check-upscale", "reps"});
+    if (o.positional.size() != 2) throw UsageError("adapter-colorize needs <in> <out.png>");
+    require_png_output(o.positional[1]);
+    refuse_to_overwrite_input(o.positional[0], o.positional[1]);
+    SRUP_CUDA(cudaSetDevice(static_cast<int>(int_opt(o, "gpu", 0, 0, 63))));
+    const RgbImage in = load_image_srgb(upath(o.positional[0]));
+    const int W = in.width, H = in.height;
+    std::vector<float> f(in.rgb.size());
+    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(in.rgb[i]) / 255.0f;
+
+    Upscaler up(upath(o.need("transformer")), upath(o.need("vae")), int8_path(o), vae_precision_opt(o));
+    Transformer& tr = *up.transformer();
+    tr.set_attention(parse_attention(o.get("attention", default_attention())));
+    tr.set_graphs(!o.has("no-graphs"));
+    std::printf("transformer: %s, weights %.2f GiB\n", precision_label(tr), tr.weight_bytes() / 1073741824.0);
+    const std::string file = o.need("adapter");
+    AdapterInfo info;
+    std::unique_ptr<UpscaleCheck> check;
+    if (o.has("check-upscale")) {
+        const SafeTensors st(upath(file));
+        info = read_adapter_info(st);
+        check = std::make_unique<UpscaleCheck>(up, o.get("check-upscale"), info.recipe);
+        check->check("no adapter", false);
+    }
+    info = load_adapter(tr, file);
+    if (check) check->check("adapter loaded", true);
+
+    std::vector<float> ab(static_cast<size_t>(W) * H * 2);
+    AdapterColorizeOptions co;
+    co.fixed_tiles = o.has("fixed-tiles");
+    std::map<std::string, SafeTensorsWriter> dump;
+    if (o.has("dump-passes")) co.dump = &dump;
+    const int reps = static_cast<int>(int_opt(o, "reps", 1, 1, 1000));
+    AdapterColorizeStats st;
+    for (int i = 0; i < reps; ++i) {
+        reset_peak();
+        adapter_colorize(tr, *up.vae(), info.recipe, f.data(), W, H, co, ab.data(), &st);
+        co.dump = nullptr;
+        std::printf("%d x %d: %d tiles of %d x %d; first pass %.2f s, tiles %.2f s, of these in the model %.2f s (%.3f s a pass); "
+                    "neighbouring tiles differ by %.2f, worst tenth %.2f; engine peak %.2f GiB, device in use %.2f GiB\n",
+                    W, H, st.tiles, st.tile_w, st.tile_h, st.first_s, st.tiles_s, st.model_s, st.model_s / (st.tiles + 1),
+                    st.gap_mean, st.gap_p90, mem_stats().peak / 1073741824.0, device_used_bytes() / 1073741824.0);
+    }
+    if (check) {
+        check->check("after a colour run", true);
+        load_adapter(tr, file);
+        check->check("adapter loaded again", true);
+        tr.clear_adapter();
+        check->check("adapter taken away", false);
+    }
+    colorize_apply(ab.data(), W, H, 1.0f, f.data(), W, H, 0, 0, W, H);
+    write_rgb_png(o.positional[1], f, W, H);
+    if (o.has("dump")) {
+        SafeTensorsWriter w;
+        w.add_f32("ab", {2, H, W}, ab);
+        w.write(upath(o.get("dump")));
+    }
+    for (const auto& [name, w] : dump) w.write(upath(o.get("dump-passes")) / (name + ".safetensors"));
+    return check && check->failed ? 1 : 0;
+}
+
 void usage() {
     std::printf("SR Upscale %s\n", srup_engine_version());
     std::printf(
@@ -2025,7 +2182,11 @@ void usage() {
         "  srupscale-cli w8a8-check --transformer <INT8 ConvRot file> [--tokens 4096] [--reps 5] [--out <list.tsv>] [--sweep]\n"
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph] [--no-graphs]\n"
-        "                    [--gemm cutlass|cutlass-sk]\n"
+        "                    [--gemm cutlass|cutlass-sk] [--adapter <file>]\n"
+        "  srupscale-cli adapter-colorize <in> <out.png> --adapter <file> --transformer <file> --vae <file> [--int8 fused|dequant]\n"
+        "                    [--fixed-tiles] [--dump <ab.safetensors>] [--dump-passes <folder>] [--check-upscale <picture>]\n"
+        "                    [--vae-precision fp16|bf16] [--attention ...] [--gpu <index>] [--reps N] [--no-graphs]\n"
+        "                    a test: colours a black-and-white picture at its size with an adapter of the 4B model\n"
         "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
         "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
@@ -2082,6 +2243,7 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "upscale") return cmd_upscale(args);
         if (cmd == "color") return cmd_color(args);
         if (cmd == "colorize") return cmd_colorize(args);
+        if (cmd == "adapter-colorize") return cmd_adapter_colorize(args);
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);
