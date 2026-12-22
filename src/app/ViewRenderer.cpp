@@ -158,6 +158,9 @@ namespace srup_app
 
     void ViewRenderer::SetStreamFrames(std::shared_ptr<HostImage const> before, std::shared_ptr<HostImage const> after)
     {
+        // The frame in each texture is known by its address, which a later frame can get once this one is freed.
+        if (before != m_streamBefore) m_streamBeforeUploaded = nullptr;
+        if (after != m_streamAfter) m_streamAfterUploaded = nullptr;
         m_streamBefore = std::move(before);
         m_streamAfter = std::move(after);
     }
