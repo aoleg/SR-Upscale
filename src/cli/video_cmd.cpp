@@ -286,8 +286,7 @@ int cmd_video(const std::vector<std::string>& args) {
         std::printf("\n");
     }
     if (s.code == Code::Stopped) {
-        std::printf("stopped; the job continues with: srupscale-cli video \"%s\" \"%s\" --mode %s --resume\n", a.in.c_str(),
-                    a.out.c_str(), ModeName(spec.mode));
+        std::printf("stopped; to continue the job, give the same command again with --resume\n");
         return 3;
     }
     if (!s) {
