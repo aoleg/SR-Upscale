@@ -13,6 +13,8 @@
 #include "PaneGroups.h"
 #include "TextFit.h"
 
+#include <filesystem>
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
@@ -527,6 +529,9 @@ namespace winrt::SRUpscale::implementation
                 co_await resume_background();
                 std::string error;
                 VideoJobProblem problem = VideoJobProblem::Other;
+                // The output folder, or a mirrored subfolder of it, may not exist yet.
+                std::error_code ec;
+                if (jobFile.empty()) std::filesystem::create_directories(std::filesystem::path(spec.output).parent_path(), ec);
                 auto job = std::make_shared<std::unique_ptr<VideoJob>>(
                     jobFile.empty() ? backend->Create(spec, error, &problem) : backend->Resume(jobFile, error, &problem));
                 bool const resumed = !jobFile.empty();
