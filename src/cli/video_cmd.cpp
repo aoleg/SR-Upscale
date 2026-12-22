@@ -3,9 +3,10 @@
 #include <windows.h>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
+#include <climits>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -81,6 +82,13 @@ struct VideoArgs {
     long long stop_after = -1;
 };
 
+// A number option taken whole and in range (as int_opt in main.cpp); false when it is not.
+template <class T>
+bool whole_number(const std::string& s, T lo, T hi, T& out) {
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    return r.ec == std::errc() && r.ptr == s.data() + s.size() && out >= lo && out <= hi;
+}
+
 int usage_error(const std::string& m) {
     std::fprintf(stderr, "error: %s\n", m.c_str());
     std::fprintf(stderr,
@@ -126,10 +134,10 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--int8") { if (!value(a.int8)) return usage_error("--int8 needs a value"); }
         else if (k == "--vae-precision") { if (!value(a.vae_precision)) return usage_error("--vae-precision needs a value"); }
         else if (k == "--tile-pipeline") { if (!value(a.tile_pipeline)) return usage_error("--tile-pipeline needs a value"); }
-        else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); a.creativity = std::atoi(v.c_str()); }
-        else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); a.gpu = std::atoi(v.c_str()); }
-        else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); a.bits = std::atoi(v.c_str()); }
-        else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); a.stop_after = std::atoll(v.c_str()); }
+        else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); if (!whole_number(v, 0, 8, a.creativity)) return usage_error("--creativity is 0 to 8"); }
+        else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); if (!whole_number(v, 0, INT_MAX, a.gpu)) return usage_error("--gpu is the number of one device"); }
+        else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); if (!whole_number(v, 8, 10, a.bits)) return usage_error("--bits is 8 or 10"); }
+        else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); if (!whole_number(v, 0LL, LLONG_MAX, a.stop_after)) return usage_error("--stop-after is a number of frames"); }
         else if (k == "--resume") a.resume = true;
         else if (k == "--overwrite") a.overwrite = true;
         else if (k == "--no-audio") a.no_audio = true;
@@ -184,7 +192,6 @@ int cmd_video(const std::vector<std::string>& args) {
 
     if (!a.bicubic && (a.transformer.empty() || a.vae.empty()))
         return usage_error("--transformer and --vae are needed (or --bicubic for the stand-in)");
-    if (a.creativity < 0 || a.creativity > 8) return usage_error("--creativity is 0 to 8");
     if (a.int8 != "fused" && a.int8 != "dequant") return usage_error("--int8 is fused or dequant");
     if (a.vae_precision != "fp16" && a.vae_precision != "bf16") return usage_error("--vae-precision is fp16 or bf16");
     if (a.tile_pipeline != "on" && a.tile_pipeline != "off") return usage_error("--tile-pipeline is on or off");
