@@ -258,6 +258,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::ChromaMaps chroma;
             double bwResidue = -1;
             bool colorizing = false;
+            bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
         struct ColorizePrepared

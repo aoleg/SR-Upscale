@@ -1343,6 +1343,8 @@ namespace winrt::SRUpscale::implementation
         ColorModels::Entry const* colorModel = m_colorModels ? m_colorModels->Find(o.colorModel) : nullptr;
         ColorEstimate const* color = SelectedColor(w);
         std::string const colorizer = SelectedColorizer();
+        w.colorizeFailed = !colorizer.empty() && ColorizeDevice() >= 0 && !ColorReady(w) &&
+                           (w.bwResidue < 0 ? o.colorRestore != ColorRestoreMode::Never : ColorizeWeight(o.colorRestore, w.bwResidue) > 0);
         std::string const colorJson = ColorRecordJson(o.colorRestore,
                                                       !colorizer.empty() ? colorizer : color ? color->modelId : colorModel ? colorModel->id : o.colorModel,
                                                       post.color.Active() ? post.color.weight : 0.0, o.keepTint);
@@ -1482,9 +1484,13 @@ namespace winrt::SRUpscale::implementation
         m_writesPending.erase(pendingId);
         if (m_closing) return;
         QueueItem* item = m_queue.Find(id);
+        auto work = m_work.find(id);
+        bool const uncolored = e.Ok() && work != m_work.end() && work->second.colorizeFailed;
         if (saveAs)
         {
-            if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
+            if (uncolored)
+                ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
+            else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
             if (item && e.Ok() && item->state == ItemState::Finished)
             {
@@ -1510,7 +1516,6 @@ namespace winrt::SRUpscale::implementation
             if (ofRun) PumpRun();
             return;
         }
-        auto work = m_work.find(id);
         if (e.Ok())
         {
             item->state = ItemState::Saved;
@@ -1520,6 +1525,11 @@ namespace winrt::SRUpscale::implementation
             item->error.clear();
             item->detail = work != m_work.end() && work->second.automatic ? AutoDetail(work->second.plan) : std::wstring();
             ReportSidecars(id, sidecars);
+            if (uncolored)
+            {
+                item->error = std::wstring(Str(L"NotColorized")) + (item->error.empty() ? L"" : L"; ") + item->error;
+                ShowMessage(Str(L"MsgColorizeFailed"), InfoBarSeverity::Warning);
+            }
             if (ofRun) AppendReport(id, "saved", item->error);
         }
         else

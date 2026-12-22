@@ -261,6 +261,7 @@
   <data name="ModelsFolderReset.Content" xml:space="preserve"><value>Default</value></data>
   <data name="ModelsFolderReset.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Use the models folder beside the program</value></data>
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
+  <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
   <data name="MsgCrashedLastTime" xml:space="preserve"><value>SR Upscale closed unexpectedly last time. To report it, post an issue on GitHub with SRUpscale.log.</value></data>
@@ -492,6 +493,7 @@
   <data name="SharpenUnsharp.Content" xml:space="preserve"><value>Unsharp mask</value></data>
   <data name="SharpenValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen value</value></data>
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
+  <data name="NotColorized" xml:space="preserve"><value>not colorized</value></data>
   <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
   <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>
   <data name="SkippedTooSmall" xml:space="preserve"><value>Skipped: too small for {0}</value></data>
