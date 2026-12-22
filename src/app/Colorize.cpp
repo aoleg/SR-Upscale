@@ -76,6 +76,10 @@ namespace srup_app
     std::string ColorizeRecordJson(std::string const& modelId, double strength, ChromaPlanes const& chroma, double tone)
     {
         double const s = std::round(std::clamp(strength, 0.0, 1.0) * 10000.0) / 10000.0;
+        if (!chroma.recipe.empty())
+            return "{\"model\": " + JsonString(modelId) + ", \"strength\": " + Number(s) + ", \"recipe\": " + JsonString(chroma.recipe) +
+                   ", \"recipe_version\": " + std::to_string(chroma.recipeVersion) + ", \"tiles\": " + std::to_string(chroma.tiles) +
+                   ", \"sha256\": " + JsonString(chroma.sha256) + "}";
         double const t = std::round(std::clamp(tone, 0.0, 1.0) * 10000.0) / 10000.0;
         return "{\"model\": " + JsonString(modelId) + ", \"strength\": " + Number(s) + ", \"tone\": " + Number(t) +
                ", \"local\": " + (chroma.local ? "1" : "0") +

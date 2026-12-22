@@ -1,6 +1,7 @@
 #pragma once
 #include "MainWindow.g.h"
 
+#include "Adapters.h"
 #include "ColorRestore.h"
 #include "Colorize.h"
 #include "Compose.h"
@@ -166,6 +167,7 @@ namespace winrt::SRUpscale::implementation
         bool CatalogPending() const override { return m_scanPending; }
         bool Installed(srup_app::DownloadFile const& f) const override;
         std::optional<srup_app::Downloader::Status> DownloadState(srup_app::DownloadFile const& f) const override;
+        srup_app::DownloadFile const* Needed(srup_app::DownloadFile const& f) const override;
         void StartDownload(srup_app::DownloadFile const& f) override;
         void PauseDownload(srup_app::DownloadFile const& f) override;
         void CancelDownload(srup_app::DownloadFile const& f) override;
@@ -255,9 +257,11 @@ namespace winrt::SRUpscale::implementation
             bool colorPredicting = false;
             // Colorize (Colorize.h): the chroma of `input` by each colorizer used on it (the selected one's made with the
             // job, another's when it is chosen), and the black-and-white measure Auto weighs (negative: not measured).
+            // A colour adapter's is of the finished upscale (MainWindow.Color.cpp).
             srup_app::ChromaMaps chroma;
             double bwResidue = -1;
             bool colorizing = false;
+            std::string colorDeclined; // the adapter whose colour step was cancelled or failed: not started by itself again
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
         struct ColorizePrepared
@@ -293,6 +297,42 @@ namespace winrt::SRUpscale::implementation
         // on (-1: none, the control is off), and whether `w` has what the selection needs (estimate or chroma).
         std::string SelectedColorizer() const;
         int32_t ColorizeDevice() const;
+        // The colour adapters (MainWindow.Color.cpp). Missing: the chosen id is not installed; the colour step is off
+        // and the id is kept, never replaced by another model.
+        enum class ColorKind { None, Model, Colorizer, Adapter, Missing };
+        ColorKind SelectedColorKind() const;
+        ColorKind ColorKindOf(std::string const& id) const;
+        srup_app::Adapters::Entry const* SelectedAdapter() const; // the one in use, or nullptr
+        bool AdaptersRun() const;                                 // the 4B model and a card are there for one
+        std::wstring MissingColorName(std::string const& id) const;
+        std::wstring AdapterFolder() const;
+        double BwResidue(ItemWork& w);
+        struct ColorRun
+        {
+            uint64_t item = 0, request = 0;
+            std::string adapter;
+            std::shared_ptr<srup_app::EngineJob> job;
+            int32_t done = 0, total = 0; // steps: the pass over the whole picture, then the tiles
+            bool ofRun = false;          // the last step of a file of the run
+            std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
+        };
+        std::vector<std::shared_ptr<ColorRun>> m_colorings; // in the order the engine takes them
+        bool NeedsColoring(uint64_t id);
+        int32_t ColorSteps(uint64_t id, srup_grid const* planned = nullptr);
+        int32_t ColorStepsDone(uint64_t id, int32_t steps) const;
+        ColorRun const* ColoringOf(uint64_t id) const;
+        bool ColoringWaited() const; // a Save as, a Copy or the run waits for one
+        void StartColoring(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
+        void OnColored(std::shared_ptr<ColorRun> const& run, srup_app::EngineError const& e, srup_app::ChromaMap const& chroma);
+        void StopColoring(std::function<bool(ColorRun const&)> const& which);
+        void StopColoring();
+        void StopColoringOf(uint64_t id);
+        void CancelColoring();
+        void ColorShown();
+        void WithColors(uint64_t id, std::function<void(srup_app::EngineError const&)> then);
+        void UpdateColoringUi();
+        winrt::hstring ColoringText(ColorRun const& c, std::wstring const& name, std::wstring const& left = {}) const;
+        winrt::hstring ColoringErrorText(srup_app::EngineError const& e) const;
         bool ColorReady(ItemWork const& w) const;
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
         // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions).
@@ -478,8 +518,10 @@ namespace winrt::SRUpscale::implementation
         std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
+        std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for its heading)
         std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)
+        std::string m_missingColor;                           // the last id set that is not installed: its row stays
         bool m_closing = false;
         std::shared_ptr<srup_app::IdentifyCache> m_identify = std::make_shared<srup_app::IdentifyCache>();
         srup_app::ModelCatalog m_catalog;

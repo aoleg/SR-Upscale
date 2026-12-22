@@ -73,6 +73,8 @@ public:
     // The tile pipeline runs the VAE beside the transformer: the VAE then has a scratch arena of its own (on) instead
     // of sharing the transformer's (off, as opened; frees the VAE's own arena). Not while either one runs.
     void set_separate_vae_arena(bool on);
+    // Gives another VAE the transformer's arena (a colour run's official VAE beside TAEF1).
+    void share_arena(Vae& vae) { vae.set_arena(arena_); }
 
     float resolve_timestep(const UpscaleOptions& o) const;
     // img: planar fp32 [3, H, W] in [0, 1]; returns planar fp32 [3, H*scale, W*scale].

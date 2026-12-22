@@ -10,6 +10,7 @@
 #pragma once
 
 #include "EngineApi.h"
+#include "ImageOps.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -143,6 +144,25 @@ namespace srup_app
         // Queues a run of the job on the loaded model. Returns the request's id.
         uint64_t Run(RunRequest request, RunCallbacks callbacks);
 
+        // Colours a job's result with a colour adapter (srup_engine_colorize).
+        struct ColorizeRequest
+        {
+            std::shared_ptr<EngineJob> job; // with every tile
+            std::wstring adapter;           // the adapter's file; put beside the model at its first use and kept there
+            std::wstring officialVae;       // for a model loaded with TAEF1
+            srup_tiling tiling = SRUP_TILING_FITTED;
+            std::function<void(ChromaPlanes&)> finish; // engine thread, after a success: what the record needs besides
+        };
+        struct ColorizeCallbacks
+        {
+            std::function<void(int32_t done, int32_t total)> step; // the first is the whole picture's pass, then the tiles
+            std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done;
+        };
+        // Queues it like a run. Returns the request's id.
+        uint64_t Colorize(ColorizeRequest request, ColorizeCallbacks callbacks);
+        // Takes the adapter off the card (no longer selected), after the calls queued before.
+        void DropAdapter();
+
         // Cancels one load or run (queued or running). Unknown or finished ids are ignored.
         void Cancel(uint64_t id);
         // Cancels every load and run, queued or running.
@@ -167,7 +187,7 @@ namespace srup_app
         bool CallBlocking(std::function<void(srup_engine*, uint64_t load, wchar_t const* transformer)> const& fn);
 
     private:
-        enum class Kind { Load, Run };
+        enum class Kind { Load, Run, Colorize };
         uint64_t Register(Kind kind, srup_cancel*& token, EngineError& error);
         void Unregister(uint64_t id);
         void Enqueue(std::function<void()> task);
@@ -175,6 +195,8 @@ namespace srup_app
         void PostToUi(std::function<void()> fn);
         void ReportState(State state);   // engine thread
         void UnloadOnWorker(bool release); // engine thread
+        EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
+                                     std::shared_ptr<ChromaPlanes>& chroma);
         static EngineError NoModel();
 
         EngineApi const& m_api;
@@ -199,6 +221,7 @@ namespace srup_app
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
         uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
         std::wstring m_transformer; // the file m_engine's transformer came from
+        std::wstring m_adapter;     // the file of m_engine's colour adapter, "" without one
         ReleaseGuard m_releaseGuard;
 
         State m_uiState = State::Empty;

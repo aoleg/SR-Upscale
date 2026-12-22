@@ -45,6 +45,8 @@ namespace srup_app
     // matching of the network's input (srup_colorize_options.tone; the app predicts with the engine's default), "local"
     // whether the hinted local pass ran (the app leaves it to the model and the engine), with "local_batch" when it ran
     // or "local_skipped": "memory" when it did not fit: the command line's keys (srup_colorize_get_last).
+    // For an adapter's chroma (Adapters.h): {"model": ..., "strength": ..., "recipe": ..., "recipe_version": ...,
+    // "tiles": ..., "sha256": ...}.
     std::string ColorizeRecordJson(std::string const& modelId, double strength, ChromaPlanes const& chroma,
                                    double tone = SRUP_COLORIZE_TONE);
 

@@ -392,6 +392,8 @@
                                     <ComboBox x:Name="ColorModelCombo" x:Uid="ColorModelCombo" Grid.Column="1" HorizontalAlignment="Stretch"
                                               SelectionChanged="OnComboChanged" />
                                 </Grid>
+                                <TextBlock x:Name="ColorModelNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
                                 <TextBlock x:Name="ColorizeAlwaysNote" x:Uid="ColorizeAlwaysNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
                                 <Grid x:Name="KeepTintRow" x:Uid="KeepTintRow" ColumnSpacing="8">

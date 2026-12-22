@@ -255,8 +255,8 @@ namespace winrt::SRUpscale::implementation
         DownloadFile const* chosen = ChosenDownload();
         DownloadButton().IsEnabled(chosen != nullptr);
         std::wstring note = chosen ? DownloadNoteText(*chosen) : std::wstring();
-        if (chosen && chosen->needs)
-            if (DownloadFile const* need = FindDownload(chosen->needs); need && !m_host->Installed(*need))
+        if (chosen)
+            if (DownloadFile const* need = m_host->Needed(*chosen))
                 note += (note.empty() ? L"" : L" ") + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
         DownloadNote().Text(note);
         DownloadNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);

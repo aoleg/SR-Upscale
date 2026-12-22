@@ -90,7 +90,14 @@
     X(srup_colorize_chroma_size)                                                                                       \
     X(srup_colorize_predict)                                                                                           \
     X(srup_colorize_get_last)                                                                                          \
-    X(srup_colorize_apply)
+    X(srup_colorize_apply)                                                                                             \
+    X(srup_adapter_info_init)                                                                                          \
+    X(srup_adapter_identify)                                                                                           \
+    X(srup_adapter_step_count)                                                                                         \
+    X(srup_estimate_adapter_memory)                                                                                    \
+    X(srup_engine_set_adapter)                                                                                         \
+    X(srup_adapter_run_options_init)                                                                                   \
+    X(srup_engine_colorize)
 
 namespace srup_app
 {

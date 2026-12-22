@@ -18,5 +18,6 @@ namespace srup_app
 
     // The engine's estimate; false when it has none for these files.
     bool EstimateMemory(EngineApi const& api, srup_file_info const& transformer, srup_file_info const& vae, srup_int8_path int8,
-                        srup_attention attention, srup_grid const* grid, srup_memory_estimate& out);
+                        srup_attention attention, srup_grid const* grid, srup_memory_estimate& out,
+                        srup_adapter_info const* adapter = nullptr);
 }

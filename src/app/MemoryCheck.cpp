@@ -39,11 +39,12 @@ namespace srup_app
     }
 
     bool EstimateMemory(EngineApi const& api, srup_file_info const& transformer, srup_file_info const& vae, srup_int8_path int8,
-                        srup_attention attention, srup_grid const* grid, srup_memory_estimate& out)
+                        srup_attention attention, srup_grid const* grid, srup_memory_estimate& out, srup_adapter_info const* adapter)
     {
         if (!api.srup_estimate_memory) return false;
         out = {};
         out.size = sizeof(out);
+        if (adapter) return api.srup_estimate_adapter_memory(adapter, &transformer, &vae, int8, attention, grid, &out) == SRUP_OK;
         return api.srup_estimate_memory(&transformer, &vae, int8, attention, grid, &out) == SRUP_OK;
     }
 }

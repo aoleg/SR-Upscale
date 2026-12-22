@@ -260,6 +260,7 @@ namespace srup_app
         {
             m_api.srup_engine_destroy(m_engine);
             m_engine = nullptr;
+            m_adapter.clear();
             ++m_load;
         }
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
@@ -384,6 +385,108 @@ namespace srup_app
             });
         });
         return id;
+    }
+
+    uint64_t Engine::Colorize(ColorizeRequest request, ColorizeCallbacks callbacks)
+    {
+        auto shared = std::make_shared<ColorizeCallbacks>(std::move(callbacks));
+        srup_cancel* token = nullptr;
+        EngineError error;
+        uint64_t const id = Register(Kind::Colorize, token, error);
+        if (!token || !request.job)
+        {
+            if (token) Unregister(id);
+            if (error.Ok()) error = CaptureError(m_api, SRUP_E_INVALID_ARGUMENT);
+            PostToUi([shared, error] {
+                if (shared->done) shared->done(error, nullptr);
+            });
+            return 0;
+        }
+        Enqueue([this, request = std::move(request), shared, token, id] {
+            EngineError result;
+            std::shared_ptr<ChromaPlanes> chroma;
+            if (!m_engine) result = NoModel();
+            else if (m_api.srup_cancel_requested(token)) result.status = SRUP_CANCELLED;
+            else
+            {
+                ReportState(State::Running);
+                try
+                {
+                    result = ColorizeOnWorker(request, *shared, token, chroma);
+                }
+                catch (std::bad_alloc const&)
+                {
+                    result = EngineError{};
+                    result.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                }
+                if (!result.Ok()) chroma = nullptr;
+                if (result.status == SRUP_E_DEVICE_LOST) UnloadOnWorker(true);
+                ReportState(m_engine ? State::Ready : State::Empty);
+            }
+            Unregister(id);
+            PostToUi([shared, result, chroma] {
+                if (shared->done) shared->done(result, chroma);
+            });
+        });
+        return id;
+    }
+
+    EngineError Engine::ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
+                                         std::shared_ptr<ChromaPlanes>& chroma)
+    {
+        if (m_adapter != request.adapter)
+        {
+            m_adapter.clear();
+            EngineError const e = CaptureError(m_api, m_api.srup_engine_set_adapter(m_engine, request.adapter.c_str(),
+                                                                                    request.officialVae.empty() ? nullptr : request.officialVae.c_str(), token));
+            if (!e.Ok()) return e;
+            m_adapter = request.adapter;
+        }
+        // The upscale as it is, before Color fix, Fidelity and Sharpen, which must not need a new run.
+        srup_grid const& g = request.job->Grid();
+        size_t const pixels = size_t(g.output_width) * g.output_height;
+        std::vector<float> rgb(pixels * 3);
+        srup_blend_options blend{};
+        m_api.srup_blend_options_init(&blend);
+        blend.mode = SRUP_BLEND_FINAL;
+        blend.format = SRUP_FORMAT_RGB_F32;
+        blend.pixels = rgb.data();
+        blend.stride = size_t(g.output_width) * 12;
+        if (EngineError const e = request.job->Blend(blend, token); !e.Ok()) return e;
+
+        auto planes = std::make_shared<ChromaPlanes>();
+        planes->width = g.output_width;
+        planes->height = g.output_height;
+        planes->ab.resize(pixels * 2);
+        struct Context
+        {
+            Engine* self;
+            ColorizeCallbacks const& callbacks;
+            ChromaPlanes& planes;
+        } context{this, callbacks, *planes};
+        srup_adapter_run_options o{};
+        m_api.srup_adapter_run_options_init(&o);
+        o.tiling = request.tiling;
+        o.user = &context;
+        o.on_step = [](void* user, int32_t done, int32_t total) {
+            auto& c = *static_cast<Context*>(user);
+            c.planes.tiles = total - 1;
+            if (c.callbacks.step) c.self->PostToUi([step = c.callbacks.step, done, total] { step(done, total); });
+        };
+        EngineError const e = CaptureError(m_api, m_api.srup_engine_colorize(m_engine, rgb.data(), g.output_width, g.output_height, &o,
+                                                                             planes->ab.data(), planes->ab.size(), token));
+        if (!e.Ok()) return e;
+        if (request.finish) request.finish(*planes);
+        chroma = std::move(planes);
+        return e;
+    }
+
+    void Engine::DropAdapter()
+    {
+        Enqueue([this] {
+            if (m_engine && !m_adapter.empty()) m_api.srup_engine_set_adapter(m_engine, nullptr, nullptr, nullptr);
+            m_adapter.clear();
+        });
     }
 
     void Engine::Eject(std::function<void()> done)

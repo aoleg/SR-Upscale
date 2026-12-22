@@ -211,6 +211,7 @@ namespace winrt::SRUpscale::implementation
             ClosePlayer();
             m_videoSources.clear();
             StopPreview();
+            StopColoring();
             m_work.clear(); // the tiles of the files replaced
             m_sizeById.clear();
             m_current = 0;
@@ -243,7 +244,10 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Waiting: return Str(L"QueueStateWaiting");
         case ItemState::Decoding: return Str(L"QueueStateDecoding");
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
-        case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
+        case ItemState::Running:
+            if (ColorRun const* c = ColoringOf(item.id))
+                return c->done < 1 ? Str(L"QueueStateColoring") : StrF(L"QueueStateColoringTile", {std::to_wstring(c->done - 1), std::to_wstring(c->total - 1)});
+            return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
@@ -493,6 +497,7 @@ namespace winrt::SRUpscale::implementation
                 m_pipeline.Removed(id);
                 m_sizeById.erase(id);
                 if (id == m_previewItem) StopPreview();
+                StopColoringOf(id);
                 m_work.erase(id);
                 if (id == m_playerItem) ClosePlayer();
                 m_videoSources.erase(id);
@@ -515,6 +520,7 @@ namespace winrt::SRUpscale::implementation
         m_pipeline.Removed(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
+        StopColoringOf(id);
         m_work.erase(id);
         if (id == m_playerItem) ClosePlayer();
         m_videoSources.erase(id);
@@ -551,6 +557,7 @@ namespace winrt::SRUpscale::implementation
         if (previous != id)
         {
             if (previous == m_previewItem) StopPreview();
+            StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
             ReleaseWork(previous);
         }
         QueueItem* item = m_queue.Find(id);

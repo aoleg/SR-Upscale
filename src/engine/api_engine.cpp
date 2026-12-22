@@ -8,10 +8,13 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <thread>
 
 #include <cuda_runtime.h>
 
+#include "adapter.h"
+#include "adapter_colorize.h"
 #include "api_internal.h"
 #include "api_memory.h"
 #include "api_objects.h"
@@ -61,6 +64,10 @@ struct EngineSlot {
     uint16_t* h_out[2] = {nullptr, nullptr};
     cudaStream_t s_dit = nullptr, s_vae = nullptr;
     cudaEvent_t ev[3][6] = {};  // per set: encode begins, ends; predict begins, ends; decode begins, ends
+    // The adapter (srup_engine_set_adapter): its weights are the transformer's; here the official VAE for its runs
+    // when the engine's own is TAEF1, and the bytes of both, which `weights` counts too.
+    std::unique_ptr<Vae> color_vae;
+    size_t adapter_bytes = 0;
     // Destroyed with the slot's device current (srup_engine_destroy).
     ~EngineSlot() {
         for (uint16_t* h : h_out)
@@ -86,6 +93,7 @@ struct srup_engine {
     std::atomic<unsigned long> busy_thread{0};  // the thread of the running call (for destroy from a callback)
     std::atomic<int> abort{0};                  // set by srup_engine_destroy: stops the running call (Eject)
     std::atomic<bool> lost{false};              // a device was lost
+    std::optional<srup::AdapterInfo> adapter;   // on slots[0]
 };
 
 namespace srup {
@@ -406,6 +414,46 @@ bool prepare_memory(const srup_engine& e, EngineSlot& sl, const Grid& g, srup_at
     }
     ensure_tile_buffers(sl.buf);
     return pipe;
+}
+
+// The adapter and what came with it, off the device.
+void drop_adapter(srup_engine& e, EngineSlot& sl) {
+    e.adapter.reset();
+    sl.up->transformer()->clear_adapter();
+    sl.color_vae.reset();
+    sl.weights -= sl.adapter_bytes;
+    sl.adapter_bytes = 0;
+}
+
+// Everything a run works in and can allocate again.
+void free_scratch(EngineSlot& sl) {
+    release_pipeline(sl);
+    sl.up->transformer()->release_scratch();
+    sl.up->vae()->release_scratch();
+    if (sl.color_vae) sl.color_vae->release_scratch();
+    sl.buf.free();
+}
+
+// The memory check of a colour run, as prepare_memory's. Memory a pipelined upscale left stays as it is when the run
+// fits beside it, so that a batch does not allocate it anew for every picture; otherwise it goes.
+void prepare_adapter_memory(const srup_engine& e, EngineSlot& sl, int w, int h) {
+    const bool fused = e.int8 == 1;
+    constexpr uint64_t kGrowth = 64 * (1ull << 20);
+    auto fits = [&](bool pipeline) {
+        const uint64_t want = adapter_scratch_bytes(fused, w, h, pipeline) + (sl.ran ? 0 : run_extra_bytes(fused));
+        const uint64_t have = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
+        if (want <= have + kGrowth) return;
+        trim_others(sl.device);
+        require_dedicated(want - have, device_margin_bytes());
+    };
+    if (sl.buf2.d_tile) {
+        try {
+            return fits(true);
+        } catch (const DeviceOutOfMemory&) {
+        }
+    }
+    release_pipeline(sl);
+    fits(false);
 }
 
 // A tile's result before its timings.
@@ -1177,12 +1225,8 @@ srup_status srup_engine_trim(srup_engine* e) {
         e->busy_thread.store(GetCurrentThreadId());
         if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
         for (auto& sp : e->slots) {
-            EngineSlot& s = *sp;
-            select_device(s.device);
-            release_pipeline(s);
-            s.up->transformer()->release_scratch();
-            s.up->vae()->release_scratch();
-            s.buf.free();
+            select_device(sp->device);
+            free_scratch(*sp);
         }
         return SRUP_OK;
     });
@@ -1404,6 +1448,133 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                     store(res, std::move(px));
                 }
             }
+        } catch (const CudaError& ce) {
+            if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
+            throw;
+        }
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const wchar_t* vae_path, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine is null");
+        BusyFlag eb(e->busy, "the engine");
+        e->busy_thread.store(GetCurrentThreadId());
+        if (e->abort.load()) throw Cancelled();
+        if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
+        EngineSlot& sl = *e->slots[0];
+        select_device(sl.device);
+        drop_adapter(*e, sl);
+        if (!path) return SRUP_OK;
+        if (e->tinfo.variant != SRUP_VARIANT_4B)
+            throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e->tname);
+        SafeTensors st;
+        AdapterInfo info = open_adapter(path, st);
+        Transformer& tr = *sl.up->transformer();
+        try {
+            tr.timestep_index(info.recipe.first_t);
+            tr.timestep_index(info.recipe.tile_t);
+        } catch (const std::exception& ex) {
+            throw ApiError(SRUP_E_MISMATCH, std::string("the adapter does not go with this model file: ") + ex.what());
+        }
+        const bool tiny = e->vinfo.vae_layout == SRUP_VAE_TAEF1;
+        if (tiny && !vae_path)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "the engine runs TAEF1: the adapter needs the path of the official VAE");
+        require_system_commit();
+        const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
+        CancelScope cancel_scope(cf);
+        GrowthGate gate(sl.device);
+        const uint64_t need = adapter_weight_bytes(st) + (tiny ? vae_device_bytes(false) : 0);
+        trim_others(sl.device);
+        try {
+            require_dedicated(need, device_margin_bytes());
+        } catch (const DeviceOutOfMemory&) {
+            free_scratch(sl);  // an upscale's working memory: the next run asks for what it needs
+            require_dedicated(need, device_margin_bytes());
+        }
+        SpillGuard spill_guard;
+        const size_t before = mem_stats(sl.device).current;
+        try {
+            tr.set_adapter(st, info);
+            if (tiny) {
+                sl.color_vae = std::make_unique<Vae>();
+                sl.color_vae->open(std::filesystem::path(vae_path), VaePrecision::Fp16);
+                if (sl.color_vae->tiny()) throw std::runtime_error("the VAE given for the adapter is TAEF1, not the official one");
+                sl.up->share_arena(*sl.color_vae);
+            }
+        } catch (const std::exception& ex) {
+            const std::exception_ptr ep = std::current_exception();
+            try {
+                drop_adapter(*e, sl);
+            } catch (...) {  // the first error is the one that counts
+            }
+            if (const auto* ce = dynamic_cast<const CudaError*>(&ex)) {
+                if (is_sticky_cuda_error(ce->code())) sl.lost = true, e->lost = true;
+                std::rethrow_exception(ep);
+            }
+            if (dynamic_cast<const Cancelled*>(&ex) || dynamic_cast<const DeviceOutOfMemory*>(&ex) ||
+                dynamic_cast<const std::bad_alloc*>(&ex))
+                std::rethrow_exception(ep);
+            throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
+        }
+        sl.adapter_bytes = mem_stats(sl.device).current - before;
+        sl.weights += sl.adapter_bytes;
+        e->adapter = std::move(info);
+        return SRUP_OK;
+    });
+}
+
+void srup_adapter_run_options_init(srup_adapter_run_options* o) {
+    if (!o) return;
+    std::memset(o, 0, sizeof *o);
+    o->size = sizeof *o;
+    o->tiling = SRUP_TILING_FITTED;
+}
+
+srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
+                                 const srup_adapter_run_options* opt, float* ab, size_t ab_count, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e || !rgb || !ab) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb or ab is null");
+        if (width < 1 || height < 1 || ab_count < static_cast<size_t>(2) * width * height)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "ab needs 2 * width * height floats");
+        srup_adapter_run_options d;
+        srup_adapter_run_options_init(&d);
+        const srup_adapter_run_options o = read_struct(opt, d);
+        if (o.tiling != SRUP_TILING_FITTED && o.tiling != SRUP_TILING_GRID1024)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "colour runs use fitted tiles or the 1024 grid");
+        BusyFlag eb(e->busy, "the engine");
+        e->busy_thread.store(GetCurrentThreadId());
+        if (e->abort.load()) throw Cancelled();
+        if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
+        if (!e->adapter) throw ApiError(SRUP_E_NOT_FOUND, "the engine has no adapter (srup_engine_set_adapter)");
+        const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
+        CancelScope cancel_scope(cf);
+        check_cancel(cf);
+        require_system_commit();
+
+        EngineSlot& sl = *e->slots[0];
+        select_device(sl.device);
+        AdapterColorizeOptions co;
+        co.fixed_tiles = o.tiling == SRUP_TILING_GRID1024;
+        const AdapterPlan plan = adapter_plan(e->adapter->recipe, width, height, co.fixed_tiles);
+        const bool first = plan.first_w * plan.first_h > plan.tile_w * plan.tile_h;
+        // held until the first tile is done: by then the working memory of both kinds of pass is allocated
+        GrowthGate gate(sl.device);
+        SpillGuard spill_guard;
+        try {
+            prepare_adapter_memory(*e, sl, first ? plan.first_w : plan.tile_w, first ? plan.first_h : plan.tile_h);
+            // always the same way, whatever the last upscale was asked for
+            std::string name;
+            Vae& vae = sl.color_vae ? *sl.color_vae : *sl.up->vae();
+            sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, &name));
+            vae.set_exact_input(false);
+            co.on_step = [&](int done, int total) {
+                if (done > 1) gate.release();
+                if (o.on_step) o.on_step(o.user, done, total);
+            };
+            adapter_colorize(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, co, ab);
+            sl.ran = true;
         } catch (const CudaError& ce) {
             if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
             throw;

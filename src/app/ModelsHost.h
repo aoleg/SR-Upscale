@@ -23,7 +23,8 @@ namespace srup_app
         virtual bool CatalogPending() const = 0;           // a scan is running
         virtual bool Installed(DownloadFile const& f) const = 0; // the file (or, for the VAE, any VAE) is in the list
         virtual std::optional<Downloader::Status> DownloadState(DownloadFile const& f) const = 0;
-        virtual void StartDownload(DownloadFile const& f) = 0;   // a model also fetches the file it needs (the VAE) when missing
+        virtual DownloadFile const* Needed(DownloadFile const& f) const = 0; // the file it needs that is missing (the VAE), or null
+        virtual void StartDownload(DownloadFile const& f) = 0;   // fetches Needed() too
         virtual void PauseDownload(DownloadFile const& f) = 0;
         virtual void CancelDownload(DownloadFile const& f) = 0;
         virtual void ChangeModelsFolder(std::wstring const& folder) = 0; // empty: the application's own models folder

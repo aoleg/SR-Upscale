@@ -259,6 +259,7 @@ namespace winrt::SRUpscale::implementation
 
     // Where a downloaded colorizer goes: res\colorize, where LoadColorModels lists them (no trailing backslash).
     std::wstring MainWindow::ColorizeFolder() const { return Ctx().exeDir + L"colorize"; }
+    std::wstring MainWindow::AdapterFolder() const { return Ctx().exeDir + L"adapters"; } // colour adapters likewise
 
     // Where a downloaded VAE goes: the VAE folder when one is settled or chosen, else the models folder (UI design 7).
     std::wstring MainWindow::VaeTarget() const
@@ -282,6 +283,7 @@ namespace winrt::SRUpscale::implementation
         if (std::string_view(f.id) == "taef1") return !m_catalog.tinyVae.path.empty();
         if (f.kind == DownloadKind::Vae) return !m_catalog.vae.path.empty();
         if (f.kind == DownloadKind::Colorizer) return m_colorizers && m_colorizers->Find(f.id);
+        if (f.kind == DownloadKind::Adapter) return m_adapters && m_adapters->Find(f.id);
         std::string_view const id = f.id;
         srup_variant const variant = id == "flash-int8" ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B;
         srup_precision const precision = id == "bf16" ? SRUP_PRECISION_BF16 : SRUP_PRECISION_INT8_CONVROT;
@@ -296,6 +298,17 @@ namespace winrt::SRUpscale::implementation
         return m_downloader->Find(DownloadKey(f));
     }
 
+    // An adapter runs on any 4B model: with one there, the model it names is not needed too.
+    DownloadFile const* MainWindow::Needed(DownloadFile const& f) const
+    {
+        DownloadFile const* need = f.needs ? FindDownload(f.needs) : nullptr;
+        if (!need || Installed(*need)) return nullptr;
+        if (f.kind == DownloadKind::Adapter && std::any_of(m_catalog.transformers.begin(), m_catalog.transformers.end(),
+                                                           [](ModelFile const& m) { return m.info.variant == SRUP_VARIANT_4B; }))
+            return nullptr;
+        return need;
+    }
+
     std::vector<DownloadFile const*> MainWindow::OfferedUpscalers(bool firstRunOnly) const
     {
         std::vector<DownloadFile const*> out;
@@ -304,9 +317,9 @@ namespace winrt::SRUpscale::implementation
         return out;
     }
 
-    // A model is saved into the models folder, the VAE into the VAE folder, a colorizer into the application's own
-    // colorize\ folder (made if missing); a model also fetches the file it needs (the VAE) when none is found, first,
-    // since it is small (UI design 7).
+    // A model is saved into the models folder, the VAE into the VAE folder, a colorizer or a colour adapter into the
+    // application's own colorize\ or adapters\ folder (made if missing). What the file needs and is missing (a model:
+    // the VAE) comes with it, first (UI design 7).
     void MainWindow::StartDownload(DownloadFile const& f)
     {
         if (!m_downloader)
@@ -320,15 +333,19 @@ namespace winrt::SRUpscale::implementation
             Downloader::Request r;
             r.key = DownloadKey(o);
             r.url = o.url;
-            r.folder = o.kind == DownloadKind::Vae ? VaeTarget() : o.kind == DownloadKind::Colorizer ? ColorizeFolder() : Ctx().ModelsFolder();
+            bool const own = o.kind == DownloadKind::Colorizer || o.kind == DownloadKind::Adapter;
+            r.folder = o.kind == DownloadKind::Vae         ? VaeTarget()
+                       : o.kind == DownloadKind::Colorizer ? ColorizeFolder()
+                       : o.kind == DownloadKind::Adapter   ? AdapterFolder()
+                                                           : Ctx().ModelsFolder();
             r.fileName = o.fileName;
             r.bytes = o.bytes;
             r.sha256 = o.sha256;
-            // The same rule as the scan (RescanModels); the colorize folder is the application's own.
-            r.createFolder = o.kind == DownloadKind::Colorizer || Ctx().IsDefaultModelsFolder(r.folder);
+            // The same rule as the scan (RescanModels); these two folders are the application's own.
+            r.createFolder = own || Ctx().IsDefaultModelsFolder(r.folder);
             return r;
         };
-        if (DownloadFile const* need = f.needs ? FindDownload(f.needs) : nullptr; need && !Installed(*need))
+        if (DownloadFile const* need = Needed(f))
         {
             auto st = DownloadState(*need);
             if (!st || st->state != Downloader::State::Done) m_downloader->Start(request(*need));
@@ -354,12 +371,16 @@ namespace winrt::SRUpscale::implementation
         if (!removed && s.state == Downloader::State::Done)
         {
             m_downloader->Forget(s.key); // its row goes; the file is now in the list
-            if (f.kind == DownloadKind::Colorizer)
+            if (f.kind == DownloadKind::Colorizer || f.kind == DownloadKind::Adapter)
             {
                 // Listed under Color model at once; it loads on the card at its first use.
                 ShowMessage(StrF(L"MsgColorizerDownloaded", {DownloadName(f)}), InfoBarSeverity::Success);
-                if (m_colorizers) m_colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
+                if (m_colorizers && f.kind == DownloadKind::Colorizer) m_colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
+                if (m_adapters && f.kind == DownloadKind::Adapter) m_adapters->Scan(Ctx().engine, AdapterFolder() + L"\\");
                 UpdateColorUi();
+                // The one a restored result asked for: in use from now on.
+                EnsureColorEstimate(m_current);
+                OnPostOptionsChanged(true);
                 UpdateDownloadUi();
                 NotifyModelsListener(true);
                 return;
@@ -403,7 +424,7 @@ namespace winrt::SRUpscale::implementation
         default:
             // The target cannot be written to: the application's own models folder instead (UI design 7).
             text = StrF(L"MsgDownloadCannotWrite", {name, s.folder, s.detail});
-            if (f.kind != DownloadKind::Colorizer && !SameFolder(s.folder, Ctx().DefaultModelsFolder()))
+            if (f.kind != DownloadKind::Colorizer && f.kind != DownloadKind::Adapter && !SameFolder(s.folder, Ctx().DefaultModelsFolder()))
                 actions.push_back({Str(L"UseAppModelsFolder"), [this, &f] {
                                        if (f.kind == DownloadKind::Vae) ChangeVaeFolder(Ctx().DefaultModelsFolder());
                                        else ChangeModelsFolder(L"");

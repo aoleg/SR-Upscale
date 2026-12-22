@@ -168,6 +168,7 @@
     <ClInclude Include="Buckets.h" />
     <ClInclude Include="Report.h" />
     <ClInclude Include="ColorRestore.h" />
+    <ClInclude Include="Adapters.h" />
     <ClInclude Include="Colorize.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
@@ -206,6 +207,7 @@
     <ClCompile Include="MainWindow.Viewer.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Engine.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Run.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Color.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Restore.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Clipboard.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Models.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -246,6 +248,7 @@
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ColorRestore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Adapters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -354,6 +357,13 @@
       <SrupColorizer Include="$(MSBuildThisFileDirectory)..\..\assets\colorize\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupColorizer)" DestinationFolder="$(OutDir)colorize\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The colour adapters (Adapters.h, about 300 MB each, git-ignored too) go into adapters\ the same way. -->
+  <Target Name="SrupCopyAdapters" AfterTargets="Build">
+    <ItemGroup>
+      <SrupAdapter Include="$(MSBuildThisFileDirectory)..\..\assets\adapters\*.safetensors" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupAdapter)" DestinationFolder="$(OutDir)adapters\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

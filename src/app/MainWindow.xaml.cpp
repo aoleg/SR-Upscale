@@ -221,11 +221,16 @@ namespace winrt::SRUpscale::implementation
         auto colorizers = std::make_shared<Colorizers>();
         colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
         m_colorizers = colorizers;
+        // The colour adapters of res\adapters\: the upscaler runs them (MainWindow.Color.cpp).
+        auto adapters = std::make_shared<Adapters>();
+        adapters->Scan(Ctx().engine, AdapterFolder() + L"\\");
+        m_adapters = adapters;
         if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
         UpdateColorUi();
     }
 
-    // The group's controls: the model list (disabled while it has one entry), Keep tint only while the mode is on,
+    // The group's controls: the model list (disabled while it has one entry), what the selected adapter needs or that
+    // the selected entry is not installed, Keep tint only while the mode is on,
     // and the whole group off with a note when there is no colour model.
     void MainWindow::UpdateColorUi()
     {
@@ -234,8 +239,13 @@ namespace winrt::SRUpscale::implementation
         auto const& o = Ctx().settings.options;
         size_t const count = m_colorModels ? m_colorModels->Entries().size() : 0;
         size_t const colorizers = m_colorizers ? m_colorizers->Entries().size() : 0;
-        // The entries: the colour models, then the colorizers after a heading that cannot be chosen (without a
-        // graphics card they are listed but off). The files' descriptions name the model: not shown.
+        size_t const adapters = m_adapters ? m_adapters->Entries().size() : 0;
+        ColorKind const kind = SelectedColorKind();
+        // Adapters are made for the 4B model: off, saying so, while Flash is chosen.
+        ModelFile const* const upscaler = SelectedModel();
+        bool const flash = upscaler && upscaler->info.variant != SRUP_VARIANT_4B;
+        // The entries: the colour models, then the colorizers and the adapters after a heading that cannot be chosen
+        // (without a graphics card they are listed but off). The colour models' descriptions name the model: not shown.
         struct Row
         {
             hstring text;
@@ -245,12 +255,21 @@ namespace winrt::SRUpscale::implementation
         std::vector<Row> rows;
         if (count > 0)
             for (auto const& e : m_colorModels->Entries()) rows.push_back({to_hstring(e.name), e.id, true});
-        if (colorizers > 0)
+        if (colorizers + adapters > 0)
         {
             bool const gpu = ColorizeDevice() >= 0;
             rows.push_back({gpu ? Str(L"ColorizeHeading") : Str(L"ColorizeHeadingNoGpu"), std::string(), false});
-            for (auto const& e : m_colorizers->Entries()) rows.push_back({StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu});
+            if (colorizers > 0)
+                for (auto const& e : m_colorizers->Entries()) rows.push_back({StrF(L"ColorizeItem", {std::wstring(to_hstring(e.name))}), e.id, gpu});
+            if (adapters > 0)
+                for (auto const& e : m_adapters->Entries())
+                    rows.push_back({StrF(flash ? L"ColorizeItemNotFlash" : L"ColorizeItem", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash});
         }
+        // Set by a restored result or an earlier session, but not here: shown as what it is, never replaced. Its row
+        // stays when another entry is chosen (no rebuild from the list's own SelectionChanged, see below).
+        if (kind == ColorKind::Missing) m_missingColor = o.colorModel;
+        if (!m_missingColor.empty() && ColorKindOf(m_missingColor) == ColorKind::Missing)
+            rows.push_back({StrF(L"ColorModelMissing", {MissingColorName(m_missingColor)}), m_missingColor, false});
         // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
         // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
         std::wstring key;
@@ -269,24 +288,31 @@ namespace winrt::SRUpscale::implementation
                 m_colorModelIds.push_back(r.id);
             }
         }
-        std::string const colorizer = SelectedColorizer();
-        std::string const chosen = !colorizer.empty() ? colorizer
-                                   : count > 0      ? m_colorModels->Find(o.colorModel)->id
-                                                    : std::string();
+        std::string const chosen = kind == ColorKind::Model ? m_colorModels->Find(o.colorModel)->id : kind == ColorKind::None ? std::string() : o.colorModel;
         int32_t selected = -1;
         for (size_t i = 0; i < m_colorModelIds.size(); ++i)
             if (!chosen.empty() && m_colorModelIds[i] == chosen) selected = int32_t(i);
         if (ColorModelCombo().SelectedIndex() != selected) ColorModelCombo().SelectedIndex(selected);
         bool const on = o.colorRestore != ColorRestoreMode::Never;
         // Before the engine has loaded the list is not known yet: the controls stay usable and keep their settings.
-        bool const none = m_colorModels && count == 0 && colorizers == 0;
+        bool const none = m_colorModels && count + colorizers + adapters == 0;
         ColorRestoreCombo().IsEnabled(!none);
-        ColorModelCombo().IsEnabled(count + colorizers > 1 && on);
+        ColorModelCombo().IsEnabled(count + colorizers + adapters > (kind == ColorKind::Missing ? 0 : 1) && on);
         KeepTintSlider().IsEnabled(on && !none);
         KeepTintValueBox().IsEnabled(on && !none);
         ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
+        // An adapter's look, in its own words, and what it needs; or that the colour step is off for want of the file.
+        std::wstring note;
+        if (on && kind == ColorKind::Adapter)
+        {
+            std::wstring const look = std::wstring(to_hstring(m_adapters->Find(o.colorModel)->info.description));
+            note = (look.empty() ? look : look + L" ") + std::wstring(Str(flash ? L"AdapterNoteFlash" : L"AdapterNote"));
+        }
+        else if (on && kind == ColorKind::Missing) note = std::wstring(StrF(L"ColorModelMissingNote", {MissingColorName(o.colorModel)}));
+        ColorModelNote().Text(note);
+        ColorModelNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
         // Always with a colorizer colours every picture anew from its lightness, colour photos included.
-        bool const recolorAll = o.colorRestore == ColorRestoreMode::Always && !colorizer.empty();
+        bool const recolorAll = o.colorRestore == ColorRestoreMode::Always && (kind == ColorKind::Colorizer || kind == ColorKind::Adapter);
         ColorizeAlwaysNote().Visibility(recolorAll ? Visibility::Visible : Visibility::Collapsed);
         m_loading = was;
     }
@@ -561,6 +587,12 @@ namespace winrt::SRUpscale::implementation
                     co_await resume_background();
                     colorizers->Release();
                 }(m_colorizers);
+            // The same for an adapter; one chosen anew colours the shown file again even after a Cancel.
+            StopColoring([this, &o](ColorRun const& c) { return c.waiters.empty() && (o.colorRestore == ColorRestoreMode::Never || c.adapter != o.colorModel); });
+            if (m_engine && (o.colorRestore == ColorRestoreMode::Never || !SelectedAdapter())) m_engine->DropAdapter();
+            if (auto w = m_work.find(m_current); w != m_work.end()) w->second.colorDeclined.clear();
+            UpdateModelStatus();
+            UpdateRunEstimate();
             EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
             OnPostOptionsChanged(true);
             return;

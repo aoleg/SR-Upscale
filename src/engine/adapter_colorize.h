@@ -18,6 +18,14 @@ namespace srup {
 class Transformer;
 class Vae;
 
+// How a picture is cut: the sizes in pixels, each a multiple of 16 (what the model is given).
+struct AdapterPlan {
+    int first_w = 0, first_h = 0;  // the whole picture's pass
+    int tile_w = 0, tile_h = 0;
+    int tiles = 0;
+};
+AdapterPlan adapter_plan(const AdapterRecipe& recipe, int width, int height, bool fixed_tiles);
+
 struct AdapterColorizeOptions {
     // the upscaler's fitted tiles (896 to 1152 pixels), or exactly the recipe's tile side, as the adapter was tested
     bool fixed_tiles = false;

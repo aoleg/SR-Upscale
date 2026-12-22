@@ -49,6 +49,12 @@ namespace srup_app
         bool local = false;         // made with the local pass
         int32_t localBatch = 0;     // its tiles per network run (9, 3 or 1), as the engine chose from free GPU memory
         bool localSkipped = false;  // the local pass was due but did not fit in free GPU memory: the global pass ran
+        // Made by a colour adapter (Adapters.h) instead, at the result's own size: its recipe (empty for a colorizer),
+        // the tiles it took and the file's SHA-256, for the record.
+        std::string recipe;
+        int32_t recipeVersion = 0;
+        int32_t tiles = 0;
+        std::string sha256;
     };
     struct ColorStep
     {

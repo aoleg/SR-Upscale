@@ -175,6 +175,7 @@ namespace winrt::SRUpscale::implementation
 
         if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
         CheckScaleForModel();
+        UpdateColorUi(); // a colour adapter runs on the 4B model only
         UpdateModelUi();
         // Video rows name their job's model as the list does, and estimate with the chosen one.
         if (std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return q.kind == ItemKind::Video; }))
@@ -226,6 +227,8 @@ namespace winrt::SRUpscale::implementation
         if (!m) return;
         Ctx().settings.model = m->path;
         CheckScaleForModel();
+        StopColoring([](ColorRun const& c) { return !c.ofRun; }); // of upscales the old model made
+        UpdateColorUi(); // a colour adapter runs on the 4B model only
         // Switching is an unload and a load; the tiles of the old model are not used again (UI design 10.1).
         if (!m_ejected) LoadSelectedModel();
         SyncAfter();
@@ -454,6 +457,7 @@ namespace winrt::SRUpscale::implementation
             m_ejected = true;
             m_afterLoad = nullptr;
             StopPreview();
+            StopColoring();
             m_modelState = ModelState::Ejecting;
             m_loadedModel.clear();
             m_loadedVae.clear();
@@ -560,8 +564,9 @@ namespace winrt::SRUpscale::implementation
                 std::vector<int32_t> devices = ChosenGpus().devices;
                 if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
+                Adapters::Entry const* adapter = Ctx().settings.options.colorRestore != ColorRestoreMode::Never ? SelectedAdapter() : nullptr;
                 if (EstimateMemory(Ctx().engine, m->info, ActiveVae().info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
-                                   JobAttention(), nullptr, estimate))
+                                   JobAttention(), nullptr, estimate, adapter ? &adapter->info : nullptr))
                     for (int32_t device : devices)
                     {
                         uint64_t const free = FreeDeviceMemory(Ctx().engine, device);

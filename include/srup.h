@@ -30,9 +30,10 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 4 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 5 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
-                              4: the tile pipeline (srup_run_options.tile_pipeline) */
+                              4: the tile pipeline (srup_run_options.tile_pipeline);
+                              5: colour adapters (srup_adapter_identify, srup_engine_colorize) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -648,6 +649,72 @@ SRUP_API void srup_colorize_apply_options_init(srup_colorize_apply_options* o); 
 SRUP_API srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_height,
                                          const srup_colorize_apply_options* o, float* rgb, int32_t width,
                                          int32_t height);
+
+/* ---- colour adapters (API version 5) --------------------------------------------------------------------------- */
+/* A colour adapter is a small addition to the 4B upscaler itself (low-rank weights that run beside the model's own,
+   never merged into them) with the recipe it is run by. It colours a finished picture, normally an upscale's result,
+   at its own size: the model looks at the whole picture small and chooses the colours, then goes over it in tiles at
+   the full size and fits them to the borders of things. Like the colouriser above it returns only CIELAB a* and b*,
+   for srup_colorize_apply; the lightness stays the picture's. An upscale never uses the adapter: its result is the
+   same byte for byte whether one is loaded or not. */
+
+typedef struct srup_adapter_info {
+    uint32_t size;
+    int32_t recipe_version;
+    char id[64];           /* "vintage-film-1"; the characters A-Z a-z 0-9 . _ - */
+    char name[128];        /* for menus (UTF-8) */
+    char description[512]; /* one line about its colours (UTF-8), may be empty */
+    char recipe[64];       /* "colorize-two-pass" */
+    char base_model[128];  /* the model it was made from, as the file says; may be empty */
+    uint64_t weight_bytes; /* device memory its weights take beside the model's */
+    /* The recipe's sizes in pixels, from which srup_adapter_step_count plans. */
+    int32_t first_long_side, tile_side, tile_overlap, min_long_side;
+} srup_adapter_info;
+SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
+/* Reads and checks the file's header; no GPU, no weights. SRUP_E_UNSUPPORTED_FILE: not an adapter, or a damaged one;
+   SRUP_E_UNSUPPORTED_SETTING: an adapter whose format, model or recipe this version does not know (never run by a
+   recipe that is only partly understood). */
+SRUP_API srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out);
+/* How many steps srup_engine_colorize takes for a picture of this size: the first pass and every tile. A step costs
+   about what a tile of an upscale does. */
+SRUP_API srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width, int32_t height,
+                                             srup_tiling tiling, int32_t* count);
+/* srup_estimate_memory for a configuration that also holds this adapter and runs it. */
+SRUP_API srup_status srup_estimate_adapter_memory(const srup_adapter_info* info, const srup_file_info* transformer,
+                                                  const srup_file_info* vae, srup_int8_path int8,
+                                                  srup_attention attention, const srup_grid* grid /* may be NULL */,
+                                                  srup_memory_estimate* out);
+
+/* Puts the adapter at `path` beside the engine's transformer, in place of the one there (well under a second); path
+   NULL only takes the one there away. With several devices it goes on the first only. It stays until it is taken away
+   or the engine is destroyed; srup_engine_get_memory counts it with the weights.
+   vae_path: the official VAE, needed when the engine was loaded with TAEF1, with which the adapters were not made; it
+   is then held beside TAEF1 for the colour runs, while upscales go on using TAEF1. Ignored (may be NULL) otherwise.
+   After any failure the engine has no adapter and works as before. SRUP_E_MISMATCH: the engine's transformer is not
+   the 4B model (Flash), or lacks the recipe's timesteps; the file errors of srup_adapter_identify;
+   SRUP_E_DEVICE_OUT_OF_MEMORY with its figures when it does not fit in dedicated memory. */
+SRUP_API srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const wchar_t* vae_path,
+                                             srup_cancel* cancel);
+
+typedef struct srup_adapter_run_options {
+    uint32_t size;
+    /* SRUP_TILING_FITTED (the default): the fewest tiles from 896 to 1152 pixels, as an upscale's.
+       SRUP_TILING_GRID1024: the tiles of the recipe, as the adapter was tested. */
+    srup_tiling tiling;
+    /* After each step, on the calling thread; `total` as srup_adapter_step_count. May be NULL. */
+    void (*on_step)(void* user, int32_t done, int32_t total);
+    void* user;
+} srup_adapter_run_options;
+SRUP_API void srup_adapter_run_options_init(srup_adapter_run_options* o);
+/* Colours a picture with the engine's adapter. rgb: interleaved float RGB, 0..1, rows of width * 3; its colours are not
+   looked at (each pixel's mean is taken), so a tinted or colour picture is coloured anew. ab receives the a* plane, then
+   the b* plane, width x height each, for srup_colorize_apply at the picture's own size (never enlarge them: they
+   follow the borders of this picture); ab_count is its length in floats, at least 2 * width * height.
+   SRUP_E_NOT_FOUND without an adapter. Cancel, Eject, the memory check and lost devices as srup_engine_run;
+   SRUP_CANCELLED leaves the adapter in place and the engine ready. The host memory is about 30 bytes per pixel. */
+SRUP_API srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
+                                          const srup_adapter_run_options* o, float* ab, size_t ab_count,
+                                          srup_cancel* cancel);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

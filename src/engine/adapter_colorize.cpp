@@ -129,6 +129,11 @@ Axis plan_axis(int n, const AdapterRecipe& r, bool fixed) {
         a.pos.push_back(static_cast<int>(std::nearbyint(static_cast<double>(i) * (n - r.tile_side) / (k - 1))));
     return a;
 }
+// `n`, one of the picture's sides, when its long side becomes `side`
+int fit(int side, int n, int width, int height) {
+    return std::max(16, static_cast<int>(std::nearbyint(static_cast<double>(n) * side / std::max(width, height))));
+}
+int padded(int v) { return (v + 15) / 16 * 16; }
 // The blend weight along one side of a tile: 1, falling to the edge where another tile overlaps.
 std::vector<float> ramp(int n, bool before, bool after, int overlap) {
     std::vector<float> w(n, 1.0f);
@@ -151,7 +156,7 @@ public:
     }
     // rgb: planar w x h, replaced by the model's output; padded to multiples of 16 by repeating the edge in between
     void run(std::vector<float>& rgb, int w, int h, float t, SafeTensorsWriter* dump) {
-        const int W = (w + 15) / 16 * 16, H = (h + 15) / 16 * 16, lw = W / 8, lh = H / 8;
+        const int W = padded(w), H = padded(h), lw = W / 8, lh = H / 8;
         const size_t n = static_cast<size_t>(3) * W * H, lat = static_cast<size_t>(16) * lw * lh;
         std::vector<float> p = pad_replicate(std::move(rgb), h, w, H, W);
         cudaStream_t s = nullptr;
@@ -260,6 +265,15 @@ void keep_broad(Plane& ab, const Enlarged& soft, double sigma, double gain_) {
 
 }  // namespace
 
+AdapterPlan adapter_plan(const AdapterRecipe& r, int width, int height, bool fixed_tiles) {
+    SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
+    const bool enlarge = std::max(width, height) < r.min_long_side;
+    const Axis ax = plan_axis(enlarge ? fit(r.min_long_side, width, width, height) : width, r, fixed_tiles),
+               ay = plan_axis(enlarge ? fit(r.min_long_side, height, width, height) : height, r, fixed_tiles);
+    return {padded(fit(r.first_long_side, width, width, height)), padded(fit(r.first_long_side, height, width, height)),
+            padded(ax.tile), padded(ay.tile), static_cast<int>(ax.pos.size() * ay.pos.size())};
+}
+
 void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const float* rgb, int width, int height,
                       const AdapterColorizeOptions& o, float* ab, AdapterColorizeStats* stats) {
     SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
@@ -274,12 +288,9 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
         for (int x = 0; x < width; ++x, p += 3)
             grey.row(y)[x] = std::clamp((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f);
     });
-    auto fit = [&](int side, int n) {  // n of the picture's sides when its long side becomes `side`
-        return std::max(16, static_cast<int>(std::nearbyint(static_cast<double>(n) * side / std::max(width, height))));
-    };
     const bool enlarge = std::max(width, height) < r.min_long_side;
     if (enlarge) {
-        Plane big(fit(r.min_long_side, width), fit(r.min_long_side, height));
+        Plane big(fit(r.min_long_side, width, width, height), fit(r.min_long_side, height, width, height));
         const Enlarged e(grey, big.w, big.h);
         rows(big.h, [&](int y) {
             e.row(y, 0, big.w, big.row(y));
@@ -293,9 +304,8 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     st.tiles = cols * nrows, st.tile_w = ax.tile, st.tile_h = ay.tile;
 
     // 1: the whole picture, small and grey: the model chooses the colours
-    const int sw = fit(r.first_long_side, width), sh = fit(r.first_long_side, height);
-    auto padded = [](int v) { return static_cast<size_t>((v + 15) / 16 * 16); };
-    Step step(tr, vae, std::max(padded(sw) * padded(sh), padded(ax.tile) * padded(ay.tile)));
+    const int sw = fit(r.first_long_side, width, width, height), sh = fit(r.first_long_side, height, width, height);
+    Step step(tr, vae, static_cast<size_t>(std::max(padded(sw) * padded(sh), padded(ax.tile) * padded(ay.tile))));
     check_cancel(current_cancel());
     Stopwatch part;
     Plane soft_a(sw, sh), soft_b(sw, sh);

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
+#include "hash.h"
 #include "image_io.h"
 #include "linear_backend.h"
 #include "upscaler.h"
@@ -549,7 +551,7 @@ const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
                                                  "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
-                                                 "vae-precision", "tile-pipeline"};
+                                                 "vae-precision", "tile-pipeline", "colorize-vae"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -730,7 +732,61 @@ struct SourceChroma {
     std::string model_id;
     float strength = 1.0f, tone = SRUP_COLORIZE_TONE;
     double load_s = 0, predict_s = 0;
+    // The colour model is an adapter of the upscaler: it colours the result instead, at the result's size.
+    bool adapter = false;
+    srup_adapter_info info{};
+    int tiles = 0;
 };
+
+// Whether the file given as a colour model is an adapter of the upscaler (another file is left to the colour model's
+// own loader to judge); an adapter this version cannot run is an error.
+bool is_adapter(const std::string& file, srup_adapter_info& info) {
+    srup_adapter_info_init(&info);
+    const srup_status s = srup_adapter_identify(upath(file).wstring().c_str(), &info);
+    if (s != SRUP_OK && s != SRUP_E_UNSUPPORTED_SETTING) return false;
+    api_check(s, "read the adapter");
+    return true;
+}
+
+std::string file_sha256(const std::string& file) {
+    std::ifstream f(upath(file), std::ios::binary);
+    if (!f) throw std::runtime_error("cannot read " + file);
+    Sha256 h;
+    std::vector<char> buf(size_t(4) << 20);
+    while (f.read(buf.data(), static_cast<std::streamsize>(buf.size())) || f.gcount() > 0)
+        h.update(buf.data(), static_cast<size_t>(f.gcount()));
+    return h.hex();
+}
+
+// Colours the picture `rgb` (interleaved float, W x H) with the adapter `file` beside the engine's model: c.ab at the
+// picture's own size. official_vae: for an engine that runs TAEF1.
+void predict_adapter_chroma(SourceChroma& c, srup_engine* eng, const std::string& file, const std::string& official_vae,
+                            srup_tiling tiling, const std::vector<float>& rgb, int W, int H) {
+    Stopwatch sw;
+    if (!c.load_s) {
+        const std::wstring vae = upath(official_vae).wstring();
+        api_check(srup_engine_set_adapter(eng, upath(file).wstring().c_str(), official_vae.empty() ? nullptr : vae.c_str(), g_ctrl_c),
+                  "load the adapter");
+        c.load_s = sw.seconds();
+    }
+    c.model_id = c.info.id;
+    c.aw = W, c.ah = H;
+    c.ab.resize(2 * static_cast<size_t>(W) * H);
+    srup_adapter_run_options ao;
+    srup_adapter_run_options_init(&ao);
+    ao.tiling = tiling == SRUP_TILING_GRID1024 ? SRUP_TILING_GRID1024 : SRUP_TILING_FITTED;
+    ao.user = &c.tiles;
+    ao.on_step = [](void* user, int32_t, int32_t total) { *static_cast<int*>(user) = total - 1; };
+    sw = Stopwatch();
+    api_check(srup_engine_colorize(eng, rgb.data(), W, H, &ao, c.ab.data(), c.ab.size(), g_ctrl_c), "colorize");
+    c.predict_s = sw.seconds();
+    srup_engine_memory m{};
+    m.size = sizeof m;
+    api_check(srup_engine_get_memory(eng, &m), "memory");
+    std::printf("colorize: adapter %s (%s), %d x %d in %d tiles, %.2f s (load %.2f s); engine peak %.2f GiB\n", c.info.name,
+                c.info.id, W, H, c.tiles, c.predict_s, c.load_s, m.peak / 1073741824.0);
+    std::fflush(stdout);
+}
 
 // The line about the local pass's batch and memory (srup_colorize_get_last).
 std::string local_pass_text(const srup_colorize_last& l) {
@@ -1024,6 +1080,8 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
+        if (chroma.adapter)
+            predict_adapter_chroma(chroma, eng, o.get("colorize"), o.get("colorize-vae"), g.tiling, fres, W, H);
         Stopwatch sa;
         srup_colorize_apply_options ao;
         srup_colorize_apply_options_init(&ao);
@@ -1050,7 +1108,14 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             x.source_name = in.c_str();  // the engine keeps the file name only
             x.source_sha256 = srup_image_sha256(img);
             std::string options;  // the colourisation is not part of the upscale: the record names it as an option
-            if (o.has("colorize")) {
+            if (chroma.adapter) {
+                char buf[192];
+                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"recipe\": \"%s\", \"recipe_version\": %d, \"tiles\": %d",
+                              chroma.strength, chroma.info.recipe, chroma.info.recipe_version, chroma.tiles);
+                options = "{\"colorize\": {\"model\": \"" + json_escape(chroma.model_id) + "\", " + buf + ", \"sha256\": \"" +
+                          file_sha256(o.get("colorize")) + "\"}}";
+                x.options_json = options.c_str();
+            } else if (o.has("colorize")) {
                 char buf[96];
                 std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"tone\": %.3g, \"local\": %d", chroma.strength,
                               chroma.tone, chroma.local ? 1 : 0);
@@ -1115,7 +1180,7 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
                 "blend %.2f s, write %.2f s, total %.2f s\n",
                 p.t_load, le.t_load, r.t_tiles, tt.bicubic / 1e3, tt.encode / 1e3, tt.predict / 1e3,
                 tt.decode / 1e3, r.t_blend, r.t_save, total_s);
-    if (o.has("colorize"))
+    if (o.has("colorize") && !chroma.adapter)
         std::printf("colorize: prediction %.1f ms, apply to %dx%d %.1f ms (in the blend time), strength %.2f, tone %.2f\n",
                     chroma.predict_s * 1e3, r.W, r.H, r.t_colorize_apply * 1e3, chroma.strength, chroma.tone);
     if (tt.tiles > 0)
@@ -1417,6 +1482,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
     // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
     SourceChroma chroma;
+    if (o.has("colorize") && is_adapter(o.get("colorize"), chroma.info)) {
+        for (const char* k : {"colorize-tone", "colorize-local", "colorize-local-batch", "colorize-after-run", "colorize-keep-loaded"})
+            if (o.has(k)) throw UsageError(std::string("--") + k + " is not for an adapter of the upscaler", false);
+        chroma.adapter = true;
+        chroma.strength = static_cast<float>(real_opt(o, "colorize-strength", 1.0, 0.0, 2.0));
+    }
     // --colorize-after-run (a test of the application's order): the chroma predicted after the upscale, with the
     // upscaler and its working memory still on the card
     const std::function<void()> colorize_now = [&] {
@@ -1426,7 +1497,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
                     local_pass_text(chroma.last).c_str());
         std::fflush(stdout);
     };
-    if (o.has("colorize") && !o.has("colorize-after-run")) colorize_now();
+    if (o.has("colorize") && !chroma.adapter && !o.has("colorize-after-run")) colorize_now();
     const LoadedEngine le = load_engine(o, s);
     const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, o.positional[0], o.positional[1], out_type, chroma,
                                             colorize_now);
@@ -1858,13 +1929,45 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
     return 0;
 }
 
+// colorize --model <adapter>: the picture coloured at its own size by an adapter of the upscaler.
+int colorize_with_adapter(const Opts& o, SourceChroma& c, const srup_image* img) {
+    for (const char* k : {"input-size", "tone", "local", "local-batch", "profile", "dump-features"})
+        if (o.has(k)) throw UsageError(std::string("--") + k + " is not for an adapter of the upscaler", false);
+    const std::string tl = o.get("tiling", "fitted");
+    if (tl != "fitted" && tl != "grid1024") throw UsageError("--tiling takes fitted or grid1024 here", false);
+    const int W = srup_image_width(img), H = srup_image_height(img), reps = static_cast<int>(int_opt(o, "reps", 1, 1, 1000));
+    api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
+    SetConsoleCtrlHandler(on_ctrl_c, TRUE);
+    UpscaleSetup s = upscale_setup(Opts{});
+    s.int8 = o.get("int8", s.int8);
+    s.gpus = {static_cast<int>(int_opt(o, "gpu", 0, 0, 63))};
+    const LoadedEngine le = load_engine(o, s);
+    const uint8_t* src = srup_image_rgb8(img);
+    std::vector<float> f(static_cast<size_t>(W) * H * 3);
+    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
+    for (int r = 0; r < reps; ++r)
+        predict_adapter_chroma(c, le.eng.get(), o.get("model"), o.get("official-vae"),
+                               tl == "grid1024" ? SRUP_TILING_GRID1024 : SRUP_TILING_FITTED, f, W, H);
+    srup_colorize_apply_options ao;
+    srup_colorize_apply_options_init(&ao);
+    ao.strength = static_cast<float>(real_opt(o, "strength", 1.0, 0.0, 2.0));
+    api_check(srup_colorize_apply(c.ab.data(), W, H, &ao, f.data(), W, H), "apply");
+    write_rgb_png(o.positional[1], f, W, H);
+    if (o.has("dump")) {
+        SafeTensorsWriter w;
+        w.add_f32("ab", {2, H, W}, c.ab);
+        w.write(upath(o.get("dump")));
+    }
+    return 0;
+}
+
 // Colourisation of one black-and-white picture (no upscaling): the model's chroma at the input size, put on the
 // picture's own lightness, saved as an 8-bit PNG (rounded to nearest). --dump writes the chroma (ab, 2 x S x S) and
 // the colourised picture in float (out, H x W x 3) for the comparison with the reference; --reps times the
 // prediction; --profile adds the time of each part (with a synchronisation after each).
 int cmd_colorize(const std::vector<std::string>& args) {
     const Opts o = parse_opts("colorize", args, {"profile"}, {"model", "gpu", "input-size", "strength", "tone", "local", "local-batch", "dump", "reps", "dump-features",
-                                                          "ab-in"});
+                                                          "ab-in", "transformer", "vae", "official-vae", "int8", "tiling"});
     if (o.positional.size() != 2) throw UsageError("colorize needs <in> <out.png>");
     require_png_output(o.positional[1]);
     refuse_to_overwrite_input(o.positional[0], o.positional[1]);
@@ -1879,6 +1982,9 @@ int cmd_colorize(const std::vector<std::string>& args) {
     const int W = srup_image_width(img), H = srup_image_height(img);
     Stopwatch sw;
     if (o.has("ab-in")) return colorize_with_saved_chroma(o, img);
+    if (SourceChroma c; is_adapter(o.need("model"), c.info)) return colorize_with_adapter(o, c, img);
+    for (const char* k : {"transformer", "vae", "official-vae", "int8", "tiling"})
+        if (o.has(k)) throw UsageError(std::string("--") + k + " is for an adapter of the upscaler only", false);
     srup_colorize_model* m = nullptr;
     api_check(srup_colorize_model_load(upath(o.need("model")).wstring().c_str(), device, &m), "load the colour model");
     std::unique_ptr<srup_colorize_model, void (*)(srup_colorize_model*)> m_owner(m, srup_colorize_model_destroy);
@@ -2053,8 +2159,8 @@ private:
     std::map<std::string, std::vector<float>> kept_;
 };
 
-// adapter-colorize (a test command until the engine's interface has adapters): colours a black-and-white picture at its
-// own size by an adapter's recipe. --dump-passes writes each pass's input, latents, output and a*b*.
+// adapter-colorize (a test command; `colorize --model <adapter>` is the same through the C interface): colours a
+// black-and-white picture at its own size by an adapter's recipe. --dump-passes writes each pass's input, latents, output and a*b*.
 int cmd_adapter_colorize(const std::vector<std::string>& args) {
     const Opts o = parse_opts("adapter-colorize", args, {"fixed-tiles", "no-graphs"},
                               {"adapter", "transformer", "vae", "int8", "attention", "vae-precision", "gpu", "dump", "dump-passes",
@@ -2139,6 +2245,7 @@ void usage() {
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
+        "                    [--colorize <adapter.safetensors> [--colorize-strength 0..2] [--colorize-vae <official VAE>]]\n"
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
@@ -2166,6 +2273,8 @@ void usage() {
         "      upscale, with the upscaler still loaded; --colorize-keep-loaded keeps the colour model loaded through the\n"
         "      upscale and predicts once more after it (tests). The record names the colour model, strength, tone and local\n"
         "      pass (with its batch).\n"
+        "      --colorize with an adapter of the 4B model: the upscaler itself colours the finished result, at its full\n"
+        "      size, in about as many steps as the upscale has tiles; --colorize-vae is needed when --vae is TAEF1.\n"
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"
         "                    restores the colours of a faded print (no upscaling)\n"
@@ -2173,6 +2282,10 @@ void usage() {
         "                    [--tone 0.5] [--local auto|0|1] [--strength 1] [--dump <ab.safetensors>] [--reps N] [--profile]\n"
         "                    [--dump-features <f.safetensors>]\n"
         "                    colours a black-and-white picture (no upscaling)\n"
+        "  srupscale-cli colorize <in> <out.png> --model <adapter.safetensors> --transformer <4B file> --vae <file>\n"
+        "                    [--official-vae <file>] [--int8 fused|dequant] [--tiling fitted|grid1024] [--gpu <index>]\n"
+        "                    [--strength 1] [--dump <ab.safetensors>] [--reps N]\n"
+        "                    the same with an adapter of the 4B model, at the picture's own size\n"
         "  srupscale-cli colorize <in> <out.png> --ab-in <ab.safetensors> [--strength 1] [--dump <f.safetensors>]\n"
         "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
@@ -2186,7 +2299,7 @@ void usage() {
         "  srupscale-cli adapter-colorize <in> <out.png> --adapter <file> --transformer <file> --vae <file> [--int8 fused|dequant]\n"
         "                    [--fixed-tiles] [--dump <ab.safetensors>] [--dump-passes <folder>] [--check-upscale <picture>]\n"
         "                    [--vae-precision fp16|bf16] [--attention ...] [--gpu <index>] [--reps N] [--no-graphs]\n"
-        "                    a test: colours a black-and-white picture at its size with an adapter of the 4B model\n"
+        "                    a test: the same past the C interface, with each pass's values and checks of the upscale\n"
         "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
         "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"

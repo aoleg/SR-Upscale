@@ -84,6 +84,7 @@ namespace winrt::SRUpscale::implementation
         if (replacing)
         {
             StopPreview();
+            StopColoring();
             m_work.clear();
             m_sizeById.clear();
             m_current = 0;
@@ -200,6 +201,15 @@ namespace winrt::SRUpscale::implementation
         // The same model with the other VAE precision: loaded again (a model chosen above is loaded with it already).
         if (!vaeNote.empty() && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
 
+        // The colour entry it was made with is not here: the colour step stays off, and its download is offered.
+        std::wstring colorNote;
+        DownloadFile const* colorFile = nullptr;
+        if (s.options.colorRestore != ColorRestoreMode::Never && SelectedColorKind() == ColorKind::Missing)
+        {
+            colorNote = std::wstring(StrF(L"MsgColorModelMissing", {MissingColorName(s.options.colorModel)}));
+            colorFile = FindDownload(s.options.colorModel);
+        }
+
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
@@ -218,9 +228,12 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + engineNote;
-        ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
-                           {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + engineNote;
+        std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
+                                                                          {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
+        if (colorFile && !DownloadState(*colorFile))
+            actions.insert(actions.begin(), {StrF(L"MsgColorModelDownload", {DownloadName(*colorFile)}), [this, colorFile] { StartDownload(*colorFile); }});
+        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()
@@ -262,6 +275,7 @@ namespace winrt::SRUpscale::implementation
         item->outputPath.clear();
         item->resultKey.clear();
         item->tileDone = item->tileCount = 0;
+        StopColoringOf(id);
         m_work.erase(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
