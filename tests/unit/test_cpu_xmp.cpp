@@ -212,3 +212,16 @@ TEST(exif_sub_ifd_gets_the_result_size)
     CHECK(r.exif[36] == (640 & 0xFF) && r.exif[37] == (640 >> 8));
     CHECK(r.exif[66] == (480 & 0xFF) && r.exif[67] == (480 >> 8));
 }
+
+// An orientation stored as LONG is applied to the pixels, so the copy must say 1, like one stored as SHORT.
+TEST(exif_orientation_stored_as_long_is_applied_and_reset)
+{
+    for (uint32_t type : {3u, 4u})
+    {
+        SourceMetadata m;
+        m.exif = ExifWithOneEntry(0x0112, type, 6);
+        CHECK(exif_block_orientation(m.exif) == 6);
+        ResultMetadata const r = result_metadata(m, 640, 480);
+        CHECK(exif_block_orientation(r.exif) == 1);
+    }
+}
