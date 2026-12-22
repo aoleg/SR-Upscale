@@ -273,6 +273,7 @@ namespace winrt::SRUpscale::implementation
             m_imageId = 0;
         }
         MessageBar().IsOpen(false);
+        m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
         ShowItem(id);
         UpdateQueueSummary();
