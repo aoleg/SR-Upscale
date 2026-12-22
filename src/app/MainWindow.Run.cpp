@@ -908,7 +908,7 @@ namespace winrt::SRUpscale::implementation
         if (e.Ok())
         {
             RefreshModelMemory();
-            if (id == m_current && OptionsFor(id).colorFix == ColorFix::AdaIN) ResyncAfter(true); // exact statistics now
+            ResyncComplete(id);
             m_pipeline.RunEnded(id, true, SaveResult(id));
             return PumpRun(); // the PNG is written behind while the next file runs
         }
@@ -1850,6 +1850,19 @@ namespace winrt::SRUpscale::implementation
         if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
     }
 
+    // The patches composed as the tiles finished have AdaIN's statistics of the tiles there by then, and Flash's colour
+    // correction only where the tiles around them were there too: with every tile, the picture is composed once more, so
+    // that it is the saved result.
+    void MainWindow::ResyncComplete(uint64_t id)
+    {
+        auto it = m_work.find(id);
+        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+        srup_grid const& g = it->second.job->Grid();
+        if (g.tile_count < 2 || it->second.job->TilesDone() < g.tile_count) return;
+        ModelFile const* model = SelectedModel();
+        if (OptionsFor(id).colorFix == ColorFix::AdaIN || (model && model->info.variant == SRUP_VARIANT_FLASH)) ResyncAfter(true);
+    }
+
     // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown,
     // over the part in view (all of it when that is small: a few milliseconds), without Sharpen; the exact patches
     // follow on the same compositor thread, so they always land after it.
@@ -2121,7 +2134,8 @@ namespace winrt::SRUpscale::implementation
             OnRunTile(id, t, false);
             if (id == m_current) UpdateRunEstimate();
         };
-        callbacks.done = [this, order](EngineError const& e) {
+        callbacks.done = [this, id, order](EngineError const& e) {
+            ResyncComplete(id); // also when stopped after its last tile
             if (order != m_previewOrder) return; // replaced or stopped
             m_previewRequest = 0;
             m_previewOrder = nullptr;

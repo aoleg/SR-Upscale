@@ -345,6 +345,8 @@ namespace winrt::SRUpscale::implementation
         // keepShown: the old side stays until the new patches cover it; recolor: first the instant answer from
         // m_afterPlain (PostRecolor), then the exact patches.
         void ResyncAfter(bool keepShown = false, bool recolor = false);
+        // The shown file once every tile is there: what the patches so far could not have is composed now.
+        void ResyncComplete(uint64_t id);
         void PostRecolor();
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
