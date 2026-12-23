@@ -56,6 +56,7 @@ namespace srup_app
     std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint,
                                 AdapterFields const* adapter = nullptr, bool afterTone = false);
     // The record's "tone" object: {"model": ..., "highlights": ..., "shadows": ..., "recipe": ..., "recipe_version": ..., "sha256": ...}.
+    // "before_upscale": true, for earlier builds laid the tones on the finished upscale.
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows);
 
     // The colour models of a folder, loaded on the CPU (device -1): no CUDA context, no GPU memory, nothing to release

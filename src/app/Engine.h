@@ -32,8 +32,10 @@ namespace srup_app
     EngineImage LoadEngineImage(EngineApi const& api, std::wstring const& path, EngineError& error);
     EngineImage EngineImageFromPixels(EngineApi const& api, int32_t width, int32_t height, srup_pixel_format format,
                                       void const* pixels, size_t stride, EngineError& error);
-    // The picture with its tones recovered in full: what a colorizer looks at (a burnt-out sky would stay white).
-    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, EngineError& error);
+    // The picture with its tones recovered: as far as the sliders say it is what the engine upscales; in full (1 and 1) it is
+    // what a colorizer looks at (a burnt-out sky would stay white).
+    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
+                            double shadows, EngineError& error);
 
     // One image with one set of pixel-affecting settings and its tile cache (engine API section 2). Lives in host
     // memory only, so it outlasts an Eject. Blending and tile reads work from any thread, also during a run.
@@ -176,7 +178,6 @@ namespace srup_app
             std::shared_ptr<EngineJob> job; // with every tile
             std::wstring adapter;           // the adapter's file; put beside the model at its first use and kept there
             std::wstring officialVae;       // for a model loaded with TAEF1
-            Fields tone;                    // Recover tones is on: the colours are chosen on the result healed in full
             srup_tiling tiling = SRUP_TILING_FITTED;
             std::shared_ptr<LiveChroma> live; // filled while it runs; may be null
             int32_t focusX = -1, focusY = -1; // the tiles nearest this point of the result first
@@ -196,7 +197,7 @@ namespace srup_app
         {
             EngineImage picture;
             std::wstring adapter, officialVae; // as ColorizeRequest's
-            PendingFields tone;                // as ColorizeRequest's; those of a MakeFields queued before will do
+            PendingFields tone;                // Recover tones is on: it is shown the picture healed in full
         };
         uint64_t FirstColors(FirstColorsRequest request, std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done);
         // Takes the adapters off the card when it holds one that is not among these files (no longer selected), after the

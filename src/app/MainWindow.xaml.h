@@ -250,11 +250,23 @@ namespace winrt::SRUpscale::implementation
         std::vector<srup_app::DownloadFile const*> OfferedUpscalers(bool firstRunOnly) const;
 
         // Upscaling (MainWindow.Run.cpp).
+        // The job of a file being made anew, of its input with the tones recovered (HealJob), and who waits for it.
+        struct Healing
+        {
+            std::shared_ptr<srup_app::EngineJob> job; // the one it replaces
+            std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
+        };
         struct ItemWork
         {
             srup_app::EngineImage source;              // the file as the engine read it (hash, metadata)
-            srup_app::EngineImage input;               // after the pre-resize
+            srup_app::EngineImage input;               // after the pre-resize; the photo's own tones, whatever Recover tones does
             std::shared_ptr<srup_app::EngineJob> job;  // the tiles
+            // Recover tones comes before the upscale. The job is made for the adapter `toneId` ("": none); until that has made
+            // its pass, `toned` is empty, and the job says only which tiles there will be: none is computed (JobWaits). Then
+            // HealJob makes the job anew, of `input` with `toned` laid on as far as `options` say.
+            std::string toneId;
+            srup_app::Engine::Fields toned;
+            std::shared_ptr<Healing> healing;
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
             srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
@@ -295,11 +307,13 @@ namespace winrt::SRUpscale::implementation
             srup_app::EngineError passFailed; // in a run: why this file gets no result
             bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
         };
-        // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
+        // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
+        // tones the job is made for.
         struct ColorizePrepared
         {
             double residue = -1;
             srup_app::ChromaMaps chroma;
+            std::string toneId;
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
         struct AutoPrepared
@@ -324,6 +338,7 @@ namespace winrt::SRUpscale::implementation
         void LoadColorModels();
         void UpdateColorUi();
         void UpdateToneUi(); // Recover tones: its controls, and why they are off
+        void OnToneStrengthChanged(); // Highlights or Shadows: other tiles, a moment after the last change
         void OnColorStepsChanged(); // another choice in Recover tones or Restore colors
         void EnsureColorEstimate(uint64_t id);
         void EstimateColors(uint64_t id); // the colour models' part of it
@@ -342,7 +357,8 @@ namespace winrt::SRUpscale::implementation
         srup_app::Adapters::Entry const* SelectedAdapter() const; // the one in use, or nullptr
         srup_app::Adapters::Entry const* SelectedRestorer() const; // the same for a restoration adapter
         bool AdaptersRun() const;                                 // the 4B model and a card are there for one
-        // Recover tones: the adapter the settings mean (nullptr: not installed), and the one in use (on, and it runs).
+        // Recover tones: the adapter the settings mean (nullptr: not installed), and the one in use (on, not 0 and 0, and it
+        // runs).
         srup_app::Adapters::Entry const* InstalledTone() const;
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
@@ -355,6 +371,13 @@ namespace winrt::SRUpscale::implementation
         };
         double RestoredWeight(srup_app::UpscaleOptions const& o, ItemWork& w, bool now); // negative: not known yet
         srup_app::Adapters::Entry const* TonePass(uint64_t id);
+        static bool JobWaits(ItemWork const& w) { return w.job && !w.toneId.empty() && !w.toned; } // for its tones: no tiles before
+        // Sees to it that the job of `id` is of the photo with its tones recovered: the pass, if it is still to be made, then
+        // HealJob, the job made anew on a worker thread. `then` runs on the UI thread.
+        void WithTones(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
+        void HealJob(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
+        void OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<srup_app::EngineJob> const& job,
+                         srup_app::Engine::Fields const& fields, srup_app::EngineError const& e);
         srup_app::Adapters::Entry const* RestorePass(uint64_t id, bool now = false);
         std::vector<Pass> PassesFor(uint64_t id, bool now = false);
         bool NeedsPass(uint64_t id);
@@ -362,7 +385,8 @@ namespace winrt::SRUpscale::implementation
         std::string ColorKey(uint64_t id, std::string const& adapter); // of ItemWork::chroma, overlay and fields
         srup_app::Engine::PendingFields FieldsToCome(uint64_t id, std::string const& key);
         void EnsurePasses(uint64_t id); // the picture shown: by themselves, before its tiles
-        void StartPasses(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
+        // `tones`: `then` runs once the first of them, the tones, is there, whatever comes of the other.
+        void StartPasses(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false, bool tones = false);
         void AddPass(srup_app::ColorStep& color, Pass const& pass, srup_app::Engine::Fields const& fields, srup_app::UpscaleOptions const& o,
                      double weight) const;
         std::wstring MissingColorName(std::string const& id) const;
@@ -651,6 +675,9 @@ namespace winrt::SRUpscale::implementation
         int32_t m_writesMeasured = 0;
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
         size_t m_runSkipped = 0;
+        // What the last run says when files of it have no result, and the picture and settings it is shown for: until another
+        // picture or other settings, the next add or run.
+        std::wstring m_runNote, m_runNoteKey;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already
@@ -688,6 +715,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         std::wstring m_sharpKey; // the Sharpen the "after" side shows
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
+        bool m_tonesMoved = false; // its next tick is for other tiles too
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;
         std::shared_ptr<srup_app::TileOrder> m_previewOrder;

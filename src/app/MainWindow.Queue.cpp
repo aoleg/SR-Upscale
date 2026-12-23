@@ -220,6 +220,7 @@ namespace winrt::SRUpscale::implementation
         // Tree copies found beside their sources were not scanned: said in the status line, ahead of the estimate,
         // until the next add or run.
         m_scanNote.clear();
+        m_runNote.clear();
         if (!plan.copies.empty())
             m_scanNote = plan.copies.size() == 1 ? std::wstring(StrF(L"StatusCopyLeftOut", {FileName(plan.copies.front())}))
                                                  : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));

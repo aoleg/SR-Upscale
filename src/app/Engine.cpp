@@ -61,11 +61,12 @@ namespace srup_app
         }
     }
 
-    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, EngineError& error)
+    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
+                            double shadows, EngineError& error)
     {
         int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
         std::vector<float> rgb = FloatPixels(api, picture.get());
-        HealInFull(api, tone, rgb, w, h);
+        ApplyToneStep({api.srup_tone_apply, tone, highlights, shadows}, rgb.data(), w, h, {});
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
         return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
@@ -537,7 +538,6 @@ namespace srup_app
         blend.pixels = rgb.data();
         blend.stride = size_t(g.output_width) * 12;
         if (EngineError const e = request.job->Blend(blend, token); !e.Ok()) return e;
-        if (request.tone) HealInFull(m_api, request.tone, rgb, g.output_width, g.output_height);
 
         auto planes = std::make_shared<ChromaPlanes>();
         planes->width = g.output_width;

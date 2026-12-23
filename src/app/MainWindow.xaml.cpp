@@ -420,7 +420,9 @@ namespace winrt::SRUpscale::implementation
         if (m_loading) return;
         Ctx().settings.options.tone = ToneSwitch().IsOn();
         UpdateToneUi();
+        DropStaleJobs(); // the tones come before the upscale: other tiles
         OnColorStepsChanged();
+        OnJobOptionsChanged();
     }
 
     void MainWindow::OnToneDownloadClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(true, false, PageGroup::Tones); }
@@ -521,6 +523,7 @@ namespace winrt::SRUpscale::implementation
         else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
+        else if (slider == ToneHighlightsSlider() || slider == ToneShadowsSlider()) OnToneStrengthChanged();
         else OnPostOptionsChanged();
     }
 
@@ -546,6 +549,7 @@ namespace winrt::SRUpscale::implementation
             if (auto self = weak.get()) self->SyncValueControls();
         });
         if (box == CreativityValueBox()) OnJobOptionsChanged();
+        else if (box == ToneHighlightsValueBox() || box == ToneShadowsValueBox()) OnToneStrengthChanged();
         else OnPostOptionsChanged();
     }
 

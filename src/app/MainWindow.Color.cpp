@@ -65,7 +65,8 @@ namespace winrt::SRUpscale::implementation
 
     Adapters::Entry const* MainWindow::ToneAdapter() const
     {
-        return Ctx().settings.options.tone && AdaptersRun() ? InstalledTone() : nullptr;
+        auto const& o = Ctx().settings.options;
+        return o.tone && (o.toneHighlights > 0 || o.toneShadows > 0) && AdaptersRun() ? InstalledTone() : nullptr;
     }
 
     bool MainWindow::AdaptersRun() const
@@ -117,12 +118,16 @@ namespace winrt::SRUpscale::implementation
         return residue < 0 ? -1 : residue <= kBwResidueMax ? 0 : 1;
     }
 
-    // The adapter that recovers the tones of a file, the first step of all: whatever comes after it, colours or their
-    // restoration, is made of the photo healed.
+    // The adapter that recovers the tones of a file, the first step of all: whatever comes after it, the upscale, colours or
+    // their restoration, is made of the photo healed. A file with a job has the one the job was made for, also when the
+    // setting is changed during its run.
     Adapters::Entry const* MainWindow::TonePass(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
-        return item && !item->viewOnly && item->kind == ItemKind::Picture && m_work.count(id) ? ToneAdapter() : nullptr;
+        auto it = m_work.find(id);
+        if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
+        if (!it->second.job) return ToneAdapter();
+        return !it->second.toneId.empty() && AdaptersRun() ? m_adapters->Find(it->second.toneId) : nullptr;
     }
 
     // The adapter that restores its faded colours. Whether they are faded is judged on the photo as it is.
@@ -153,7 +158,7 @@ namespace winrt::SRUpscale::implementation
     {
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture) return 0;
-        int32_t const tone = ToneAdapter() ? 1 : 0;
+        int32_t const tone = (m_work.count(id) ? TonePass(id) : ToneAdapter()) ? 1 : 0;
         if (!SelectedRestorer() || Ctx().settings.options.colorRestore == ColorRestoreMode::Never) return tone;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || RestoredWeight(OptionsFor(id), it->second, false) < 0) return tone + 1;
@@ -279,9 +284,7 @@ namespace winrt::SRUpscale::implementation
     {
         Adapters::Entry const* adapter = SelectedAdapter();
         auto it = m_work.find(id);
-        // The colours are chosen on the picture with its tones recovered: that pass comes first.
-        Adapters::Entry const* const tone = TonePass(id);
-        if (!adapter || !m_engine || it == m_work.end() || !it->second.job || (tone && !it->second.fields.count(tone->info.id)))
+        if (!adapter || !m_engine || it == m_work.end() || !it->second.job || JobWaits(it->second))
         {
             EngineError e;
             e.status = SRUP_CANCELLED;
@@ -308,7 +311,6 @@ namespace winrt::SRUpscale::implementation
 
         Engine::ColorizeRequest request;
         request.job = job;
-        if (tone) request.tone = it->second.fields[tone->info.id];
         request.adapter = adapter->path;
         request.officialVae = m_catalog.vae.path; // used only when the model runs with Fast VAE
         request.tiling = Ctx().settings.tiling == Tiling::Grid1024 ? SRUP_TILING_GRID1024 : SRUP_TILING_FITTED;
@@ -382,7 +384,7 @@ namespace winrt::SRUpscale::implementation
     // of one that fails. Each is one step on the input, a fraction of a second whatever the scale; what it gives goes to the
     // file's work (ItemWork::fields), and from there on every control works without the graphics card. The same pass asked
     // for twice runs once.
-    void MainWindow::StartPasses(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun)
+    void MainWindow::StartPasses(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun, bool tones)
     {
         auto it = m_work.find(id);
         std::vector<Pass> missing = PassesFor(id, true);
@@ -399,8 +401,9 @@ namespace winrt::SRUpscale::implementation
         for (Pass const& pass : missing)
         {
             std::function<void(EngineError const&)> waiter;
-            if (then)
-                waiter = [then, told, last = &pass == &missing.back()](EngineError const& e) {
+            bool const last = tones ? pass.adapter->info.kind == SRUP_ADAPTER_TONE : &pass == &missing.back();
+            if (then && (last || !tones))
+                waiter = [then, told, last](EngineError const& e) {
                     if (*told || (e.Ok() && !last)) return;
                     *told = true;
                     then(e);
@@ -463,6 +466,7 @@ namespace winrt::SRUpscale::implementation
         run->waiters.clear();
         if (waiters.empty() && !result.Ok() && !result.Cancelled()) ShowMessage(ColoringErrorText(result), InfoBarSeverity::Error);
         for (auto const& fn : waiters) fn(result);
+        if (result.Ok()) HealJob(run->item); // the tones: now its tiles can be computed
         if (run->item == m_current)
         {
             SyncAfter();
@@ -470,6 +474,104 @@ namespace winrt::SRUpscale::implementation
         }
         ReleaseWork(run->item); // as in OnColored
         UpdateColoringUi();
+    }
+
+    void MainWindow::WithTones(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun)
+    {
+        auto it = m_work.find(id);
+        if (it == m_work.end() || !JobWaits(it->second) || it->second.fields.count(it->second.toneId)) return HealJob(id, std::move(then));
+        if (!TonePass(id))
+        {
+            EngineError e; // its file was removed since
+            e.status = SRUP_E_NOT_FOUND;
+            e.message = "the tone adapter is not installed";
+            e.pass = true;
+            DispatcherQueue().TryEnqueue([then, e] { then(e); }); // posted: a run's pump must not be re-entered
+            return;
+        }
+        StartPasses(id, [this, id, then](EngineError const& e) {
+            if (e.Ok()) HealJob(id, then);
+            else then(e);
+        }, ofRun, true);
+    }
+
+    void MainWindow::HealJob(uint64_t id, std::function<void(EngineError const&)> then)
+    {
+        auto it = m_work.find(id);
+        if (it == m_work.end() || !it->second.job || (JobWaits(it->second) && !it->second.fields.count(it->second.toneId)))
+        {
+            EngineError e;
+            e.status = SRUP_CANCELLED; // gone, or without its pass
+            if (then) then(e);
+            return;
+        }
+        ItemWork& w = it->second;
+        if (!JobWaits(w))
+        {
+            if (then) then({});
+            return;
+        }
+        if (w.healing)
+        {
+            if (then) w.healing->waiters.push_back(std::move(then));
+            return;
+        }
+        auto healing = std::make_shared<Healing>();
+        healing->job = w.job;
+        if (then) healing->waiters.push_back(std::move(then));
+        w.healing = healing;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
+           EngineImage input, Engine::Fields fields, double highlights, double shadows) -> fire_and_forget {
+            co_await resume_background();
+            EngineApi const& api = Ctx().engine;
+            EngineError e;
+            std::shared_ptr<EngineJob> job;
+            try
+            {
+                srup_job_settings js{};
+                api.srup_job_settings_init(&js);
+                EngineImage const healed = HealedImage(api, input, fields, highlights, shadows, e);
+                if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
+                if (e.Ok()) job = EngineJob::Create(api, healed, js, e);
+            }
+            catch (std::bad_alloc const&)
+            {
+                e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+            }
+            e.pass = true;
+            dispatcher.TryEnqueue([weak, id, healing, job, fields, e] {
+                if (auto self = weak.get()) self->OnJobHealed(id, healing, job, fields, e);
+            });
+        }(get_weak(), DispatcherQueue(), id, healing, w.input, w.fields[w.toneId], w.options.toneHighlights, w.options.toneShadows);
+    }
+
+    void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job,
+                                 Engine::Fields const& fields, EngineError const& e)
+    {
+        if (m_closing) return;
+        EngineError result = e;
+        auto it = m_work.find(id);
+        if (it == m_work.end() || it->second.healing != healing) result.status = SRUP_CANCELLED; // another job is made by now
+        else
+        {
+            ItemWork& w = it->second;
+            w.healing = nullptr;
+            if (result.Ok())
+            {
+                for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
+                    if (c->job == w.job) c->job = job;
+                w.job = job;
+                w.toned = fields;
+            }
+            else w.passDeclined.insert(w.toneId); // not again by itself
+        }
+        auto const waiters = std::move(healing->waiters);
+        healing->waiters.clear();
+        if (waiters.empty() && !result.Ok() && !result.Cancelled()) ShowMessage(ColoringErrorText(result), InfoBarSeverity::Error);
+        for (auto const& fn : waiters) fn(result);
+        if (!result.Ok() || id != m_current) return;
+        SyncAfter();
+        UpdatePreview();
     }
 
     // The passes of the picture shown, by themselves: with the model loaded and nothing running, before its tiles, and not
