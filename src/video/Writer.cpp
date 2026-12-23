@@ -825,7 +825,12 @@ namespace srup_video
                 else
                     flags += "+skip_trailer";
                 av_dict_set(&mo, "movflags", flags.c_str(), 0);
-                if (opt_.append) av_dict_set_int(&mo, "fragment_index", std::max(1, opt_.nextFragmentIndex), 0);
+                if (opt_.append)
+                {
+                    av_dict_set_int(&mo, "fragment_index", std::max(1, opt_.nextFragmentIndex), 0);
+                    // The file has its timecode track already; made again it would take the number of the chapter track left out here.
+                    av_dict_set_int(&mo, "write_tmcd", 0, 0);
+                }
             }
             else
             {
