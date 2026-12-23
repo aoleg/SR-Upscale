@@ -112,6 +112,13 @@ namespace winrt::SRUpscale::implementation
         return back;
     }
 
+    // Whether unfinished colours are still those of a version: a side that shows them can come back only then.
+    bool MainWindow::PartThere(ItemWork const& w, uint64_t part)
+    {
+        auto has = [&](Version const& v) { return std::any_of(v.parts.begin(), v.parts.end(), [&](auto const& p) { return p.second->id == part; }); };
+        return !part || has(w) || std::any_of(w.kept.begin(), w.kept.end(), has);
+    }
+
     // The "after" side on screen, before another state of the settings takes its place: kept when it is whole.
     void MainWindow::KeepSide()
     {
@@ -121,8 +128,9 @@ namespace winrt::SRUpscale::implementation
         // of this picture, not of the one shown before it
         if (it == m_work.end() || (it->second.job != job && std::none_of(it->second.kept.begin(), it->second.kept.end(), [&](Version const& v) { return v.job == job; })))
             return;
+        if (!PartThere(it->second, m_afterPart)) return; // the same settings, whose colours have just been finished
         std::erase_if(m_sides, [&](AfterSide const& s) { return s.signature == m_afterSignature; });
-        m_sides.push_back({m_afterSignature, m_plainKey, m_sharpKey, m_afterJob, m_after, m_plainKey.empty() ? nullptr : m_afterPlain});
+        m_sides.push_back({m_afterSignature, m_plainKey, m_sharpKey, m_afterJob, m_afterPart, m_after, m_plainKey.empty() ? nullptr : m_afterPlain});
         TrimVersions();
     }
 
@@ -147,6 +155,7 @@ namespace winrt::SRUpscale::implementation
         m_sharpKey = std::move(side.sharpKey);
         m_afterWhole = true;
         m_afterJob = w.job;
+        m_afterPart = side.part;
         m_renderer->SetAfter(m_after);
         RequestRender();
         return true;
@@ -194,6 +203,8 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         ItemWork& w = it->second;
+        auto dropGone = [&] { std::erase_if(m_sides, [&](AfterSide const& s) { return s.job.expired() || !PartThere(w, s.part); }); };
+        dropGone();
         size_t const most = size_t(std::max(0, Ctx().settings.earlierVersions));
         if (w.kept.size() > most) w.kept.erase(w.kept.begin(), w.kept.end() - std::ptrdiff_t(most));
         if (m_sides.size() > most) m_sides.erase(m_sides.begin(), m_sides.end() - std::ptrdiff_t(most));
@@ -222,7 +233,7 @@ namespace winrt::SRUpscale::implementation
                     return std::none_of(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->part == p.second; });
                 });
         }
-        std::erase_if(m_sides, [](AfterSide const& s) { return s.job.expired(); });
+        dropGone();
         if (none())
         {
             if (m_versionTimer) m_versionTimer.Stop();
