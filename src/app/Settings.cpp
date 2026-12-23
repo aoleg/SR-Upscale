@@ -243,7 +243,6 @@ namespace srup_app
         kv("color_model", s.options.colorModel);
         kd("keep_tint", s.options.keepTint);
         kb("tone", s.options.tone);
-        kv("tone_model", s.options.toneModel);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
         kv("resize_mode", ResizeName(s.options.resize.mode));
@@ -344,7 +343,6 @@ namespace srup_app
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "tone") b(s.options.tone);
-            else if (key == "tone_model") s.options.toneModel = value;
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
             else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);

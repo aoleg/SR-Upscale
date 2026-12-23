@@ -297,12 +297,13 @@ namespace winrt::SRUpscale::implementation
         PageView const& page = m_host->Page();
         bool const reading = page.state == PageState::Reading;
         std::wstring shown;
-        auto stateOf = [this](DownloadFile const& f) { return m_host->DownloadState(f) ? L'd' : m_host->Installed(f) ? L'i' : L'-'; };
+        auto stateOf = [this](DownloadFile const& f) { return m_host->DownloadState(f) ? L'd' : m_host->Installed(f) ? L'i' : m_host->Superseded(f) ? L's' : L'-'; };
         for (DownloadFile const* f : page.files) shown += std::to_wstring(DownloadKey(*f)) + stateOf(*f);
         if (shown != m_pageShown)
         {
             m_pageShown = shown;
             m_pageBoxes.clear();
+            m_pageEarlier.clear();
             PageRows().Children().Clear();
             PageGroup group = PageGroup::None;
             for (DownloadFile const* f : page.files)
@@ -323,7 +324,10 @@ namespace winrt::SRUpscale::implementation
                 if (std::count_if(page.files.begin(), page.files.end(), [&](DownloadFile const* o) { return o->group == f->group && PageRowName(*o) == name; }) > 1)
                     name += L" (" + std::wstring(to_hstring(f->id)) + L")";
                 wchar_t const state = stateOf(*f);
-                hstring const right = state == L'i' ? Str(L"PageInstalled") : state == L'd' ? Str(L"PageComing") : hstring(FormatBytes(f->bytes));
+                hstring const right = state == L'i'   ? Str(L"PageInstalled")
+                                      : state == L'd' ? Str(L"PageComing")
+                                      : state == L's' ? StrF(L"PageEarlier", {FormatBytes(f->bytes)})
+                                                      : hstring(FormatBytes(f->bytes));
                 Grid row;
                 row.ColumnSpacing(12);
                 ColumnDefinition c0, c1;
@@ -344,7 +348,8 @@ namespace winrt::SRUpscale::implementation
                 box.HorizontalAlignment(HorizontalAlignment::Stretch);
                 box.HorizontalContentAlignment(HorizontalAlignment::Stretch);
                 int const key = DownloadKey(*f);
-                bool const offered = state == L'-';
+                bool const offered = state == L'-' || state == L's';
+                if (state == L's') m_pageEarlier.insert(key);
                 if (!offered) m_pageMarks.erase(key);
                 box.IsEnabled(offered);
                 box.IsChecked(!offered || m_pageMarks.count(key) > 0);
@@ -419,7 +424,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring text = m_pageMarks.empty() ? std::wstring() : std::wstring(StrF(L"PageMarked", {std::to_wstring(m_pageMarks.size()), FormatBytes(bytes)}));
         if (need) text += L" " + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
         PageChoice().Text(text);
-        PageAll().IsEnabled(m_pageMarks.size() < m_pageBoxes.size());
+        PageAll().IsEnabled(std::any_of(m_pageBoxes.begin(), m_pageBoxes.end(), [this](auto const& b) { return !m_pageMarks.count(b.first) && !m_pageEarlier.count(b.first); }));
         PageDownload().IsEnabled(!m_pageMarks.empty());
     }
 
@@ -433,7 +438,8 @@ namespace winrt::SRUpscale::implementation
 
     void SettingsDialog::OnPageAllClick(IInspectable const&, RoutedEventArgs const&)
     {
-        for (auto const& [key, box] : m_pageBoxes) box.IsChecked(true);
+        for (auto const& [key, box] : m_pageBoxes)
+            if (!m_pageEarlier.count(key)) box.IsChecked(true); // an earlier version only when marked by hand
     }
 
     void SettingsDialog::OnPageReloadClick(IInspectable const&, RoutedEventArgs const&)

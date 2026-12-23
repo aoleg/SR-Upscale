@@ -34,6 +34,7 @@ namespace srup_app
         virtual ModelFile const* Selected() const = 0;     // the model chosen in the main window, or none
         virtual bool CatalogPending() const = 0;           // a scan is running
         virtual bool Installed(DownloadFile const& f) const = 0; // the file (or, for the VAE, any VAE) is in the list
+        virtual bool Superseded(DownloadFile const& f) const = 0; // an adapter for tones of which a later version is here or on the page
         virtual std::optional<Downloader::Status> DownloadState(DownloadFile const& f) const = 0;
         virtual std::vector<Downloader::Status> Downloads() const = 0; // every one there is
         virtual DownloadFile const* Needed(DownloadFile const& f) const = 0; // the file it needs that is missing (the VAE), or null

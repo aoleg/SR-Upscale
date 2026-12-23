@@ -208,6 +208,8 @@ namespace winrt::SRUpscale::implementation
                 match = int32_t(i);
         }
 
+        std::string const toneMade = std::exchange(s.options.toneModel, {}); // for the message; the latest version here is used
+
         LoadOptionsToUi();
         std::wstring modelNote;
         if (match >= 0 && match != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(match); // loads it (OnModelChanged)
@@ -230,13 +232,15 @@ namespace winrt::SRUpscale::implementation
             colorFile = FindDownload(s.options.colorModel);
         }
 
-        // The same for the tone adapter it was made with.
-        std::wstring toneNote;
+        // No adapter for tones is here: the latest one is offered. Another version than the one it was made with: said.
+        std::wstring toneNote, toneOther;
         if (s.options.tone && !InstalledTone())
         {
-            toneNote = std::wstring(s.options.toneModel.empty() ? Str(L"MsgToneNone") : StrF(L"MsgToneMissing", {MissingColorName(s.options.toneModel)}));
-            if (!colorFile) colorFile = FindDownload(s.options.toneModel);
+            toneNote = std::wstring(Str(L"MsgToneNone"));
+            if (!colorFile) colorFile = LaterTone();
         }
+        else if (Adapters::Entry const* const tone = ToneAdapter(); tone && !toneMade.empty() && toneMade != tone->info.id)
+            toneOther = std::wstring(StrF(L"MsgToneOther", {to_hstring(toneMade), to_hstring(tone->info.id)}));
 
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
@@ -247,8 +251,9 @@ namespace winrt::SRUpscale::implementation
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
-        // row's result: a file already queued can have another one).
-        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path)) item->resultKey = JobKey();
+        // row's result: a file already queued can have another one). Not when another tone adapter is used now.
+        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
+            item->resultKey = toneOther.empty() ? JobKey() : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -258,7 +263,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))

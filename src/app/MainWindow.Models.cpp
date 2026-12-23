@@ -447,7 +447,6 @@ namespace winrt::SRUpscale::implementation
             if (f.group != PageGroup::None)
             {
                 // Listed under Color model (or in use by Recover tones) at once; it loads on the card at its first use.
-                ShowMessage(StrF(f.group == PageGroup::Tones ? L"MsgToneDownloaded" : L"MsgColorizerDownloaded", {DownloadName(f)}), InfoBarSeverity::Success);
                 if (m_colorizers && f.kind == DownloadKind::Colorizer) m_colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
                 if (m_adapters && f.kind == DownloadKind::Adapter) m_adapters->Scan(Ctx().engine, AdapterFolder() + L"\\");
                 if (m_colorModels && f.kind == DownloadKind::ColorModel)
@@ -456,11 +455,19 @@ namespace winrt::SRUpscale::implementation
                     models->Load(Ctx().engine, Ctx().exeDir + L"color\\");
                     m_earlierColorModels.push_back(std::exchange(m_colorModels, models));
                 }
+                Adapters::Entry const* const tone = f.group == PageGroup::Tones ? InstalledTone() : nullptr;
+                if (tone && tone->info.id != std::string_view(f.id))
+                    ShowMessage(StrF(L"MsgToneSuperseded", {to_hstring(f.id), to_hstring(tone->info.id)}), InfoBarSeverity::Informational);
+                else if (tone)
+                    ShowMessage(StrF(Ctx().settings.options.tone ? L"MsgToneInUse" : L"MsgToneDownloaded", {to_hstring(f.id)}), InfoBarSeverity::Success);
+                else ShowMessage(StrF(L"MsgColorizerDownloaded", {DownloadName(f)}), InfoBarSeverity::Success);
                 UpdateColorUi();
-                // The one a restored result asked for: in use from now on.
-                EnsureColorEstimate(m_current);
-                if (f.group == PageGroup::Tones) OnJobOptionsChanged();
-                else OnPostOptionsChanged(true);
+                if (f.group == PageGroup::Tones) OnToneChanged(); // a later version replaces the one before it at once
+                else
+                {
+                    EnsureColorEstimate(m_current); // the one a restored result asked for: in use from now on
+                    OnPostOptionsChanged(true);
+                }
                 UpdateDownloadUi();
                 NotifyModelsListener(true);
                 return;

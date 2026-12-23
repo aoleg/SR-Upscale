@@ -404,14 +404,17 @@ namespace winrt::SRUpscale::implementation
         ToneHighlightsRow().Visibility(sliders);
         ToneShadowsRow().Visibility(sliders);
         hstring note;
-        if (!installed)
-        {
-            if (o.tone && !o.toneModel.empty()) note = StrF(L"ToneNoteMissing", {MissingColorName(o.toneModel)});
-        }
-        else if (!runs) note = Str(ColorizeDevice() < 0 ? L"ToneNoteNoGpu" : L"AdapterNote");
+        if (installed && !runs) note = Str(ColorizeDevice() < 0 ? L"ToneNoteNoGpu" : L"AdapterNote");
         if (ToneNote().Text() != note) ToneNote().Text(note);
         ToneNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
-        ToneDownloadLink().Visibility(installed ? Visibility::Collapsed : Visibility::Visible);
+        // The link: without an adapter, and when the page (read when its list was opened) has a later version.
+        DownloadFile const* const later = known && installed ? LaterTone() : nullptr;
+        ToneDownloadLink().Content(box_value(later ? StrF(L"ToneDownloadLater", {to_hstring(later->id)}) : Str(L"ColorDownloadKandinsky")));
+        ToneDownloadLink().Visibility(!installed || later ? Visibility::Visible : Visibility::Collapsed);
+        Adapters::Entry const* const tone = InstalledTone();
+        hstring const tip = tone ? StrF(L"ToneTipAdapter", {Str(L"ToneTip"), to_hstring(tone->info.id)}) : Str(L"ToneTip");
+        ToolTipService::SetToolTip(ToneRow(), box_value(tip));
+        Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
     }
 
@@ -420,7 +423,13 @@ namespace winrt::SRUpscale::implementation
         if (m_loading) return;
         Ctx().settings.options.tone = ToneSwitch().IsOn();
         UpdateToneUi();
-        DropStaleJobs(); // the tones come before the upscale: other tiles
+        OnToneChanged();
+    }
+
+    // Switched, or another version of the adapter is in use. The tones come before the upscale: other tiles.
+    void MainWindow::OnToneChanged()
+    {
+        DropStaleJobs();
         OnColorStepsChanged();
         OnJobOptionsChanged();
     }

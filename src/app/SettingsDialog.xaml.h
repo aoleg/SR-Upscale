@@ -84,6 +84,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_pageShown;                    // the files and their states, as listed
         std::set<int> m_pageMarks;
         std::map<int, Microsoft::UI::Xaml::Controls::CheckBox> m_pageBoxes; // of those that can be fetched
+        std::set<int> m_pageEarlier; // of those, the earlier versions of an adapter for tones: not marked by Select all
         // One line per download under way: its state, a bar, Pause or Resume, Cancel.
         struct ProgressRow
         {

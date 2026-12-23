@@ -175,6 +175,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::ModelCatalog const& Catalog() const override { return m_catalog; }
         bool CatalogPending() const override { return m_scanPending; }
         bool Installed(srup_app::DownloadFile const& f) const override;
+        bool Superseded(srup_app::DownloadFile const& f) const override;
         std::optional<srup_app::Downloader::Status> DownloadState(srup_app::DownloadFile const& f) const override;
         std::vector<srup_app::Downloader::Status> Downloads() const override
         {
@@ -360,6 +361,8 @@ namespace winrt::SRUpscale::implementation
         // Recover tones: the adapter the settings mean (nullptr: not installed), and the one in use (on, not 0 and 0, and it
         // runs).
         srup_app::Adapters::Entry const* InstalledTone() const;
+        srup_app::DownloadFile const* LaterTone() const; // the page's latest, when it is later than the one here
+        void OnToneChanged();
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
         // its tones, then its faded colours, those of the photo with its tones recovered.

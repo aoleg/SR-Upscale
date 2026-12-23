@@ -54,13 +54,24 @@ namespace winrt::SRUpscale::implementation
         return m_adapters->Find(Ctx().settings.options.colorModel);
     }
 
-    Adapters::Entry const* MainWindow::InstalledTone() const
+    // Always the latest version here, also for a result that another one made (ApplyDroppedSettings says so).
+    Adapters::Entry const* MainWindow::InstalledTone() const { return m_adapters ? m_adapters->LatestTone() : nullptr; }
+
+    DownloadFile const* MainWindow::LaterTone() const
     {
-        if (!m_adapters) return nullptr;
-        std::string const& id = Ctx().settings.options.toneModel;
-        for (auto const& e : m_adapters->Entries())
-            if (e.info.kind == SRUP_ADAPTER_TONE && (id.empty() || id == e.info.id)) return &e;
-        return nullptr; // one that is set but not here is never replaced by another
+        Adapters::Entry const* const here = InstalledTone();
+        DownloadFile const* latest = nullptr;
+        for (DownloadFile const* f : m_page.files)
+            if (f->group == PageGroup::Tones && LaterVersion(f->id, latest ? latest->id : here ? here->info.id : "")) latest = f;
+        return latest;
+    }
+
+    bool MainWindow::Superseded(DownloadFile const& f) const
+    {
+        if (f.group != PageGroup::Tones) return false;
+        Adapters::Entry const* const here = InstalledTone();
+        return (here && LaterVersion(here->info.id, f.id)) ||
+               std::any_of(m_page.files.begin(), m_page.files.end(), [&](DownloadFile const* o) { return o->group == f.group && LaterVersion(o->id, f.id); });
     }
 
     Adapters::Entry const* MainWindow::ToneAdapter() const
