@@ -431,6 +431,7 @@ namespace winrt::SRUpscale::implementation
             w.options = options;
             w.colors = colors ? *colors : ColorEstimates{}; // belong to this input
             w.chroma = colorize ? colorize->chroma : ChromaMaps{};
+            w.parts.clear();
             w.colorDeclined.clear();
             // The overlay and the fields are the input's: another scale or Creativity keeps them.
             if (w.overlayInput && !SamePixels(Ctx().engine, w.overlayInput, input))
@@ -492,6 +493,7 @@ namespace winrt::SRUpscale::implementation
                 w.healing.reset();
                 w.input.reset();
                 w.chroma.clear(); // an adapter's is as large as the result
+                w.parts.clear();
             }
         }
         StopColoring([this](ColorRun const& c) {

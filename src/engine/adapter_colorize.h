@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,14 +36,26 @@ struct AdapterColors {
     const float *a = nullptr, *b = nullptr;  // rows of w
 };
 
+// What a run has made so far: one that was cancelled goes on from there when the next gets the same object, for the same
+// picture. Empty before the first run, and after one that came to its end. About 12 bytes for every pixel.
+struct AdapterColorProgress {
+    struct State;
+    std::unique_ptr<State> state;
+    AdapterColorProgress();
+    ~AdapterColorProgress();
+};
+
 struct AdapterColorizeOptions {
     // the upscaler's fitted tiles (896 to 1152 pixels), or exactly the recipe's tile side, as the adapter was tested
     bool fixed_tiles = false;
     bool first_only = false;  // stop after the first pass: `ab` takes its a*b*, adapter_first_size each
     int focus_x = -1, focus_y = -1;  // the tiles nearest this point of the picture first; -1: from the top left
-    std::function<void(int done, int total)> on_step;  // the first pass and every tile
+    // The first pass and every tile; going on from `progress`, the first call says how many of them are there already.
+    std::function<void(int done, int total)> on_step;
+    AdapterColorProgress* progress = nullptr;  // may be null
+    std::string adapter;                       // its id: `progress` of another one is not used
     // For a preview, before each on_step: the first pass over the whole picture, a band of rows at a time, then every
-    // tile laid softly into it, with what it changes around it.
+    // tile laid softly into it, with what it changes around it; going on from `progress`, first the whole with its tiles.
     // After the last tile this is the result, but for rounding.
     std::function<void(const AdapterColors&)> on_colors;
     // For tests: receives "pass1", "tile_corner", "tile_inner" (the model's input and output as RGB and latent, and the

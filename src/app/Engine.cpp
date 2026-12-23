@@ -446,6 +446,13 @@ namespace srup_app
         return id;
     }
 
+    std::shared_ptr<srup_adapter_progress> Engine::NewColorProgress() const
+    {
+        srup_adapter_progress* p = nullptr;
+        if (m_api.srup_adapter_progress_create(&p) != SRUP_OK) return nullptr;
+        return {p, m_api.srup_adapter_progress_destroy};
+    }
+
     uint64_t Engine::Colorize(ColorizeRequest request, ColorizeCallbacks callbacks)
     {
         bool const valid = request.job != nullptr;
@@ -560,17 +567,19 @@ namespace srup_app
             LiveChroma* live;
             int32_t width, height; // the result's
             srup_rect changed;
+            bool begun = false;
         } context{this, callbacks, *planes, request.live.get(), g.output_width, g.output_height, {}};
         srup_adapter_run_options o{};
         m_api.srup_adapter_run_options_init(&o);
         o.tiling = request.tiling;
         o.focus_x = request.focusX;
         o.focus_y = request.focusY;
+        o.progress = request.progress.get();
         o.user = &context;
         o.on_step = [](void* user, int32_t done, int32_t total) {
             auto& c = *static_cast<Context*>(user);
             c.planes.tiles = total - 1;
-            if (c.live && done == 1) c.changed = {0, 0, c.width, c.height};
+            if (c.live && !std::exchange(c.begun, true)) c.changed = {0, 0, c.width, c.height};
             if (c.callbacks.step) c.self->PostToUi([step = c.callbacks.step, done, total, changed = c.changed] { step(done, total, changed); });
         };
         if (request.live)

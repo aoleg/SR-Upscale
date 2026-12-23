@@ -182,16 +182,20 @@ namespace srup_app
             std::wstring officialVae;       // for a model loaded with TAEF1
             srup_tiling tiling = SRUP_TILING_FITTED;
             std::shared_ptr<LiveChroma> live; // filled while it runs; may be null
+            // What the step has made, kept when it is cancelled: the next one with it, for the same job, does only the rest.
+            // Empty again after a success. May be null.
+            std::shared_ptr<srup_adapter_progress> progress;
             int32_t focusX = -1, focusY = -1; // the tiles nearest this point of the result first
             std::function<void(ChromaPlanes&)> finish; // engine thread, after a success: what the record needs besides
         };
         struct ColorizeCallbacks
         {
-            // The first is the whole picture's pass, then the tiles. `changed`: where (in the result's pixels) the live
+            // The first is the whole picture's pass (or what `progress` had already), then the tiles. `changed`: where (in the result's pixels) the live
             // colours are new, empty without them.
             std::function<void(int32_t done, int32_t total, srup_rect const& changed)> step;
             std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done;
         };
+        std::shared_ptr<srup_adapter_progress> NewColorProgress() const; // null: no memory
         // Queues it like a run. Returns the request's id.
         uint64_t Colorize(ColorizeRequest request, ColorizeCallbacks callbacks);
         // Only the first pass, on a picture that need not be upscaled (srup_engine_colorize_first): small, for a preview.

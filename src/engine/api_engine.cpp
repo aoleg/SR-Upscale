@@ -33,6 +33,10 @@
 #include "tile_dispatch.h"
 #include "w8a8.h"
 
+struct srup_adapter_progress {
+    srup::AdapterColorProgress made;
+};
+
 
 namespace srup {
 
@@ -1666,6 +1670,8 @@ srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t he
         co.fixed_tiles = o.tiling == SRUP_TILING_GRID1024;
         co.first_only = first_only;
         co.focus_x = o.focus_x, co.focus_y = o.focus_y;
+        co.progress = o.progress ? &o.progress->made : nullptr;
+        int before = 0;  // how many steps were there already
         auto size = [&](const AdapterRecipe& r) {
             if (first_only) {
                 int fw = 0, fh = 0;
@@ -1678,8 +1684,10 @@ srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t he
             return first ? std::pair(plan.first_w, plan.first_h) : std::pair(plan.tile_w, plan.tile_h);
         };
         adapter_run(e, true, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate& gate) {
+            co.adapter = e->adapter->info.id;
             co.on_step = [&](int done, int total) {
-                if (done > 1) gate.release();  // the first tile is done: both kinds of pass have run
+                if (before == 0) before = done;
+                else gate.release();  // the first tile is done: every kind of pass this run has was there
                 if (o.on_step) o.on_step(o.user, done, total);
             };
             if (o.on_colors)
@@ -1716,6 +1724,15 @@ srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t w
         return SRUP_OK;
     });
 }
+
+srup_status srup_adapter_progress_create(srup_adapter_progress** out) {
+    return api_guard([&] {
+        if (!out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null");
+        *out = new srup_adapter_progress();
+        return SRUP_OK;
+    });
+}
+void srup_adapter_progress_destroy(srup_adapter_progress* p) { delete p; }
 
 srup_status srup_engine_colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height,
                                  const srup_adapter_run_options* opt, float* ab, size_t ab_count, srup_cancel* cancel) {
