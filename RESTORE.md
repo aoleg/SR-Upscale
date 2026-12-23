@@ -1,6 +1,7 @@
 # Restoration
 
-*Draft. The texts on this page are placeholders and will be rewritten.*
+> [!IMPORTANT]
+> **Support for these models is preliminary.** They are early versions: the models will change, and so will the controls. Some photos will come out wrong, so look before you keep the result. The models are on Hugging Face: [aoleg/colorize](https://huggingface.co/aoleg/colorize).
 
 SR Upscale can repair two things in old photographs besides their resolution: tones that were lost to clipping, and colors that faded or took on a tint. Both are done by adapters of Kandinsky ImageSR 2.0, the same model that does the upscaling. This page describes how they work, how they relate to [colorizing](COLORIZE.md), and which adapters there are.
 
