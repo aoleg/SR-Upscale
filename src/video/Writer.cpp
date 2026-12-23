@@ -414,6 +414,43 @@ namespace srup_video
         };
         using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
 
+        // AAC from MPEG-TS has no configuration of its own: each packet says in its ADTS header what it is. The muxers take
+        // it from the first packet written, which can come after the file's header. So the header gets it from the source's
+        // first packets (and not from the stream's parameters, which for HE-AAC give the rate and channels after decoding).
+        // Reads on in `in`, no further than FFmpeg does to find the streams.
+        std::map<int32_t, std::vector<uint8_t>> AdtsConfigurations(AVFormatContext* in, std::vector<int32_t> const& streams)
+        {
+            std::map<int32_t, std::vector<uint8_t>> found;
+            std::set<int32_t> wanted;
+            for (int32_t i : streams)
+                if (i >= 0 && unsigned(i) < in->nb_streams && in->streams[i]->codecpar->codec_id == AV_CODEC_ID_AAC &&
+                    in->streams[i]->codecpar->extradata_size == 0)
+                    wanted.insert(i);
+            AVBitStreamFilter const* f = av_bsf_get_by_name("aac_adtstoasc");
+            PacketPtr p(av_packet_alloc());
+            int64_t bytes = 0;
+            while (f && p && !wanted.empty() && bytes < in->probesize && av_read_frame(in, p.get()) >= 0)
+            {
+                int32_t i = p->stream_index;
+                bytes += p->size;
+                AVBSFContext* bsf = nullptr;
+                if (wanted.count(i) && av_bsf_alloc(f, &bsf) >= 0 && avcodec_parameters_copy(bsf->par_in, in->streams[i]->codecpar) >= 0 &&
+                    av_bsf_init(bsf) >= 0 && av_bsf_send_packet(bsf, p.get()) >= 0 && av_bsf_receive_packet(bsf, p.get()) >= 0)
+                {
+                    size_t size = 0;
+                    uint8_t const* d = av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, &size);
+                    if (d && size > 0)
+                    {
+                        found[i].assign(d, d + size);
+                        wanted.erase(i);
+                    }
+                }
+                av_bsf_free(&bsf);
+                av_packet_unref(p.get());
+            }
+            return found;
+        }
+
         // ---- the writer -----------------------------------------------------------------------------------------
 
         class WriterImpl final : public Writer
@@ -446,7 +483,7 @@ namespace srup_video
                 int64_t origin = 0;               // the origin in the source stream's time base
                 int64_t upTo = kNoTimestamp;      // resume: already in the file up to here (out time base)
                 int64_t lastDts = kNoTimestamp;   // last queued, out time base
-                AVBSFContext* bsf = nullptr;      // MP4, AAC with ADTS headers: takes them off
+                AVBSFContext* bsf = nullptr;      // AAC with ADTS headers: takes them off
             };
 
             Status Fail(Status s)
@@ -666,6 +703,8 @@ namespace srup_video
             }
 
             // Copied streams.
+            std::map<int32_t, std::vector<uint8_t>> adts;
+            if (src.fmt) adts = AdtsConfigurations(src.fmt, opt_.copyStreams);
             for (size_t i = 0; i < opt_.copyStreams.size(); ++i)
             {
                 int32_t si = opt_.copyStreams[i];
@@ -681,16 +720,18 @@ namespace srup_video
                 // codec that the muxer passes through as it is; the samples are copied unchanged either way.
                 if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
                     out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
-                // MKV append: the muxer needs the configuration of AAC sound to start, and ADTS sound (MPEG-TS) brings it only
-                // with its packets. This header is dropped as well, so any configuration does (AAC-LC, 48 kHz, stereo).
+                std::vector<uint8_t> config = adts.count(si) ? adts[si] : std::vector<uint8_t>{};
+                // MKV append: the muxer does not start without a configuration. This header is dropped, so when none was found
+                // any does (AAC-LC, 48 kHz, stereo).
                 if (opt_.append && opt_.container == Container::Mkv && out->codecpar->codec_id == AV_CODEC_ID_AAC &&
-                    out->codecpar->extradata_size == 0)
+                    out->codecpar->extradata_size == 0 && config.empty())
+                    config = {0x11, 0x90};
+                if (!config.empty())
                 {
-                    out->codecpar->extradata = static_cast<uint8_t*>(av_mallocz(2 + AV_INPUT_BUFFER_PADDING_SIZE));
+                    out->codecpar->extradata = static_cast<uint8_t*>(av_mallocz(config.size() + AV_INPUT_BUFFER_PADDING_SIZE));
                     if (!out->codecpar->extradata) return Status::Error(Code::Internal, "Out of memory.");
-                    out->codecpar->extradata[0] = 0x11;
-                    out->codecpar->extradata[1] = 0x90;
-                    out->codecpar->extradata_size = 2;
+                    std::memcpy(out->codecpar->extradata, config.data(), config.size());
+                    out->codecpar->extradata_size = int(config.size());
                 }
                 out->time_base = in->time_base;
                 out->disposition = in->disposition;
@@ -701,8 +742,10 @@ namespace srup_video
                 c.sourceTimeBase = in->time_base;
                 c.origin = av_rescale_q(originUs, AVRational{1, AV_TIME_BASE}, in->time_base);
                 // AAC without extradata has ADTS headers (MPEG-TS), which MP4 does not take; the muxer takes them off by
-                // itself only when it does not write fragments. (The Matroska muxer always does.)
-                if (opt_.container == Container::Mp4 && in->codecpar->codec_id == AV_CODEC_ID_AAC && in->codecpar->extradata_size == 0)
+                // itself only when it does not write fragments. The Matroska muxer always does, but then it also writes the
+                // configuration again, over what follows it in a header that had it from the start.
+                if (in->codecpar->codec_id == AV_CODEC_ID_AAC && in->codecpar->extradata_size == 0 &&
+                    (opt_.container == Container::Mp4 || adts.count(si)))
                 {
                     AVBitStreamFilter const* f = av_bsf_get_by_name("aac_adtstoasc");
                     r = f ? av_bsf_alloc(f, &c.bsf) : AVERROR_BSF_NOT_FOUND;
@@ -712,7 +755,7 @@ namespace srup_video
                     if (r < 0)
                     {
                         av_bsf_free(&c.bsf);
-                        return Status::Error(Code::Mux, "The AAC sound cannot be prepared for MP4 (" + AvErrorText(r) + ").");
+                        return Status::Error(Code::Mux, "The AAC sound cannot be prepared (" + AvErrorText(r) + ").");
                     }
                 }
                 copies_.push_back(c);
@@ -992,6 +1035,16 @@ namespace srup_video
                 if (!all && av_compare_ts((*best)->dts, st->time_base, ts, tb) > 0) break;
                 PacketPtr p = std::move(*best);
                 queued_.erase(best);
+                bool damaged = false;
+                for (auto& c : copies_)
+                    if (c.bsf && c.out->index == p->stream_index)
+                    {
+                        // One packet in, one out; a damaged header: the packet is dropped.
+                        damaged = av_bsf_send_packet(c.bsf, p.get()) < 0 || av_bsf_receive_packet(c.bsf, p.get()) < 0;
+                        if (c.out->codecpar->extradata_size > 0) // the header has the configuration already
+                            av_packet_side_data_remove(p->side_data, &p->side_data_elems, AV_PKT_DATA_NEW_EXTRADATA);
+                    }
+                if (damaged) continue;
                 Align(p.get());
                 int r = av_write_frame(oc_, p.get());
                 if (r < 0)
@@ -1069,8 +1122,6 @@ namespace srup_video
                         return Status::Success();
             }
             if (c->upTo != kNoTimestamp && p->pts <= c->upTo) return Status::Success();
-            // One packet in, one out; a damaged header: the packet is dropped.
-            if (c->bsf && (av_bsf_send_packet(c->bsf, p.get()) < 0 || av_bsf_receive_packet(c->bsf, p.get()) < 0)) return Status::Success();
             c->lastDts = p->dts;
             queued_.push_back(std::move(p));
             return Status::Success();
