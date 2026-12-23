@@ -69,7 +69,7 @@ Honestly, I am amazed. It came out much better than I could ever hope. The model
 
 I also counted faces: 89 small ones, marked by hand on real black-and-white photos. My DDColor left 37 of them pale or gray, most of them in one big crowd. Both adapters: zero.
 
-The colors are still guesses, of course. Good ones. Try it.
+The colors are still guesses, of course. Good ones. [Try it](https://huggingface.co/aoleg/colorize/tree/main/adapters).
 
 Now, the images.
 
