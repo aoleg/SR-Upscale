@@ -227,6 +227,14 @@ namespace winrt::SRUpscale::implementation
             colorFile = FindDownload(s.options.colorModel);
         }
 
+        // The same for the tone adapter it was made with.
+        std::wstring toneNote;
+        if (s.options.tone && !InstalledTone())
+        {
+            toneNote = std::wstring(s.options.toneModel.empty() ? Str(L"MsgToneNone") : StrF(L"MsgToneMissing", {MissingColorName(s.options.toneModel)}));
+            if (!colorFile) colorFile = FindDownload(s.options.toneModel);
+        }
+
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
@@ -247,12 +255,12 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
             actions.insert(actions.begin(), {StrF(L"MsgColorModelDownload", {DownloadName(*colorFile)}), [this, colorFile] { StartDownload(*colorFile); }});
-        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
+        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() && toneNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()

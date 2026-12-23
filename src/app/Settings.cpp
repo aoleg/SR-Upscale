@@ -62,10 +62,12 @@ namespace srup_app
         if (static_cast<int>(options.colorRestore) < 0 || static_cast<int>(options.colorRestore) > 2)
             options.colorRestore = ColorRestoreMode::Never;
         options.keepTint = SnapToStep(options.keepTint, 0.0, 1.0, 0.05);
+        options.toneHighlights = SnapToStep(options.toneHighlights, 0.0, 1.5, 0.05);
+        options.toneShadows = SnapToStep(options.toneShadows, 0.0, 1.5, 0.05);
         // A colour model's id is what the engine reads from its file (at most 63 characters): letters, digits, . _ -
-        if (options.colorModel.size() > 63 ||
-            options.colorModel.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos)
-            options.colorModel.clear();
+        for (std::string* id : {&options.colorModel, &options.toneModel})
+            if (id->size() > 63 || id->find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos)
+                id->clear();
         auto& r = options.resize;
         if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 6) r.mode = ResizeMode::None;
         auto& bk = options.buckets;
@@ -240,6 +242,10 @@ namespace srup_app
         kv("color_restore", kColorRestore[static_cast<int>(s.options.colorRestore)]);
         kv("color_model", s.options.colorModel);
         kd("keep_tint", s.options.keepTint);
+        kb("tone", s.options.tone);
+        kv("tone_model", s.options.toneModel);
+        kd("tone_highlights", s.options.toneHighlights);
+        kd("tone_shadows", s.options.toneShadows);
         kv("resize_mode", ResizeName(s.options.resize.mode));
         ki("resize_width", s.options.resize.width);
         ki("resize_height", s.options.resize.height);
@@ -335,6 +341,10 @@ namespace srup_app
             else if (key == "color_restore") ParseEnum(v, s.options.colorRestore, kColorRestore);
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
+            else if (key == "tone") b(s.options.tone);
+            else if (key == "tone_model") s.options.toneModel = value;
+            else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
+            else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
             else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);
             else if (key == "resize_width" && ParseInt(v, i)) s.options.resize.width = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "resize_height" && ParseInt(v, i)) s.options.resize.height = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));

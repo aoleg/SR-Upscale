@@ -266,6 +266,11 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Decoding: return Str(L"QueueStateDecoding");
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
         case ItemState::Running:
+            if (ColorRun const* c = PassOf(item.id); c && (item.tileDone == 0 || item.tileDone == item.tileCount))
+            {
+                Adapters::Entry const* const adapter = m_adapters->Find(c->adapter);
+                return Str(adapter && adapter->info.kind == SRUP_ADAPTER_TONE ? L"QueueStateTones" : L"QueueStateRestoring");
+            }
             if (ColorRun const* c = ColoringOf(item.id))
                 return c->done < 1 ? Str(L"QueueStateColoring") : StrF(L"QueueStateColoringTile", {std::to_wstring(c->done - 1), std::to_wstring(c->total - 1)});
             return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});

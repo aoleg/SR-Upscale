@@ -22,6 +22,8 @@
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
   <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model.</value></data>
   <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the picture is not colored.</value></data>
+  <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the colors are not restored.</value></data>
+  <data name="RestorerTip" xml:space="preserve"><value>Restores faded and tinted color photos. Compared with Faded prints: cooler colors, a little less contrast, lighter shadows and fewer burnt-out spots. A real sunset or lamplight looks like a tint too: raise Keep tone to get it back.</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
   <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>
@@ -57,6 +59,27 @@
   <data name="ColorModelMissing" xml:space="preserve"><value>{0} (not installed)</value></data>
   <data name="ColorModelMissingNote" xml:space="preserve"><value>{0} is not installed: the colors are left as they are.</value></data>
   <data name="ColorModelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Color correction for faded prints, or a colorizer for black-and-white pictures.</value></data>
+  <data name="ColorModelKandinsky" xml:space="preserve"><value>{0} (Kandinsky)</value></data>
+  <data name="ToneDownloadLink.Content" xml:space="preserve"><value>Download adapters...</value></data>
+  <data name="ToneLabel.Text" xml:space="preserve"><value>Recover tones</value></data>
+  <data name="ToneRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Brings back tones in burnt-out skies and blocked shadows. What was lost completely is painted in as it is likely to have been.</value></data>
+  <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
+  <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
+  <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>
+  <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Brings back tones in burnt-out skies and blocked shadows. What was lost completely is painted in as it is likely to have been.</value></data>
+  <data name="ToneHighlightsLabel.Text" xml:space="preserve"><value>Highlights</value></data>
+  <data name="ToneHighlightsRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much of the burnt-out parts comes back: 0 nothing, 1 as recovered, more than 1 stronger.</value></data>
+  <data name="ToneHighlightsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Highlights</value></data>
+  <data name="ToneHighlightsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much of the burnt-out parts comes back: 0 nothing, 1 as recovered, more than 1 stronger.</value></data>
+  <data name="ToneHighlightsValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Highlights value</value></data>
+  <data name="ToneShadowsLabel.Text" xml:space="preserve"><value>Shadows</value></data>
+  <data name="ToneShadowsRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much the blocked shadows open up: 0 not at all, 1 as recovered, more than 1 stronger.</value></data>
+  <data name="ToneShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows</value></data>
+  <data name="ToneShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much the blocked shadows open up: 0 not at all, 1 as recovered, more than 1 stronger.</value></data>
+  <data name="ToneShadowsValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows value</value></data>
+  <data name="ToneNoteMissing" xml:space="preserve"><value>{0} is not installed: the tones are left as they are.</value></data>
+  <data name="ToneNoteNoGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
+  <data name="ToneNoteRestored" xml:space="preserve"><value>Not used on this photo: its faded colors are being restored.</value></data>
   <data name="ColorRestoreAlways.Content" xml:space="preserve"><value>Always</value></data>
   <data name="ColorRestoreAlways.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Every picture, faded or not. A colorizer then recolors color photos too.</value></data>
   <data name="ColorRestoreAuto.Content" xml:space="preserve"><value>Auto</value></data>
@@ -282,6 +305,10 @@
   <data name="MsgColorModelMissing" xml:space="preserve"><value> {0} is not installed: the colors are left as they are.</value></data>
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
+  <data name="MsgPassFailed" xml:space="preserve"><value>The tones or colors could not be restored: {0}</value></data>
+  <data name="MsgPassNoMemory" xml:space="preserve"><value>Not enough graphics memory to restore the tones or colors: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
+  <data name="MsgToneMissing" xml:space="preserve"><value> {0} is not installed: the tones are left as they are.</value></data>
+  <data name="MsgToneNone" xml:space="preserve"><value> No adapter for tones is installed: they are left as they are.</value></data>
   <data name="MsgColoringFailed" xml:space="preserve"><value>The picture could not be colored: {0}</value></data>
   <data name="MsgColoringNoMemory" xml:space="preserve"><value>Not enough graphics memory to color the picture: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
@@ -403,6 +430,8 @@
   <data name="QueueStateResult" xml:space="preserve"><value>Upscaled result, original not found</value></data>
   <data name="QueueStateSaved" xml:space="preserve"><value>Saved</value></data>
   <data name="QueueStateSaving" xml:space="preserve"><value>Saving</value></data>
+  <data name="QueueStateRestoring" xml:space="preserve"><value>Restoring colors</value></data>
+  <data name="QueueStateTones" xml:space="preserve"><value>Recovering tones</value></data>
   <data name="QueueStateColoring" xml:space="preserve"><value>Coloring</value></data>
   <data name="QueueStateColoringTile" xml:space="preserve"><value>Coloring, tile {0} of {1}</value></data>
   <data name="QueueStateTile" xml:space="preserve"><value>Tile {0} of {1}</value></data>
@@ -465,6 +494,8 @@
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
+  <data name="RunStatusTones" xml:space="preserve"><value>{0}: recovering tones</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>

@@ -54,7 +54,7 @@ namespace winrt::SRUpscale::implementation
         auto weak = get_weak();
 
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
-        if (CanSaveCurrent() && NeedsColoring(m_current))
+        if (CanSaveCurrent() && (NeedsPass(m_current) || NeedsColoring(m_current)))
         {
             WithColors(m_current, [this, id = m_current](EngineError const& e) {
                 if (e.Ok() && id == m_current) CopyResult();

@@ -77,6 +77,9 @@ namespace srup_app
         ColorRestoreMode colorRestore = ColorRestoreMode::Never;
         std::string colorModel;  // the colour model's id ("faded-prints-1"); empty = the first one found
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
+        bool tone = false;       // Recover tones
+        std::string toneModel;   // the tone adapter's id; empty = the first one found
+        double toneHighlights = 1.0, toneShadows = 1.0; // 0..1.5, step 0.05
         ResizeSettings resize;
         BucketSettings buckets; // with resize.mode Auto
     };

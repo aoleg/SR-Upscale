@@ -369,7 +369,45 @@
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
 
-                                <!-- Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
+                                <!-- Recover tones (Adapters.h) and Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
+                                <Grid x:Uid="ToneRow" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ToneLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ToggleSwitch x:Name="ToneSwitch" x:Uid="ToneSwitch" Grid.Column="1" MinWidth="0" Toggled="OnToneToggled" />
+                                </Grid>
+                                <Grid x:Name="ToneHighlightsRow" x:Uid="ToneHighlightsRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ToneHighlightsLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="ToneHighlightsSlider" x:Uid="ToneHighlightsSlider" Grid.Column="1" Minimum="0" Maximum="1.5" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="ToneHighlightsValueBox" x:Uid="ToneHighlightsValueBox" Grid.Column="2" Minimum="0" Maximum="1.5" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+                                <Grid x:Name="ToneShadowsRow" x:Uid="ToneShadowsRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ToneShadowsLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="ToneShadowsSlider" x:Uid="ToneShadowsSlider" Grid.Column="1" Minimum="0" Maximum="1.5" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="ToneShadowsValueBox" x:Uid="ToneShadowsValueBox" Grid.Column="2" Minimum="0" Maximum="1.5" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+                                <TextBlock x:Name="ToneNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+                                <HyperlinkButton x:Name="ToneDownloadLink" x:Uid="ToneDownloadLink" Visibility="Collapsed" Margin="112,-6,0,0" Padding="4,2"
+                                                 Click="OnToneDownloadClick" />
                                 <Grid x:Uid="ColorRestoreRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />

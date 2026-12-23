@@ -115,7 +115,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -279,6 +279,7 @@ namespace winrt::SRUpscale::implementation
             std::string id;
             bool enabled;
             bool grouped = true;
+            hstring tip{};
         };
         std::vector<Row> rows;
         // Set by a restored result or an earlier session, but not here: shown as what it is, never replaced. Its row
@@ -305,14 +306,19 @@ namespace winrt::SRUpscale::implementation
             if (lost) rows.push_back({lostRow, m_missingColor, false});
             if (offered) rows.push_back({download, downloadId, gpu});
         };
+        // Faded colours: the small models, and the adapters that do the same with the upscaler.
+        std::vector<Row> restore, entries;
         if (count > 0)
-        {
-            rows.push_back({Str(L"ColorGroupRestore"), std::string(), false, false});
-            for (auto const& e : m_colorModels->Entries()) rows.push_back({to_hstring(e.name), e.id, true});
-        }
-        std::vector<Row> entries;
+            for (auto const& e : m_colorModels->Entries()) restore.push_back({to_hstring(e.name), e.id, true});
         if (adapters > 0)
-            for (auto const& e : m_adapters->Entries()) entries.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
+            for (auto const& e : m_adapters->Entries())
+            {
+                if (e.info.kind == SRUP_ADAPTER_RESTORE)
+                    restore.push_back({StrF(L"ColorModelKandinsky", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true, Str(L"RestorerTip")});
+                else if (e.info.kind == SRUP_ADAPTER_COLORIZE) entries.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
+            }
+        if (!restore.empty()) rows.push_back({Str(L"ColorGroupRestore"), std::string(), false, false});
+        rows.insert(rows.end(), restore.begin(), restore.end());
         addGroup(Str(flash ? L"ColorGroupKandinskyNot4B" : L"ColorGroupKandinsky"), entries, DownloadKind::Adapter, Str(L"ColorDownloadKandinsky"),
                  kDownloadAdapters);
         entries.clear();
@@ -335,6 +341,7 @@ namespace winrt::SRUpscale::implementation
                 item.Content(box_value(r.text));
                 item.IsEnabled(r.enabled);
                 if (r.grouped) item.Padding({23, 5, 11, 7}); // 12 more than its own, in the open list only
+                if (!r.tip.empty()) ToolTipService::SetToolTip(item, box_value(r.tip));
                 ColorModelCombo().Items().Append(item);
                 m_colorModelIds.push_back(r.id);
             }
@@ -360,6 +367,7 @@ namespace winrt::SRUpscale::implementation
             std::wstring const look = std::wstring(to_hstring(m_adapters->Find(o.colorModel)->info.description));
             note = (look.empty() ? look : look + L" ") + std::wstring(Str(flash ? L"AdapterNoteFlash" : L"AdapterNote"));
         }
+        else if (on && kind == ColorKind::Restorer) note = std::wstring(Str(flash ? L"RestorerNoteFlash" : L"AdapterNote"));
         else if (on && kind == ColorKind::Colorizer)
         {
             ColorizerText const* const text = FindColorizerText(o.colorModel);
@@ -369,6 +377,71 @@ namespace winrt::SRUpscale::implementation
         ColorModelNote().Text(note);
         ColorModelNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
         m_loading = was;
+        UpdateToneUi();
+    }
+
+    // Recover tones: the switch is off and disabled without its adapter (with a link to the download), and disabled with
+    // the reason where the adapter cannot run; the setting is kept through both. The sliders show while it is in use.
+    void MainWindow::UpdateToneUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        auto const& o = Ctx().settings.options;
+        bool const known = m_adapters != nullptr; // before that the switch shows the setting
+        bool const installed = !known || InstalledTone();
+        bool const runs = !known || AdaptersRun() || (m_scanPending && ColorizeDevice() >= 0);
+        ToneSwitch().IsEnabled(installed && runs);
+        ToneSwitch().IsOn(installed && o.tone);
+        Visibility const sliders = installed && runs && o.tone ? Visibility::Visible : Visibility::Collapsed;
+        ToneHighlightsRow().Visibility(sliders);
+        ToneShadowsRow().Visibility(sliders);
+        hstring note;
+        if (!installed)
+        {
+            if (o.tone && !o.toneModel.empty()) note = StrF(L"ToneNoteMissing", {MissingColorName(o.toneModel)});
+        }
+        else if (!runs) note = Str(ColorizeDevice() < 0 ? L"ToneNoteNoGpu" : L"AdapterNote");
+        else if (o.tone && known)
+        {
+            // Not both on one photo: a restoration brings tones of its own.
+            QueueItem const* const item = m_queue.Find(m_current);
+            auto const work = m_work.find(m_current);
+            if (item && item->kind == ItemKind::Picture && work != m_work.end() && RestoredWeight(o, work->second, false) > 0) note = Str(L"ToneNoteRestored");
+        }
+        if (ToneNote().Text() != note) ToneNote().Text(note);
+        ToneNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        ToneDownloadLink().Visibility(installed ? Visibility::Collapsed : Visibility::Visible);
+        m_loading = was;
+    }
+
+    void MainWindow::OnToneToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.options.tone = ToneSwitch().IsOn();
+        UpdateToneUi();
+        OnColorStepsChanged();
+    }
+
+    void MainWindow::OnToneDownloadClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(true, false, DownloadKind::Adapter); }
+
+    // Steps that are no longer wanted stop, their adapter leaves the card when none is in use, and what the shown file lacks
+    // now is asked for, also after a Cancel or a failure.
+    void MainWindow::OnColorStepsChanged()
+    {
+        StopColoring([this](ColorRun const& c) { return c.waiters.empty() && !StepWanted(c); });
+        bool const colors = Ctx().settings.options.colorRestore != ColorRestoreMode::Never && (SelectedAdapter() || SelectedRestorer());
+        if (m_engine && !colors && !ToneAdapter()) m_engine->DropAdapter();
+        if (auto w = m_work.find(m_current); w != m_work.end())
+        {
+            w->second.colorDeclined.clear();
+            w->second.passDeclined.clear();
+            w->second.overlayAsked.clear();
+            w->second.overlayPending = false;
+        }
+        UpdateModelStatus();
+        UpdateRunEstimate();
+        EnsureColorEstimate(m_current); // the shown file's estimate or pass, when it has none yet
+        OnPostOptionsChanged(true);
     }
 
     // Puts the current option values into both the sliders and the value boxes beside them, without re-entering the handlers.
@@ -392,6 +465,10 @@ namespace winrt::SRUpscale::implementation
         SharpenAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
         KeepTintSlider().Value(o.keepTint);
         KeepTintValueBox().Value(o.keepTint);
+        ToneHighlightsSlider().Value(o.toneHighlights);
+        ToneHighlightsValueBox().Value(o.toneHighlights);
+        ToneShadowsSlider().Value(o.toneShadows);
+        ToneShadowsValueBox().Value(o.toneShadows);
         m_loading = was;
     }
 
@@ -435,6 +512,8 @@ namespace winrt::SRUpscale::implementation
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
+        else if (slider == ToneHighlightsSlider()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
+        else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
         else OnPostOptionsChanged();
@@ -454,6 +533,8 @@ namespace winrt::SRUpscale::implementation
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
             else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
+            else if (box == ToneHighlightsValueBox()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
+            else if (box == ToneShadowsValueBox()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         }
         // Posted, so the box finishes its own update before it is given the corrected value.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {
@@ -647,18 +728,7 @@ namespace winrt::SRUpscale::implementation
                     colorizers->Release();
                 }(m_colorizers);
             // The same for an adapter; one chosen anew colours the shown file again even after a Cancel.
-            StopColoring([this, &o](ColorRun const& c) { return c.waiters.empty() && (o.colorRestore == ColorRestoreMode::Never || c.adapter != o.colorModel); });
-            if (m_engine && (o.colorRestore == ColorRestoreMode::Never || !SelectedAdapter())) m_engine->DropAdapter();
-            if (auto w = m_work.find(m_current); w != m_work.end())
-            {
-                w->second.colorDeclined.clear();
-                w->second.overlayAsked.clear();
-                w->second.overlayPending = false;
-            }
-            UpdateModelStatus();
-            UpdateRunEstimate();
-            EnsureColorEstimate(m_current); // the shown file's estimate, when it has none yet
-            OnPostOptionsChanged(true);
+            OnColorStepsChanged();
             return;
         }
         else if (combo == ResizeModeCombo())
