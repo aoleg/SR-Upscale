@@ -309,6 +309,7 @@ namespace srup_video
         {
             ReaderOptions ro;
             ro.format = proc_.InputFormat();
+            ro.oneFrameAtATime = true;
             ro.copyStreams = copyStreams_;
             ro.onPacket = [this](AVPacket const* p, int32_t si) {
                 if (writer_) writer_->CopyPacket(p, si);
