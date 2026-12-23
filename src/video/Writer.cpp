@@ -775,7 +775,11 @@ namespace srup_video
                 // The same for (E-)AC-3: the muxer cannot write its moov, and so no piece, before the first such packet, which
                 // can be far off after a resume in a gap. (Short E-AC-3 frames are then not joined to samples of 1536.)
                 if (opt_.append && opt_.container == Container::Mp4 && dolby)
+                {
                     out->codecpar->codec_id = AV_CODEC_ID_DTS;
+                    // Unknown when the sound of a TS starts late, and the muxer asks for one. This header is dropped: any does.
+                    if (out->codecpar->sample_rate <= 0) out->codecpar->sample_rate = 48000;
+                }
                 std::vector<uint8_t> config = starts.count(si) ? starts[si].config : std::vector<uint8_t>{};
                 // MKV append: the muxer does not start without a configuration. This header is dropped, so when none was found
                 // any does (AAC-LC, 48 kHz, stereo).
