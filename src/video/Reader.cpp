@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <deque>
 
@@ -49,6 +50,8 @@ namespace srup_video
     {
         constexpr int32_t kMaxSide = 8192;
         constexpr int kSeekTries = 8;
+        constexpr int kDamagedMost = 1000; // decoding errors with no frame between them: give up (a keyframe should have come)
+        constexpr int kBehindMost = 25; // this many frames in a row behind the ones before: no longer a few bad timestamps
 
         Rational ToRational(AVRational r) { return {r.num, r.den}; }
         bool ValidQ(AVRational r) { return r.num > 0 && r.den > 0; }
@@ -120,7 +123,12 @@ namespace srup_video
         bool MuxerTakes(char const* muxer, AVCodecID id)
         {
             AVOutputFormat const* of = av_guess_format(muxer, nullptr, nullptr);
-            return of && avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1;
+            // FFmpeg's MP4 muxer has a tag for TrueHD but refuses to start with it unless experimental features are allowed.
+            if (id == AV_CODEC_ID_TRUEHD && std::strcmp(muxer, "mp4") == 0) return false;
+            if (of && avformat_query_codec(of, id, FF_COMPLIANCE_NORMAL) == 1) return true;
+            // The Matroska muxer also writes any sound that has a WAV tag (WMA, ADPCM...), which the query does not say.
+            AVCodecTag const* const wav[] = {avformat_get_riff_audio_tags(), nullptr};
+            return std::strcmp(muxer, "matroska") == 0 && avcodec_get_type(id) == AVMEDIA_TYPE_AUDIO && av_codec_get_tag(wav, id) != 0;
         }
 
         int PickVideoStream(AVFormatContext* fmt)
@@ -278,7 +286,6 @@ namespace srup_video
             bool filterFlushed_ = false;
 
             SwsContext* sws_ = nullptr;
-            int swsMatrix_ = -1, swsSrcRange_ = -1, swsDstRange_ = -1;
 
             std::vector<bool> copy_;
             bool demuxEof_ = false;
@@ -286,7 +293,11 @@ namespace srup_video
             bool reachedLimit_ = false; // ... and every frame decodable from it was handed out
             bool atStart_ = true;       // decoding started at the beginning of the file (no seek since the open)
             Gate gate_;
+            int damaged_ = 0;          // decoding errors since the last frame
             int64_t lastDecodedPts_ = kNoTimestamp;
+            int64_t forward_ = 0;      // frames handed on since the open or the last seek
+            int behind_ = 0;           // frames in a row left out because their timestamps do not move forward
+            bool startsAgain_ = false; // ... from the start of the file's time line on: another recording follows
             std::deque<FramePtr> pending_; // output-stage frames read ahead (by a seek) and still to hand out
             int64_t lastPts_ = kNoTimestamp;
             Status error_;
@@ -324,7 +335,6 @@ namespace srup_video
                 sws_freeContext(sws_);
                 sws_ = nullptr;
             }
-            swsMatrix_ = swsSrcRange_ = swsDstRange_ = -1; // the next converter is set up again (Restart)
             demux_.Close();
             st_ = nullptr;
         }
@@ -344,6 +354,10 @@ namespace srup_video
             firstDecoded_.reset();
             pending_.clear();
             lastDecodedPts_ = kNoTimestamp;
+            damaged_ = 0;
+            behind_ = 0;
+            forward_ = 0;
+            startsAgain_ = false;
             gate_ = {};
         }
 
@@ -477,9 +491,16 @@ namespace srup_video
             for (;;)
             {
                 int r = avcodec_receive_frame(dec_, f);
-                if (r == 0) return Pull::Frame;
+                if (r == 0)
+                {
+                    damaged_ = 0;
+                    return Pull::Frame;
+                }
                 if (r != AVERROR_EOF && r != AVERROR(EAGAIN))
                 {
+                    // Some decoders (AV1) report a damaged packet here, not when it is sent: it is skipped too, unless it goes
+                    // on and on.
+                    if (r != AVERROR(ENOMEM) && ++damaged_ < kDamagedMost) continue;
                     error_ = Status::Error(Code::Decode, "Decoding the video failed (" + AvErrorText(r) + ").");
                     return Pull::Error;
                 }
@@ -553,8 +574,13 @@ namespace srup_video
                 if (lastDecodedPts_ != kNoTimestamp && pts <= lastDecodedPts_)
                 {
                     av_frame_unref(f); // a timestamp that does not move forward: the frame is not handed out
+                    ++behind_;
+                    if (behind_ >= kBehindMost && (forward_ >= kBehindMost || !atStart_) && info_.startPts != kNoTimestamp &&
+                        pts <= info_.startPts + 2 * kBehindMost * FrameDuration())
+                        startsAgain_ = true;
                     continue;
                 }
+                behind_ = 0;
                 f->pts = pts;
 
                 if (gate_.active && !gate_.decided)
@@ -586,6 +612,7 @@ namespace srup_video
                     }
                 }
                 lastDecodedPts_ = pts;
+                ++forward_;
                 return Pull::Frame;
             }
         }
@@ -713,14 +740,10 @@ namespace srup_video
             int srcRange = (f->color_range == AVCOL_RANGE_JPEG || IsJpegFormat(f->format)) ? 1 : 0;
             bool rgbOut = opt_.format == PixelFormat::Rgb24 || opt_.format == PixelFormat::Bgra32;
             int dstRange = rgbOut ? 1 : srcRange;
-            if (coefficients != swsMatrix_ || srcRange != swsSrcRange_ || dstRange != swsDstRange_)
-            {
-                int const* table = sws_getCoefficients(coefficients);
-                sws_setColorspaceDetails(sws_, table, srcRange, table, dstRange, 0, 1 << 16, 1 << 16);
-                swsMatrix_ = coefficients;
-                swsSrcRange_ = srcRange;
-                swsDstRange_ = dstRange;
-            }
+            // For every frame: the call above gives a new converter, set to BT.601, when the picture's size or format changed,
+            // and every time for the full-range (yuvj) formats. It costs nothing when all is set already.
+            int const* table = sws_getCoefficients(coefficients);
+            sws_setColorspaceDetails(sws_, table, srcRange, table, dstRange, 0, 1 << 16, 1 << 16);
             out = Frame{};
             out.Allocate(info_.width, info_.height, opt_.format);
             uint8_t* planes[4] = {out.data[0], out.data[1], out.data[2], nullptr};
@@ -754,6 +777,11 @@ namespace srup_video
             }
             FramePtr f = NewFrame();
             Pull p = NextOutput(f.get());
+            // Files joined end to end (cat, copy /b): the timestamps start again, and what follows would be left out silently.
+            if (startsAgain_ || (p == Pull::End && behind_ >= kBehindMost))
+                return Status::Error(Code::Unsupported, "The timestamps of " + FileNameUtf8(path_) +
+                                                            " start again partway (files joined end to end?); the video from there on cannot be "
+                                                            "read. Split the file there, or join the parts anew with a video tool.");
             if (p != Pull::Frame) return ErrorOf(p);
             Status s = Convert(f.get(), out);
             if (s) lastPts_ = out.pts;
