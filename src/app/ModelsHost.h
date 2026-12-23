@@ -26,6 +26,7 @@ namespace srup_app
         std::wstring error;                     // Failed
     };
     std::wstring PageRowName(DownloadFile const& f); // "Vintage film", under its group's heading
+    winrt::hstring PageGroupName(PageGroup group);   // that heading: "Colorize (Kandinsky)"
 
     struct ModelsHost
     {

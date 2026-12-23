@@ -23,11 +23,20 @@ namespace srup_app
                                  {f.name}));
     }
 
-    // As the Color model list has it: the restoration adapters stand among small models there.
-    std::wstring PageRowName(DownloadFile const& f)
+    // As the Color model list has it, under its group's heading.
+    std::wstring PageRowName(DownloadFile const& f) { return f.name ? std::wstring(f.name) : DownloadName(f); }
+
+    hstring PageGroupName(PageGroup group)
     {
-        if (!f.name) return DownloadName(f);
-        return f.kind == DownloadKind::Adapter && f.group == PageGroup::Restore ? std::wstring(StrF(L"ColorModelKandinsky", {f.name})) : f.name;
+        switch (group)
+        {
+        case PageGroup::Restore: return Str(L"GroupRestore");
+        case PageGroup::RestoreFast: return Str(L"GroupRestoreFast");
+        case PageGroup::Colorize: return Str(L"GroupColorize");
+        case PageGroup::ColorizeFast: return Str(L"GroupColorizeFast");
+        case PageGroup::Tones: return Str(L"GroupTones");
+        default: return {};
+        }
     }
 
     // "INT8 model, 4.0 GB, about 6.6 GB of graphics memory": the three things to choose by (UI design 7).

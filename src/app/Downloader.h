@@ -26,8 +26,9 @@ namespace srup_app
     // adapters\ (Adapters::Scan) and small colour restoration models to color\ (ColorModels::Load).
     enum class DownloadKind { Upscaler, Vae, Colorizer, Adapter, ColorModel };
 
-    // What a file of the page is for: the headings of its list, in this order.
-    enum class PageGroup { None, Kandinsky, Small, Restore, Tones };
+    // What a file of the page is for: the headings of its list and of the Color model list, in this order. By job; the
+    // upscaler with an adapter first, then the small models that are fast and need no upscaler.
+    enum class PageGroup { None, Restore, RestoreFast, Colorize, ColorizeFast, Tones };
 
     // A file of the page that this version can run (ModelPage::Read).
     struct PageFile

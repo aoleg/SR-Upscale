@@ -25,6 +25,7 @@ namespace winrt::SRUpscale::implementation
     namespace
     {
         // The Color model list's download rows, in place of a model's id (which never has a "?").
+        constexpr char kDownloadRestorers[] = "?restorers";
         constexpr char kDownloadAdapters[] = "?adapters";
         constexpr char kDownloadColorizers[] = "?colorizers";
 
@@ -270,9 +271,11 @@ namespace winrt::SRUpscale::implementation
         // Adapters are made for the 4B model: off, saying so, while Flash is chosen.
         ModelFile const* const upscaler = SelectedModel();
         bool const flash = upscaler && upscaler->info.variant != SRUP_VARIANT_4B;
-        // The entries, each group under a heading that cannot be chosen: the colour models, then what colorizes, by
-        // architecture, the better first. Without a graphics card these are listed but off. A group with none of its
-        // files here has a row that leads to their download. Short texts: the pane is narrow.
+        // The entries by what they do, for that decides which pictures Auto changes: what restores faded colours, then what
+        // colorizes. Each in two groups, the upscaler with an adapter and the small models that are fast, under a heading
+        // that cannot be chosen. What needs a graphics card or the 4B model is listed without it, but off, and the heading
+        // says why. A group whose files are downloaded has a row that leads there while none is here. Short texts: the pane
+        // is narrow.
         struct Row
         {
             hstring text;
@@ -292,41 +295,44 @@ namespace winrt::SRUpscale::implementation
         {
             ColorizerText const* const text = FindColorizerText(m_missingColor);
             DownloadFile const* const file = FindDownload(m_missingColor);
-            lostGroup = text ? PageGroup::Small : file ? file->group : PageGroup::None;
+            lostGroup = text ? PageGroup::ColorizeFast : file ? file->group : PageGroup::None;
             lostRow = StrF(L"ColorModelMissing", {text ? std::wstring(Str(text->name)) : file ? PageRowName(*file) : std::wstring(to_hstring(m_missingColor))});
         }
         bool const gpu = ColorizeDevice() >= 0;
-        bool colorize = false; // its heading is there
-        auto const addGroup = [&](hstring const& heading, std::vector<Row> const& entries, PageGroup group, hstring const& download, char const* downloadId) {
-            bool const offered = entries.empty();
-            if (!colorize) rows.push_back({Str(gpu ? L"ColorGroupColorize" : L"ColorGroupColorizeNoGpu"), std::string(), false, false});
-            colorize = true;
-            rows.push_back({heading, std::string(), false, false});
+        hstring above; // the last heading: without a graphics card what colorizes has one for both groups
+        auto const addGroup = [&](PageGroup group, hstring const& heading, std::vector<Row> const& entries, hstring const& download, char const* downloadId) {
+            bool const lost = missing && lostGroup == group;
+            if (entries.empty() && !lost && !downloadId) return;
+            if (heading != above) rows.push_back({heading, std::string(), false, false});
+            above = heading;
             rows.insert(rows.end(), entries.begin(), entries.end());
-            if (missing && lostGroup == group) rows.push_back({lostRow, m_missingColor, false});
-            if (offered) rows.push_back({download, downloadId, gpu});
+            if (lost) rows.push_back({lostRow, m_missingColor, false});
+            if (entries.empty() && downloadId) rows.push_back({download, downloadId, gpu});
         };
-        // Faded colours: the small models, and the adapters that do the same with the upscaler.
-        std::vector<Row> restore, entries;
+        std::vector<Row> restorers, restorersFast, colorizing, colorizingFast;
         if (count > 0)
-            for (auto const& e : m_colorModels->Entries()) restore.push_back({to_hstring(e.name), e.id, true});
+            for (auto const& e : m_colorModels->Entries()) restorersFast.push_back({to_hstring(e.name), e.id, true});
         if (adapters > 0)
             for (auto const& e : m_adapters->Entries())
             {
                 if (e.info.kind == SRUP_ADAPTER_RESTORE)
-                    restore.push_back({StrF(L"ColorModelKandinsky", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true,
-                                       StrF(L"RestorerTip", {std::wstring(to_hstring(e.info.description))})});
-                else if (e.info.kind == SRUP_ADAPTER_COLORIZE) entries.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
+                    restorers.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash, true,
+                                         StrF(L"RestorerTip", {std::wstring(to_hstring(e.info.description))})});
+                else if (e.info.kind == SRUP_ADAPTER_COLORIZE) colorizing.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
             }
-        if (missing && lostGroup == PageGroup::Restore) restore.push_back({lostRow, m_missingColor, false});
-        if (!restore.empty()) rows.push_back({Str(L"ColorGroupRestore"), std::string(), false, false});
-        rows.insert(rows.end(), restore.begin(), restore.end());
-        addGroup(Str(flash ? L"ColorGroupKandinskyNot4B" : L"ColorGroupKandinsky"), entries, PageGroup::Kandinsky, Str(L"ColorDownloadKandinsky"),
-                 kDownloadAdapters);
-        entries.clear();
         if (colorizers > 0)
-            for (auto const& e : m_colorizers->Entries()) entries.push_back({to_hstring(e.name), e.id, gpu});
-        addGroup(Str(L"ColorGroupDDColor"), entries, PageGroup::Small, Str(L"ColorDownloadDDColor"), kDownloadColorizers);
+            for (auto const& e : m_colorizers->Entries())
+            {
+                ColorizerText const* const text = FindColorizerText(e.id);
+                colorizingFast.push_back({to_hstring(e.name), e.id, gpu, true, StrF(L"ColorizerTip", {std::wstring(text ? Str(text->look) : to_hstring(e.description))})});
+            }
+        addGroup(PageGroup::Restore, !gpu ? Str(L"GroupRestoreNoGpu") : flash ? Str(L"GroupRestoreNot4B") : PageGroupName(PageGroup::Restore), restorers,
+                 Str(L"ColorDownloadKandinsky"), kDownloadRestorers);
+        addGroup(PageGroup::RestoreFast, PageGroupName(PageGroup::RestoreFast), restorersFast, {}, nullptr);
+        addGroup(PageGroup::Colorize, !gpu ? Str(L"GroupColorizeNoGpu") : flash ? Str(L"GroupColorizeNot4B") : PageGroupName(PageGroup::Colorize), colorizing,
+                 Str(L"ColorDownloadKandinsky"), kDownloadAdapters);
+        addGroup(PageGroup::ColorizeFast, gpu ? PageGroupName(PageGroup::ColorizeFast) : Str(L"GroupColorizeNoGpu"), colorizingFast,
+                 Str(L"ColorDownloadDDColor"), kDownloadColorizers);
         if (missing && (lostGroup == PageGroup::None || lostGroup == PageGroup::Tones)) rows.push_back({lostRow, m_missingColor, false, false});
         // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
         // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
@@ -774,7 +780,10 @@ namespace winrt::SRUpscale::implementation
             if (!self || self->m_closing || size_t(row) >= self->m_colorModelIds.size()) return;
             ComboBox const combo = self->ColorModelCombo();
             auto const& ids = self->m_colorModelIds;
-            PageGroup const wanted = ids[size_t(row)] == kDownloadAdapters ? PageGroup::Kandinsky : PageGroup::Small;
+            std::string const& chosen = ids[size_t(row)];
+            PageGroup const wanted = chosen == kDownloadRestorers  ? PageGroup::Restore
+                                     : chosen == kDownloadAdapters ? PageGroup::Colorize
+                                                                   : PageGroup::ColorizeFast;
             self->UpdateColorUi();
             if (open)
             {

@@ -59,7 +59,6 @@
   <data name="ColorModelMissing" xml:space="preserve"><value>{0} (not installed)</value></data>
   <data name="ColorModelMissingNote" xml:space="preserve"><value>{0} is not installed: the colors are left as they are.</value></data>
   <data name="ColorModelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Color correction for faded prints, or a colorizer for black-and-white pictures.</value></data>
-  <data name="ColorModelKandinsky" xml:space="preserve"><value>{0} (Kandinsky)</value></data>
   <data name="ToneDownloadLink.Content" xml:space="preserve"><value>Download adapters...</value></data>
   <data name="ToneLabel.Text" xml:space="preserve"><value>Recover tones</value></data>
   <data name="ToneRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Brings back tones in burnt-out skies and blocked shadows. What was lost completely is painted in as it is likely to have been.</value></data>
@@ -91,14 +90,18 @@
   <data name="ColorRestoreNever.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Leaves the colors as they are.</value></data>
   <data name="ColorRestoreRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Fixes faded colors, or colorizes black-and-white pictures. Auto: only where needed. Always: every picture, and a colorizer then recolors color photos too.</value></data>
   <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model in the res\color folder.</value></data>
-  <data name="ColorGroupRestore" xml:space="preserve"><value>Restore faded colors</value></data>
-  <data name="ColorGroupColorize" xml:space="preserve"><value>Colorize</value></data>
-  <data name="ColorGroupColorizeNoGpu" xml:space="preserve"><value>Colorize (no graphics card)</value></data>
-  <data name="ColorGroupKandinsky" xml:space="preserve"><value>Kandinsky (best, slow)</value></data>
-  <data name="ColorGroupKandinskyNot4B" xml:space="preserve"><value>Kandinsky (needs 4B)</value></data>
-  <data name="ColorGroupDDColor" xml:space="preserve"><value>DDColor (fast, basic)</value></data>
+  <data name="GroupRestore" xml:space="preserve"><value>Restore (Kandinsky)</value></data>
+  <data name="GroupRestoreNot4B" xml:space="preserve"><value>Restore (needs 4B)</value></data>
+  <data name="GroupRestoreNoGpu" xml:space="preserve"><value>Restore (no graphics card)</value></data>
+  <data name="GroupRestoreFast" xml:space="preserve"><value>Restore (fast)</value></data>
+  <data name="GroupColorize" xml:space="preserve"><value>Colorize (Kandinsky)</value></data>
+  <data name="GroupColorizeNot4B" xml:space="preserve"><value>Colorize (needs 4B)</value></data>
+  <data name="GroupColorizeNoGpu" xml:space="preserve"><value>Colorize (no graphics card)</value></data>
+  <data name="GroupColorizeFast" xml:space="preserve"><value>Colorize (fast)</value></data>
+  <data name="GroupTones" xml:space="preserve"><value>Recover tones</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
   <data name="ColorDownloadDDColor" xml:space="preserve"><value>Download models...</value></data>
+  <data name="ColorizerTip" xml:space="preserve"><value>{0} Uses DDColor.</value></data>
   <data name="ColorizerLookArtistic" xml:space="preserve"><value>Colors black-and-white photographs in vivid, saturated colors.</value></data>
   <data name="ColorizerLookNatural" xml:space="preserve"><value>Colors black-and-white photographs in calm, restrained colors.</value></data>
   <data name="ColorizerLookOldPhotos" xml:space="preserve"><value>Colors old black-and-white photographs, especially film from the 1950s to the 1980s.</value></data>
@@ -438,10 +441,6 @@
   <data name="PageDownload.Content" xml:space="preserve"><value>Download</value></data>
   <data name="PageEmpty" xml:space="preserve"><value>There are no files for this version.</value></data>
   <data name="PageFailed" xml:space="preserve"><value>The list could not be read: {0}. What is installed works as before.</value></data>
-  <data name="PageGroupKandinsky" xml:space="preserve"><value>Colorize with Kandinsky</value></data>
-  <data name="PageGroupRestore" xml:space="preserve"><value>Restore faded colors</value></data>
-  <data name="PageGroupSmall" xml:space="preserve"><value>Colorize, small models</value></data>
-  <data name="PageGroupTones" xml:space="preserve"><value>Recover tones</value></data>
   <data name="PageInstalled" xml:space="preserve"><value>Installed</value></data>
   <data name="PageLabel.Text" xml:space="preserve"><value>Adapters</value></data>
   <data name="PageMarked" xml:space="preserve"><value>{0} selected, {1}.</value></data>

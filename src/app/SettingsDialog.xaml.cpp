@@ -311,10 +311,7 @@ namespace winrt::SRUpscale::implementation
                 {
                     group = f->group;
                     TextBlock heading;
-                    heading.Text(Str(group == PageGroup::Kandinsky ? L"PageGroupKandinsky"
-                                     : group == PageGroup::Small   ? L"PageGroupSmall"
-                                     : group == PageGroup::Restore ? L"PageGroupRestore"
-                                                                   : L"PageGroupTones"));
+                    heading.Text(PageGroupName(group));
                     heading.Style(NamedStyle(L"BodyStrongTextBlockStyle"));
                     heading.Margin({0, PageRows().Children().Size() ? 10.0 : 0.0, 0, 0});
                     heading.Tag(box_value(static_cast<int32_t>(group)));

@@ -194,7 +194,7 @@ namespace srup_app
             f.kind = DownloadKind::Adapter;
             f.group = info.kind == SRUP_ADAPTER_TONE      ? PageGroup::Tones
                       : info.kind == SRUP_ADAPTER_RESTORE ? PageGroup::Restore
-                                                          : PageGroup::Kandinsky;
+                                                          : PageGroup::Colorize;
             f.id = info.id;
             f.name = Wide(info.name);
             f.note = Wide(info.description);
@@ -206,7 +206,7 @@ namespace srup_app
             bool newer = false;
             if (!Colorizers::Identify(path, e, &newer)) return newer ? Verdict::NeedsNewer : Verdict::Unusable;
             f.kind = DownloadKind::Colorizer;
-            f.group = PageGroup::Small;
+            f.group = PageGroup::ColorizeFast;
             f.id = e.id;
             f.name = Wide(e.name.c_str());
             f.note = Wide(e.description.c_str());
@@ -223,7 +223,7 @@ namespace srup_app
             api.srup_color_model_destroy(model);
             if (!ok) return Verdict::Unusable;
             f.kind = DownloadKind::ColorModel;
-            f.group = PageGroup::Restore;
+            f.group = PageGroup::RestoreFast;
             f.id = info.id;
             f.name = Wide(info.name[0] ? info.name : info.id);
             return Verdict::Usable;
