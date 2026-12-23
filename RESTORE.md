@@ -12,9 +12,13 @@ Lost tones and lost colors are separate faults and need separate cures. Clipping
 
 Recover tones works before the upscale. The whole photo, reduced to 1024 pixels on the long side, goes through the 4B model with the tone adapter in a single step. The picture that comes out is not used as such. Its lightness is compared with the photo's, and the broad difference becomes smooth fields: one that darkens the highlights, one that lightens the shadows, and one for the color of the parts that changed a lot. The fields are laid on the full-size photo, darkening as a ratio and lightening as an addition, each with its own strength (Highlights and Shadows). The upscaler then gets a photo with plausible lightness where there was only white or black, and draws texture there as it does everywhere else. Moving a slider needs a new upscale, but no new pass of the adapter.
 
+![How Recover tones works: the whole photo, small, is repainted by the model; only two smooth maps are kept, one that darkens and one that lightens; they are laid on the full-size photo, and the upscale draws cloth where there was only white and black](img/restore-1.jpg)
+
 ## Restoring colors
 
 Restore colors with an adapter also shows the whole photo to the 4B model once, at 1024 pixels, in a single step. The adapter paints the photo as it should have looked, and the program works out what was changed: one rising tone curve for the whole picture, and for every neighborhood a linear function of the photo's own lightness and color (a guided filter), plus the broad part that such a function cannot express. This change, not the painted picture, is laid on the finished upscale. The colors therefore keep to the photo's own edges at any size, and the detail stays the upscale's. Auto, Always and Keep tone only scale the change, so they need neither a new pass nor a new upscale. The small models of the Restore (fast) group are a different thing, one correction for the whole picture; see [The colour models](README.md#the-colour-models).
+
+![How Restore colors works: the whole photo, small, is repainted by the model; only the change is kept, one tone curve and a color rule for every spot; it is laid on the finished upscale, so the detail stays sharp, while the painted picture itself is soft when enlarged](img/restore-2.jpg)
 
 ## What they share with colorizing
 
@@ -32,20 +36,26 @@ Recover tones combines with either of the other two; Restore colors and colorizi
 
 What appears in a fully clipped area is generated, not recovered: it looks plausible and may never have been there. A burnt-out face gets darker but stays flat. White paper can turn slightly gray, and film grain and printing dots become stronger in lifted shadows. A photo of which only one color is left keeps a tint, and an extremely yellowed slide becomes much better but stays warm. A real sunset or lamplight looks like a tint to the adapter; Auto leaves such photos alone, and Keep tone gives the warmth back. Scratches, dust and stains are not removed.
 
+![Four photos, each upscaled only and then restored: on Always, a real sunset loses its orange, a very yellow slide stays warm, a photo with only one color left keeps its tint, and white paper turns gray](img/restore-5.jpg)
+
 ## The adapters
 
 The names are those shown in the app. Download them there (Settings > Models > Choose adapters and color models) or from [Hugging Face](https://huggingface.co/aoleg/colorize/tree/main/adapters); the files go into `res\adapters`.
 
-### Recover tones (`tone-1.safetensors`)
+### Recover tones 2 (`tone-2.safetensors`)
 
-A tone adapter (recipe `tone-fields`) for black-and-white and color photographs. It was trained from the bare 4B model for 3,500 steps, the last 2,500 of them with a critic, on about 5,600 photos with a full tonal range. In the damaged copies, the lightest or darkest 2 to 40 % of the picture, or both, were pushed into white or black, abruptly as in a digital picture or gradually as on film; some copies were left undamaged. Photos that are white or black by right (snow, paper, night, silhouettes) are part of the set, so that the adapter learns to leave them alone. On held-out test photos, the mean lightness error in burnt-out areas falls from 10.3 to 5.0 L\*, and in blocked areas from 10.1 to 5.9; an ordinary shadows and highlights slider gets 6.8 and 7.7. Black-and-white and toned photos are shown to the model in gray and keep their own tint.
+A tone adapter (recipe `tone-fields`) for black-and-white and color photographs. It was trained from the bare 4B model for 6,300 steps, the last 5,300 of them with a critic, on about 5,600 photos with a full tonal range. In the damaged copies, the lightest or darkest 2 to 40 % of the picture, or both, were pushed into white or black, abruptly as in a digital picture or gradually as on film; others were made dark as a whole, with the shadows pressed together, like a dark slide; some copies were left undamaged. Photos that are white or black by right (snow, paper, night, silhouettes) are part of the set, so that the adapter learns to leave them alone. On held-out test photos, the mean lightness error in burnt-out areas falls from 10.3 to 4.8 L\*, and in blocked areas from 10.1 to 6.4; an ordinary shadows and highlights slider gets 6.8 and 7.7. On the copies made like dark slides, the error of the whole picture falls from 25.5 to 6.6 (slider: 19.0). Black-and-white and toned photos are shown to the model in gray and keep their own tint. It replaces Recover tones (`tone-1.safetensors`), which was too gentle on dark slides, though slightly better in blocked areas (5.9).
+
+![Photos upscaled only and with Recover tones: a burnt-out crowd gets light gray tones where there was only white, a ticket booth and a school yard that were far too dark become light, and a dog in the dark is left as it was](img/restore-3.jpg)
 
 ### Faded photos (`faded-1.safetensors`)
 
-A restoration adapter (recipe `restore-guided`) for color photographs that faded or took on a tint. It continues from the tone adapter and was trained for another 6,100 steps on about 8,200 good color photos. A little over half of the damage was learned from about 6,100 really faded photos, each described as a 3 × 3 matrix and an offset in optical density; the rest is modeled on how dyes are known to age, such as prints that lose cyan and turn red. In the last round, strong stains were added. Half of the pairs also carry grain, dust and scratches in both the input and the target, so the adapter restores colors without cleaning the picture. On held-out test photos, the mean color error (ΔE2000) falls from 11.0 to 4.3 for typical fading and from 23.6 to 5.2 for strong stains. It is the neutral one of the two: it removes the tint and leaves weak colors as weak as they are.
+A restoration adapter (recipe `restore-guided`) for color photographs that faded or took on a tint. It continues from the first tone adapter and was trained for another 6,100 steps on about 8,200 good color photos. A little over half of the damage was learned from about 6,100 really faded photos, each described as a 3 × 3 matrix and an offset in optical density; the rest is modeled on how dyes are known to age, such as prints that lose cyan and turn red. In the last round, strong stains were added. Half of the pairs also carry grain, dust and scratches in both the input and the target, so the adapter restores colors without cleaning the picture. On held-out test photos, the mean color error (ΔE2000) falls from 11.0 to 4.3 for typical fading and from 23.6 to 5.2 for strong stains. It is the neutral one of the two: it removes the tint and leaves weak colors as weak as they are.
 
 ### Faded photos 2 (`faded-2.safetensors`)
 
 *Not on the download page yet.*
 
 The same recipe, trained for another 1,600 steps from Faded photos, with three changes to the training pairs. A third of the damaged copies lost half to 85 % of their own color, so the adapter learns to bring back colors that are nearly gone. The targets of damaged pairs are slightly lighter in the middle tones and about 15 % more colorful. And where the tint is orange to yellow, a tenth of it stays. On really faded photos the result is brighter and more vivid than with Faded photos, with the same tonal range. The price: with ordinary fading it is slightly less exact, some of the regained colors are guesses, and the lightest tones lie a little closer together.
+
+![Four faded photos upscaled only, with Faded photos and with Faded photos 2: a red, a green, a violet and an orange tint are gone, and with Faded photos 2 the colors are stronger](img/restore-4.jpg)
