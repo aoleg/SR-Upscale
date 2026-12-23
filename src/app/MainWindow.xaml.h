@@ -260,6 +260,14 @@ namespace winrt::SRUpscale::implementation
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
         };
         // One upscale of a file: the job with its tiles, and what was made of its input and its result.
+        // An adapter's colour step (MainWindow.Color.cpp) as far as it has come: one that was stopped goes on from there.
+        struct ColorPart
+        {
+            uint64_t id = 0;             // a number of its own
+            int32_t done = 0, total = 0; // steps: the pass over the whole picture, then the tiles
+            std::shared_ptr<srup_app::Engine::LiveChroma> live; // the colours so far, for the viewer
+            std::shared_ptr<srup_adapter_progress> progress;    // the same for the engine
+        };
         struct Version
         {
             srup_app::EngineImage input;               // after the pre-resize; the photo's own tones, whatever Recover tones does
@@ -286,6 +294,7 @@ namespace winrt::SRUpscale::implementation
             // A colour adapter's is of the finished upscale (MainWindow.Color.cpp). By ColorKey: with Recover tones on they are
             // other colours.
             srup_app::ChromaMaps chroma;
+            std::map<std::string, std::shared_ptr<ColorPart>> parts; // of the steps not finished, by ColorKey
             double bwResidue = -1;
             // For the viewer only, before a colour adapter's own colours are there: its first pass on `input`, stretched
             // over the picture. Never in a result: they run over the borders of things. `overlayInput` is the input
@@ -413,7 +422,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::EngineJob> job;
             int32_t done = 0, total = 0; // steps: the pass over the whole picture, then the tiles
             bool ofRun = false;          // the last step of a file of the run
-            std::shared_ptr<srup_app::Engine::LiveChroma> live; // the colours so far, for the viewer
+            std::shared_ptr<ColorPart> part; // of the picture shown
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
         };
         std::vector<std::shared_ptr<ColorRun>> m_colorings; // in the order the engine takes them
@@ -421,12 +430,14 @@ namespace winrt::SRUpscale::implementation
         int32_t ColorSteps(uint64_t id, srup_grid const* planned = nullptr);
         int32_t ColorStepsDone(uint64_t id, int32_t steps);
         ColorRun const* ColoringOf(uint64_t id) const; // its colour step under way
+        ColorPart const* ShownPart(uint64_t id, ItemWork const& w); // the colours so far, for the viewer
         ColorRun const* PassOf(uint64_t id, std::string const& key = {}) const; // its pass under way: the first, or that one
         void OnPassDone(std::shared_ptr<ColorRun> const& run, srup_app::EngineError const& e, srup_app::Engine::Fields const& fields);
         bool StepWanted(ColorRun const& c); // by the settings as they are now
         bool ColoringWaited() const; // a Save as, a Copy or the run waits for one
         void StartColoring(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
         void OnColored(std::shared_ptr<ColorRun> const& run, srup_app::EngineError const& e, srup_app::ChromaMap const& chroma);
+        void OnColoredLate(std::shared_ptr<ColorRun> const& run, srup_app::EngineError const& e, srup_app::ChromaMap const& chroma);
         void StopColoring(std::function<bool(ColorRun const&)> const& which);
         void StopColoring();
         void StopColoringOf(uint64_t id);

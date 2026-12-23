@@ -264,7 +264,10 @@ namespace winrt::SRUpscale::implementation
         int32_t const passed = int32_t(std::count_if(passes.begin(), passes.end(), [&](Pass const& p) { return it->second.fields.count(p.key) > 0; }));
         if (ColorRun const* c = ColoringOf(id)) return std::min(passed + c->done, steps);
         Adapters::Entry const* const adapter = SelectedAdapter();
-        return adapter && it->second.chroma.count(ColorKey(id, adapter->info.id)) ? steps : std::min(passed, steps);
+        std::string const key = adapter ? ColorKey(id, adapter->info.id) : std::string();
+        if (it->second.chroma.count(key)) return steps;
+        auto const part = it->second.parts.find(key); // one that was stopped
+        return std::min(passed + (part == it->second.parts.end() ? 0 : part->second->done), steps);
     }
 
     // ---- the colour step ---------------------------------------------------------------------------------------
@@ -341,10 +344,23 @@ namespace winrt::SRUpscale::implementation
             planes.recipeVersion = version;
             planes.sha256 = adapters->Sha256(path);
         };
-        // The picture shown takes its colours tile by tile, those in view first.
+        // The picture shown takes its colours tile by tile, those in view first. A step stopped before goes on where it was.
         if (id == m_current)
         {
-            request.live = run->live = std::make_shared<Engine::LiveChroma>();
+            static uint64_t parts = 0;
+            std::shared_ptr<ColorPart>& part = it->second.parts[key];
+            if (!part)
+            {
+                part = std::make_shared<ColorPart>();
+                part->id = ++parts;
+                part->live = std::make_shared<Engine::LiveChroma>();
+                part->progress = m_engine->NewColorProgress();
+            }
+            run->part = part;
+            run->done = part->done;
+            run->total = part->total;
+            request.live = part->live;
+            request.progress = part->progress;
             if (HasImage(m_view) && m_shownReduction > 0)
             {
                 srup_grid const& g = job->Grid();
@@ -358,6 +374,11 @@ namespace winrt::SRUpscale::implementation
             if (!run || m_closing || std::find(m_colorings.begin(), m_colorings.end(), run) == m_colorings.end()) return;
             run->done = done;
             run->total = total;
+            if (run->part)
+            {
+                run->part->done = done;
+                run->part->total = total;
+            }
             if (changed.width > 0 && run->item == m_current)
             {
                 if (done <= 1) SyncAfter(); // the first pass: the whole picture's
@@ -368,20 +389,51 @@ namespace winrt::SRUpscale::implementation
         callbacks.done = [this, run](EngineError const& e, ChromaMap chroma) { OnColored(run, e, chroma); };
         m_colorings.push_back(run);
         run->request = m_engine->Colorize(std::move(request), std::move(callbacks));
+        TrimVersions(); // what another adapter's step has left is kept as long as there is room
         UpdateColoringUi();
+    }
+
+    // A step that was stopped, but at its last tile: it came to its end, and its colours are good.
+    void MainWindow::OnColoredLate(std::shared_ptr<ColorRun> const& run, EngineError const& e, ChromaMap const& chroma)
+    {
+        auto it = m_work.find(run->item);
+        if (!e.Ok() || !chroma || !run->part || run->item != m_current || it == m_work.end()) return;
+        // Asked for again since: that one would find nothing to go on with, and has its result here.
+        if (auto again = std::find_if(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->part == run->part; }); again != m_colorings.end())
+        {
+            std::shared_ptr<ColorRun> const next = *again;
+            if (m_engine && next->request) m_engine->Cancel(next->request);
+            return OnColored(next, e, chroma);
+        }
+        auto take = [&](Version& v) {
+            auto const part = v.parts.find(run->key);
+            if (part == v.parts.end() || part->second != run->part) return false;
+            v.parts.erase(part);
+            v.chroma.insert_or_assign(run->key, chroma);
+            return true;
+        };
+        if (take(it->second))
+        {
+            SyncAfter();
+            UpdateColoringUi();
+        }
+        else
+            for (Version& v : it->second.kept)
+                if (take(v)) break;
     }
 
     void MainWindow::OnColored(std::shared_ptr<ColorRun> const& run, EngineError const& e, ChromaMap const& chroma)
     {
         if (m_closing) return;
         auto at = std::find(m_colorings.begin(), m_colorings.end(), run);
-        if (at == m_colorings.end()) return; // stopped: whoever waited has been told
+        if (at == m_colorings.end()) return OnColoredLate(run, e, chroma); // stopped: whoever waited has been told
         m_colorings.erase(at);
         EngineError result = e;
         auto it = m_work.find(run->item);
         bool const kept = it != m_work.end() && it->second.job == run->job;
         if (result.Ok() && chroma && kept) it->second.chroma.insert_or_assign(run->key, chroma);
         else if (result.Ok()) result.status = SRUP_CANCELLED; // its upscale is gone
+        if (kept && !result.Cancelled()) it->second.parts.erase(run->key); // finished, or not to be gone on with
         if (!result.Ok() && kept) it->second.colorDeclined = run->key; // not again by itself
         if (result.Ok()) RefreshModelMemory();
         else if (result.status == SRUP_E_DEVICE_LOST && !run->ofRun)
@@ -689,6 +741,18 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the colours before they are finished ------------------------------------------------------------------
 
+    // The colours of the step under way, or of one that was stopped with another version of the picture and is to go on.
+    MainWindow::ColorPart const* MainWindow::ShownPart(uint64_t id, ItemWork const& w)
+    {
+        Adapters::Entry const* adapter = SelectedAdapter();
+        if (!adapter) return nullptr;
+        std::string const key = ColorKey(id, adapter->info.id);
+        auto const part = w.parts.find(key);
+        if (part == w.parts.end() || part->second->done < 1 || part->second->live->planes.width <= 0) return nullptr;
+        ColorRun const* c = ColoringOf(id);
+        return w.colorDeclined != key || (c && c->key == key) ? part->second.get() : nullptr;
+    }
+
     // The overlay of the picture shown, asked for before its tiles: the adapter's first pass on the input, well under a
     // second. The viewer lays it over the source and over every tile that comes in, until the colour step.
     void MainWindow::EnsureOverlay(uint64_t id)
@@ -750,14 +814,13 @@ namespace winrt::SRUpscale::implementation
     {
         Adapters::Entry const* adapter = SelectedAdapter();
         if (!adapter) return false;
-        std::string const key = ColorKey(id, adapter->info.id);
-        if (ColorRun const* c = ColoringOf(id); c && c->live && c->done >= 1 && c->job == w.job && c->key == key && c->live->planes.width > 0)
+        if (ColorPart const* part = ShownPart(id, w))
         {
-            color.chroma = ChromaMap(c->live, &c->live->planes);
-            color.guard = std::shared_ptr<std::shared_mutex>(c->live, &c->live->mutex);
+            color.chroma = ChromaMap(part->live, &part->live->planes);
+            color.guard = std::shared_ptr<std::shared_mutex>(part->live, &part->live->mutex);
             return true;
         }
-        auto const overlay = w.overlay.find(key);
+        auto const overlay = w.overlay.find(ColorKey(id, adapter->info.id));
         if (overlay == w.overlay.end()) return false;
         color.chroma = overlay->second;
         return true;
@@ -768,7 +831,7 @@ namespace winrt::SRUpscale::implementation
         if (ColorReady(id, w)) return L",c";
         ColorStep color;
         if (!PreviewColors(id, w, color)) return {};
-        return color.guard ? L",l" + std::to_wstring(ColoringOf(id)->request) : L",o" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get()));
+        return color.guard ? L",l" + std::to_wstring(ShownPart(id, w)->id) : L",o" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get()));
     }
 
     // A tile of the shown picture's colours is there.

@@ -227,8 +227,9 @@ void keep_broad(Plane& ab, const Enlarged& soft, double sigma, double gain_) {
 // The tiles added up with their weights, in whole numbers, so that their order does not matter.
 struct Sum {
     static constexpr double kValue = 1 << 20, kWeight = 1 << 24;  // up to 9 tiles of a*b* up to 128 lie on one pixel
-    int w, h;
+    int w = 0, h = 0;
     std::vector<int32_t> v;
+    Sum() = default;
     Sum(int width, int height) : w(width), h(height), v(static_cast<size_t>(width) * height) {}
     int32_t* row(int y) { return v.data() + static_cast<size_t>(y) * w; }
     const int32_t* row(int y) const { return v.data() + static_cast<size_t>(y) * w; }
@@ -241,8 +242,8 @@ public:
     Preview(int w, int h, const AdapterRecipe& r) : r_(r), k_(cell_side(r.keep_sigma)), cells_((w + k_ - 1) / k_, (h + k_ - 1) / k_) {}
     // How far a new tile changes the colours around it.
     int reach() const { return (blur_radius(r_.keep_sigma, k_) + 2) * k_; }
-    // A tile at (tx, ty), tw x th, was added to the sum: the colours of the area at (x0, y0) with it.
-    void part(const Sum& sum, const Sum& weight, const Enlarged& soft, int tx, int ty, int tw, int th, int x0, int y0, Plane& out) {
+    // Something was added to the sum at (tx, ty), tw x th.
+    void measure(const Sum& sum, const Sum& weight, const Enlarged& soft, int tx, int ty, int tw, int th) {
         const float gain = static_cast<float>(r_.keep_gain);
         // the cells the tile touches, measured again; the others stand
         const int cx0 = tx / k_, cy0 = ty / k_, cx1 = (tx + tw + k_ - 1) / k_, cy1 = (ty + th + k_ - 1) / k_;
@@ -260,6 +261,10 @@ public:
             for (int cx = cx0; cx < cx1; ++cx)
                 cells_.row(cy)[cx] = static_cast<float>(acc[cx - cx0] / ((y1 - cy * k_) * (std::min(sum.w, (cx + 1) * k_) - cx * k_)));
         });
+    }
+    // The colours of the area at (x0, y0) as they are now.
+    void draw(const Sum& sum, const Sum& weight, const Enlarged& soft, int x0, int y0, Plane& out) const {
+        const float gain = static_cast<float>(r_.keep_gain);
         Plane broad = cells_;
         blur_cells(broad, r_.keep_sigma, k_);
         rows(out.h, [&](int y) {
@@ -287,6 +292,18 @@ private:
 };
 
 }  // namespace
+
+struct AdapterColorProgress::State {
+    // whose it is: another picture size, tiling or adapter starts anew
+    std::string adapter;
+    int width = 0, height = 0;
+    bool fixed_tiles = false;
+    Plane soft_a, soft_b;  // the first pass's colours
+    Sum a, b, weight;      // the tiles so far
+    std::vector<char> made;
+};
+AdapterColorProgress::AdapterColorProgress() = default;
+AdapterColorProgress::~AdapterColorProgress() = default;
 
 AdapterPlan adapter_plan(const AdapterRecipe& r, int width, int height, bool fixed_tiles) {
     SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
@@ -332,6 +349,14 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     const int cols = static_cast<int>(ax.pos.size()), nrows = static_cast<int>(ay.pos.size());
     st.tiles = cols * nrows, st.tile_w = ax.tile, st.tile_h = ay.tile;
 
+    // what a run before this one made, when it was cancelled
+    std::unique_ptr<AdapterColorProgress::State> own;
+    std::unique_ptr<AdapterColorProgress::State>& held = o.progress && !o.first_only ? o.progress->state : own;
+    if (held && (held->adapter != o.adapter || held->width != width || held->height != height || held->fixed_tiles != o.fixed_tiles ||
+                 held->made.size() != static_cast<size_t>(st.tiles)))
+        held.reset();
+    const bool going_on = held != nullptr;
+
     // 1: the whole picture, small and grey: the model chooses the colours
     int sw = 0, sh = 0;
     adapter_first_size(r, width, height, sw, sh);
@@ -339,8 +364,10 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     AdapterStep step(tr, vae, static_cast<size_t>(std::max(adapter_padded(sw) * adapter_padded(sh), tile_px)));
     check_cancel(current_cancel());
     Stopwatch part;
-    Plane soft_a(sw, sh), soft_b(sw, sh);
-    {
+    if (!going_on) {
+        auto s = std::make_unique<AdapterColorProgress::State>();
+        s->adapter = o.adapter, s->width = width, s->height = height, s->fixed_tiles = o.fixed_tiles;
+        s->soft_a = Plane(sw, sh), s->soft_b = Plane(sw, sh);
         const Plane small = reduce(grey, sw, sh, true);
         std::vector<float> x;
         x.reserve(small.v.size() * 3);
@@ -348,9 +375,12 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
             x.insert(x.end(), small.v.begin(), small.v.end());
         SafeTensorsWriter* d = o.dump ? &(*o.dump)["pass1"] : nullptr;
         step.run(x, sw, sh, r.first_t, d);
-        chroma(x, soft_a, soft_b);
-        if (d) add_pair(*d, "soft", soft_a, soft_b);
+        chroma(x, s->soft_a, s->soft_b);
+        if (d) add_pair(*d, "soft", s->soft_a, s->soft_b);
+        if (!o.first_only) s->a = Sum(W, H), s->b = Sum(W, H), s->weight = Sum(W, H), s->made.assign(st.tiles, 0);
+        held = std::move(s);
     }
+    const Plane &soft_a = held->soft_a, &soft_b = held->soft_b;
     st.first_s = part.seconds();
     if (o.first_only) {
         std::copy(soft_a.v.begin(), soft_a.v.end(), ab);
@@ -364,19 +394,23 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     // 2: tiles at the full size, each with those colours on it: the model fits them to the borders
     part.reset();
     const Enlarged big_a(soft_a, W, H), big_b(soft_b, W, H);
+    Sum &A = held->a, &B = held->b, &weight = held->weight;
+    Preview preview_a(W, H, r), preview_b(W, H, r);
+    if (going_on && o.on_colors) preview_a.measure(A, weight, big_a, 0, 0, W, H), preview_b.measure(B, weight, big_b, 0, 0, W, H);
     for (int y0 = 0; o.on_colors && y0 < H; y0 += 512) {
         Plane pa(W, std::min(512, H - y0)), pb(W, pa.h);
-        rows(pa.h, [&](int y) { big_a.row(y0 + y, 0, W, pa.row(y)), big_b.row(y0 + y, 0, W, pb.row(y)); });
+        if (going_on) preview_a.draw(A, weight, big_a, 0, y0, pa), preview_b.draw(B, weight, big_b, 0, y0, pb);
+        else rows(pa.h, [&](int y) { big_a.row(y0 + y, 0, W, pa.row(y)), big_b.row(y0 + y, 0, W, pb.row(y)); });
         o.on_colors({W, H, 0, y0, W, pa.h, pa.v.data(), pb.v.data()});
     }
-    if (o.on_step) o.on_step(1, st.tiles + 1);
+    int done = 1 + static_cast<int>(std::count(held->made.begin(), held->made.end(), 1));
+    if (o.on_step) o.on_step(done, st.tiles + 1);
     Plane fy(W, H);
     rows(H, [&](int y) {
         // a neutral grey has Y = its linear value (the matrix's middle row adds up to 1)
         for (int x = 0; x < W; ++x) fy.row(y)[x] = lab_f(srgb_lin(grey.row(y)[x]));
     });
     grey = Plane();
-    Sum A(W, H), B(W, H), weight(W, H);
     std::vector<float> gaps;
     const int tw = ax.tile, th = ay.tile;
     std::vector<int> order(st.tiles);
@@ -386,9 +420,8 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
         auto far = [&](int i) { return std::hypot(ax.pos[i % cols] + tw / 2.0 - x, ay.pos[i / cols] + th / 2.0 - y); };
         std::stable_sort(order.begin(), order.end(), [&](int i, int j) { return far(i) < far(j); });
     }
-    Preview preview_a(W, H, r), preview_b(W, H, r);
-    for (int done = 0; done < st.tiles; ++done) {
-        const int i = order[done];
+    for (const int i : order) {
+        if (held->made[i]) continue;
         check_cancel(current_cancel());
         const int ty = i / cols, tx = i % cols, y0 = ay.pos[ty], x0 = ax.pos[tx];
         const size_t n = static_cast<size_t>(tw) * th;
@@ -439,15 +472,18 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
                 pw[k] += static_cast<int32_t>(std::lrint(w * Sum::kWeight));
             }
         });
+        held->made[i] = 1;
         if (o.on_colors) {
             const int m = preview_a.reach(), px = std::max(0, x0 - m), py = std::max(0, y0 - m);
             Plane pa(std::min(W, x0 + tw + m) - px, std::min(H, y0 + th + m) - py), pb(pa.w, pa.h);
-            preview_a.part(A, weight, big_a, x0, y0, tw, th, px, py, pa);
-            preview_b.part(B, weight, big_b, x0, y0, tw, th, px, py, pb);
+            preview_a.measure(A, weight, big_a, x0, y0, tw, th), preview_a.draw(A, weight, big_a, px, py, pa);
+            preview_b.measure(B, weight, big_b, x0, y0, tw, th), preview_b.draw(B, weight, big_b, px, py, pb);
             o.on_colors({W, H, px, py, pa.w, pa.h, pa.v.data(), pb.v.data()});
         }
-        if (o.on_step) o.on_step(done + 2, st.tiles + 1);
+        ++done;
+        if (o.on_step) o.on_step(done, st.tiles + 1);
     }
+    const std::unique_ptr<AdapterColorProgress::State> last = std::move(held);  // from here on it is used up
     auto finished = [&](Sum& sum) {
         Plane p(W, H);
         rows(H, [&](int y) {

@@ -1,7 +1,8 @@
 // Earlier versions of the picture shown, for a quick comparison (Settings.h: earlierVersions): the upscale made with other
-// settings stays in host memory with the tiles it has, and is there again, at once, when the settings come back to it. And
-// undo and redo of the settings (Ctrl+Z, Ctrl+Y), which step through them. Only for the picture shown: all of it goes with
-// another file, a video or a run over several files. Videos and their stills have none.
+// settings stays in host memory with the tiles it has and its colours, finished or as far as they came, and is there again,
+// at once, when the settings come back to it. And undo and redo of the settings (Ctrl+Z, Ctrl+Y), which step through them.
+// Only for the picture shown: all of it goes with another file, a video or a run over several files. Videos and their
+// stills have none.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -25,6 +26,9 @@ namespace winrt::SRUpscale::implementation
         {
             return uint64_t(g.padded_width) * uint64_t(g.padded_height) * 12 + uint64_t(g.width) * uint64_t(g.height) * 6;
         }
+
+        // A colour step that was stopped: the engine's sums, and the viewer's colours.
+        uint64_t PartBytes(srup_grid const& g) { return uint64_t(g.output_width) * uint64_t(g.output_height) * 20; }
 
         uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return uint64_t(tiles) * uint64_t(g.tile_width) * uint64_t(g.tile_height) * 6; }
     }
@@ -56,6 +60,7 @@ namespace winrt::SRUpscale::implementation
             w.healing.reset();
             w.input.reset();
             w.chroma.clear();
+            w.parts.clear();
         }
         auto const found = std::find_if(w.kept.begin(), w.kept.end(), [&](Version const& v) { return v.key == key; });
         bool const back = found != w.kept.end();
@@ -93,7 +98,7 @@ namespace winrt::SRUpscale::implementation
             }
             if (w.automatic) UpdateSizesText();
         }
-        // The colours being made for the version before are not finished; a pass is the input's and goes on.
+        // The colours being made for the version before stop where they are (Version::parts); a pass is the input's and goes on.
         StopColoring([id, job = w.job](ColorRun const& c) { return c.item == id && !c.pass && c.job != job; });
         TrimVersions();
         return back;
@@ -101,7 +106,14 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::DropVersions()
     {
-        for (auto& [id, w] : m_work) w.kept.clear();
+        Adapters::Entry const* const adapter = SelectedAdapter();
+        for (auto& [id, w] : m_work)
+        {
+            w.kept.clear();
+            // The colour step of the picture shown can still go on, in a run too.
+            std::string const wanted = adapter && id == m_current ? ColorKey(id, adapter->info.id) : std::string();
+            std::erase_if(w.parts, [&](auto const& p) { return p.first != wanted; });
+        }
         if (m_versionTimer) m_versionTimer.Stop();
     }
 
@@ -121,11 +133,11 @@ namespace winrt::SRUpscale::implementation
     // The earlier versions the setting and the memory allow, the oldest going first. The memory: what the picture shown can still
     // need must be free, and beside it an eighth of the RAM (at least 2 GB) for the system and other programs. Looked at whenever
     // a version is added, at every tile, before a model is loaded (`besides`: what that takes), and every two seconds as long as
-    // there are any.
+    // there are any. The colour steps of the picture shown that were stopped, for another adapter, go last.
     void MainWindow::TrimVersions(uint64_t besides)
     {
         auto it = m_work.find(m_current);
-        if (it == m_work.end() || it->second.kept.empty())
+        if (it == m_work.end() || (it->second.kept.empty() && it->second.parts.empty()))
         {
             if (m_versionTimer) m_versionTimer.Stop();
             return;
@@ -144,10 +156,16 @@ namespace winrt::SRUpscale::implementation
                 free += TileBytes(v.job->Grid(), v.job->TilesDone()) + InputBytes(v.job->Grid());
                 for (auto const& [key, chroma] : v.chroma)
                     if (chroma) free += chroma->ab.size() * sizeof(float);
+                for (auto const& [key, part] : v.parts)
+                    if (part->done > 0) free += PartBytes(v.job->Grid());
                 w.kept.erase(w.kept.begin());
             }
+            if (free < wanted)
+                std::erase_if(w.parts, [&](auto const& p) {
+                    return std::none_of(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->part == p.second; });
+                });
         }
-        if (w.kept.empty())
+        if (w.kept.empty() && w.parts.empty())
         {
             if (m_versionTimer) m_versionTimer.Stop();
             return;

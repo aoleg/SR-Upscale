@@ -30,11 +30,12 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 6 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 7 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
-                              6: tone and restoration adapters (srup_engine_adapter_pass) */
+                              6: tone and restoration adapters (srup_engine_adapter_pass);
+                              7: a colour run that goes on (srup_adapter_progress) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -728,12 +729,22 @@ typedef struct srup_adapter_colors {
     const float *a, *b; /* CIELAB a* and b*, rows of rect.width; valid during the call */
 } srup_adapter_colors;
 
+/* What a colour run has made so far. A run that is given one leaves there the first pass and every tile it finished, so
+   that after a cancel the next run with it, for the same picture, does only the rest; the result is the same. It is empty
+   when it is created and after a run that succeeded, and takes about 12 bytes for every pixel in between. With another size,
+   tiling or adapter the run starts anew; that the picture is the same is the caller's to see to. For one run at a time,
+   and not to be destroyed during it. */
+typedef struct srup_adapter_progress srup_adapter_progress;
+SRUP_API srup_status srup_adapter_progress_create(srup_adapter_progress** out);
+SRUP_API void srup_adapter_progress_destroy(srup_adapter_progress* p); /* NULL is allowed */
+
 typedef struct srup_adapter_run_options {
     uint32_t size;
     /* SRUP_TILING_FITTED (the default): the fewest tiles from 896 to 1152 pixels, as an upscale's.
        SRUP_TILING_GRID1024: the tiles of the recipe, as the adapter was tested. */
     srup_tiling tiling;
-    /* After each step, on the calling thread; `total` as srup_adapter_step_count. May be NULL. */
+    /* After each step, on the calling thread; `total` as srup_adapter_step_count. When the run goes on from `progress`, the
+       first call says how many are there already. May be NULL. */
     void (*on_step)(void* user, int32_t done, int32_t total);
     void* user;
     /* The tiles nearest this point of the picture are done first; -1 (the default): from the top left. The result is
@@ -741,8 +752,10 @@ typedef struct srup_adapter_run_options {
     int32_t focus_x, focus_y;
     /* For a preview, on the calling thread before on_step: the first pass's colours over the whole picture, a band of
        rows at a time, then each tile's with what it changes around it, laid softly into them. After the last tile the
-       whole is the result but for rounding. May be NULL; it takes a little time on the CPU for every tile. */
+       whole is the result but for rounding. When the run goes on from `progress`, the whole picture comes first with the
+       tiles there are. May be NULL; it takes a little time on the CPU for every tile. */
     void (*on_colors)(void* user, const srup_adapter_colors* c);
+    srup_adapter_progress* progress; /* where a cancelled run is gone on with (API version 7); may be NULL */
 } srup_adapter_run_options;
 SRUP_API void srup_adapter_run_options_init(srup_adapter_run_options* o);
 /* Colours a picture with the engine's adapter. rgb: interleaved float RGB, 0..1, rows of width * 3; its colours are not
