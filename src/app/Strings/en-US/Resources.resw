@@ -296,6 +296,7 @@
   <data name="MsgResultDuringRun" xml:space="preserve"><value>{0} is an SR Upscale result. Its settings can be applied when the run ends.</value></data>
   <data name="MsgResultJoined" xml:space="preserve"><value>{0} is an SR Upscale result. It joined the queue; its settings are not applied.</value></data>
   <data name="MsgResultNewer" xml:space="preserve"><value>{0} was made by a newer version of SR Upscale; its settings are not applied.</value></data>
+  <data name="MsgResultQueued" xml:space="preserve"><value>{0} is an SR Upscale result. Its picture is already in the queue; its settings are not applied.</value></data>
   <data name="MsgResultRestored" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}.</value></data>
   <data name="MsgResultRestoredAlone" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}; the original was not found.</value></data>
   <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough graphics memory to upscale: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>

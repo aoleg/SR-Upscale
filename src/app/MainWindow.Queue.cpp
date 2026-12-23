@@ -268,7 +268,9 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
-            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            auto const dropped = m_dropped.find(item.id);
+            bool const restored = dropped != m_dropped.end() && SamePath(dropped->second.path, item.outputPath);
+            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : restored ? L"QueueStateRestored" : L"QueueStateSaved");
             if (!item.detail.empty()) state = StrF(L"QueueStateWithNote", {std::wstring(state), item.detail}); // Auto: "1152 x 768, faithful"
             return item.error.empty() ? state : StrF(L"QueueStateWithNote", {std::wstring(state), item.error}); // a sidecar not copied
         }
