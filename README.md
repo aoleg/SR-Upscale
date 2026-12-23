@@ -127,7 +127,7 @@ The colorizers don't come with the zip; download them from the app itself, in Se
 
 ### The colour adapters
 
-A colour adapter is a small addition to the 4B model (a LoRA, about 300 MB, in `res\adapters`), and it makes the upscaler itself do the colouring. It works on the finished upscale: first the whole picture at a small size, for the broad colours, then tile by tile at full size, so the colours keep to the edges they belong to. Only the colours are taken from it; the detail stays the upscale's, to the pixel. Each adapter has a look of its own, such as old colour film.
+A colour adapter is a small addition to the 4B model (a LoRA, about 300 MB, in `res\adapters`), and it makes the upscaler itself do the colouring. It works on the finished upscale: first the whole picture at a small size, for the broad colours, then tile by tile at full size, so the colours keep to the edges they belong to. Only the colours are taken from it; the detail stays the upscale's, to the pixel. Each adapter has a look of its own, such as old colour film. How it works, how the adapters were trained and what comes out: [COLORIZE.md](COLORIZE.md).
 
 The colours are plausible guesses, not the true ones. The model doesn't know what colour that coat was, and neither do I.
 
