@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <set>
 #include <ShObjIdl_core.h>
 #include <map>
@@ -373,6 +374,7 @@ namespace winrt::SRUpscale::implementation
         // A drop or an Open replaces the queue when nothing runs; with `append` (files another start handed over) and
         // during a run the files join it.
         winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths, bool append = false);
+        void NextAdd(); // the next of m_addsWaiting
         winrt::fire_and_forget PasteFromClipboard();
         // Pictures through the clipboard (MainWindow.Clipboard.cpp).
         winrt::fire_and_forget CopyResult();
@@ -672,8 +674,8 @@ namespace winrt::SRUpscale::implementation
         HCURSOR m_viewCursor = nullptr;           // the viewer's own cursor while the pointer is over it (nullptr: WinUI's)
     private:
         std::shared_ptr<std::atomic<uint64_t>> m_addGeneration = std::make_shared<std::atomic<uint64_t>>(0);
-        std::vector<std::wstring> m_scanPaths; // the paths of the add being scanned (empty: none), and whether it joins the queue
-        bool m_scanAppends = false;
+        bool m_scanning = false; // an add is being scanned
+        std::deque<std::vector<std::wstring>> m_addsWaiting; // joining adds that came meanwhile, scanned after it one by one
         winrt::event_token m_closingToken{};
     };
 }

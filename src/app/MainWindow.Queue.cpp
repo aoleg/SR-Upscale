@@ -127,19 +127,19 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
-    // thread. A newer add makes an unfinished scan stop and its result be dropped; one that joins the queue takes the
-    // unfinished one's paths over first, so that files handed over one after the other all arrive.
+    // thread. A newer add makes an unfinished scan stop and its result be dropped; one that joins the queue waits for it
+    // instead (NextAdd), so that files handed over one after the other all arrive, each hand-over judged on its own.
     fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
         append = append || m_running;
-        if (append && !m_scanPaths.empty())
+        if (append && m_scanning)
         {
-            paths.insert(paths.begin(), m_scanPaths.begin(), m_scanPaths.end());
-            append = m_scanAppends;
+            m_addsWaiting.push_back(std::move(paths));
+            co_return;
         }
-        m_scanPaths = paths;
-        m_scanAppends = append;
+        if (!append) m_addsWaiting.clear();
+        m_scanning = true;
         auto weak = get_weak();
         auto generation = m_addGeneration;
         uint64_t const mine = ++*generation;
@@ -163,9 +163,10 @@ namespace winrt::SRUpscale::implementation
                     dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine, append]() mutable {
                         auto self = weak.get();
                         if (!self || generation->load() != mine) return;
-                        self->m_scanPaths.clear();
+                        self->m_scanning = false;
                         self->RunStatusText().Text(L"");
                         self->OnResultDropped(std::move(d), append);
+                        self->NextAdd();
                     });
                     co_return;
                 }
@@ -177,10 +178,19 @@ namespace winrt::SRUpscale::implementation
         dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
-            self->m_scanPaths.clear();
+            self->m_scanning = false;
             self->RunStatusText().Text(L"");
             self->ApplyPlan(std::move(*plan), paths, append);
+            self->NextAdd();
         });
+    }
+
+    void MainWindow::NextAdd()
+    {
+        if (m_addsWaiting.empty()) return;
+        std::vector<std::wstring> paths = std::move(m_addsWaiting.front());
+        m_addsWaiting.pop_front();
+        AddPaths(std::move(paths), true);
     }
 
     void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths, bool append)
