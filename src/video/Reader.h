@@ -78,6 +78,7 @@ namespace srup_video
         // The next frame in presentation order. Code::EndOfStream after the last one; Code::NotYet when a file still
         // being written has no more readable data yet (call again later). A decode error inside the stream skips the
         // damaged frames as FFmpeg does and is logged; it is returned only when nothing more can be decoded.
+        // Code::Unsupported when the timestamps start again partway (files joined end to end), instead of a silent end.
         virtual Status Next(Frame& out) = 0;
 
         // Moves to a frame by timestamp (in Info().timeBase) and returns it in `out`; the following Next returns the

@@ -2,12 +2,15 @@
 // No GPU is used. Test data is in tests/unit/data (SRUP_TEST_DATA).
 #include <windows.h>
 
+#include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -501,4 +504,142 @@ TEST(device_info_has_a_uuid_field_and_rejects_a_bad_index) {
     di.size = sizeof di;
     CHECK(srup_device_get_info(-1, &di) == SRUP_E_NO_DEVICE);
     CHECK(srup_device_get_info(1000, &di) == SRUP_E_NO_DEVICE);
+}
+
+// ---- a result's temporary file must not need a longer name than the result ----------------------------------------
+
+namespace {
+
+srup_status write_grey_result(const std::wstring& path, srup_file_type type) {
+    const std::vector<uint8_t> px(8 * 8 * 3, 128);
+    srup_image_write_options o;
+    srup_image_write_options_init(&o);
+    o.path = path.c_str();
+    o.file_type = type;
+    o.width = o.height = 8;
+    o.format = SRUP_FORMAT_RGB8;
+    o.pixels = px.data();
+    o.stride = 8 * 3;
+    return srup_image_write(&o);
+}
+
+}  // namespace
+
+TEST(image_write_takes_names_and_paths_close_to_the_windows_limits) {
+    const std::wstring dir = wpath(scratch_dir());
+    // a name of 240 characters (at most 255; "\\?\" lifts the limit on the path), and a path of 255 (at most 259)
+    std::vector<std::wstring> paths{L"\\\\?\\" + dir + L"\\" + std::wstring(236, L'n') + L".img"};
+    if (dir.size() < 220) paths.push_back(dir + L"\\" + std::wstring(255 - dir.size() - 5, L'p') + L".img");
+    for (const std::wstring& p : paths)
+        for (srup_file_type type : {SRUP_FILE_TYPE_PNG, SRUP_FILE_TYPE_JPEG, SRUP_FILE_TYPE_WEBP}) {
+            const srup_status st = write_grey_result(p, type);
+            if (st != SRUP_OK) std::printf("  type %d: %s\n", static_cast<int>(type), srup_last_error_message());
+            CHECK(st == SRUP_OK);
+            CHECK(DeleteFileW(p.c_str()));
+        }
+}
+
+TEST(safetensors_closes_a_file_with_a_malformed_entry) {
+    // valid JSON, but an entry without its dtype, shape or offsets, or with one of the wrong type
+    int i = 0;
+    for (const char* entry : {"{}", "{\"dtype\":\"F32\"}", "{\"dtype\":\"F32\",\"shape\":[\"a\"]}",
+                              "{\"dtype\":\"F32\",\"shape\":[1]}",
+                              "{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[\"0\",4]}"}) {
+        const std::string json = std::string("{\"a\":") + entry + "}      ";
+        std::string bytes(8, '\0');
+        const uint64_t n = json.size();
+        std::memcpy(bytes.data(), &n, 8);
+        const fs::path p = scratch_dir() / ("malformed_" + std::to_string(i++) + ".safetensors");
+        write_file(p, bytes + json + std::string(4, '\0'));
+        bool threw = false;
+        try {
+            srup::SafeTensors st(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+        CHECK(DeleteFileW(p.c_str()));  // fails while the file is still open or mapped
+    }
+}
+
+// ---- a profile with both a lookup table and a matrix: the table counts, as in LittleCMS ---------------------------
+
+#include "image_io.h"
+
+TEST(image_load_prefers_an_icc_lookup_table_to_the_matrix) {
+    // Every pixel is 200, 40, 90. The profile's A2B0 table is sRGB; its matrix has red and green swapped, which would
+    // give 35, 201, 90.
+    const srup::RgbImage img = srup::load_image_srgb(data_file("icc_lut_and_swapped_matrix.png"));
+    CHECK(img.rgb.size() == 8 * 8 * 3);
+    const uint8_t* px = img.rgb.data();
+    std::printf("  %d, %d, %d\n", px[0], px[1], px[2]);
+    CHECK(px[0] >= 196 && px[0] <= 204);
+    CHECK(px[1] >= 36 && px[1] <= 44);
+    CHECK(px[2] >= 86 && px[2] <= 94);
+}
+
+// ---- blends of flat tiles -----------------------------------------------------------------------------------------
+
+#include "job.h"
+
+namespace {
+
+// A tile of one BF16 value in -1..1.
+std::unique_ptr<uint16_t[]> flat_tile(const srup::Job& job, float value) {
+    const size_t n = 3 * job.grid().tile_pixels();
+    auto t = std::make_unique<uint16_t[]>(n);
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, 4);
+    std::fill(t.get(), t.get() + n, static_cast<uint16_t>(bits >> 16));
+    return t;
+}
+
+std::vector<float> blend_f32(const srup::Job& job, srup_blend_mode mode, srup_rect region) {
+    std::vector<float> out(static_cast<size_t>(region.width) * region.height * 3, -1.0f);
+    srup_blend_options o;
+    srup_blend_options_init(&o);
+    o.region = region;
+    o.mode = mode;
+    o.format = SRUP_FORMAT_RGB_F32;
+    o.pixels = out.data();
+    o.stride = static_cast<size_t>(region.width) * 12;
+    job.blend(o, nullptr);
+    return out;
+}
+
+}  // namespace
+
+// ---- no dark spots where a tile's corners weigh next to nothing ---------------------------------------------------
+
+namespace {
+
+// The largest error of the blend of tiles that are all 0.5 (value 0).
+float flat_blend_error(int W, int H, double overlap, bool first_tile_only) {
+    const std::vector<uint8_t> px(static_cast<size_t>(W) * H * 3, 128);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.scale = 1;
+    s.overlap = overlap;
+    s.tiling = SRUP_TILING_GRID1024;
+    srup::Job job(px.data(), W, H, s);
+    CHECK(job.grid().count() >= 4);
+    for (int i = 0; i < (first_tile_only ? 1 : job.grid().count()); ++i) job.store(i, flat_tile(job, 0.0f));
+    const srup_rect r = first_tile_only ? srup_rect{0, 0, 1024, 1024} : srup_rect{0, 0, W, H};
+    float worst = 0.0f;
+    for (float v : blend_f32(job, first_tile_only ? SRUP_BLEND_PARTIAL : SRUP_BLEND_FINAL, r))
+        worst = std::max(worst, std::fabs(v - 0.5f));
+    std::printf("  overlap %g, %s: largest error %g of 0.5\n", overlap, first_tile_only ? "one tile" : "all tiles", worst);
+    return worst;
+}
+
+}  // namespace
+
+TEST(blend_has_no_dark_spots_where_tiles_meet_at_a_small_overlap) {
+    CHECK(flat_blend_error(2036, 2036, 0.008, false) < 1e-3f);
+    CHECK(flat_blend_error(2036, 2036, 0.01, false) < 1e-3f);
+    CHECK(flat_blend_error(1500, 1500, 0.25, false) < 1e-3f);
+}
+
+TEST(partial_blend_has_no_dark_corner_next_to_missing_tiles) {
+    CHECK(flat_blend_error(1500, 1500, 0.25, true) < 1e-3f);
 }

@@ -203,19 +203,24 @@ namespace srup_app
         return plan;
     }
 
-    std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
-                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
-                               std::wstring const& extension)
+    std::wstring OutputStemFor(QueueItem const& item, Settings const& settings)
     {
         std::wstring dir = (settings.outputLocation == OutputLocation::Folder && !settings.outputFolder.empty())
                                ? Join(settings.outputFolder, item.relativeDir)
                                : std::wstring(ParentOf(item.path));
         // A source that is itself a result ("<X>_<suffix>" or "<X>_<suffix>_<n>", upscaled again on purpose) continues
         // that numbering, "<X>_<suffix>_<n+1>", instead of taking a second suffix.
-        std::wstring const base = ResultStem(item.path, settings.suffix);
+        return Join(dir, ResultStem(item.path, settings.suffix));
+    }
+
+    std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
+                               std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
+                               std::wstring const& extension)
+    {
+        std::wstring const base = OutputStemFor(item, settings);
         for (int n = 1;; ++n)
         {
-            std::wstring full = Join(dir, NumberedResultName(base, n, extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension));
+            std::wstring full = NumberedResultName(base, n, extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension);
             std::wstring key = Lower(full);
             if (reserved.count(key) == 0 && key != Lower(item.path) && !(exists && exists(full)))
             {

@@ -349,10 +349,14 @@ namespace srup_app
         st.total = r.bytes;
         Report(e, true);
 
-        std::error_code ec;
+        std::error_code ec, folderError;
         if (r.createFolder) fs::create_directories(r.folder, ec);
-        if (!fs::is_directory(r.folder))
+        // A drive that is not ready or a share that is gone is an error here, not an exception on this thread.
+        if (!fs::is_directory(r.folder, folderError))
+        {
+            if (!ec) ec = folderError;
             return fail(Failure::CannotWrite, ec ? SystemText(DWORD(ec.value())) : SystemText(ERROR_PATH_NOT_FOUND));
+        }
         std::wstring const part = (fs::path(r.folder) / PartName(r.fileName)).wstring();
         std::wstring const final = (fs::path(r.folder) / r.fileName).wstring();
 
@@ -571,6 +575,12 @@ namespace srup_app
                 DWORD const error = GetLastError();
                 st.failure = error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL ? Failure::DiskFull : Failure::CannotWrite;
                 st.detail = SystemText(error);
+                ULARGE_INTEGER avail{};
+                if (st.failure == Failure::DiskFull && GetDiskFreeSpaceExW(r.folder.c_str(), &avail, nullptr, nullptr))
+                {
+                    st.needed = r.bytes - have + kDiskMargin;
+                    st.available = avail.QuadPart;
+                }
                 return false;
             }
             have += got;

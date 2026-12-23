@@ -432,7 +432,12 @@ namespace srup_app
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
             if (!f) return false;
             f.write(text.data(), static_cast<std::streamsize>(text.size()));
-            if (!f) return false;
+            f.close(); // writes what the stream still holds: a full disk shows only here
+            if (!f)
+            {
+                DeleteFileW(tmp.c_str());
+                return false;
+            }
         }
         if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         {

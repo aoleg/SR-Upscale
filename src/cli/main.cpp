@@ -30,6 +30,7 @@
 #include "dit.h"
 #include "dit_kernels.h"
 #include "image_io.h"
+#include "json.h"
 #include "linear_backend.h"
 #include "upscaler.h"
 #include "w8a8.h"
@@ -799,6 +800,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     UpscaleSetup s;
     srup_job_settings_init(&s.js);
     s.js.scale = static_cast<int32_t>(int_opt(o, "scale", 4, 1, 4));
+    if (s.js.scale == 3) throw UsageError("--scale is 1, 2 or 4", false);
     s.js.creativity = static_cast<int32_t>(int_opt(o, "creativity", 4, 0, 8));
     if (o.has("t")) s.js.timestep = static_cast<float>(real_opt(o, "t", 0.0, 0.0, 1e9));
     s.js.overlap = overlap_opt(o);
@@ -816,6 +818,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
     s.vae_precision = vae_precision_opt(o) == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
+    tile_pipeline_opt(o);  // read for each picture's run; a wrong value is refused here, before the models load
     return s;
 }
 
@@ -1210,7 +1213,12 @@ void scan_folder(const fs::path& dir, const fs::path& rel, bool recursive, const
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
                                 FIND_FIRST_EX_LARGE_FETCH);
-    if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot read the folder " + utf8_from_wide(dir.wstring()));
+    if (h == INVALID_HANDLE_VALUE) {
+        const std::string why = "cannot read the folder " + utf8_from_wide(dir.wstring());
+        if (rel.empty()) throw std::runtime_error(why);  // a folder given on the command line
+        std::fprintf(stderr, "note: %s; it is left out\n", why.c_str());
+        return;
+    }
     std::vector<std::wstring> files, dirs;
     do {
         std::wstring name = fd.cFileName;
@@ -1241,6 +1249,24 @@ void scan_folder(const fs::path& dir, const fs::path& rel, bool recursive, const
             continue;
         }
         scan_folder(dir / name, rel / name, recursive, extensions, suffix, out_key, plan);
+    }
+}
+
+// True when `out` carries a record that names another source file than `in`: a result of a picture with the same stem
+// (photo.png beside photo.jpg), not of this one. A file without a readable record tells nothing.
+bool result_of_another(const fs::path& out, const fs::path& in) {
+    srup_record_state st = SRUP_RECORD_NONE;
+    srup_record* r = nullptr;
+    if (srup_image_read_record(out.c_str(), &st, &r) != SRUP_OK || !r) return false;
+    const std::string json = srup_record_json(r);
+    srup_record_destroy(r);
+    try {
+        const Json j = Json::parse(json);
+        const Json* source = j.find("source");
+        const Json* name = source ? source->find("name") : nullptr;
+        return name && _wcsicmp(wide_from_utf8(name->str()).c_str(), in.filename().c_str()) != 0;
+    } catch (const std::exception&) {
+        return false;
     }
 }
 
@@ -1297,6 +1323,8 @@ int cmd_upscale_batch(const Opts& o) {
         const std::wstring stem = srup_app::ResultStem(it.in.filename().wstring(), suffix);
         for (int n = 1;; ++n) {
             fs::path out = dir / srup_app::NumberedResultName(stem, n, ext);
+            std::error_code ec;
+            if (!overwrite && fs::exists(out, ec) && result_of_another(out, it.in)) continue;
             if (reserved.insert(path_key(out)).second) {
                 it.out = std::move(out);
                 break;
@@ -1490,7 +1518,7 @@ int cmd_wavelet(const std::vector<std::string>& args) {
 // with the weights dequantized as the engine loads them, on random activations of --tokens rows (relative L2), and
 // the W8A8 linear's time and rate. Per distinct shape: the worst relative error and the rate.
 int cmd_w8a8_check(const std::vector<std::string>& args) {
-    Opts o = parse_opts("w8a8-check", args, {}, {"transformer", "tokens", "reps", "out", "sweep"});
+    Opts o = parse_opts("w8a8-check", args, {"sweep"}, {"transformer", "tokens", "reps", "out"});
     SRUP_REQUIRE(have_w8a8(), "w8a8-check: this build has no INT8 kernels");
     SafeTensors st(upath(o.need("transformer")));
     const TransformerInfo ti = require_transformer(st);

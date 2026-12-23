@@ -69,3 +69,26 @@ TEST(output_path_numbers_past_taken_names) {
     std::set<std::wstring> fresh;
     CHECK(OutputPathFor(again, s, exists, fresh) == L"C:\\pics\\photo_upscaled_2.png");
 }
+
+// An unfinished video job is looked for as "<stem>*.srjob", so the stem must begin every name its output can have.
+TEST(output_stem_begins_every_output_path) {
+    Settings s;
+    s.suffix = L"upscaled";
+    QueueItem item;
+    const auto begins = [&](wchar_t const* source, wchar_t const* stem) {
+        item.path = source;
+        const std::wstring found = OutputStemFor(item, s);
+        if (found != stem) return false;
+        std::set<std::wstring> reserved;
+        for (int i = 0; i < 4; ++i)
+            if (OutputPathFor(item, s, nullptr, reserved, L".mp4").compare(0, found.size(), found) != 0) return false;
+        return true;
+    };
+    CHECK(begins(L"C:\\v\\clip.mov", L"C:\\v\\clip_upscaled"));
+    CHECK(begins(L"C:\\v\\clip_upscaled.mp4", L"C:\\v\\clip_upscaled"));  // itself a result: numbered from 2
+    CHECK(begins(L"C:\\v\\clip_upscaled_2.mp4", L"C:\\v\\clip_upscaled"));
+    s.outputLocation = OutputLocation::Folder;
+    s.outputFolder = L"D:\\out";
+    item.relativeDir = L"sub";
+    CHECK(begins(L"C:\\v\\sub\\clip.mp4", L"D:\\out\\sub\\clip_upscaled"));
+}

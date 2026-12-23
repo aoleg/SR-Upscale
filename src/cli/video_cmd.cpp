@@ -3,9 +3,11 @@
 #include <windows.h>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
+#include <climits>
 #include <cstdio>
-#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,13 @@ std::string narrow(const std::wstring& s) {
     std::string r(size_t(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
     return r;
+}
+
+// A path as typed, made absolute: the job file keeps it, and a resume may come from another folder.
+std::wstring absolute(const std::wstring& p) {
+    std::error_code ec;
+    const std::filesystem::path a = p.empty() ? std::filesystem::path() : std::filesystem::absolute(p, ec);
+    return ec ? p : a.wstring();
 }
 
 // The stand-in for the model: bicubic resampling to the output size (no model, no GPU).
@@ -72,6 +81,13 @@ struct VideoArgs {
     bool no_h265_switch = false; // refuse H.264 that the encoder cannot hold instead of switching to H.265 (for tests)
     long long stop_after = -1;
 };
+
+// A number option taken whole and in range (as int_opt in main.cpp); false when it is not.
+template <class T>
+bool whole_number(const std::string& s, T lo, T hi, T& out) {
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    return r.ec == std::errc() && r.ptr == s.data() + s.size() && out >= lo && out <= hi;
+}
 
 int usage_error(const std::string& m) {
     std::fprintf(stderr, "error: %s\n", m.c_str());
@@ -118,10 +134,10 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--int8") { if (!value(a.int8)) return usage_error("--int8 needs a value"); }
         else if (k == "--vae-precision") { if (!value(a.vae_precision)) return usage_error("--vae-precision needs a value"); }
         else if (k == "--tile-pipeline") { if (!value(a.tile_pipeline)) return usage_error("--tile-pipeline needs a value"); }
-        else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); a.creativity = std::atoi(v.c_str()); }
-        else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); a.gpu = std::atoi(v.c_str()); }
-        else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); a.bits = std::atoi(v.c_str()); }
-        else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); a.stop_after = std::atoll(v.c_str()); }
+        else if (k == "--creativity") { if (!value(v)) return usage_error("--creativity needs a value"); if (!whole_number(v, 0, 8, a.creativity)) return usage_error("--creativity is 0 to 8"); }
+        else if (k == "--gpu") { if (!value(v)) return usage_error("--gpu needs a value"); if (!whole_number(v, 0, INT_MAX, a.gpu)) return usage_error("--gpu is the number of one device"); }
+        else if (k == "--bits") { if (!value(v)) return usage_error("--bits needs a value"); if (!whole_number(v, 8, 10, a.bits)) return usage_error("--bits is 8 or 10"); }
+        else if (k == "--stop-after") { if (!value(v)) return usage_error("--stop-after needs a value"); if (!whole_number(v, 0LL, LLONG_MAX, a.stop_after)) return usage_error("--stop-after is a number of frames"); }
         else if (k == "--resume") a.resume = true;
         else if (k == "--overwrite") a.overwrite = true;
         else if (k == "--no-audio") a.no_audio = true;
@@ -137,8 +153,8 @@ int cmd_video(const std::vector<std::string>& args) {
     a.out = pos[1];
 
     JobSpec spec;
-    spec.source = wide(a.in);
-    spec.output = wide(a.out);
+    spec.source = absolute(wide(a.in));
+    spec.output = absolute(wide(a.out));
     if (a.mode.empty()) return usage_error("--mode is needed: hd, fullhd, 2x or 4x");
     if (!ParseMode(a.mode, spec.mode)) return usage_error("--mode is hd, fullhd, 2x or 4x");
     if (a.codec == "h264") spec.encode.codec = Codec::H264;
@@ -165,7 +181,7 @@ int cmd_video(const std::vector<std::string>& args) {
     spec.copyAudio = !a.no_audio;
     spec.sizePolicy.h265WhenH264TooLarge = !a.no_h265_switch;
     spec.overwrite = a.overwrite;
-    spec.unfinishedListFolder = wide(a.list_folder);
+    spec.unfinishedListFolder = absolute(wide(a.list_folder));
     spec.encoderNameOverride = a.encoder_name;
 
     Status s = LoadFFmpeg();
@@ -176,7 +192,6 @@ int cmd_video(const std::vector<std::string>& args) {
 
     if (!a.bicubic && (a.transformer.empty() || a.vae.empty()))
         return usage_error("--transformer and --vae are needed (or --bicubic for the stand-in)");
-    if (a.creativity < 0 || a.creativity > 8) return usage_error("--creativity is 0 to 8");
     if (a.int8 != "fused" && a.int8 != "dequant") return usage_error("--int8 is fused or dequant");
     if (a.vae_precision != "fp16" && a.vae_precision != "bf16") return usage_error("--vae-precision is fp16 or bf16");
     if (a.tile_pipeline != "on" && a.tile_pipeline != "off") return usage_error("--tile-pipeline is on or off");
@@ -190,6 +205,16 @@ int cmd_video(const std::vector<std::string>& args) {
     if (!exists && a.resume && !a.overwrite && GetFileAttributesW(spec.output.c_str()) != INVALID_FILE_ATTRIBUTES) {
         if (!a.quiet) std::printf("%s is finished already (there is no unfinished job for it)\n", a.out.c_str());
         return 0;
+    }
+    // A job continues with its own source and mode, whatever is typed: another input is refused, not left out unsaid.
+    if (JobDescription was; exists && InspectJob(jobFile, was)) {
+        std::error_code ec;
+        if (GetFileAttributesW(was.spec.source.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            !std::filesystem::equivalent(was.spec.source, spec.source, ec)) {
+            std::fprintf(stderr, "error: the unfinished job for %s was started on %s, not on %s\n", a.out.c_str(),
+                         narrow(was.spec.source).c_str(), a.in.c_str());
+            return 1;
+        }
     }
 
     // The frame function: the model through the engine (F0), or the bicubic stand-in. The models load before the job
@@ -236,7 +261,7 @@ int cmd_video(const std::vector<std::string>& args) {
     if (!a.quiet) {
         std::printf("%s\n", FFmpegDescription().c_str());
         std::printf("%s %s: %dx%d -> %dx%d (%s), encoder %s\nframes: %s\n", exists ? "resuming" : "starting", a.out.c_str(),
-                    d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(spec.mode), d.encoderName.c_str(),
+                    d.source.width, d.source.height, d.plan.width, d.plan.height, ModeName(d.spec.mode), d.encoderName.c_str(),
                     d.processorIdentity.c_str());
         if (exists) std::printf("the output holds %.2f s (%lld frames)\n", d.secondsDone, static_cast<long long>(d.framesDone));
         if (!d.encodingNote.empty()) std::printf("note: %s\n", d.encodingNote.c_str());
@@ -271,8 +296,7 @@ int cmd_video(const std::vector<std::string>& args) {
         std::printf("\n");
     }
     if (s.code == Code::Stopped) {
-        std::printf("stopped; the job continues with: srupscale-cli video \"%s\" \"%s\" --mode %s --resume\n", a.in.c_str(),
-                    a.out.c_str(), ModeName(spec.mode));
+        std::printf("stopped; to continue the job, give the same command again with --resume\n");
         return 3;
     }
     if (!s) {
