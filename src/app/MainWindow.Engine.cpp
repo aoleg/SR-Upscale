@@ -589,7 +589,7 @@ namespace winrt::SRUpscale::implementation
                 std::vector<int32_t> devices = ChosenGpus().devices;
                 if (devices.empty()) devices.push_back(0);
                 srup_memory_estimate estimate;
-                // The adapter with the most to do: one is on the card at a time.
+                // The adapter with the most to do. A second one is on the card only where there is room for it.
                 Adapters::Entry const* adapter = Ctx().settings.options.colorRestore != ColorRestoreMode::Never ? SelectedAdapter() : nullptr;
                 if (!adapter && Ctx().settings.options.colorRestore != ColorRestoreMode::Never) adapter = SelectedRestorer();
                 if (!adapter) adapter = ToneAdapter();

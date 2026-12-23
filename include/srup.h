@@ -706,8 +706,10 @@ SRUP_API srup_status srup_adapter_first_size(const srup_adapter_info* info, int3
                                              int32_t* first_width, int32_t* first_height);
 
 /* Puts the adapter at `path` beside the engine's transformer, in place of the one there (well under a second); path
-   NULL only takes the one there away. With several devices it goes on the first only. It stays until it is taken away
+   NULL only takes away what is there. With several devices it goes on the first only. It stays until it is taken away
    or the engine is destroyed; srup_engine_get_memory counts it with the weights.
+   An adapter of another kind that was there before waits on the device: naming it again costs nothing, so a batch can
+   use two for every picture. At most one waits, and a run or another adapter that needs its memory takes it away.
    vae_path: the official VAE, needed when the engine was loaded with TAEF1, with which the adapters were not made; it
    is then held beside TAEF1 for the colour runs, while upscales go on using TAEF1. Ignored (may be NULL) otherwise.
    After any failure the engine has no adapter and works as before. SRUP_E_MISMATCH: the engine's transformer is not

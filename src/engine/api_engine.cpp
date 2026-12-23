@@ -65,10 +65,10 @@ struct EngineSlot {
     uint16_t* h_out[2] = {nullptr, nullptr};
     cudaStream_t s_dit = nullptr, s_vae = nullptr;
     cudaEvent_t ev[3][6] = {};  // per set: encode begins, ends; predict begins, ends; decode begins, ends
-    // The adapter (srup_engine_set_adapter): its weights are the transformer's; here the official VAE for its runs
-    // when the engine's own is TAEF1, and the bytes of both, which `weights` counts too.
+    // For the adapters' runs (srup_engine_set_adapter) when the engine's own VAE is TAEF1: the official one, and its
+    // bytes, which `weights` counts too.
     std::unique_ptr<Vae> color_vae;
-    size_t adapter_bytes = 0;
+    size_t color_vae_bytes = 0;
     // Destroyed with the slot's device current (srup_engine_destroy).
     ~EngineSlot() {
         for (uint16_t* h : h_out)
@@ -80,6 +80,15 @@ struct EngineSlot {
         if (s_vae) cudaStreamDestroy(s_vae);
         cudaGetLastError();
     }
+};
+
+// An adapter on the device: its weights are the transformer's, `weights` counts them too.
+struct HeldAdapter {
+    AdapterInfo info;
+    std::filesystem::path path;
+    uintmax_t file_size = 0;                      // with the time: the same file still, or one written over it
+    std::filesystem::file_time_type file_time{};
+    size_t bytes = 0;
 };
 
 }  // namespace srup
@@ -94,7 +103,9 @@ struct srup_engine {
     std::atomic<unsigned long> busy_thread{0};  // the thread of the running call (for destroy from a callback)
     std::atomic<int> abort{0};                  // set by srup_engine_destroy: stops the running call (Eject)
     std::atomic<bool> lost{false};              // a device was lost
-    std::optional<srup::AdapterInfo> adapter;   // on slots[0]
+    // On slots[0]: the adapter that runs, and one of another kind that ran before it, which waits there to run again (a
+    // batch may use two for every picture). The transformer has the same two (Transformer::swap_adapters).
+    std::optional<srup::HeldAdapter> adapter, spare;
 };
 
 namespace srup {
@@ -384,11 +395,48 @@ void release_pipeline(EngineSlot& sl) {
         }
 }
 
+// The adapter that runs, off the device.
+void drop_adapter(srup_engine& e, EngineSlot& sl) {
+    if (!e.adapter) return;
+    sl.weights -= e.adapter->bytes;
+    e.adapter.reset();
+    sl.up->transformer()->clear_adapter();
+}
+
+// The one that waits. false: there is none on this device.
+bool drop_spare(srup_engine& e, EngineSlot& sl) {
+    if (!e.spare || &sl != e.slots[0].get()) return false;
+    sl.weights -= e.spare->bytes;
+    e.spare.reset();
+    sl.up->transformer()->clear_spare_adapter();
+    return true;
+}
+
+// Both, and the VAE that came with them.
+void drop_adapters(srup_engine& e, EngineSlot& sl) {
+    drop_adapter(e, sl);
+    drop_spare(e, sl);
+    sl.up->transformer()->clear_adapter();  // one that failed half way
+    sl.color_vae.reset();
+    sl.weights -= sl.color_vae_bytes;
+    sl.color_vae_bytes = 0;
+}
+
+// require_dedicated for a run or an adapter; an adapter that only waits gives way first.
+void require_or_drop_spare(srup_engine& e, EngineSlot& sl, uint64_t bytes) {
+    try {
+        return require_dedicated(bytes, device_margin_bytes());
+    } catch (const DeviceOutOfMemory&) {
+        if (!drop_spare(e, sl)) throw;
+    }
+    require_dedicated(bytes, device_margin_bytes());
+}
+
 // The memory check of one device before a run's first tile: the scratch arenas and tile buffers, unless already held,
 // must fit in dedicated memory (refuse at once instead of spilling). Returns whether the run uses the tile pipeline:
 // asked for, a tiled plan, and its extra memory free; otherwise the stages run one at a time, with the pipeline's
 // memory freed. Then allocates the first tile's buffers.
-bool prepare_memory(const srup_engine& e, EngineSlot& sl, const Grid& g, srup_attention attention, bool pipeline) {
+bool prepare_memory(srup_engine& e, EngineSlot& sl, const Grid& g, srup_attention attention, bool pipeline) {
     const bool fused = e.int8 == 1;
     const uint64_t extra = sl.ran ? 0 : run_extra_bytes(fused);
     constexpr uint64_t kGrowth = 64 * (1ull << 20);  // below this, an allocation is not a growth worth checking
@@ -399,7 +447,7 @@ bool prepare_memory(const srup_engine& e, EngineSlot& sl, const Grid& g, srup_at
         if (want > have + kGrowth) {  // it will grow: a colouriser's cached working memory goes first
             trim_others(sl.device);
             try {
-                require_dedicated(want - have, device_margin_bytes());
+                require_or_drop_spare(e, sl, want - have);
             } catch (const DeviceOutOfMemory&) {
                 pipe = false;  // one stage at a time needs less
             }
@@ -410,20 +458,11 @@ bool prepare_memory(const srup_engine& e, EngineSlot& sl, const Grid& g, srup_at
         const uint64_t want = plan_device_bytes(e, g, fused, attention, false) + extra, have = held();
         if (want > have + kGrowth) {
             trim_others(sl.device);
-            require_dedicated(want - have, device_margin_bytes());
+            require_or_drop_spare(e, sl, want - have);
         }
     }
     ensure_tile_buffers(sl.buf);
     return pipe;
-}
-
-// The adapter and what came with it, off the device.
-void drop_adapter(srup_engine& e, EngineSlot& sl) {
-    e.adapter.reset();
-    sl.up->transformer()->clear_adapter();
-    sl.color_vae.reset();
-    sl.weights -= sl.adapter_bytes;
-    sl.adapter_bytes = 0;
 }
 
 // Everything a run works in and can allocate again.
@@ -437,7 +476,7 @@ void free_scratch(EngineSlot& sl) {
 
 // The memory check of a colour run, as prepare_memory's. Memory a pipelined upscale left stays as it is when the run
 // fits beside it, so that a batch does not allocate it anew for every picture; otherwise it goes.
-void prepare_adapter_memory(const srup_engine& e, EngineSlot& sl, int w, int h) {
+void prepare_adapter_memory(srup_engine& e, EngineSlot& sl, int w, int h) {
     const bool fused = e.int8 == 1;
     constexpr uint64_t kGrowth = 64 * (1ull << 20);
     auto fits = [&](bool pipeline) {
@@ -445,7 +484,7 @@ void prepare_adapter_memory(const srup_engine& e, EngineSlot& sl, int w, int h) 
         const uint64_t have = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
         if (want <= have + kGrowth) return;
         trim_others(sl.device);
-        require_dedicated(want - have, device_margin_bytes());
+        require_or_drop_spare(e, sl, want - have);
     };
     if (sl.buf2.d_tile) {
         try {
@@ -455,6 +494,82 @@ void prepare_adapter_memory(const srup_engine& e, EngineSlot& sl, int w, int h) 
     }
     release_pipeline(sl);
     fits(false);
+}
+
+// Makes the adapter at `path` the one that runs: the one that waits, without moving anything, or a new one from the
+// file. The one before it waits then if it is of another kind. On any error the caller takes both away.
+void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& path, const wchar_t* vae_path, srup_cancel* cancel) {
+    if (e.tinfo.variant != SRUP_VARIANT_4B)
+        throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e.tname);
+    const bool tiny = e.vinfo.vae_layout == SRUP_VAE_TAEF1;
+    if (tiny && !vae_path)
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "the engine runs TAEF1: the adapter needs the path of the official VAE");
+    const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e.abort);
+    CancelScope cancel_scope(cf);
+    check_cancel(cf);
+    Transformer& tr = *sl.up->transformer();
+    HeldAdapter next;
+    next.path = path;
+    std::error_code no_size, no_time;  // of a file that is not there: open_adapter tells
+    next.file_size = std::filesystem::file_size(path, no_size);
+    next.file_time = std::filesystem::last_write_time(path, no_time);
+    auto same = [&](const std::optional<HeldAdapter>& h) {
+        return h && !no_size && !no_time && h->path == next.path && h->file_size == next.file_size && h->file_time == next.file_time;
+    };
+    if (same(e.adapter)) return;
+    if (same(e.spare)) {
+        std::swap(e.adapter, e.spare);
+        tr.swap_adapters();
+        return;
+    }
+
+    SafeTensors st;
+    next.info = open_adapter(path.c_str(), st);
+    try {
+        tr.timestep_index(next.info.recipe.first_t);
+        if (next.info.recipe.two_passes()) tr.timestep_index(next.info.recipe.tile_t);
+    } catch (const std::exception& ex) {
+        throw ApiError(SRUP_E_MISMATCH, std::string("the adapter does not go with this model file: ") + ex.what());
+    }
+    if (e.adapter && e.adapter->info.recipe.kind != next.info.recipe.kind) {
+        std::swap(e.adapter, e.spare);
+        tr.swap_adapters();
+    }
+    drop_adapter(e, sl);  // one of the same kind, or the one that waited until now
+
+    const bool with_vae = tiny && !sl.color_vae;
+    require_system_commit();
+    GrowthGate gate(sl.device);
+    const uint64_t need = adapter_weight_bytes(st) + (with_vae ? vae_device_bytes(false) : 0);
+    trim_others(sl.device);
+    try {
+        require_or_drop_spare(e, sl, need);
+    } catch (const DeviceOutOfMemory&) {
+        free_scratch(sl);  // an upscale's working memory: the next run asks for what it needs
+        require_dedicated(need, device_margin_bytes());
+    }
+    SpillGuard spill_guard;
+    const size_t before = mem_stats(sl.device).current;
+    try {
+        tr.set_adapter(st, next.info);
+        next.bytes = mem_stats(sl.device).current - before;
+        sl.weights += next.bytes;
+        e.adapter = std::move(next);
+        if (with_vae) {
+            const size_t held = mem_stats(sl.device).current;
+            sl.color_vae = std::make_unique<Vae>();
+            sl.color_vae->open(std::filesystem::path(vae_path), VaePrecision::Fp16);
+            if (sl.color_vae->tiny()) throw std::runtime_error("the VAE given for the adapter is TAEF1, not the official one");
+            sl.up->share_arena(*sl.color_vae);
+            sl.color_vae_bytes = mem_stats(sl.device).current - held;
+            sl.weights += sl.color_vae_bytes;
+        }
+    } catch (const std::exception& ex) {
+        if (dynamic_cast<const CudaError*>(&ex) || dynamic_cast<const Cancelled*>(&ex) || dynamic_cast<const DeviceOutOfMemory*>(&ex) ||
+            dynamic_cast<const std::bad_alloc*>(&ex))
+            throw;
+        throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
+    }
 }
 
 // A tile's result before its timings.
@@ -1468,62 +1583,21 @@ srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const w
         if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
         EngineSlot& sl = *e->slots[0];
         select_device(sl.device);
-        drop_adapter(*e, sl);
-        if (!path) return SRUP_OK;
-        if (e->tinfo.variant != SRUP_VARIANT_4B)
-            throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e->tname);
-        SafeTensors st;
-        AdapterInfo info = open_adapter(path, st);
-        Transformer& tr = *sl.up->transformer();
-        try {
-            tr.timestep_index(info.recipe.first_t);
-            if (info.recipe.two_passes()) tr.timestep_index(info.recipe.tile_t);
-        } catch (const std::exception& ex) {
-            throw ApiError(SRUP_E_MISMATCH, std::string("the adapter does not go with this model file: ") + ex.what());
+        if (!path) {
+            drop_adapters(*e, sl);
+            return SRUP_OK;
         }
-        const bool tiny = e->vinfo.vae_layout == SRUP_VAE_TAEF1;
-        if (tiny && !vae_path)
-            throw ApiError(SRUP_E_INVALID_ARGUMENT, "the engine runs TAEF1: the adapter needs the path of the official VAE");
-        require_system_commit();
-        const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
-        CancelScope cancel_scope(cf);
-        GrowthGate gate(sl.device);
-        const uint64_t need = adapter_weight_bytes(st) + (tiny ? vae_device_bytes(false) : 0);
-        trim_others(sl.device);
         try {
-            require_dedicated(need, device_margin_bytes());
-        } catch (const DeviceOutOfMemory&) {
-            free_scratch(sl);  // an upscale's working memory: the next run asks for what it needs
-            require_dedicated(need, device_margin_bytes());
-        }
-        SpillGuard spill_guard;
-        const size_t before = mem_stats(sl.device).current;
-        try {
-            tr.set_adapter(st, info);
-            if (tiny) {
-                sl.color_vae = std::make_unique<Vae>();
-                sl.color_vae->open(std::filesystem::path(vae_path), VaePrecision::Fp16);
-                if (sl.color_vae->tiny()) throw std::runtime_error("the VAE given for the adapter is TAEF1, not the official one");
-                sl.up->share_arena(*sl.color_vae);
-            }
+            put_adapter(*e, sl, path, vae_path, cancel);
         } catch (const std::exception& ex) {
             const std::exception_ptr ep = std::current_exception();
+            if (const auto* ce = dynamic_cast<const CudaError*>(&ex); ce && is_sticky_cuda_error(ce->code())) sl.lost = true, e->lost = true;
             try {
-                drop_adapter(*e, sl);
+                drop_adapters(*e, sl);
             } catch (...) {  // the first error is the one that counts
             }
-            if (const auto* ce = dynamic_cast<const CudaError*>(&ex)) {
-                if (is_sticky_cuda_error(ce->code())) sl.lost = true, e->lost = true;
-                std::rethrow_exception(ep);
-            }
-            if (dynamic_cast<const Cancelled*>(&ex) || dynamic_cast<const DeviceOutOfMemory*>(&ex) ||
-                dynamic_cast<const std::bad_alloc*>(&ex))
-                std::rethrow_exception(ep);
-            throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
+            std::rethrow_exception(ep);
         }
-        sl.adapter_bytes = mem_stats(sl.device).current - before;
-        sl.weights += sl.adapter_bytes;
-        e->adapter = std::move(info);
         return SRUP_OK;
     });
 }
@@ -1547,9 +1621,9 @@ void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& si
     if (e->abort.load()) throw Cancelled();
     if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
     if (!e->adapter) throw ApiError(SRUP_E_NOT_FOUND, "the engine has no adapter (srup_engine_set_adapter)");
-    const AdapterRecipe& recipe = e->adapter->recipe;
+    const AdapterRecipe& recipe = e->adapter->info.recipe;
     if (colorizing != (recipe.kind == AdapterKind::Colorize))
-        throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + e->adapter->id + "\" has the recipe \"" + recipe.name +
+        throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + e->adapter->info.id + "\" has the recipe \"" + recipe.name +
                                             "\", which is not run this way");
     const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
     CancelScope cancel_scope(cf);
@@ -1613,7 +1687,7 @@ srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t he
                     const srup_adapter_colors s{sizeof(srup_adapter_colors), c.full_w, c.full_h, {c.x, c.y, c.w, c.h}, c.a, c.b};
                     o.on_colors(o.user, &s);
                 };
-            adapter_colorize(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, co, ab);
+            adapter_colorize(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, co, ab);
         });
         return SRUP_OK;
     });
@@ -1636,7 +1710,7 @@ srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t w
             return std::pair((w + 15) / 16 * 16, (h + 15) / 16 * 16);
         };
         adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
-            adapter_pass(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, grey != 0, seen, made,
+            adapter_pass(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, grey != 0, seen, made,
                          adapter_pass_dump);
         });
         return SRUP_OK;

@@ -198,8 +198,9 @@ namespace srup_app
             PendingFields tone;                // as ColorizeRequest's; those of a MakeFields queued before will do
         };
         uint64_t FirstColors(FirstColorsRequest request, std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done);
-        // Takes the adapter off the card (no longer selected), after the calls queued before.
-        void DropAdapter();
+        // Takes the adapters off the card when it holds one that is not among these files (no longer selected), after the
+        // calls queued before. The others come back at their next use.
+        void KeepAdapters(std::vector<std::wstring> files);
 
         // Cancels one load or run (queued or running). Unknown or finished ids are ignored.
         void Cancel(uint64_t id);
@@ -267,7 +268,8 @@ namespace srup_app
         bool m_deviceUsed = false; // a load ran on m_devices since the last release
         uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
         std::wstring m_transformer; // the file m_engine's transformer came from
-        std::wstring m_adapter;     // the file of m_engine's colour adapter, "" without one
+        std::wstring m_adapter;     // the file of the adapter m_engine runs, "" without one
+        std::vector<std::wstring> m_adaptersUsed; // the files m_engine may hold: it keeps the one before for a while
         ReleaseGuard m_releaseGuard;
         std::future<void> m_fieldsWork; // the fields being made of the last pass (MakeFields), one at a time
 

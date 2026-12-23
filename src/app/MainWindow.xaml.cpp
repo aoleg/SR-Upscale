@@ -314,7 +314,8 @@ namespace winrt::SRUpscale::implementation
             for (auto const& e : m_adapters->Entries())
             {
                 if (e.info.kind == SRUP_ADAPTER_RESTORE)
-                    restore.push_back({StrF(L"ColorModelKandinsky", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true, Str(L"RestorerTip")});
+                    restore.push_back({StrF(L"ColorModelKandinsky", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true,
+                                       StrF(L"RestorerTip", {std::wstring(to_hstring(e.info.description))})});
                 else if (e.info.kind == SRUP_ADAPTER_COLORIZE) entries.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
             }
         if (missing && lostGroup == PageGroup::Restore) restore.push_back({lostRow, m_missingColor, false});
@@ -425,13 +426,17 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::OnToneDownloadClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(true, false, PageGroup::Tones); }
 
-    // Steps that are no longer wanted stop, their adapter leaves the card when none is in use, and what the shown file lacks
-    // now is asked for, also after a Cancel or a failure.
+    // Steps that are no longer wanted stop, their adapter leaves the card, and what the shown file lacks now is asked for,
+    // also after a Cancel or a failure.
     void MainWindow::OnColorStepsChanged()
     {
         StopColoring([this](ColorRun const& c) { return c.waiters.empty() && !StepWanted(c); });
-        bool const colors = Ctx().settings.options.colorRestore != ColorRestoreMode::Never && (SelectedAdapter() || SelectedRestorer());
-        if (m_engine && !colors && !ToneAdapter()) m_engine->DropAdapter();
+        std::vector<std::wstring> wanted;
+        if (Ctx().settings.options.colorRestore != ColorRestoreMode::Never)
+            for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer()})
+                if (a) wanted.push_back(a->path);
+        if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
+        if (m_engine) m_engine->KeepAdapters(std::move(wanted));
         if (auto w = m_work.find(m_current); w != m_work.end())
         {
             w->second.colorDeclined.clear();

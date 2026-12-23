@@ -23,7 +23,7 @@
   <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model.</value></data>
   <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the picture is not colored.</value></data>
   <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model: with Flash the colors are not restored.</value></data>
-  <data name="RestorerTip" xml:space="preserve"><value>Restores faded and tinted color photos. Compared with Faded prints: cooler colors, a little less contrast, lighter shadows and fewer burnt-out spots. A real sunset or lamplight looks like a tint too: raise Keep tone to get it back.</value></data>
+  <data name="RestorerTip" xml:space="preserve"><value>{0} A real sunset or lamplight looks like a tint too: raise Keep tone to get it back.</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
   <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>

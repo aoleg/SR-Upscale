@@ -64,6 +64,10 @@ public:
     // predict().
     void set_adapter(const SafeTensors& st, const AdapterInfo& info);
     void clear_adapter();
+    // A second adapter can wait on the device: swap_adapters() makes it the one that runs, and the other the one that
+    // waits (either may be none). set_adapter() and clear_adapter() leave the waiting one alone.
+    void swap_adapters() { std::swap(adapter_, spare_); }
+    void clear_spare_adapter();
     size_t adapter_bytes() const { return adapter_ ? adapter_->bytes : 0; }
 
     // Flash over the whole picture (flash_pipeline.h): lq and pred as predict, h and w even and at most
@@ -108,11 +112,11 @@ private:
         GraphCache& operator=(const GraphCache&) = delete;
         cudaGraphExec_t find(const GraphKey& k);
         void add(const GraphKey& k, cudaGraphExec_t exec);
-        void drop_adapted();  // the passes with an adapter (its memory goes away)
+        void drop_adapted(uint64_t serial);  // the passes with this adapter (its memory goes away)
         cudaStream_t capture_stream();
 
     private:
-        static constexpr size_t kEntries = 6;  // an upscale's two sets of tile buffers and an adapter's two passes
+        static constexpr size_t kEntries = 6;  // an upscale's two sets of tile buffers and the adapters' passes
         std::vector<std::pair<GraphKey, cudaGraphExec_t>> entries_;
         cudaStream_t stream_ = nullptr;
     };
@@ -192,7 +196,8 @@ private:
     DeviceBuffer rope_;            // float2 [tokens, 64] of the last grid, room for kMaxTokens
     int rope_h_ = 0, rope_w_ = 0;
     std::vector<Block> blocks_;
-    std::unique_ptr<AdapterWeights> adapter_;
+    std::unique_ptr<AdapterWeights> adapter_, spare_;
+    void free_adapter(std::unique_ptr<AdapterWeights>& a);
     const AdapterWeights* active_ = nullptr;  // the adapter of the pass being laid out, or nullptr
 
     // scratch: one lease of the arena per predict(), laid out in a fixed order

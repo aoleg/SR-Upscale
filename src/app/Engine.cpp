@@ -298,6 +298,7 @@ namespace srup_app
             m_api.srup_engine_destroy(m_engine);
             m_engine = nullptr;
             m_adapter.clear();
+            m_adaptersUsed.clear();
             ++m_load;
         }
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
@@ -513,6 +514,7 @@ namespace srup_app
     {
         if (m_adapter == adapter) return {};
         m_adapter.clear();
+        if (std::find(m_adaptersUsed.begin(), m_adaptersUsed.end(), adapter) == m_adaptersUsed.end()) m_adaptersUsed.push_back(adapter);
         EngineError const e = CaptureError(
             m_api, m_api.srup_engine_set_adapter(m_engine, adapter.c_str(), officialVae.empty() ? nullptr : officialVae.c_str(), token));
         if (e.Ok()) m_adapter = adapter;
@@ -706,11 +708,15 @@ namespace srup_app
         return {};
     }
 
-    void Engine::DropAdapter()
+    void Engine::KeepAdapters(std::vector<std::wstring> files)
     {
-        Enqueue([this] {
-            if (m_engine && !m_adapter.empty()) m_api.srup_engine_set_adapter(m_engine, nullptr, nullptr, nullptr);
+        Enqueue([this, files = std::move(files)] {
+            if (std::all_of(m_adaptersUsed.begin(), m_adaptersUsed.end(),
+                            [&](std::wstring const& used) { return std::find(files.begin(), files.end(), used) != files.end(); }))
+                return;
+            if (m_engine) m_api.srup_engine_set_adapter(m_engine, nullptr, nullptr, nullptr);
             m_adapter.clear();
+            m_adaptersUsed.clear();
         });
     }
 
