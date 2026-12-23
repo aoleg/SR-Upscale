@@ -289,6 +289,7 @@ namespace srup_app
         kb("fast_vae", s.fastVae);
         kb("tile_pipeline", s.tilePipeline);
         kb("load_on_demand", s.loadOnDemand);
+        kb("after_on_left", s.afterOnLeft);
         kb("crash_log", s.crashLog);
         kd("overlap", s.overlap);
         kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
@@ -390,6 +391,7 @@ namespace srup_app
             else if (key == "fast_vae") b(s.fastVae);
             else if (key == "tile_pipeline") b(s.tilePipeline);
             else if (key == "load_on_demand") b(s.loadOnDemand);
+            else if (key == "after_on_left") b(s.afterOnLeft);
             else if (key == "crash_log") b(s.crashLog);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
             else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);

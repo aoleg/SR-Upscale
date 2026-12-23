@@ -644,13 +644,16 @@
                         </ControlTemplate>
                     </Grid.Resources>
                     <SwapChainPanel x:Name="ViewerPanel" x:Uid="ViewerPanel" IsTabStop="True" UseSystemFocusVisuals="True" />
-                    <Border x:Name="BeforeLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,2,8,3" CornerRadius="4"
-                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" IsHitTestVisible="False" Visibility="Collapsed">
-                        <TextBlock x:Uid="BeforeLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <!-- What each side of the divider shows. A click on either swaps them (Settings.h: afterOnLeft). -->
+                    <Border x:Name="BeforeLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="4"
+                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" Visibility="Collapsed">
+                        <Button x:Name="BeforeButton" x:Uid="BeforeButton" Click="OnSwapSidesClick" AllowFocusOnInteraction="False" MinWidth="0" MinHeight="0"
+                                Padding="8,2,8,3" Background="Transparent" BorderThickness="0" CornerRadius="4" FontSize="12" />
                     </Border>
-                    <Border x:Name="AfterLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="8,2,8,3" CornerRadius="4"
-                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" IsHitTestVisible="False" Visibility="Collapsed">
-                        <TextBlock x:Uid="AfterLabelText" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Border x:Name="AfterLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" CornerRadius="4"
+                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" Visibility="Collapsed">
+                        <Button x:Name="AfterButton" x:Uid="AfterButton" Click="OnSwapSidesClick" AllowFocusOnInteraction="False" MinWidth="0" MinHeight="0"
+                                Padding="8,2,8,3" Background="Transparent" BorderThickness="0" CornerRadius="4" FontSize="12" />
                     </Border>
                     <TextBlock x:Name="EmptyHint" x:Uid="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                                TextAlignment="Center" MaxWidth="360" Style="{StaticResource BodyTextBlockStyle}" IsHitTestVisible="False"

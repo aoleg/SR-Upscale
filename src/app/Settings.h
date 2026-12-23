@@ -169,6 +169,7 @@ namespace srup_app
         std::wstring lastFolderFolder;
         std::wstring lastSaveFolder;
         double divider = 0.5; // before | after divider, fraction of the viewer width
+        bool afterOnLeft = false; // the sides swapped: "after" left of the divider, "before" right of it
         double optionsPaneWidth = 0.0; // width of the options pane in effective pixels; 0 = the default (fits its contents)
         std::map<std::wstring, double> secondsPerTile; // per 1024 x 1024 tile; key: model fingerprint + "|x" + scale
 

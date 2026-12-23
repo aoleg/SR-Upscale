@@ -30,12 +30,16 @@
   <data name="AfterInterruptedNote.Text" xml:space="preserve"><value>An interrupted MP4 is saved as a fragmented MP4. Some TVs and editors need a standard MP4. Rewriting does not re-encode.</value></data>
   <data name="AfterInterruptedRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>After an interrupted video</value></data>
   <data name="AfterInterruptedRadios.Header" xml:space="preserve"><value>After an interrupted video</value></data>
-  <data name="AfterLabelText.Text" xml:space="preserve"><value>After</value></data>
+  <data name="AfterButton.Content" xml:space="preserve"><value>After</value></data>
+  <data name="AfterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides</value></data>
+  <data name="AfterButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Swaps the sides.</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
   <data name="AutoDetail" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="AutoDetailTier" xml:space="preserve"><value>{0} at tier {1}, {2}</value></data>
-  <data name="BeforeLabelText.Text" xml:space="preserve"><value>Before</value></data>
+  <data name="BeforeButton.Content" xml:space="preserve"><value>Before</value></data>
+  <data name="BeforeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides</value></data>
+  <data name="BeforeButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Swaps the sides.</value></data>
   <data name="BucketsHeader.Text" xml:space="preserve"><value>Training buckets</value></data>
   <data name="BucketsIntro.Text" xml:space="preserve"><value>Used when Resize before is Auto (training buckets).</value></data>
   <data name="CancelButtonText" xml:space="preserve"><value>Cancel</value></data>
@@ -132,6 +136,7 @@
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>New random seed</value></data>
   <data name="DiceButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>New random seed</value></data>
   <data name="DividerName" xml:space="preserve"><value>Before and after divider</value></data>
+  <data name="DividerNameSwapped" xml:space="preserve"><value>After and before divider</value></data>
   <data name="DownloadButton.Content" xml:space="preserve"><value>Download</value></data>
   <data name="DownloadCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="DownloadChoice" xml:space="preserve"><value>{0}, {1}, needs about {2} of graphics memory</value></data>
