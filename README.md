@@ -13,6 +13,16 @@ This is a native Windows, pure C++ AI upscale tool. No Python dependencies, no c
 - Optional INT8 attention (Settings > Engine) makes each tile about 11 % faster with no visible quality cost (measured on an RTX 5090, INT8 model, ×4).
 - Videos too: the same still-image model, one frame after another. See [VIDEO.md](VIDEO.md).
 
+## What's new
+
+I trained a few adapters for Kandinsky ImageSR 2.0 (LoRAs, about 300 MB each) that put the upscaler to work on things other than upscaling: missing colors, lost tones and faded prints. **Support for all three is preliminary.** These are early versions; the adapters will change, and so will the controls. Some photos will come out wrong, so look before you keep the result. They need the full 4B model (INT8 or BF16, not Flash) and are a separate download: Settings > Models > Choose adapters and color models.
+
+**Colorizing.** Black-and-white in, color out, minus the coloring book. The upscaler itself does the coloring, tile by tile at full size, so the colors (mostly) stay inside the lines. Two looks so far: Vintage film and Modern look. The colors are guesses. Good ones, but guesses. How it works, where the small colorizers fail, and a lot of pictures: [COLORIZE.md](COLORIZE.md).
+
+**Recover tones.** For burnt-out whites, blocked shadows, and slides so dark you can barely tell what's on them. No slider can bring back what isn't in the file, so the model takes a guess at how light the lost parts should be, and the upscale draws texture there. It usually looks right. Whether it was ever there, nobody knows. More in [RESTORE.md](RESTORE.md#recovering-tones).
+
+**Restore colors.** For color prints gone red and slides gone yellow. The [small models](#the-colour-models) apply one correction to the whole picture; the adapter looks at what's in the photo and corrects every area on its own. The detail stays the upscale's. Not a miracle: a very yellow slide gets much better but stays warm, and a photo with only one color left keeps its tint. More in [RESTORE.md](RESTORE.md#restoring-colors).
+
 ## Supported models
 
 Currently, Kandinsky ImageSR 2.0 by Kandinsky Lab, BF16 and INT8 checkpoints. Go for the INT8 one unless you have a beefy GPU and want to squeeze the last drop of quality (that your bare eye won't see anyway, but who am I to babysit you).
