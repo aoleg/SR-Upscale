@@ -375,7 +375,7 @@ namespace srup_app
                     if (!engine)
                     {
                         status = sv::Status::Error(sv::Code::Engine, "No model is loaded.");
-                        return;
+                        return true;
                     }
                     m_problem = VideoJobProblem::None;
                     // The scale-1 route (HD, Full HD, non-square sources) sets the timestep itself: the Creativity
@@ -387,6 +387,7 @@ namespace srup_app
                     m_f0 = std::make_unique<sv::F0Processor>(engine, std::move(settings), EngineRuns());
                     m_load = load;
                     status = m_f0->Begin(source, plan, identity);
+                    return true; // nothing runs on the graphics card here
                 });
                 if (!ran) m_problem = VideoJobProblem::NoModel;
                 return status;
@@ -421,9 +422,10 @@ namespace srup_app
                         {
                             m_problem = VideoJobProblem::ModelChanged;
                             status = sv::Status::Error(sv::Code::Engine, "The model was changed or ejected while the video was made.");
-                            return;
+                            return true;
                         }
                         status = run(engine);
+                        return bool(status);
                     });
                     if (!ran) m_problem = VideoJobProblem::ModelChanged;
                     return status;

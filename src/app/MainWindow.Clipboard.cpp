@@ -177,6 +177,10 @@ namespace winrt::SRUpscale::implementation
             self->m_pastedPaths.insert(file.Path().c_str());
             self->AddPaths({std::wstring(file.Path())});
         }
+        catch (std::bad_alloc const&) // also what an E_OUTOFMEMORY of the calls above becomes
+        {
+            if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgPasteFailed", {Str(L"ErrorNoHostMemory")}), InfoBarSeverity::Error);
+        }
         catch (hresult_error const& ex)
         {
             if (auto self = weak.get()) self->ShowMessage(StrF(L"MsgPasteFailed", {ex.message()}), InfoBarSeverity::Error);

@@ -261,6 +261,7 @@
   <data name="ModelsFolderReset.Content" xml:space="preserve"><value>Default</value></data>
   <data name="ModelsFolderReset.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Use the models folder beside the program</value></data>
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
+  <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgCopied" xml:space="preserve"><value>The result is on the clipboard.</value></data>
   <data name="MsgCrashedLastTime" xml:space="preserve"><value>SR Upscale closed unexpectedly last time. To report it, post an issue on GitHub with SRUpscale.log.</value></data>
@@ -293,7 +294,9 @@
   <data name="MsgReportFailed" xml:space="preserve"><value>The report {0} could not be written. The pictures are saved.</value></data>
   <data name="MsgRestoreAfterRun" xml:space="preserve"><value>Settings can be applied when the run ends.</value></data>
   <data name="MsgResultDuringRun" xml:space="preserve"><value>{0} is an SR Upscale result. Its settings can be applied when the run ends.</value></data>
+  <data name="MsgResultJoined" xml:space="preserve"><value>{0} is an SR Upscale result. It joined the queue; its settings are not applied.</value></data>
   <data name="MsgResultNewer" xml:space="preserve"><value>{0} was made by a newer version of SR Upscale; its settings are not applied.</value></data>
+  <data name="MsgResultQueued" xml:space="preserve"><value>{0} is an SR Upscale result. Its picture is already in the queue; its settings are not applied.</value></data>
   <data name="MsgResultRestored" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}.</value></data>
   <data name="MsgResultRestoredAlone" xml:space="preserve"><value>This is an SR Upscale result. Settings restored from {0}; the original was not found.</value></data>
   <data name="MsgRunNoMemory" xml:space="preserve"><value>Not enough graphics memory to upscale: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
@@ -492,6 +495,7 @@
   <data name="SharpenUnsharp.Content" xml:space="preserve"><value>Unsharp mask</value></data>
   <data name="SharpenValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen value</value></data>
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
+  <data name="NotColorized" xml:space="preserve"><value>not colorized</value></data>
   <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
   <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>
   <data name="SkippedTooSmall" xml:space="preserve"><value>Skipped: too small for {0}</value></data>
@@ -624,6 +628,7 @@
   <data name="VideoModeLabel.Text" xml:space="preserve"><value>Video size</value></data>
   <data name="VideoModeUnavailable" xml:space="preserve"><value>{0}: not possible for this video</value></data>
   <data name="VideoNoEncoder" xml:space="preserve"><value>No video encoder works on this computer, so {0} cannot be made.</value></data>
+  <data name="VideoDeviceLost" xml:space="preserve"><value>The graphics card stopped responding. The model is loaded again: continue the video then.</value></data>
   <data name="VideoNoModel" xml:space="preserve"><value>No model is loaded. Choose a model, then upscale the video again.</value></data>
   <data name="VideoModelChanged" xml:space="preserve"><value>The model changed during the video. Load the model it started with, then continue.</value></data>
   <data name="VideoNoModelNamed" xml:space="preserve"><value>No model loaded. Choose the video's model ({0}), then continue.</value></data>

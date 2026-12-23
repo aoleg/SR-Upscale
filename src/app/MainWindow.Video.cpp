@@ -13,6 +13,8 @@
 #include "PaneGroups.h"
 #include "TextFit.h"
 
+#include <filesystem>
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
@@ -96,7 +98,7 @@ namespace winrt::SRUpscale::implementation
         bool const fake = GetEnvironmentVariableW(L"SRUP_VIDEO_BACKEND", choice, DWORD(std::size(choice))) > 0 && _wcsicmp(choice, L"fake") == 0;
         // A job's frames go to the engine's thread in turn with the pictures' (Engine::CallBlocking), once there is one.
         auto engine = m_videoEngine;
-        VideoEngineCall const call = [engine](std::function<void(srup_engine*, uint64_t, wchar_t const*)> const& fn) {
+        VideoEngineCall const call = [engine](std::function<bool(srup_engine*, uint64_t, wchar_t const*)> const& fn) {
             Engine* e = engine->load();
             return e && e->CallBlocking(fn);
         };
@@ -431,8 +433,8 @@ namespace winrt::SRUpscale::implementation
         return std::any_of(m_queue.Items().begin(), m_queue.Items().end(), Runnable);
     }
 
-    // The videos one at a time, `prefer` first when it is one of them.
-    void MainWindow::StartVideoRun(uint64_t prefer)
+    // The videos one at a time, `prefer` first when it is one of them. `keepMessage`: the message shown stays.
+    void MainWindow::StartVideoRun(uint64_t prefer, bool keepMessage)
     {
         if (m_running || !m_videoBackend) return;
         if (!m_videoRunning)
@@ -440,9 +442,11 @@ namespace winrt::SRUpscale::implementation
             m_videoRunning = true;
             m_videoTried.clear();
             StopPreview();
-            MessageBar().IsOpen(false);
+            if (!keepMessage) MessageBar().IsOpen(false);
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the PC stays awake during a run (UI design 9)
         }
+        // Unloaded by a lost graphics device: loaded again first, on the engine's thread ahead of the video's frames.
+        if (m_modelState == ModelState::NotLoaded && !m_ejected && SelectedModel() && m_videoBackend->NeedsModel()) LoadSelectedModel();
         RunNextVideo(prefer);
     }
 
@@ -527,6 +531,9 @@ namespace winrt::SRUpscale::implementation
                 co_await resume_background();
                 std::string error;
                 VideoJobProblem problem = VideoJobProblem::Other;
+                // The output folder, or a mirrored subfolder of it, may not exist yet.
+                std::error_code ec;
+                if (jobFile.empty()) std::filesystem::create_directories(std::filesystem::path(spec.output).parent_path(), ec);
                 auto job = std::make_shared<std::unique_ptr<VideoJob>>(
                     jobFile.empty() ? backend->Create(spec, error, &problem) : backend->Resume(jobFile, error, &problem));
                 bool const resumed = !jobFile.empty();
@@ -704,24 +711,31 @@ namespace winrt::SRUpscale::implementation
             if (p.interrupted && Ctx().settings.video.afterInterrupted == AfterInterrupted::Ask && p.outputPath.size() > 4 &&
                 _wcsicmp(p.outputPath.c_str() + p.outputPath.size() - 4, L".mp4") == 0)
                 OfferRewrite(p.outputPath);
-            RunNextVideo(0);
+            if (m_videoStopping) FinishVideoRun(L""); // Stop came when there was nothing left to stop: the run ends here
+            else RunNextVideo(0);
             return;
         }
         case VideoJobState::Failed:
         {
-            std::wstring const error = ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
+            // The graphics device was lost in the job, and the model unloaded with it (Engine::StateChanged): the model loads
+            // again, for the videos after this one and for Continue.
+            bool const lost = m_modelState == ModelState::NotLoaded && m_videoBackend->NeedsModel();
+            std::wstring const error = lost ? std::wstring(Str(L"VideoDeviceLost"))
+                                            : ProblemMessage(m_videoJob->Problem(), m_videoJob->Error(), item ? &item->video : nullptr);
             bool const modelProblem = ModelProblem(m_videoJob->Problem());
             m_videoJob.reset();
             m_videoItem = 0;
             if (item)
             {
-                item->state = modelProblem && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
+                item->state = (modelProblem || lost) && !item->video.jobFile.empty() ? ItemState::Paused : ItemState::Failed;
                 item->error = error;
             }
             RefreshVideoSources(id, true);
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, error}));
-            RunNextVideo(0);
+            if (lost) LoadSelectedModel();
+            if (m_videoStopping) FinishVideoRun(L"");
+            else RunNextVideo(0);
             return;
         }
         }

@@ -92,6 +92,14 @@ namespace winrt::SRUpscale::implementation
             RefreshGpus();
             auto dispatcher = DispatcherQueue();
             m_engine = std::make_unique<Engine>(Ctx().engine, [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); });
+            // A lost graphics device unloads the model by itself, in a run, a preview or a video's frame: it is loaded no more,
+            // and Upscale loads it again.
+            m_engine->StateChanged = [this](Engine::State state) {
+                if (state != Engine::State::Empty || m_modelState != ModelState::Loaded || m_closing) return;
+                m_modelState = ModelState::NotLoaded;
+                m_loadedModel.clear();
+                UpdateModelUi();
+            };
             SetEngineBridge(Ctx().engine); // the video module's frame function calls the engine by name
             m_videoEngine->store(m_engine.get());
             m_composer = std::make_unique<SerialWorker>();

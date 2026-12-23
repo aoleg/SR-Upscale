@@ -127,10 +127,19 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
-    // thread. A newer add makes an unfinished scan stop and its result be dropped.
+    // thread. A newer add makes an unfinished scan stop and its result be dropped; one that joins the queue waits for it
+    // instead (NextAdd), so that files handed over one after the other all arrive, each hand-over judged on its own.
     fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
+        append = append || m_running;
+        if (append && m_scanning)
+        {
+            m_addsWaiting.push_back(std::move(paths));
+            co_return;
+        }
+        if (!append) m_addsWaiting.clear();
+        m_scanning = true;
         auto weak = get_weak();
         auto generation = m_addGeneration;
         uint64_t const mine = ++*generation;
@@ -151,11 +160,13 @@ namespace winrt::SRUpscale::implementation
                 if (generation->load() != mine) co_return;
                 if (d.state == SRUP_RECORD_VALID || d.state == SRUP_RECORD_NEWER)
                 {
-                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine]() mutable {
+                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine, append]() mutable {
                         auto self = weak.get();
                         if (!self || generation->load() != mine) return;
+                        self->m_scanning = false;
                         self->RunStatusText().Text(L"");
-                        self->OnResultDropped(std::move(d));
+                        self->OnResultDropped(std::move(d), append);
+                        self->NextAdd();
                     });
                     co_return;
                 }
@@ -167,9 +178,19 @@ namespace winrt::SRUpscale::implementation
         dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
+            self->m_scanning = false;
             self->RunStatusText().Text(L"");
             self->ApplyPlan(std::move(*plan), paths, append);
+            self->NextAdd();
         });
+    }
+
+    void MainWindow::NextAdd()
+    {
+        if (m_addsWaiting.empty()) return;
+        std::vector<std::wstring> paths = std::move(m_addsWaiting.front());
+        m_addsWaiting.pop_front();
+        AddPaths(std::move(paths), true);
     }
 
     void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths, bool append)
@@ -247,7 +268,9 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
-            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            auto const dropped = m_dropped.find(item.id);
+            bool const restored = dropped != m_dropped.end() && SamePath(dropped->second.path, item.outputPath);
+            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : restored ? L"QueueStateRestored" : L"QueueStateSaved");
             if (!item.detail.empty()) state = StrF(L"QueueStateWithNote", {std::wstring(state), item.detail}); // Auto: "1152 x 768, faithful"
             return item.error.empty() ? state : StrF(L"QueueStateWithNote", {std::wstring(state), item.error}); // a sidecar not copied
         }

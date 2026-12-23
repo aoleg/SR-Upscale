@@ -643,3 +643,29 @@ TEST(blend_has_no_dark_spots_where_tiles_meet_at_a_small_overlap) {
 TEST(partial_blend_has_no_dark_corner_next_to_missing_tiles) {
     CHECK(flat_blend_error(1500, 1500, 0.25, true) < 1e-3f);
 }
+
+// ---- a partial blend with every tile present equals the final blend -----------------------------------------------
+
+TEST(partial_blend_of_a_complete_flash_job_equals_the_final_blend) {
+    const int W = 700, H = 600;  // 2 x 2 tiles at x2 on the 1024 grid
+    std::vector<uint8_t> px(static_cast<size_t>(W) * H * 3);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>((i / 3 % W) / 4);
+    srup_job_settings s;
+    srup_job_settings_init(&s);
+    s.scale = 2;
+    s.tiling = SRUP_TILING_GRID1024;
+    srup::Job job(px.data(), W, H, s);
+    job.binding.bound = true;
+    job.binding.vae_precision = SRUP_VAE_BF16;
+    job.binding.transformer.variant = SRUP_VARIANT_FLASH;
+    const int count = job.grid().count();
+    CHECK(count == 4);
+    for (int i = 0; i + 1 < count; ++i) job.store(i, flat_tile(job, 0.25f * i - 0.5f));
+    const srup_rect all{0, 0, W * 2, H * 2}, first{0, 0, 400, 100};
+    // the last tile is missing: the whole picture is the tiles as they are, a region away from the gap is final
+    const std::vector<float> gap = blend_f32(job, SRUP_BLEND_PARTIAL, all);
+    CHECK(gap[0] == 0.25f);
+    CHECK(blend_f32(job, SRUP_BLEND_PARTIAL, first) == blend_f32(job, SRUP_BLEND_FINAL, first));
+    job.store(count - 1, flat_tile(job, 0.25f));
+    CHECK(blend_f32(job, SRUP_BLEND_PARTIAL, all) == blend_f32(job, SRUP_BLEND_FINAL, all));
+}

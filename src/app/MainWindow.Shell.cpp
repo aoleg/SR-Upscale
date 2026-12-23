@@ -82,10 +82,10 @@ namespace winrt::SRUpscale::implementation
             if (GetFileAttributesW(argv[i]) != INVALID_FILE_ATTRIBUTES) paths.emplace_back(argv[i]);
         if (argv) LocalFree(argv);
         m_commandLineOpened = true;
-        for (auto& p : m_forwardedEarly) paths.push_back(std::move(p));
-        m_forwardedEarly.clear();
-        if (paths.empty()) OpenPlayerTest(); // a test video for the player, when asked for (MainWindow.Player.cpp)
-        else AddPaths(std::move(paths));
+        auto const early = std::exchange(m_forwardedEarly, {});
+        if (paths.empty() && early.empty()) OpenPlayerTest(); // a test video for the player, when asked for (MainWindow.Player.cpp)
+        if (!paths.empty()) AddPaths(std::move(paths));
+        for (auto const& handOver : early) AddPaths(handOver, true); // each on its own, as later ones
     }
 
     void MainWindow::StartForwarding()
@@ -130,8 +130,8 @@ namespace winrt::SRUpscale::implementation
                 if (!me || me->m_closing) return;
                 if (!me->m_commandLineOpened)
                 {
-                    // The engine is still loading: with the command line's files, once it is there.
-                    for (auto& p : paths) me->m_forwardedEarly.push_back(std::move(p));
+                    // The engine is still loading: after the command line's files, once it is there.
+                    me->m_forwardedEarly.push_back(std::move(paths));
                     return;
                 }
                 me->AddPaths(std::move(paths), true);

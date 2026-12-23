@@ -72,7 +72,7 @@ namespace winrt::SRUpscale::implementation
         return state == SRUP_RECORD_VALID || state == SRUP_RECORD_NEWER; // a damaged record makes an ordinary image
     }
 
-    void MainWindow::OnResultDropped(DroppedResult d)
+    void MainWindow::OnResultDropped(DroppedResult d, bool append)
     {
         // The row: the original with the dropped file as its saved result, or the result alone, shown as it is.
         QueueItem item;
@@ -80,7 +80,7 @@ namespace winrt::SRUpscale::implementation
         item.path = withOriginal ? d.original : d.path;
         AddPlan plan;
         plan.files.push_back(item);
-        bool const replacing = !m_running;
+        bool const replacing = !m_running && (!append || m_queue.Items().empty());
         if (replacing)
         {
             StopPreview();
@@ -88,12 +88,27 @@ namespace winrt::SRUpscale::implementation
             m_sizeById.clear();
             m_current = 0;
         }
-        auto added = m_queue.Add(std::move(plan), m_running);
+        auto added = m_queue.Add(std::move(plan), !replacing);
         if (added.empty())
         {
-            // Already in the queue (during a run): show it.
-            for (auto const& q : m_queue.Items())
-                if (SamePath(q.path, item.path)) ShowItem(q.id);
+            // Already in the queue (during a run, or handed over by another start): show it, its state and its tiles
+            // untouched. Outside a run the settings are offered.
+            auto const& items = m_queue.Items();
+            auto const queued = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return SamePath(q.path, item.path); });
+            if (queued == items.end()) return;
+            uint64_t const id = queued->id;
+            ShowItem(id);
+            UpdateRunEstimate();
+            if (m_running) return;
+            std::wstring const name = FileNameOnly(d.path);
+            if (d.state == SRUP_RECORD_NEWER || !d.parsed)
+            {
+                ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+                return;
+            }
+            m_dropped[id] = std::move(d);
+            ShowMessageActions(StrF(L"MsgResultQueued", {name}), InfoBarSeverity::Informational,
+                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}});
             return;
         }
         uint64_t const id = added.front();
@@ -108,6 +123,7 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         if (replacing || m_current == 0) ShowItem(id);
         UpdateQueueSummary();
+        UpdateRunEstimate();
 
         std::wstring const name = FileNameOnly(d.path);
         if (d.state == SRUP_RECORD_NEWER || !d.parsed)
@@ -115,10 +131,10 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
             return;
         }
-        if (m_running)
+        if (!replacing)
         {
-            // Settings do not change under a running job: the message offers them for later.
-            ShowMessageActions(StrF(L"MsgResultDuringRun", {name}), InfoBarSeverity::Informational,
+            // Settings do not change under a running job, nor under the files already queued: the message offers them.
+            ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
                                {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
             return;
         }
@@ -159,6 +175,7 @@ namespace winrt::SRUpscale::implementation
             s.options.sharpen = before.sharpen;
             s.options.sharpenMethod = before.sharpenMethod;
         }
+        else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
@@ -208,13 +225,15 @@ namespace winrt::SRUpscale::implementation
             (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
-        // The dropped file is the result of these settings: the viewer shows it on the "after" side.
-        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved) item->resultKey = JobKey();
+        // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
+        // row's result: a file already queued can have another one).
+        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path)) item->resultKey = JobKey();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
         SyncAfter();
         UpdateRunEstimate();
+        RequestPreview(); // the picture on screen may have no saved result with these settings
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
@@ -272,6 +291,7 @@ namespace winrt::SRUpscale::implementation
             m_imageId = 0;
         }
         MessageBar().IsOpen(false);
+        m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
         ShowItem(id);
         UpdateQueueSummary();
