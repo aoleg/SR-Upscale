@@ -25,6 +25,7 @@ namespace srup_app
         uint32_t x = 0, y = 0, w = 0, h = 0; // in displayed pixels (the result times the reduction)
         std::vector<uint8_t> bgra;           // w * h * 4
         std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
+        bool due = false;                    // one of those that make the picture whole (MainWindow: m_patchesDue)
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the

@@ -694,6 +694,18 @@ namespace winrt::SRUpscale::implementation
         bool SwitchVersion(uint64_t id);
         void DropVersions();
         void TrimVersions(uint64_t besides = 0);
+        // The "after" side of a state of the settings, whole, as it was when the settings changed: shown again as it is.
+        struct AfterSide
+        {
+            std::wstring signature, plainKey, sharpKey; // as m_afterSignature, m_plainKey, m_sharpKey
+            std::weak_ptr<srup_app::EngineJob> job;     // gone with its version
+            std::shared_ptr<srup_app::ImagePyramid> after;
+            std::shared_ptr<srup_app::HostImage> plain; // may be the one of other sides too
+        };
+        std::vector<AfterSide> m_sides; // the oldest first; the one on screen is not among them
+        void KeepSide();
+        bool TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w);
+        bool ComposedTogether(uint64_t id);
         uint64_t HostMemoryToCome() const;
         // The settings an upscale of a still and its operations are made with: all that JobKey has, and the operations.
         struct SettingsStep
@@ -752,7 +764,10 @@ namespace winrt::SRUpscale::implementation
         // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
         // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
         std::shared_ptr<srup_app::HostImage> m_afterPlain;
-        int64_t m_patchesDue = 0; // patches with their part of m_afterPlain still to come: at 0 it is complete
+        int64_t m_patchesDue = 0; // patches still to come: at 0 it is complete, and the "after" side as well
+        bool m_recolorAll = false; // then its colours are brought up to date once (OnColorsChanged)
+        bool m_afterWhole = false; // apart from those, the "after" side has all it is to show (SyncAfter): it can be kept
+        std::weak_ptr<srup_app::EngineJob> m_afterJob; // then: whose it is
         // What the "after" side shows where no tile is computed yet: the source with the colours to come
         // (SyncAfterSource), and the picture and part of it that belongs to.
         std::wstring m_afterSourceKey, m_afterSourcePlace;

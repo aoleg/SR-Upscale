@@ -369,7 +369,7 @@ namespace winrt::SRUpscale::implementation
             }
         }
         Engine::ColorizeCallbacks callbacks;
-        callbacks.step = [this, weak = std::weak_ptr<ColorRun>(run)](int32_t done, int32_t total, srup_rect const& changed) {
+        callbacks.step = [this, weak = std::weak_ptr<ColorRun>(run), again = run->done > 0](int32_t done, int32_t total, srup_rect const& changed) {
             auto run = weak.lock();
             if (!run || m_closing || std::find(m_colorings.begin(), m_colorings.end(), run) == m_colorings.end()) return;
             run->done = done;
@@ -381,7 +381,7 @@ namespace winrt::SRUpscale::implementation
             }
             if (changed.width > 0 && run->item == m_current)
             {
-                if (done <= 1) SyncAfter(); // the first pass: the whole picture's
+                if (done <= 1 && !again) SyncAfter(); // the first pass: the whole picture's
                 else OnColorsChanged(changed);
             }
             UpdateColoringUi();
@@ -839,8 +839,16 @@ namespace winrt::SRUpscale::implementation
     {
         auto it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job) return;
-        if (!m_afterPlain || m_patchesDue != 0) return ComposeAfter(m_current, changed);
         srup_grid const& g = it->second.job->Grid();
+        // A step that goes on: what it had is on screen already, but for a tile that came as it was stopped.
+        bool const whole = changed.width >= g.output_width && changed.height >= g.output_height;
+        if (whole && m_patchesDue != 0)
+        {
+            m_recolorAll = true;
+            return;
+        }
+        if (!m_afterPlain || m_patchesDue != 0) return ComposeAfter(m_current, changed);
+        if (whole) return PostRecolor(true);
         double const fx = double(m_afterPlain->w) / g.output_width, fy = double(m_afterPlain->h) / g.output_height;
         RecolorPart(uint32_t(std::floor(changed.x * fx)), uint32_t(std::floor(changed.y * fy)),
                     std::min(m_afterPlain->w, uint32_t(std::ceil((changed.x + changed.width) * fx))),
