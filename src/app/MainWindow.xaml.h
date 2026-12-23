@@ -675,6 +675,9 @@ namespace winrt::SRUpscale::implementation
         int32_t m_writesMeasured = 0;
         uint64_t m_runItem = 0, m_runRequest = 0, m_runGeneration = 0;
         size_t m_runSkipped = 0;
+        // What the last run says when files of it have no result, and the picture and settings it is shown for: until another
+        // picture or other settings, the next add or run.
+        std::wstring m_runNote, m_runNoteKey;
         std::wstring m_scanNote; // the last scan's note for the status line (tree copies left out), until the next add or run
         std::set<std::wstring> m_reportsFailed; // report files that could not be written in this run (said once)
         std::map<std::wstring, std::set<std::string>> m_reportSkipped; // per report: sources listed as skipped already

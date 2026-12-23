@@ -1038,12 +1038,6 @@ namespace winrt::SRUpscale::implementation
                 item->state = item->state == ItemState::Running ? ItemState::Cancelled : ItemState::Waiting;
                 RefreshRow(item->id);
             }
-        // Files decoded ahead or not started go back to waiting (their decoded jobs stay for the next run); results
-        // being written finish in the background.
-        for (uint64_t runId : m_runIds)
-            if (QueueItem* item = m_queue.Find(runId); item && item->id != m_runItem &&
-                                                               (item->state == ItemState::Decoding || item->state == ItemState::Decoded || item->state == ItemState::Waiting))
-                item->state = ItemState::Waiting;
         FinishRun(true);
     }
 
@@ -1056,6 +1050,12 @@ namespace winrt::SRUpscale::implementation
         StopColoring([](ColorRun const& c) { return c.ofRun; }); // cancelled in a file's colour step
         m_runWrites.clear();
         m_pipeline.Clear();
+        // Cancelled or stopped: files decoded ahead go back to waiting (their decoded jobs stay for the next run); results
+        // being written finish in the background.
+        for (uint64_t runId : m_runIds)
+            if (QueueItem* item = m_queue.Find(runId); item && (item->state == ItemState::Decoding || item->state == ItemState::Decoded))
+                item->state = ItemState::Waiting;
+        m_runNote.clear();
         SetThreadExecutionState(ES_CONTINUOUS);
         Ctx().Save(); // the measured seconds per tile
         RefreshQueueRows();
@@ -1082,6 +1082,11 @@ namespace winrt::SRUpscale::implementation
                                                 : StrF(L"RunStatusDone", {std::to_wstring(total)});
             if (m_runSkipped) status = StrF(L"RunStatusSkipped", {std::wstring(status), std::to_wstring(m_runSkipped)});
             RunStatusText().Text(status);
+            if (stopped || upscaled < total)
+            {
+                m_runNote = status;
+                m_runNoteKey = std::to_wstring(m_current) + L"|" + JobKey();
+            }
             // The taskbar button flashes when a run ends while the window is in the background (UI design 9).
             if (GetForegroundWindow() != m_hwnd)
             {
@@ -1312,6 +1317,12 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateRunEstimate()
     {
         if (m_running || m_videoRunning || !m_colorings.empty()) return; // the line shows their progress
+        if (!m_runNote.empty() && m_runNoteKey == std::to_wstring(m_current) + L"|" + JobKey())
+        {
+            RunStatusText().Text(m_runNote); // the preview that goes on after the run does not replace it
+            return;
+        }
+        m_runNote.clear();
         // A note from the last scan (tree copies left out) comes first.
         auto show = [this](std::wstring const& text) {
             RunStatusText().Text(m_scanNote.empty() ? text : text.empty() ? m_scanNote : m_scanNote + L" " + text);

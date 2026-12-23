@@ -440,6 +440,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_videoRunning)
         {
             m_videoRunning = true;
+            m_runNote.clear(); // the videos say how they went
             m_videoTried.clear();
             StopPreview();
             if (!keepMessage) MessageBar().IsOpen(false);
