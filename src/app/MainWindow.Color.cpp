@@ -117,43 +117,83 @@ namespace winrt::SRUpscale::implementation
         return residue < 0 ? -1 : residue <= kBwResidueMax ? 0 : 1;
     }
 
-    Adapters::Entry const* MainWindow::PassFor(uint64_t id, bool now)
+    // The adapter that recovers the tones of a file, the first step of all: whatever comes after it, colours or their
+    // restoration, is made of the photo healed.
+    Adapters::Entry const* MainWindow::TonePass(uint64_t id)
+    {
+        QueueItem const* item = m_queue.Find(id);
+        return item && !item->viewOnly && item->kind == ItemKind::Picture && m_work.count(id) ? ToneAdapter() : nullptr;
+    }
+
+    // The adapter that restores its faded colours. Whether they are faded is judged on the photo as it is.
+    Adapters::Entry const* MainWindow::RestorePass(uint64_t id, bool now)
     {
         QueueItem const* item = m_queue.Find(id);
         auto it = m_work.find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
-        double const restored = RestoredWeight(OptionsFor(id), it->second, now);
-        return restored < 0 ? nullptr : restored > 0 ? SelectedRestorer() : ToneAdapter();
+        return RestoredWeight(OptionsFor(id), it->second, now) > 0 ? SelectedRestorer() : nullptr;
+    }
+
+    std::vector<MainWindow::Pass> MainWindow::PassesFor(uint64_t id, bool now)
+    {
+        std::vector<Pass> passes;
+        if (Adapters::Entry const* const tone = TonePass(id)) passes.push_back({tone, tone->info.id});
+        if (Adapters::Entry const* const restorer = RestorePass(id, now)) passes.push_back({restorer, ColorKey(id, restorer->info.id)});
+        return passes;
     }
 
     bool MainWindow::NeedsPass(uint64_t id)
     {
-        Adapters::Entry const* const adapter = PassFor(id, true);
-        return adapter && !m_work[id].fields.count(adapter->info.id);
+        auto const passes = PassesFor(id, true);
+        return std::any_of(passes.begin(), passes.end(), [&](Pass const& p) { return !m_work[id].fields.count(p.key); });
     }
 
-    // One step, or none; before the file is prepared, whether it could get one.
+    // Up to two steps; before the file is prepared, those it could get.
     int32_t MainWindow::PassSteps(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture) return 0;
-        bool const restorer = SelectedRestorer() && Ctx().settings.options.colorRestore != ColorRestoreMode::Never;
-        if (!restorer && !ToneAdapter()) return 0;
+        int32_t const tone = ToneAdapter() ? 1 : 0;
+        if (!SelectedRestorer() || Ctx().settings.options.colorRestore == ColorRestoreMode::Never) return tone;
         auto it = m_work.find(id);
-        if (it == m_work.end() || !it->second.job || RestoredWeight(OptionsFor(id), it->second, false) < 0) return 1;
-        return PassFor(id) ? 1 : 0;
+        if (it == m_work.end() || !it->second.job || RestoredWeight(OptionsFor(id), it->second, false) < 0) return tone + 1;
+        return tone + (RestorePass(id) ? 1 : 0);
     }
 
-    // With Recover tones on, a colorizer is shown the photo healed: its colours are others then.
-    std::string MainWindow::ColorKey(uint64_t id, std::string const& colorizer)
+    // With Recover tones on, a colorizer or a restoration adapter is shown the photo healed: what it gives is another then.
+    std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter)
     {
-        Adapters::Entry const* const pass = PassFor(id);
-        return pass && pass->info.kind == SRUP_ADAPTER_TONE ? colorizer + "@" + pass->info.id : colorizer;
+        Adapters::Entry const* const tone = TonePass(id);
+        return tone ? adapter + "@" + tone->info.id : adapter;
     }
 
-    ToneStep MainWindow::ToneStepOf(UpscaleOptions const& o, Engine::Fields const& fields) const
+    // What a pass on a file gave, or will give once the passes queued by now are done; not valid when there is neither.
+    Engine::PendingFields MainWindow::FieldsToCome(uint64_t id, std::string const& key)
     {
-        return {Ctx().engine.srup_tone_apply, fields, o.toneHighlights, o.toneShadows};
+        auto const it = m_work.find(id);
+        if (it == m_work.end()) return {};
+        if (auto const made = it->second.fields.find(key); made != it->second.fields.end())
+        {
+            std::promise<Engine::Fields> ready;
+            ready.set_value(made->second);
+            return ready.get_future().share();
+        }
+        ColorRun const* const under = PassOf(id, key);
+        return under ? under->fields : Engine::PendingFields{};
+    }
+
+    // Puts what a pass gave into the step of a picture; `weight` is the restoration's (RestoredWeight).
+    void MainWindow::AddPass(ColorStep& color, Pass const& pass, Engine::Fields const& fields, UpscaleOptions const& o, double weight) const
+    {
+        if (pass.adapter->info.kind == SRUP_ADAPTER_TONE)
+        {
+            color.tone = {Ctx().engine.srup_tone_apply, fields, o.toneHighlights, o.toneShadows};
+            return;
+        }
+        color.restore = Ctx().engine.srup_restore_apply;
+        color.restored = fields;
+        color.weight = weight;
+        color.keepTint = o.keepTint;
     }
 
     // Whether the picture's upscale is complete and still lacks the colours the settings ask for.
@@ -194,8 +234,8 @@ namespace winrt::SRUpscale::implementation
     {
         auto it = m_work.find(id);
         if (it == m_work.end()) return 0;
-        Adapters::Entry const* const pass = PassFor(id);
-        int32_t const passed = pass && it->second.fields.count(pass->info.id) ? 1 : 0;
+        auto const passes = PassesFor(id);
+        int32_t const passed = int32_t(std::count_if(passes.begin(), passes.end(), [&](Pass const& p) { return it->second.fields.count(p.key) > 0; }));
         if (ColorRun const* c = ColoringOf(id)) return std::min(passed + c->done, steps);
         Adapters::Entry const* const adapter = SelectedAdapter();
         return adapter && it->second.chroma.count(ColorKey(id, adapter->info.id)) ? steps : std::min(passed, steps);
@@ -210,10 +250,10 @@ namespace winrt::SRUpscale::implementation
         return nullptr;
     }
 
-    MainWindow::ColorRun const* MainWindow::PassOf(uint64_t id) const
+    MainWindow::ColorRun const* MainWindow::PassOf(uint64_t id, std::string const& key) const
     {
         for (auto const& c : m_colorings)
-            if (c->item == id && c->pass) return c.get();
+            if (c->item == id && c->pass && (key.empty() || c->key == key)) return c.get();
         return nullptr;
     }
 
@@ -221,8 +261,8 @@ namespace winrt::SRUpscale::implementation
     {
         if (c.pass)
         {
-            Adapters::Entry const* const adapter = PassFor(c.item);
-            return adapter && c.adapter == adapter->info.id;
+            auto const passes = PassesFor(c.item);
+            return std::any_of(passes.begin(), passes.end(), [&](Pass const& p) { return p.key == c.key; });
         }
         auto const& o = Ctx().settings.options;
         return o.colorRestore != ColorRestoreMode::Never && c.adapter == o.colorModel && c.key == ColorKey(c.item, c.adapter);
@@ -240,7 +280,7 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* adapter = SelectedAdapter();
         auto it = m_work.find(id);
         // The colours are chosen on the picture with its tones recovered: that pass comes first.
-        Adapters::Entry const* const tone = PassFor(id);
+        Adapters::Entry const* const tone = TonePass(id);
         if (!adapter || !m_engine || it == m_work.end() || !it->second.job || (tone && !it->second.fields.count(tone->info.id)))
         {
             EngineError e;
@@ -338,14 +378,16 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the pass of a tone or restoration adapter --------------------------------------------------------------
 
-    // Runs the pass the settings ask of `id`; `then` (if set) runs on the UI thread at its end. One step on the input,
-    // about a second whatever the scale; what it gives goes to the file's work (ItemWork::fields), and from there on every
-    // control works without the graphics card. The same pass asked for twice runs once.
-    void MainWindow::StartPass(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun)
+    // Runs the passes the settings ask of `id` that it lacks; `then` (if set) runs on the UI thread at the end of the last, or
+    // of one that fails. Each is one step on the input, a fraction of a second whatever the scale; what it gives goes to the
+    // file's work (ItemWork::fields), and from there on every control works without the graphics card. The same pass asked
+    // for twice runs once.
+    void MainWindow::StartPasses(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun)
     {
-        Adapters::Entry const* adapter = PassFor(id, true);
         auto it = m_work.find(id);
-        if (!adapter || !m_engine || it == m_work.end() || !it->second.input)
+        std::vector<Pass> missing = PassesFor(id, true);
+        if (it != m_work.end()) std::erase_if(missing, [&](Pass const& p) { return it->second.fields.count(p.key) > 0; });
+        if (missing.empty() || !m_engine || it == m_work.end() || !it->second.input)
         {
             EngineError e;
             e.status = SRUP_CANCELLED;
@@ -353,35 +395,46 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         ItemWork& w = it->second;
-        std::string const adapterId = adapter->info.id;
-        for (auto const& c : m_colorings)
-            if (c->pass && c->item == id && c->adapter == adapterId)
+        auto const told = std::make_shared<bool>(false);
+        for (Pass const& pass : missing)
+        {
+            std::function<void(EngineError const&)> waiter;
+            if (then)
+                waiter = [then, told, last = &pass == &missing.back()](EngineError const& e) {
+                    if (*told || (e.Ok() && !last)) return;
+                    *told = true;
+                    then(e);
+                };
+            auto const same = std::find_if(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->pass && c->item == id && c->key == pass.key; });
+            if (same != m_colorings.end())
             {
-                if (then) c->waiters.push_back(std::move(then));
-                c->ofRun = c->ofRun || ofRun;
-                UpdateColoringUi();
-                return;
+                if (waiter) (*same)->waiters.push_back(std::move(waiter));
+                (*same)->ofRun = (*same)->ofRun || ofRun;
+                continue;
             }
-        auto run = std::make_shared<ColorRun>();
-        run->pass = true;
-        run->item = id;
-        run->adapter = adapterId;
-        run->job = w.job;
-        run->ofRun = ofRun;
-        run->total = 1;
-        if (then) run->waiters.push_back(std::move(then));
-        if (!w.overlayInput) w.overlayInput = w.input;
+            auto run = std::make_shared<ColorRun>();
+            run->pass = true;
+            run->item = id;
+            run->adapter = pass.adapter->info.id;
+            run->key = pass.key;
+            run->job = w.job;
+            run->ofRun = ofRun;
+            run->total = 1;
+            if (waiter) run->waiters.push_back(std::move(waiter));
+            if (!w.overlayInput) w.overlayInput = w.input;
 
-        Engine::FieldsRequest request;
-        request.picture = w.input;
-        request.adapter = adapter->path;
-        request.officialVae = m_catalog.vae.path; // used only when the model runs with Fast VAE
-        request.info = adapter->info;
-        request.grey = adapter->info.kind == SRUP_ADAPTER_TONE && BwResidue(w) <= kBwResidueMax;
-        request.sha256 = [adapters = m_adapters, path = adapter->path] { return adapters->Sha256(path); };
-        m_colorings.push_back(run);
-        run->request = m_engine->MakeFields(
-            std::move(request), [this, run](EngineError const& e, Engine::Fields const& fields) { OnPassDone(run, e, fields); }, &run->fields);
+            Engine::FieldsRequest request;
+            request.picture = w.input;
+            request.adapter = pass.adapter->path;
+            request.officialVae = m_catalog.vae.path; // used only when the model runs with Fast VAE
+            request.info = pass.adapter->info;
+            request.grey = pass.adapter->info.kind == SRUP_ADAPTER_TONE && BwResidue(w) <= kBwResidueMax;
+            if (Adapters::Entry const* const tone = TonePass(id); tone && tone != pass.adapter) request.tone = FieldsToCome(id, tone->info.id);
+            request.sha256 = [adapters = m_adapters, path = pass.adapter->path] { return adapters->Sha256(path); };
+            m_colorings.push_back(run);
+            run->request = m_engine->MakeFields(
+                std::move(request), [this, run](EngineError const& e, Engine::Fields const& fields) { OnPassDone(run, e, fields); }, &run->fields);
+        }
         UpdateColoringUi();
     }
 
@@ -396,8 +449,8 @@ namespace winrt::SRUpscale::implementation
         if (it == m_work.end() && result.Ok()) result.status = SRUP_CANCELLED;
         if (it != m_work.end())
         {
-            if (result.Ok()) it->second.fields.insert_or_assign(run->adapter, fields);
-            else if (!result.noModel) it->second.passDeclined = run->adapter; // not again by itself
+            if (result.Ok()) it->second.fields.insert_or_assign(run->key, fields);
+            else if (!result.noModel) it->second.passDeclined.insert(run->key); // not again by itself
         }
         if (result.Ok()) RefreshModelMemory();
         else if (result.status == SRUP_E_DEVICE_LOST && !run->ofRun)
@@ -419,9 +472,9 @@ namespace winrt::SRUpscale::implementation
         UpdateColoringUi();
     }
 
-    // The pass of the picture shown, by itself: with the model loaded and nothing running, before its tiles, and not again
-    // after a Cancel or a failure until something is chosen anew.
-    void MainWindow::EnsurePass(uint64_t id)
+    // The passes of the picture shown, by themselves: with the model loaded and nothing running, before its tiles, and not
+    // again after a Cancel or a failure until something is chosen anew.
+    void MainWindow::EnsurePasses(uint64_t id)
     {
         auto it = m_work.find(id);
         if (m_closing || m_running || m_videoRunning || m_ejected || !m_engine || m_modelState != ModelState::Loaded ||
@@ -429,18 +482,19 @@ namespace winrt::SRUpscale::implementation
             it->second.key != JobKey())
             return;
         ItemWork& w = it->second;
-        Adapters::Entry const* const adapter = PassFor(id);
-        if (!adapter)
+        if (RestoredWeight(OptionsFor(id), w, false) < 0) EstimateColors(id); // then here again
+        bool start = false;
+        for (Pass const& p : PassesFor(id))
         {
-            if (RestoredWeight(OptionsFor(id), w, false) < 0) EstimateColors(id); // then here again
-            return;
+            if (w.fields.count(p.key)) continue;
+            if (w.passDeclined.count(p.key)) return; // nor the one after it
+            start = start || !PassOf(id, p.key);
         }
-        ColorRun const* const under = PassOf(id);
-        if (w.fields.count(adapter->info.id) || w.passDeclined == adapter->info.id || (under && under->adapter == adapter->info.id)) return;
+        if (!start) return;
         // Tiles under way already (it was switched on just now): they stop, and go on after it.
         bool const again = m_previewItem == id && m_previewRequest != 0;
         if (again) StopPreview();
-        StartPass(id, nullptr);
+        StartPasses(id, nullptr);
         if (again) RequestPreview();
     }
 
@@ -484,7 +538,10 @@ namespace winrt::SRUpscale::implementation
     {
         for (auto const& c : m_colorings)
             if (auto it = m_work.find(c->item); it != m_work.end())
-                (c->pass ? it->second.passDeclined : it->second.colorDeclined) = c->pass ? c->adapter : c->key;
+            {
+                if (c->pass) it->second.passDeclined.insert(c->key);
+                else it->second.colorDeclined = c->key;
+            }
         StopColoring();
         SyncAfter(); // what the picture shown had of them goes
         if (!m_running && !m_videoRunning) RunStatusText().Text(Str(L"RunStatusCancelled"));
@@ -495,7 +552,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ColorShown()
     {
         if (m_closing || m_running) return;
-        EnsurePass(m_current);
+        EnsurePasses(m_current);
         if (!NeedsColoring(m_current) || NeedsPass(m_current)) return EnsureOverlay(m_current); // the pass comes back here
         if (m_videoRunning || m_ejected || !m_engine || m_modelState != ModelState::Loaded || !SamePath(m_loadedModel, Ctx().settings.model) ||
             !CanSaveCurrent())
@@ -527,16 +584,10 @@ namespace winrt::SRUpscale::implementation
             return;
         // With Recover tones on: of the picture healed, by a pass queued before this one at the latest.
         Engine::PendingFields tone;
-        if (Adapters::Entry const* const pass = PassFor(id))
+        if (Adapters::Entry const* const pass = TonePass(id))
         {
-            if (auto const f = w.fields.find(pass->info.id); f != w.fields.end())
-            {
-                std::promise<Engine::Fields> ready;
-                ready.set_value(f->second);
-                tone = ready.get_future().share();
-            }
-            else if (ColorRun const* const under = PassOf(id); under && under->adapter == pass->info.id) tone = under->fields;
-            else return;
+            tone = FieldsToCome(id, pass->info.id);
+            if (!tone.valid()) return;
         }
         // Tiles under way already (the adapter was chosen just now): they stop, and go on after it.
         bool const again = m_previewItem == id && m_previewRequest != 0;
@@ -566,7 +617,7 @@ namespace winrt::SRUpscale::implementation
         ColorRestoreMode const mode = OptionsFor(id).colorRestore;
         if (!adapter || mode == ColorRestoreMode::Never) return false;
         // Not without the pass before it, when that was cancelled or failed.
-        if (Adapters::Entry const* const pass = PassFor(id); pass && w.passDeclined == pass->info.id && !w.fields.count(pass->info.id) && !PassOf(id))
+        if (Adapters::Entry const* const tone = TonePass(id); tone && w.passDeclined.count(tone->info.id) && !w.fields.count(tone->info.id) && !PassOf(id))
             return false;
         std::string const key = ColorKey(id, adapter->info.id);
         return !w.chroma.count(key) && (w.colorDeclined != key || ColoringOf(id)) && ColorizeWeight(mode, BwResidue(w)) > 0;
@@ -617,7 +668,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring key, place;
         ColorStep color;
         SourceRect region;
-        bool pending = false;
+        bool pending = false, passing = false; // something is to come; an adapter's pass is
         QueueItem const* item = m_queue.Find(m_current);
         auto it = m_work.find(m_current);
         UpscaleOptions const o = OptionsFor(m_current);
@@ -625,20 +676,13 @@ namespace winrt::SRUpscale::implementation
             (o.colorRestore != ColorRestoreMode::Never || o.tone))
         {
             ItemWork& w = it->second;
-            Adapters::Entry const* const pass = PassFor(m_current);
-            auto const made = pass ? w.fields.find(pass->info.id) : w.fields.end();
-            void const* fields = nullptr;
-            if (made != w.fields.end())
+            std::wstring fields;
+            for (Pass const& pass : PassesFor(m_current))
             {
-                fields = made->second.get();
-                if (pass->info.kind == SRUP_ADAPTER_TONE) color.tone = ToneStepOf(o, made->second);
-                else
-                {
-                    color.restore = Ctx().engine.srup_restore_apply;
-                    color.restored = made->second;
-                    color.weight = RestoredWeight(o, w, false);
-                    color.keepTint = o.keepTint;
-                }
+                auto const made = w.fields.find(pass.key);
+                if (made == w.fields.end()) continue;
+                fields += std::to_wstring(reinterpret_cast<uintptr_t>(made->second.get())) + L",";
+                AddPass(color, pass, made->second, o, RestoredWeight(o, w, false));
             }
             Adapters::Entry const* adapter = o.colorRestore != ColorRestoreMode::Never ? SelectedAdapter() : nullptr;
             ChromaMaps const& maps = adapter ? w.overlay : w.chroma;
@@ -653,13 +697,14 @@ namespace winrt::SRUpscale::implementation
             region = PlanInput({m_image->Width(), m_image->Height()}, o).region;
             place = std::to_wstring(m_current) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(m_image.get())) + L"|" + std::to_wstring(region.x) + L"," +
                     std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);
-            pending = (adapter && w.overlayPending) || (pass && PassOf(m_current));
+            passing = PassOf(m_current) != nullptr;
+            pending = passing || (adapter && w.overlayPending);
             if (color.Active())
                 key = place + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get())) + L"|" + std::to_wstring(color.weight) + L"|" +
-                      std::to_wstring(color.keepTint) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(fields)) + L"|" +
+                      std::to_wstring(color.keepTint) + L"|" + fields + L"|" +
                       std::to_wstring(color.tone.highlights) + L"|" + std::to_wstring(color.tone.shadows);
         }
-        if (key == m_afterSourceKey || (key.empty() && pending && place == m_afterSourcePlace)) return;
+        if (key == m_afterSourceKey || ((passing || (key.empty() && pending)) && place == m_afterSourcePlace)) return;
         m_afterSourceKey = key;
         if (key.empty() || place != m_afterSourcePlace)
         {
@@ -696,7 +741,7 @@ namespace winrt::SRUpscale::implementation
             else then(e);
         };
         auto step = [this, id, again] {
-            if (NeedsPass(id)) StartPass(id, again);
+            if (NeedsPass(id)) StartPasses(id, again);
             else StartColoring(id, again);
         };
         if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, Ctx().settings.model))

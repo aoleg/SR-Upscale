@@ -409,13 +409,6 @@ namespace winrt::SRUpscale::implementation
             if (o.tone && !o.toneModel.empty()) note = StrF(L"ToneNoteMissing", {MissingColorName(o.toneModel)});
         }
         else if (!runs) note = Str(ColorizeDevice() < 0 ? L"ToneNoteNoGpu" : L"AdapterNote");
-        else if (o.tone && known)
-        {
-            // Not both on one photo: a restoration brings tones of its own.
-            QueueItem const* const item = m_queue.Find(m_current);
-            auto const work = m_work.find(m_current);
-            if (item && item->kind == ItemKind::Picture && work != m_work.end() && RestoredWeight(o, work->second, false) > 0) note = Str(L"ToneNoteRestored");
-        }
         if (ToneNote().Text() != note) ToneNote().Text(note);
         ToneNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
         ToneDownloadLink().Visibility(installed ? Visibility::Collapsed : Visibility::Visible);

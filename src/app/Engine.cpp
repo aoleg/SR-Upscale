@@ -48,6 +48,17 @@ namespace srup_app
         {
             ApplyToneStep({api.srup_tone_apply, tone, 1.0, 1.0}, rgb.data(), w, h, {});
         }
+
+        // The same with the fields of a pass queued before (ready, or in a moment), if there is one.
+        EngineError HealPending(EngineApi const& api, Engine::PendingFields const& pending, std::vector<float>& rgb, int32_t w, int32_t h)
+        {
+            EngineError none;
+            if (!pending.valid()) return none;
+            Engine::Fields const tone = pending.get();
+            if (tone) HealInFull(api, tone, rgb, w, h);
+            else none.status = SRUP_CANCELLED; // that pass has said why
+            return none;
+        }
     }
 
     EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, EngineError& error)
@@ -441,17 +452,7 @@ namespace srup_app
             if (EngineError const e = UseAdapterOnWorker(request.adapter, request.officialVae, token); !e.Ok()) return e;
             int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
             std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
-            if (request.tone.valid())
-            {
-                Fields const tone = request.tone.get(); // of a pass before this one: ready, or in a moment
-                if (!tone)
-                {
-                    EngineError none; // the pass has said why
-                    none.status = SRUP_CANCELLED;
-                    return none;
-                }
-                HealInFull(m_api, tone, rgb, w, h);
-            }
+            if (EngineError const e = HealPending(m_api, request.tone, rgb, w, h); !e.Ok()) return e;
             srup_adapter_info info{};
             m_api.srup_adapter_info_init(&info);
             auto planes = std::make_shared<ChromaPlanes>();
@@ -674,7 +675,8 @@ namespace srup_app
     {
         if (EngineError const e = UseAdapterOnWorker(request.adapter, request.officialVae, token); !e.Ok()) return e;
         int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
-        std::vector<float> const rgb = FloatPixels(m_api, request.picture.get());
+        std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
+        if (EngineError const e = HealPending(m_api, request.tone, rgb, w, h); !e.Ok()) return e;
         fields.info = request.info;
         fields.ownTint = request.grey;
         // The size of the pass, until FieldsFromPass puts that of the fields there.

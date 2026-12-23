@@ -81,7 +81,8 @@ namespace srup_app
         return true;
     }
 
-    std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint, AdapterFields const* adapter)
+    std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint, AdapterFields const* adapter,
+                                bool afterTone)
     {
         std::string j = std::string("{\"mode\": \"") + ColorRestoreKey(mode) + "\"";
         if (mode != ColorRestoreMode::Never)
@@ -90,6 +91,7 @@ namespace srup_app
             double const w = std::round(std::clamp(weight, 0.0, 1.0) * 10000.0) / 10000.0;
             j += ", \"model\": " + JsonString(modelId) + ", \"weight\": " + Number(w) + ", \"keep_tint\": " + Number(keepTint);
             if (adapter) j += AdapterJson(*adapter);
+            if (adapter && afterTone) j += ", \"after_tone\": true";
         }
         return j + "}";
     }

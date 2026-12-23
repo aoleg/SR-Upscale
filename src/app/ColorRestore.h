@@ -51,9 +51,10 @@ namespace srup_app
 
     // The record's "color_restore" object in the application's options: {"mode": "never"} when off, otherwise
     // {"mode": ..., "model": ..., "weight": <the weight applied>, "keep_tint": ...}.
-    // With a restoration adapter (Adapters.h), `adapter` its fields: also {"recipe": ..., "recipe_version": ..., "sha256": ...}.
+    // With a restoration adapter (Adapters.h), `adapter` its fields: also {"recipe": ..., "recipe_version": ..., "sha256": ...}, and
+    // `afterTone`: with "after_tone": true, made of the picture with its tones recovered.
     std::string ColorRecordJson(ColorRestoreMode mode, std::string const& modelId, double weight, double keepTint,
-                                AdapterFields const* adapter = nullptr);
+                                AdapterFields const* adapter = nullptr, bool afterTone = false);
     // The record's "tone" object: {"model": ..., "highlights": ..., "shadows": ..., "recipe": ..., "recipe_version": ..., "sha256": ...}.
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows);
 

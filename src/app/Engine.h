@@ -166,6 +166,7 @@ namespace srup_app
             std::wstring adapter, officialVae;   // as ColorizeRequest's
             srup_adapter_info info{};            // the adapter's
             bool grey = false;                   // for a tone adapter: the picture is black-and-white or toned, and stays so
+            PendingFields tone;                  // for a restoration adapter with Recover tones on: it is shown the picture healed in full
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };
         uint64_t MakeFields(FieldsRequest request, std::function<void(EngineError const&, Fields const&)> done, PendingFields* pending = nullptr);

@@ -856,8 +856,8 @@ namespace winrt::SRUpscale::implementation
         item->tileCount = w.job->Grid().tile_count;
         item->tileDone = w.job->TilesDone();
         w.passFailed = {};
-        if (NeedsPass(id)) // the file's first step, for the engine takes its calls in order
-            StartPass(id, [this, id, generation = m_runGeneration](EngineError const& e) {
+        if (NeedsPass(id)) // the file's first steps, for the engine takes its calls in order
+            StartPasses(id, [this, id, generation = m_runGeneration](EngineError const& e) {
                 if (e.Ok() || !m_running || generation != m_runGeneration || m_runItem != id) return;
                 auto it = m_work.find(id);
                 if (it == m_work.end()) return;
@@ -948,7 +948,7 @@ namespace winrt::SRUpscale::implementation
         {
             // The pass at the file's start is not finished, or was asked for only since: then here again.
             m_runItem = id;
-            StartPass(id, [this, id, generation](EngineError const& passed) { OnRunDone(id, generation, passed); }, true);
+            StartPasses(id, [this, id, generation](EngineError const& passed) { OnRunDone(id, generation, passed); }, true);
             return;
         }
         if (e.Ok() && NeedsColoring(id))
@@ -1148,7 +1148,7 @@ namespace winrt::SRUpscale::implementation
                 f.colorWeight = ColorWeight(s.options.colorRestore, *color);
                 f.colorChange = color->transform.change;
             }
-            else if (Adapters::Entry const* const pass = PassFor(id); pass && pass->info.kind == SRUP_ADAPTER_RESTORE)
+            else if (RestorePass(id))
             {
                 f.colorMeasured = true;
                 f.colorWeight = RestoredWeight(s.options, it->second, false);
@@ -1455,11 +1455,12 @@ namespace winrt::SRUpscale::implementation
         std::string const colorizer = SelectedColorizer();
         w.colorizeFailed = !colorizer.empty() && ColorizeDevice() >= 0 && !ColorReady(id, w) &&
                            (w.bwResidue < 0 ? o.colorRestore != ColorRestoreMode::Never : ColorizeWeight(o.colorRestore, w.bwResidue) > 0);
+        ToneStep const& tone = post.color.tone;
         std::string const colorJson = ColorRecordJson(o.colorRestore, colorModel ? colorModel->id : o.colorModel,
-                                                      post.color.Colors() ? post.color.weight : 0.0, o.keepTint, post.color.restored.get());
+                                                      post.color.Colors() ? post.color.weight : 0.0, o.keepTint, post.color.restored.get(),
+                                                      tone.fields != nullptr);
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         bool const colorized = post.color.Colors() && post.color.colorize;
-        ToneStep const& tone = post.color.tone;
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, tone.fields != nullptr)
@@ -1732,21 +1733,9 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(id);
         if (it == m_work.end()) return post;
         ItemWork& w = it->second;
-        if (!wait) EnsurePass(id);
-        if (Adapters::Entry const* const pass = PassFor(id, wait))
-        {
-            auto const made = w.fields.find(pass->info.id);
-            bool const tone = pass->info.kind == SRUP_ADAPTER_TONE;
-            if (made != w.fields.end() && tone) post.color.tone = ToneStepOf(o, made->second);
-            else if (made != w.fields.end())
-            {
-                post.color.restore = Ctx().engine.srup_restore_apply;
-                post.color.restored = made->second;
-                post.color.weight = RestoredWeight(o, w, wait);
-                post.color.keepTint = o.keepTint;
-            }
-            if (!tone) return post;
-        }
+        if (!wait) EnsurePasses(id);
+        for (Pass const& pass : PassesFor(id, wait))
+            if (auto const made = w.fields.find(pass.key); made != w.fields.end()) AddPass(post.color, pass, made->second, o, RestoredWeight(o, w, wait));
         if (o.colorRestore == ColorRestoreMode::Never) return post;
         ColorKind const kind = SelectedColorKind();
         if (kind == ColorKind::Missing || kind == ColorKind::Restorer) return post; // not installed: no colour step, and no other model instead
@@ -1834,7 +1823,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty()) return w.chroma.count(ColorKey(id, colorizer)) > 0;
         if (Adapters::Entry const* adapter = SelectedAdapter()) return w.chroma.count(ColorKey(id, adapter->info.id)) > 0;
-        if (Adapters::Entry const* restorer = SelectedRestorer()) return w.fields.count(restorer->info.id) > 0;
+        if (Adapters::Entry const* restorer = SelectedRestorer()) return w.fields.count(ColorKey(id, restorer->info.id)) > 0;
         return SelectedColor(w) != nullptr;
     }
 
@@ -1850,7 +1839,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::EnsureColorEstimate(uint64_t id)
     {
         UpscaleOptions const o = OptionsFor(id);
-        EnsurePass(id);
+        EnsurePasses(id);
         if (o.colorRestore == ColorRestoreMode::Never) return;
         ColorKind const kind = SelectedColorKind();
         if (kind == ColorKind::Adapter && id == m_current) ColorShown();
@@ -1865,7 +1854,7 @@ namespace winrt::SRUpscale::implementation
             std::string const key = ColorKey(id, colorizer);
             if (w.chroma.count(key)) return;
             Engine::Fields tone; // with Recover tones on it looks at the picture healed, so after that pass
-            if (Adapters::Entry const* const pass = PassFor(id))
+            if (Adapters::Entry const* const pass = TonePass(id))
             {
                 auto const made = w.fields.find(pass->info.id);
                 if (made == w.fields.end()) return;
@@ -1931,7 +1920,7 @@ namespace winrt::SRUpscale::implementation
                 if (w.input != input) return; // prepared again meanwhile: its own estimates come with it
                 for (auto const& [modelId, e] : *made) w.colors.try_emplace(modelId, e);
                 if (id == self->m_current) self->SyncAfter();
-                self->EnsurePass(id); // now it is known whether the photo gets one, and which
+                self->EnsurePasses(id); // now it is known whether the photo gets its colours restored
             });
         }(get_weak(), DispatcherQueue(), id, m_colorModels, w.colors, Ctx().settings.threadCount, w.input);
     }
@@ -1942,7 +1931,6 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SyncAfter()
     {
         if (!m_renderer || m_closing) return;
-        UpdateToneUi(); // whether the photo shown is one that gets it
         SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
         std::wstring signature, base, colors;
@@ -1961,20 +1949,20 @@ namespace winrt::SRUpscale::implementation
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
             if (work) signature += colors = ColorState(m_current, *work);
-            if (Adapters::Entry const* const pass = work ? PassFor(m_current) : nullptr)
+            for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
             {
-                auto const made = work->fields.find(pass->info.id);
+                auto const made = work->fields.find(pass.key);
                 signature += L"|p" + std::to_wstring(reinterpret_cast<uintptr_t>(made == work->fields.end() ? nullptr : made->second.get()));
-                if (pass->info.kind == SRUP_ADAPTER_TONE) signature += L"," + std::to_wstring(o.toneHighlights) + L"," + std::to_wstring(o.toneShadows);
+                if (pass.adapter->info.kind == SRUP_ADAPTER_TONE) signature += L"," + std::to_wstring(o.toneHighlights) + L"," + std::to_wstring(o.toneShadows);
             }
         }
         if (signature == m_afterSignature) return;
         // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
         bool const keep = work && !base.empty() && base == m_afterBase;
         if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
-        // The same while a colorizer waits for the picture healed, and looks at it.
-        if (keep && m_after && colors.empty() && o.tone && o.colorRestore != ColorRestoreMode::Never && !SelectedColorizer().empty() &&
-            (PassOf(m_current) || work->colorizing))
+        // The same while an adapter's pass is to come, a fraction of a second, and while a colorizer looks at the picture healed.
+        if (keep && m_after && (PassOf(m_current) || (colors.empty() && o.tone && o.colorRestore != ColorRestoreMode::Never &&
+                                                      !SelectedColorizer().empty() && work->colorizing)))
             return;
         // Only Recover tones, Restore colors or Sharpen changed: the side before them is still good, and recoloured at once.
         std::wstring const plainKey = base.empty() ? std::wstring() : base + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
@@ -2344,7 +2332,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return; // the running preview follows the view
         StopPreview();
-        EnsurePass(id); // both before the tiles: the engine takes its calls in order
+        EnsurePasses(id); // both before the tiles: the engine takes its calls in order
         EnsureOverlay(id);
         m_previewItem = id;
         m_previewOrder = std::make_shared<TileOrder>();
