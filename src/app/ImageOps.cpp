@@ -235,8 +235,6 @@ namespace srup_app
             }
         }
 
-        constexpr int kWaveletLevels = 5; // the StableSR colour fix
-
         double Lanczos3(double x)
         {
             x = std::fabs(x);
@@ -299,7 +297,7 @@ namespace srup_app
     int32_t OperationsMargin(PostOptions const& post)
     {
         int32_t m = 0;
-        if (post.colorFix == ColorFix::Wavelet) m += (1 << kWaveletLevels) - 1;
+        if (post.colorFix == ColorFix::Wavelet) m += (1 << post.waveletLevels) - 1;
         if (post.sharpen > 0) m += SharpenReach(post.sharpenMethod);
         return m;
     }
@@ -317,7 +315,7 @@ namespace srup_app
         {
             // The model's detail over the original's low frequencies: high(model) + low(bicubic).
             FloatImage lowModel = image, lowRef = bicubic;
-            for (int i = 0; i < kWaveletLevels; ++i)
+            for (int i = 0; i < post.waveletLevels; ++i)
             {
                 lowModel = AtrousBlur(lowModel, 1 << i);
                 lowRef = AtrousBlur(lowRef, 1 << i);

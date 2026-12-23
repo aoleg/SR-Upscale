@@ -34,6 +34,15 @@ namespace srup_app
             return job.Blend(o, cancel);
         }
 
+        // The second pass of 16x: a pixel of the original is four times as wide there as at 4x, and so must be the Wavelet color
+        // fix's split. Without it the original's own blur is laid over the result.
+        PostOptions PostOf(EngineJob const& job, PostOptions post)
+        {
+            if (job.First())
+                for (int32_t by = job.Grid().scale; by > 1; by /= 2) ++post.waveletLevels;
+            return post;
+        }
+
         // `area` of the original enlarged to the result's size, as the engine does it. For the second pass of 16x that is the
         // picture itself, not the first result: the first pass's own enlargement, made four times larger once more.
         EngineError OriginalInto(EngineJob const& job, srup_rect area, srup_blend_mode mode, FloatImage& out, srup_cancel* cancel)
@@ -167,9 +176,10 @@ namespace srup_app
         }
     }
 
-    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out, srup_cancel* cancel,
+    EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& given, double reduction, AfterPatch& out, srup_cancel* cancel,
                              bool withPlain)
     {
+        PostOptions const post = PostOf(job, given);
         srup_grid const& g = job.Grid();
         srup_rect const affected = Clip(Grow(changed, post.IsIdentity() ? 0 : OperationsMargin(post)), g.output_width, g.output_height);
         out = {};
@@ -311,8 +321,9 @@ namespace srup_app
         }
     }
 
-    EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel)
+    EngineError ComposeResult(EngineJob const& job, PostOptions const& given, std::vector<uint8_t>& rgb, srup_cancel* cancel)
     {
+        PostOptions const post = PostOf(job, given);
         srup_grid const& g = job.Grid();
         size_t const rowBytes = size_t(g.output_width) * 3;
         rgb.assign(rowBytes * g.output_height, 0);

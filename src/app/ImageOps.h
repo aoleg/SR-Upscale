@@ -117,6 +117,7 @@ namespace srup_app
         double sharpen = 0;    // 0..2
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
+        int waveletLevels = 5; // Wavelet: 5 as in StableSR, made for 4x; the split between detail and colour is 2^levels pixels wide
         ColorStats stats;      // for AdaIN
         ColorStep color;       // Recover tones and Restore colors; per picture, so PostOptionsFrom leaves it off
 
