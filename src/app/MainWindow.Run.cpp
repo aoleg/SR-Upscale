@@ -1010,10 +1010,11 @@ namespace winrt::SRUpscale::implementation
             }
         }
         m_runIds.clear();
-        // Not after a run that stopped early: its message stays, and the videos need the same model and card.
-        if (!cancelled && !stopped && AnyVideoToRun())
+        // Not after a run that stopped without a model (not loaded, or the card lost): the videos need it too. After a
+        // picture too large for the memory they run, and its message stays.
+        if (!cancelled && (!stopped || m_modelState == ModelState::Loaded) && AnyVideoToRun())
         {
-            StartVideoRun(); // the videos after the pictures
+            StartVideoRun(0, stopped); // the videos after the pictures
             return;
         }
         RequestPreview();

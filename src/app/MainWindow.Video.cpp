@@ -433,8 +433,8 @@ namespace winrt::SRUpscale::implementation
         return std::any_of(m_queue.Items().begin(), m_queue.Items().end(), Runnable);
     }
 
-    // The videos one at a time, `prefer` first when it is one of them.
-    void MainWindow::StartVideoRun(uint64_t prefer)
+    // The videos one at a time, `prefer` first when it is one of them. `keepMessage`: the message shown stays.
+    void MainWindow::StartVideoRun(uint64_t prefer, bool keepMessage)
     {
         if (m_running || !m_videoBackend) return;
         if (!m_videoRunning)
@@ -442,7 +442,7 @@ namespace winrt::SRUpscale::implementation
             m_videoRunning = true;
             m_videoTried.clear();
             StopPreview();
-            MessageBar().IsOpen(false);
+            if (!keepMessage) MessageBar().IsOpen(false);
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the PC stays awake during a run (UI design 9)
         }
         // Unloaded by a lost graphics device: loaded again first, on the engine's thread ahead of the video's frames.

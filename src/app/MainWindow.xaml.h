@@ -458,7 +458,7 @@ namespace winrt::SRUpscale::implementation
         void RefreshVideoSources(uint64_t id, bool reopen);
         winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
         bool AnyVideoToRun() const;
-        void StartVideoRun(uint64_t prefer = 0);
+        void StartVideoRun(uint64_t prefer = 0, bool keepMessage = false);
         void RunNextVideo(uint64_t prefer);
         void OnVideoTimer();
         void FinishVideoRun(winrt::hstring const& status);
