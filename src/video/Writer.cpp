@@ -338,6 +338,7 @@ namespace srup_video
             }
 
             uint64_t Committed() const { return committed_.load(); }
+            bool HasPieces() const { return !append_ || headerDropped_; } // append mode: a piece has come after the header
             WriterIoStats Stats() const
             {
                 std::lock_guard<std::mutex> lock(statsMutex_);
@@ -728,6 +729,11 @@ namespace srup_video
                 // codec that the muxer passes through as it is; the samples are copied unchanged either way.
                 if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
                     out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
+                // The same for (E-)AC-3: the muxer cannot write its moov, and so no piece, before the first such packet, which
+                // can be far off after a resume in a gap. (Short E-AC-3 frames are then not joined to samples of 1536.)
+                if (opt_.append && opt_.container == Container::Mp4 &&
+                    (out->codecpar->codec_id == AV_CODEC_ID_AC3 || out->codecpar->codec_id == AV_CODEC_ID_EAC3))
+                    out->codecpar->codec_id = AV_CODEC_ID_DTS;
                 std::vector<uint8_t> config = adts.count(si) ? adts[si].config : std::vector<uint8_t>{};
                 // MKV append: the muxer does not start without a configuration. This header is dropped, so when none was found
                 // any does (AAC-LC, 48 kHz, stereo).
@@ -1164,6 +1170,8 @@ namespace srup_video
             avio_flush(oc_->pb);
             s = sink_.Commit();
             if (!s) return Fail(s);
+            if (prefixPts_ != kNoTimestamp && !sink_.HasPieces())
+                return Fail(Status::Error(Code::Mux, "The resumed part of the video could not be written."));
             if (prefixPts_ != kNoTimestamp) lastPieceVideoPts_ = prefixPts_ + originVideo_;
             closed_ = true;
             sink_.Close();
