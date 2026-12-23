@@ -63,13 +63,13 @@
   <data name="ColorModelMissing" xml:space="preserve"><value>{0} (not installed)</value></data>
   <data name="ColorModelMissingNote" xml:space="preserve"><value>{0} is not installed: the colors are left as they are.</value></data>
   <data name="ColorModelRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Model that restores faded colors or colorizes black-and-white pictures.</value></data>
-  <data name="ToneDownloadLink.Content" xml:space="preserve"><value>Download adapters...</value></data>
+  <data name="ToneDownloadLater" xml:space="preserve"><value>Newer version: {0}...</value></data>
   <data name="ToneLabel.Text" xml:space="preserve"><value>Recover tones</value></data>
-  <data name="ToneRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
+  <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
+  <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>
-  <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneHighlightsLabel.Text" xml:space="preserve"><value>Highlights</value></data>
   <data name="ToneHighlightsRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Highlight recovery strength: 0 is off, 1 as generated, above 1 exaggerated.</value></data>
   <data name="ToneHighlightsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Highlights</value></data>
@@ -80,7 +80,6 @@
   <data name="ToneShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows</value></data>
   <data name="ToneShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Shadow recovery strength: 0 is off, 1 as generated, above 1 exaggerated.</value></data>
   <data name="ToneShadowsValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows value</value></data>
-  <data name="ToneNoteMissing" xml:space="preserve"><value>{0} is not installed; tones are not recovered.</value></data>
   <data name="ToneNoteNoGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
   <data name="ColorRestoreAlways.Content" xml:space="preserve"><value>Always</value></data>
   <data name="ColorRestoreAlways.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Every picture. Colorizers then recolor color photos too.</value></data>
@@ -314,8 +313,10 @@
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgPassFailed" xml:space="preserve"><value>The tones or colors could not be restored: {0}</value></data>
   <data name="MsgPassNoMemory" xml:space="preserve"><value>Not enough graphics memory to restore the tones or colors: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
-  <data name="MsgToneDownloaded" xml:space="preserve"><value>The {0} is downloaded: switch on Recover tones to use it.</value></data>
-  <data name="MsgToneMissing" xml:space="preserve"><value> {0} is not installed: the tones are left as they are.</value></data>
+  <data name="MsgToneDownloaded" xml:space="preserve"><value>{0} is downloaded: switch on Recover tones to use it.</value></data>
+  <data name="MsgToneInUse" xml:space="preserve"><value>{0} is downloaded and used by Recover tones from now on.</value></data>
+  <data name="MsgToneOther" xml:space="preserve"><value> Its tones were recovered with {0}; {1} is used now, so they can differ slightly.</value></data>
+  <data name="MsgToneSuperseded" xml:space="preserve"><value>{0} is downloaded, but Recover tones uses the newer {1}.</value></data>
   <data name="MsgToneNone" xml:space="preserve"><value> No adapter for tones is installed: they are left as they are.</value></data>
   <data name="MsgColoringFailed" xml:space="preserve"><value>The picture could not be colored: {0}</value></data>
   <data name="MsgColoringNoMemory" xml:space="preserve"><value>Not enough graphics memory to color the picture: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
@@ -443,6 +444,7 @@
   <data name="PageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Models for color restoration, colorizing and tone recovery, from huggingface.co/aoleg/colorize.</value></data>
   <data name="PageComing" xml:space="preserve"><value>Downloading</value></data>
   <data name="PageDownload.Content" xml:space="preserve"><value>Download</value></data>
+  <data name="PageEarlier" xml:space="preserve"><value>Earlier version, {0}</value></data>
   <data name="PageEmpty" xml:space="preserve"><value>There are no files for this version.</value></data>
   <data name="PageFailed" xml:space="preserve"><value>The list could not be read: {0}. What is installed works as before.</value></data>
   <data name="PageInstalled" xml:space="preserve"><value>Installed</value></data>
@@ -601,6 +603,9 @@
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>System theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Follow the Windows theme</value></data>
   <data name="TierItem" xml:space="preserve"><value>{0} px</value></data>
+  <data name="VersionsBox.Header" xml:space="preserve"><value>Earlier versions to keep</value></data>
+  <data name="VersionsBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Earlier versions to keep</value></data>
+  <data name="VersionsNote.Text" xml:space="preserve"><value>Compare settings on the picture shown without upscaling it again: Ctrl+Z and Ctrl+Y step through its last versions, kept in memory. Fewer are kept when memory is short. 0 turns this off.</value></data>
   <data name="TileCapBox.Header" xml:space="preserve"><value>Preview tiles at most</value></data>
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Maximum preview tiles</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>

@@ -43,6 +43,7 @@ namespace srup_app
         int32_t height = 1024;
         FitMode fit = FitMode::Proportional;
         ResizeCondition condition = ResizeCondition::OnlyIfLarger;
+        bool operator==(ResizeSettings const&) const = default;
     };
 
     // "Auto (training buckets)" (Settings > Advanced; Buckets.h): the trainer whose buckets are used, the target tier and the
@@ -78,10 +79,11 @@ namespace srup_app
         std::string colorModel;  // the colour model's id ("faded-prints-1"); empty = the first one found
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         bool tone = false;       // Recover tones
-        std::string toneModel;   // the tone adapter's id; empty = the first one found
+        std::string toneModel;   // the tone adapter a result was made with, from its record; not a setting: the latest version here is used
         double toneHighlights = 1.0, toneShadows = 1.0; // 0..1.5, step 0.05
         ResizeSettings resize;
         BucketSettings buckets; // with resize.mode Auto
+        bool operator==(UpscaleOptions const&) const = default;
     };
 
     // Settings > Video (video plan, section 5, work package V5). How an upscaled video is encoded; the output mode (HD,
@@ -151,6 +153,9 @@ namespace srup_app
         // Settings, Advanced: the app loads the model by itself only once a file is in the list, not at its start, so that
         // it leaves a busy graphics card alone until there is something to do.
         bool loadOnDemand = true;
+        // Settings, Advanced: how many earlier versions of the picture shown stay in memory, and steps of undo there are
+        // (MainWindow.Versions.cpp). 0..20; 0 = neither. Fewer versions when the memory is short.
+        int32_t earlierVersions = 5;
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.25;      // 0.05..0.75, step 0.05
         Tiling tiling = Tiling::Fitted; // Settings, Advanced

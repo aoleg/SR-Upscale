@@ -260,6 +260,11 @@
                 </ComboBox>
                 <TextBlock x:Uid="VaePrecisionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- Undo and the versions kept for it (MainWindow.Versions.cpp) -->
+                <NumberBox x:Name="VersionsBox" x:Uid="VersionsBox" Minimum="0" Maximum="20" SmallChange="1" LargeChange="5" Width="220"
+                           HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValueChanged="OnVersionsChanged" />
+                <TextBlock x:Uid="VersionsNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <!-- The model waits for the first file (Settings.h: loadOnDemand); the main window sees to it when the dialog closes -->
                 <ToggleSwitch x:Name="LoadOnDemandSwitch" x:Uid="LoadOnDemandSwitch" Toggled="OnLoadOnDemandToggled" />
                 <TextBlock x:Uid="LoadOnDemandNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"

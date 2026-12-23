@@ -11,12 +11,17 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "EngineApi.h"
 
 namespace srup_app
 {
+    // Whether adapter `a` is a later version than `b`, by the number that ends an id ("tone-10" is later than "tone-9").
+    // Only for adapters of one kind and purpose; the same number: by the rest of the id, so that there is always one latest.
+    bool LaterVersion(std::string_view a, std::string_view b);
+
     class Adapters
     {
     public:
@@ -34,6 +39,8 @@ namespace srup_app
         std::vector<Entry> const& Entries() const { return m_entries; }
         // The adapter with exactly this id, or nullptr. Not kept beyond the next Scan.
         Entry const* Find(std::string const& id) const;
+        // The latest version of the adapters for tones, or nullptr. Earlier ones stay in the folder, unused.
+        Entry const* LatestTone() const;
 
         // The file's SHA-256 for the parameter record, read once (about 300 MB: not on the UI thread). Any thread.
         std::string Sha256(std::wstring const& path);

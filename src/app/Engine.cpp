@@ -61,6 +61,15 @@ namespace srup_app
         }
     }
 
+    bool SamePixels(EngineApi const& api, EngineImage const& a, EngineImage const& b)
+    {
+        if (a == b) return true;
+        if (!a || !b) return false;
+        int32_t const w = api.srup_image_width(a.get()), h = api.srup_image_height(a.get());
+        return w == api.srup_image_width(b.get()) && h == api.srup_image_height(b.get()) &&
+               std::memcmp(api.srup_image_rgb8(a.get()), api.srup_image_rgb8(b.get()), size_t(w) * size_t(h) * 3) == 0;
+    }
+
     EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
                             double shadows, EngineError& error)
     {
@@ -623,7 +632,7 @@ namespace srup_app
         }
         Enqueue([this, request = std::move(request), done = std::move(done), promise, token, id] {
             // Told on the UI thread first: whoever waits for the fields there has them before what is made with them.
-            auto finish = [this, done, promise](EngineError e, Fields const& fields) {
+            std::function<void(EngineError, Fields const&)> finish = [this, done, promise](EngineError e, Fields const& fields) {
                 e.pass = true;
                 PostToUi([done, e, fields] {
                     if (done) done(e, fields);
@@ -653,7 +662,7 @@ namespace srup_app
             Unregister(id);
             if (!result.Ok()) return finish(result, nullptr);
             if (m_fieldsWork.valid()) m_fieldsWork.wait();
-            m_fieldsWork = std::async(std::launch::async, [this, request, fields, seen, made, finish] {
+            m_fieldsWork = std::async(std::launch::async, [this, request, fields, seen, made, finish]() mutable {
                 EngineError e;
                 try
                 {
@@ -665,6 +674,12 @@ namespace srup_app
                     e.status = SRUP_E_HOST_OUT_OF_MEMORY;
                 }
                 finish(e, e.Ok() ? Fields(fields) : Fields());
+                // m_fieldsWork holds this closure until the next pass: not the picture, the job and the pass with it.
+                finish = nullptr;
+                request = {};
+                seen.reset();
+                made.reset();
+                fields.reset();
             });
         });
         return id;

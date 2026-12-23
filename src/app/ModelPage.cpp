@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "Adapters.h"
 #include "Colorize.h"
 #include "Restore.h"
 
@@ -299,6 +300,7 @@ namespace srup_app
         }
         std::stable_sort(out.files.begin(), out.files.end(), [](PageFile const& a, PageFile const& b) {
             if (a.group != b.group) return a.group < b.group;
+            if (a.group == PageGroup::Tones) return LaterVersion(a.id, b.id); // the latest first: it is the one to have
             return CompareStringOrdinal(a.name.c_str(), int(a.name.size()), b.name.c_str(), int(b.name.size()), TRUE) == CSTR_LESS_THAN;
         });
         out.ok = true;

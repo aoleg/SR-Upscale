@@ -56,6 +56,7 @@ namespace winrt::SRUpscale::implementation
         void OnTilePipelineToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOverlapChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnOverlapBoxChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnVersionsChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnTileCapChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnGpuClicked(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -84,6 +85,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_pageShown;                    // the files and their states, as listed
         std::set<int> m_pageMarks;
         std::map<int, Microsoft::UI::Xaml::Controls::CheckBox> m_pageBoxes; // of those that can be fetched
+        std::set<int> m_pageEarlier; // of those, the earlier versions of an adapter for tones: not marked by Select all
         // One line per download under way: its state, a bar, Pause or Resume, Cancel.
         struct ProgressRow
         {

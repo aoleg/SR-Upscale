@@ -18,6 +18,8 @@
             <KeyboardAccelerator Key="Escape" Invoked="OnAcceleratorCancel" />
             <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnAcceleratorPaste" />
             <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnAcceleratorCopy" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnAcceleratorUndo" />
+            <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="OnAcceleratorRedo" />
         </Grid.KeyboardAccelerators>
 
         <!-- Command row -->
@@ -370,7 +372,7 @@
                                 </Grid>
 
                                 <!-- Recover tones (Adapters.h) and Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
-                                <Grid x:Uid="ToneRow" ColumnSpacing="8">
+                                <Grid x:Name="ToneRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -406,7 +408,7 @@
                                 </Grid>
                                 <TextBlock x:Name="ToneNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
-                                <HyperlinkButton x:Name="ToneDownloadLink" x:Uid="ToneDownloadLink" Visibility="Collapsed" Margin="112,-6,0,0" Padding="4,2"
+                                <HyperlinkButton x:Name="ToneDownloadLink" Visibility="Collapsed" Margin="112,-6,0,0" Padding="4,2"
                                                  Click="OnToneDownloadClick" />
                                 <Grid x:Uid="ColorRestoreRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>

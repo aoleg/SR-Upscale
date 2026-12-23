@@ -166,7 +166,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true, s.vaePrecision};
+        m_restoreUndo = CurrentStep();
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -208,6 +208,8 @@ namespace winrt::SRUpscale::implementation
                 match = int32_t(i);
         }
 
+        std::string const toneMade = std::exchange(s.options.toneModel, {}); // for the message; the latest version here is used
+
         LoadOptionsToUi();
         std::wstring modelNote;
         if (match >= 0 && match != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(match); // loads it (OnModelChanged)
@@ -230,13 +232,15 @@ namespace winrt::SRUpscale::implementation
             colorFile = FindDownload(s.options.colorModel);
         }
 
-        // The same for the tone adapter it was made with.
-        std::wstring toneNote;
+        // No adapter for tones is here: the latest one is offered. Another version than the one it was made with: said.
+        std::wstring toneNote, toneOther;
         if (s.options.tone && !InstalledTone())
         {
-            toneNote = std::wstring(s.options.toneModel.empty() ? Str(L"MsgToneNone") : StrF(L"MsgToneMissing", {MissingColorName(s.options.toneModel)}));
-            if (!colorFile) colorFile = FindDownload(s.options.toneModel);
+            toneNote = std::wstring(Str(L"MsgToneNone"));
+            if (!colorFile) colorFile = LaterTone();
         }
+        else if (Adapters::Entry const* const tone = ToneAdapter(); tone && !toneMade.empty() && toneMade != tone->info.id)
+            toneOther = std::wstring(StrF(L"MsgToneOther", {to_hstring(toneMade), to_hstring(tone->info.id)}));
 
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
@@ -247,18 +251,21 @@ namespace winrt::SRUpscale::implementation
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
-        // row's result: a file already queued can have another one).
-        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path)) item->resultKey = JobKey();
+        // row's result: a file already queued can have another one). Not when another tone adapter is used now.
+        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
+            item->resultKey = toneOther.empty() ? JobKey() : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
+        SwitchVersion(m_current); // of a file already in the list: its upscale so far stays among the earlier ones
         SyncAfter();
         UpdateRunEstimate();
         RequestPreview(); // the picture on screen may have no saved result with these settings
+        NoteStep();
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
@@ -271,25 +278,8 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::UndoRestore()
     {
-        if (!m_restoreUndo.valid || m_running) return;
-        auto& s = Ctx().settings;
-        s.options = m_restoreUndo.options;
-        s.overlap = m_restoreUndo.overlap;
-        s.tiling = m_restoreUndo.tiling;
-        bool const vaeChanged = s.vaePrecision != m_restoreUndo.vaePrecision;
-        s.vaePrecision = m_restoreUndo.vaePrecision;
-        std::wstring const model = m_restoreUndo.model;
-        m_restoreUndo.valid = false;
-        LoadOptionsToUi();
-        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
-            if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
-        CheckScaleForModel();
-        UpdateScaleButtons();
-        if (vaeChanged && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
-        Ctx().Save();
-        UpdateViewerGeometry();
-        UpdateSizesText();
-        OnJobOptionsChanged();
+        if (!m_restoreUndo || m_running) return;
+        ApplyStep(*std::exchange(m_restoreUndo, std::nullopt));
         MessageBar().IsOpen(false);
     }
 
@@ -321,6 +311,7 @@ namespace winrt::SRUpscale::implementation
         MessageBar().IsOpen(false);
         m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
+        m_stepsItem = 0; // another picture under the same id: undo starts anew
         ShowItem(id);
         UpdateQueueSummary();
         UpdateUpscaleUi();

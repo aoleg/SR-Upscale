@@ -107,6 +107,7 @@ namespace srup_app
         if (vd.codec == VideoCodec::H265 && vd.encoder == VideoEncoder::Windows) vd.encoder = VideoEncoder::Automatic;
         overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
+        earlierVersions = std::clamp(earlierVersions, 0, 20);
         threadCount = std::clamp(threadCount, 1, 64);
         gpus = NormalizeGpuList(gpus);
         if (!std::isfinite(divider)) divider = 0.5;
@@ -243,7 +244,6 @@ namespace srup_app
         kv("color_model", s.options.colorModel);
         kd("keep_tint", s.options.keepTint);
         kb("tone", s.options.tone);
-        kv("tone_model", s.options.toneModel);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
         kv("resize_mode", ResizeName(s.options.resize.mode));
@@ -289,6 +289,7 @@ namespace srup_app
         kb("fast_vae", s.fastVae);
         kb("tile_pipeline", s.tilePipeline);
         kb("load_on_demand", s.loadOnDemand);
+        ki("earlier_versions", s.earlierVersions);
         kb("after_on_left", s.afterOnLeft);
         kb("crash_log", s.crashLog);
         kd("overlap", s.overlap);
@@ -344,7 +345,6 @@ namespace srup_app
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "tone") b(s.options.tone);
-            else if (key == "tone_model") s.options.toneModel = value;
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
             else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);
@@ -391,6 +391,7 @@ namespace srup_app
             else if (key == "fast_vae") b(s.fastVae);
             else if (key == "tile_pipeline") b(s.tilePipeline);
             else if (key == "load_on_demand") b(s.loadOnDemand);
+            else if (key == "earlier_versions" && ParseInt(v, i)) s.earlierVersions = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "after_on_left") b(s.afterOnLeft);
             else if (key == "crash_log") b(s.crashLog);
             else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
