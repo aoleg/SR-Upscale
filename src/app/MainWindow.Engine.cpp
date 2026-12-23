@@ -106,7 +106,7 @@ namespace winrt::SRUpscale::implementation
             LoadColorModels();
             OutputDebugStringW((L"SRUpscale: engine " + std::wstring(to_hstring(Ctx().engine.srup_engine_version())) + L" loaded\n").c_str());
             SetCrashLogEngine(Ctx().engine.srup_engine_version());
-            RescanModels(true); // at startup the selected model loads in the background (UI design 3.2)
+            RescanModels(true); // then the selected model loads in the background, now or with the first file (LoadsByItself)
             return;
         }
         case ApiLoad::Missing:
@@ -128,7 +128,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the model list ----------------------------------------------------------------------------------------
 
-    // After the Settings dialog, and at startup: the list again, then the selected model loaded unless ejected.
+    // After the Settings dialog, and at startup: the list again, then the selected model loaded unless ejected or not
+    // needed yet (LoadsByItself).
     void MainWindow::RefreshModelList()
     {
         if (!m_engine)
@@ -197,7 +198,8 @@ namespace winrt::SRUpscale::implementation
         // A dropped result that came in during the scan: its settings, and the model it names, now (before loading,
         // so that a different recorded model is not loaded first and then replaced).
         if (uint64_t const id = std::exchange(m_restoreAfterScan, 0); id != 0) ApplyDroppedSettings(id);
-        if (loadAfter && !m_ejected) LoadSelectedModel();
+        if (loadAfter && !m_ejected && LoadsByItself()) LoadSelectedModel();
+        else LoadForFiles(); // those that came in during the scan
         // TAEF1 found (its download done) or gone with Fast VAE on: the tiles made with the other VAE are not used again.
         if (JobKey() != keyBefore) OnJobOptionsChanged();
     }
@@ -238,7 +240,8 @@ namespace winrt::SRUpscale::implementation
         StopColoring([](ColorRun const& c) { return !c.ofRun; }); // of upscales the old model made
         UpdateColorUi(); // a colour adapter runs on the 4B model only
         // Switching is an unload and a load; the tiles of the old model are not used again (UI design 10.1).
-        if (!m_ejected) LoadSelectedModel();
+        if (!m_ejected && LoadsByItself()) LoadSelectedModel();
+        else UpdateModelUi();
         SyncAfter();
         UpdateRunEstimate();
     }
@@ -261,6 +264,20 @@ namespace winrt::SRUpscale::implementation
     }
 
     // ---- loading -----------------------------------------------------------------------------------------------
+
+    // Whether the model is loaded without being asked for (Upscale and Eject ask). With Settings > Advanced > "Load the
+    // model on demand" only once there is a file in the list, or for one that is on the graphics card already.
+    bool MainWindow::LoadsByItself() const
+    {
+        return !Ctx().settings.loadOnDemand || !m_queue.Items().empty() || m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading;
+    }
+
+    // Files have come into the list: the model that waited for them. During a scan of the models OnModelsScanned does it.
+    void MainWindow::LoadForFiles()
+    {
+        if (Ctx().settings.loadOnDemand && m_modelState == ModelState::NotLoaded && !m_ejected && !m_scanPending && !m_queue.Items().empty())
+            LoadSelectedModel();
+    }
 
     // Loads the selected model unless it is loaded or loading. `then` (if set) runs when the model is ready (true) or
     // cannot be (false).
@@ -558,7 +575,7 @@ namespace winrt::SRUpscale::implementation
                 text = StrF(m_catalog.createError.empty() ? L"ModelStatusFolderMissing" : L"ModelStatusCannotCreate", {m_catalog.modelsFolder});
             else if (m_catalog.transformers.empty()) text = Str(L"ModelStatusNone");
             else if (m_catalog.vae.path.empty()) text = Str(L"ModelStatusNoVae");
-            else text = Str(L"ModelStatusNotLoaded");
+            else text = Str(LoadsByItself() ? L"ModelStatusNotLoaded" : L"ModelStatusOnDemand");
             break;
         }
         if (!m_scaleNote.empty()) text = text + L" " + m_scaleNote;

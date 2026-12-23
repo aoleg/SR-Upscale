@@ -148,6 +148,9 @@ namespace srup_app
         VaePrecision vaePrecision = VaePrecision::Fp16;
         bool fastVae = false;       // TAEF1 instead of the VAE once it is in the list (faster; a little darker, grainier)
         bool tilePipeline = true;   // srup_run_options.tile_pipeline: the same pixels, faster, more graphics memory
+        // Settings, Advanced: the app loads the model by itself only once a file is in the list, not at its start, so that
+        // it leaves a busy graphics card alone until there is something to do.
+        bool loadOnDemand = true;
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.25;      // 0.05..0.75, step 0.05
         Tiling tiling = Tiling::Fitted; // Settings, Advanced

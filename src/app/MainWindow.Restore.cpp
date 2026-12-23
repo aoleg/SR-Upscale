@@ -130,6 +130,7 @@ namespace winrt::SRUpscale::implementation
         if (d.state == SRUP_RECORD_NEWER || !d.parsed)
         {
             ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+            LoadForFiles();
             return;
         }
         if (!replacing)
@@ -137,9 +138,11 @@ namespace winrt::SRUpscale::implementation
             // Settings do not change under a running job, nor under the files already queued: the message offers them.
             ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
                                {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+            LoadForFiles();
             return;
         }
         ApplyDroppedSettings(id);
+        LoadForFiles(); // last: the settings may have chosen another model, which is loading then
     }
 
     void MainWindow::ApplyDroppedSettings(uint64_t id)

@@ -77,6 +77,7 @@ namespace winrt::SRUpscale::implementation
         TileCapBox().Value(s.tileCap);
         TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
+        LoadOnDemandSwitch().IsOn(s.loadOnDemand);
         CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
         auto const& b = s.options.buckets;
@@ -939,6 +940,13 @@ namespace winrt::SRUpscale::implementation
         s.flashAttention = FlashAttentionSwitch().IsOn();
         s.int8Attention = Int8AttentionSwitch().IsOn();
         s.int8Fused = Int8FusedSwitch().IsOn();
+    }
+
+    // Turned off, the model loads when the dialog closes (RefreshModelList); turned on, one that is loaded stays.
+    void SettingsDialog::OnLoadOnDemandToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.loadOnDemand = LoadOnDemandSwitch().IsOn();
     }
 
     // The tile pipeline: from the next picture run, and from the next video job (SetVideoTilePipeline).

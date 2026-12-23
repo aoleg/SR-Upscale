@@ -218,6 +218,8 @@ namespace winrt::SRUpscale::implementation
         srup_app::ModelFile const* SelectedModel() const;
         void CheckScaleForModel();
         void LoadSelectedModel(std::function<void(bool)> then = {});
+        bool LoadsByItself() const;
+        void LoadForFiles();
         void OnModelLoaded(uint64_t request, srup_app::EngineError const& e, std::wstring const& model, std::wstring const& vae, bool bf16);
         void OnModelReady() { RequestPreview(); }
         void RefreshModelMemory();

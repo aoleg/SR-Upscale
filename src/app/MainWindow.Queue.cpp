@@ -243,6 +243,7 @@ namespace winrt::SRUpscale::implementation
         else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
         UpdateQueueSummary();
         UpdateRunEstimate();
+        LoadForFiles();
     }
 
     void MainWindow::OnIncludeSkippedClick(IInspectable const&, RoutedEventArgs const&)
@@ -251,6 +252,7 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         if (m_current == 0 && !added.empty()) ShowItem(added.front());
         UpdateQueueSummary();
+        LoadForFiles();
     }
 
     // ---- the queue list ----------------------------------------------------------------------------------------

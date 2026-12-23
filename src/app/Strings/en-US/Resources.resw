@@ -275,6 +275,9 @@
   <data name="ModelProblemMemory" xml:space="preserve"><value>not enough graphics memory</value></data>
   <data name="ModelRowCaption" xml:space="preserve"><value>Needs about {0} of graphics memory. {1}</value></data>
   <data name="ModelScaleFallback" xml:space="preserve"><value>{0} is not available with this model; using 2x.</value></data>
+  <data name="LoadOnDemandNote.Text" xml:space="preserve"><value>Starting SR Upscale leaves the graphics card alone; the model loads when you open or drop the first picture, video or folder. Off: it loads at startup.</value></data>
+  <data name="LoadOnDemandSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Load the model on demand</value></data>
+  <data name="LoadOnDemandSwitch.Header" xml:space="preserve"><value>Load the model on demand</value></data>
   <data name="ModelStatusCannotCreate" xml:space="preserve"><value>Cannot create the folder {0}</value></data>
   <data name="ModelStatusEjected" xml:space="preserve"><value>Ejected. Press Eject again or Upscale to load it.</value></data>
   <data name="ModelStatusEjecting" xml:space="preserve"><value>Ejecting…</value></data>
@@ -289,6 +292,7 @@
   <data name="ModelStatusNoVae" xml:space="preserve"><value>No VAE found</value></data>
   <data name="ModelStatusNone" xml:space="preserve"><value>No model in the models folder</value></data>
   <data name="ModelStatusNotLoaded" xml:space="preserve"><value>Not loaded</value></data>
+  <data name="ModelStatusOnDemand" xml:space="preserve"><value>Not loaded. Loads when you open a file.</value></data>
   <data name="ModelStatusScanning" xml:space="preserve"><value>Looking for models…</value></data>
   <data name="ModelsFolderBox.Header" xml:space="preserve"><value>Models folder</value></data>
   <data name="ModelsFolderBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Models folder</value></data>
