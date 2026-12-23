@@ -459,7 +459,8 @@ namespace winrt::SRUpscale::implementation
                 UpdateColorUi();
                 // The one a restored result asked for: in use from now on.
                 EnsureColorEstimate(m_current);
-                OnPostOptionsChanged(true);
+                if (f.group == PageGroup::Tones) OnJobOptionsChanged();
+                else OnPostOptionsChanged(true);
                 UpdateDownloadUi();
                 NotifyModelsListener(true);
                 return;

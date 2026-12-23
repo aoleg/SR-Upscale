@@ -931,7 +931,7 @@ void lay_photo_adapter(const PhotoAdapter& a, std::vector<float>& rgb, int W, in
 }
 
 // The adapter's entry in the parameter record: "tone": {...} or "color_restore": {...}. after_tone: made of the photo with
-// its tones recovered.
+// its tones recovered. "before_upscale": the upscale was made of the healed photo (earlier builds healed the upscale).
 std::string photo_adapter_json(const PhotoAdapter& a, bool after_tone = false) {
     char buf[256];
     if (a.tone())
@@ -940,7 +940,8 @@ std::string photo_adapter_json(const PhotoAdapter& a, bool after_tone = false) {
         std::snprintf(buf, sizeof buf, "\"mode\": \"always\", \"weight\": %.3g, \"keep_tint\": %.3g", a.weight, a.keep_tint);
     return std::string(a.tone() ? "\"tone\"" : "\"color_restore\"") + ": {\"model\": \"" + json_escape(a.info.id) + "\", " + buf +
            ", \"recipe\": \"" + a.info.recipe + "\", \"recipe_version\": " + std::to_string(a.info.recipe_version) +
-           ", \"sha256\": \"" + file_sha256(a.file) + "\"" + (after_tone ? ", \"after_tone\": true}" : "}");
+           ", \"sha256\": \"" + file_sha256(a.file) + "\"" + (a.tone() ? ", \"before_upscale\": true" : "") +
+           (after_tone ? ", \"after_tone\": true}" : "}");
 }
 
 // --dump: everything between the photo and the result, planar: "seen" and "made" (3 x h x w), "fields", "curve"
@@ -1071,6 +1072,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
 // A picture read and its job made, before any model work.
 struct Prepared {
     std::unique_ptr<srup_image, void (*)(srup_image*)> img{nullptr, srup_image_destroy};
+    std::unique_ptr<srup_image, void (*)(srup_image*)> healed{nullptr, srup_image_destroy};  // --tone: what is upscaled instead
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job{nullptr, srup_job_destroy};
     int W0 = 0, H0 = 0;
     double t_load = 0;
@@ -1103,6 +1105,28 @@ Prepared prepare_picture(const std::string& in, const srup_job_settings& js, con
                              std::to_string(most) + " on a side (choose a smaller --scale or PNG output)",
                          false);
     return p;
+}
+
+std::unique_ptr<srup_image, void (*)(srup_image*)> image_of(const std::vector<float>& rgb, int W, int H) {
+    const std::vector<uint8_t> px = to_bytes(rgb);
+    srup_image* img = nullptr;
+    api_check(srup_image_from_pixels(W, H, SRUP_FORMAT_RGB8, px.data(), static_cast<size_t>(W) * 3, &img), "the healed photo");
+    return {img, srup_image_destroy};
+}
+
+// --tone comes before the upscale: the picture's job is made anew, of the photo `rgb` with its tones recovered as far as asked
+// for, so that the upscaler draws the detail of what was too dark or too bright to show any.
+void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb) {
+    Stopwatch sw;
+    lay_photo_adapter(tone, rgb, p.W0, p.H0);
+    p.healed = image_of(rgb, p.W0, p.H0);
+    srup_job_settings js{};
+    js.size = sizeof js;
+    api_check(srup_job_get_settings(p.job.get(), &js), "settings");
+    srup_job* job = nullptr;
+    api_check(srup_job_create(p.healed.get(), &js, &job), "job");
+    p.job.reset(job);
+    std::printf("tone: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }
 
 struct LoadedEngine {
@@ -1169,13 +1193,14 @@ struct UpscaleResult {
     int W = 0, H = 0;
     bool whole = false;  // the whole picture at once (Flash), not tiles
     TileTotals tt;
-    double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0, t_tone_apply = 0, t_restore_apply = 0;
+    double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0, t_restore_apply = 0;
     srup_engine_memory mem{};
 };
 
 // The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,
 // `chroma` holds the colour predicted before the engine loaded, or `colorize_now` predicts it after the run.
-// `tone`, `restore`: those adapters' fields from the source (--tone, --restore), or empty.
+// `tone`: the adapter the picture was healed with (heal_prepared), for the record; `restore`: the fields that are laid on the
+// result. Empty without --tone, --restore.
 UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling, Prepared& p, const std::string& in,
                               const std::string& out, const OutputType& out_type, SourceChroma& chroma, const PhotoAdapter& tone,
                               const PhotoAdapter& restore, const std::function<void()>& colorize_now) {
@@ -1194,7 +1219,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         if (plan != js.tiling) {
             js.tiling = plan;
             srup_job* whole = nullptr;
-            api_check(srup_job_create(img, &js, &whole), "job");
+            api_check(srup_job_create(p.healed ? p.healed.get() : img, &js, &whole), "job");
             p.job.reset(whole);
         }
         r.whole = plan == SRUP_TILING_WHOLE;
@@ -1248,25 +1273,19 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     srup_blend_options bo;
     srup_blend_options_init(&bo);
     bo.mode = SRUP_BLEND_FINAL;
-    std::vector<float> fres;  // with --tone, --restore or --colorize: the result in float, then rounded to 8 bits
-    const bool in_float = o.has("colorize") || tone.changes() || restore.changes();  // with 0 asked for: the plain upscale, byte for byte
+    std::vector<float> fres;  // with --restore or --colorize: the result in float, then rounded to 8 bits
+    const bool in_float = o.has("colorize") || restore.changes();  // with 0 asked for: the plain upscale, byte for byte
     if (in_float) {
         fres.resize(static_cast<size_t>(3) * H * W);
         bo.format = SRUP_FORMAT_RGB_F32;
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
-        if (chroma.adapter) {
-            // the colours are chosen on the photo healed in full, whatever the strengths: a white sky would stay white
-            std::vector<float> healed;
-            if (tone.given()) healed = fres, lay_photo_adapter(tone, 1.0f, 1.0f, healed, W, H);
-            predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, tone.given() ? healed : fres, W, H);
-        }
-        for (const PhotoAdapter* a : {&tone, &restore}) {
-            if (!a->given()) continue;
+        if (chroma.adapter) predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, fres, W, H);
+        if (restore.given()) {
             Stopwatch sa;
-            lay_photo_adapter(*a, fres, W, H);
-            (a == &tone ? r.t_tone_apply : r.t_restore_apply) = sa.seconds();
+            lay_photo_adapter(restore, fres, W, H);
+            r.t_restore_apply = sa.seconds();
         }
         if (o.has("colorize")) {
             Stopwatch sa;
@@ -1376,9 +1395,7 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
     if (o.has("colorize") && !chroma.adapter)
         std::printf("colorize: prediction %.1f ms, apply to %dx%d %.1f ms (in the blend time), strength %.2f, tone %.2f\n",
                     chroma.predict_s * 1e3, r.W, r.H, r.t_colorize_apply * 1e3, chroma.strength, chroma.tone);
-    for (const char* k : {"tone", "restore"})
-        if (o.has(k))
-            std::printf("%s: laid on %dx%d in %.1f ms (in the blend time)\n", k, r.W, r.H, (k[0] == 't' ? r.t_tone_apply : r.t_restore_apply) * 1e3);
+    if (o.has("restore")) std::printf("restore: laid on %dx%d in %.1f ms (in the blend time)\n", r.W, r.H, r.t_restore_apply * 1e3);
     if (tt.tiles > 0)
         std::printf("per tile: %.3f s (encode %.0f ms, predict %.0f ms, decode %.0f ms)\n", r.t_tiles / tt.tiles,
                     tt.encode / tt.tiles, tt.predict / tt.tiles, tt.decode / tt.tiles);
@@ -1723,6 +1740,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         tone.highlights = static_cast<float>(real_opt(o, "tone-highlights", 1.0, 0.0, 2.0));
         tone.shadows = static_cast<float>(real_opt(o, "tone-shadows", 1.0, 0.0, 2.0));
         tone.grey = grey_option(o, p.img.get());
+        if (!tone.changes()) tone = PhotoAdapter();  // 0 and 0: as without --tone
     }
     if (o.has("restore")) {
         restore.file = o.get("restore");
@@ -1747,15 +1765,11 @@ int cmd_upscale(const std::vector<std::string>& args) {
         std::vector<float> f = float_rgb(p.img.get());
         if (tone.given()) {  // what comes after it is made of the photo with its tones recovered in full
             run_photo_adapter(tone, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
+            heal_prepared(p, tone, f);
             lay_photo_adapter(tone, 1.0f, 1.0f, f, p.W0, p.H0);
         }
         if (restore.given()) run_photo_adapter(restore, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
-        if (o.has("colorize") && !chroma.adapter) {
-            const std::vector<uint8_t> px = to_bytes(f);
-            srup_image* img = nullptr;
-            api_check(srup_image_from_pixels(p.W0, p.H0, SRUP_FORMAT_RGB8, px.data(), static_cast<size_t>(p.W0) * 3, &img), "the healed photo");
-            healed.reset(img);
-        }
+        if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
         if (colorize_source) colorize_now();
     }
     const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, o.positional[0], o.positional[1], out_type, chroma, tone,
@@ -2696,11 +2710,12 @@ void usage() {
         "      size, in about as many steps as the upscale has tiles; --adapter-vae (or --colorize-vae, its older name)\n"
         "      is needed when --vae is TAEF1.\n"
         "      --tone: generative recovery of blown-out highlights and clipped shadows with a tone adapter of the 4B model:\n"
-        "      one step on the source, whose changes are laid on the result; --tone-highlights and --tone-shadows set the\n"
-        "      strength (default 1; 0 is off). --grey: whether the photo is a black-and-white or toned one, which keeps\n"
-        "      its own tint (auto measures it). With --colorize or --restore the colours are chosen on the photo with its\n"
-        "      tones recovered in full.\n"
-        "      --restore: gives a faded photo its colours back with a restoration adapter, in the same way;\n"
+        "      one step on the source, whose changes are laid on it before the upscale, so that the upscaler draws the\n"
+        "      detail there; --tone-highlights and --tone-shadows set the strength (default 1; 0 is off). --grey: whether\n"
+        "      the photo is a black-and-white or toned one, which keeps its own tint (auto measures it). With --colorize or\n"
+        "      --restore the colours are chosen on the photo with its tones recovered.\n"
+        "      --restore: gives a faded photo its colours back with a restoration adapter: one step on the source, whose\n"
+        "      changes are laid on the result;\n"
         "      --keep-tint returns that share of the photo's own tint. Not together with --colorize.\n"
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [--json <transform.json>]\n"

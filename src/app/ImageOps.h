@@ -60,7 +60,8 @@ namespace srup_app
     };
     // What the one pass of a tone or restoration adapter (Adapters.h) changed in a picture: smooth fields, made once from
     // the picture the engine upscales (srup_adapter_make_fields) and laid on whatever is shown or saved of it, pixel by
-    // pixel, by srup_tone_apply or srup_restore_apply. No GPU: a control's change needs no new pass.
+    // pixel, by srup_tone_apply (on the picture, before the upscale) or srup_restore_apply (on the upscale). No GPU: a control's
+    // change needs no new pass.
     struct AdapterFields
     {
         srup_adapter_info info{};   // the adapter's: its id, its recipe and the recipe's numbers
@@ -81,7 +82,7 @@ namespace srup_app
     };
     struct ColorStep
     {
-        ToneStep tone; // first, and by itself: with or without colours
+        ToneStep tone; // first, and by itself; only on the source, shown where no tile is yet: the upscale is made of it healed
         ColorApplyFn apply = nullptr; // the engine's srup_color_apply; nullptr = off
         srup_color_transform transform{};
         ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer

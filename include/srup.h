@@ -769,8 +769,9 @@ SRUP_API srup_status srup_engine_colorize_first(srup_engine* e, const float* rgb
    its upscale, pixel by pixel at its own size, so that no detail is lost and nothing runs over a border.
 
    The order: srup_engine_adapter_pass on the photo that is upscaled (not on the upscale: one step whatever its size),
-   srup_adapter_make_fields, then srup_tone_apply or srup_restore_apply on whatever is to be shown or saved, as often as
-   a control moves. Only the pass needs a GPU. */
+   srup_adapter_make_fields, then srup_restore_apply on whatever is to be shown or saved, as often as a control moves; or
+   srup_tone_apply, best on the photo before its upscale: the upscaler then draws the detail that was too dark or too bright
+   to see, while tones laid on a finished upscale stay flat there. Only the pass needs a GPU. */
 
 /* What the pass shows the model: the picture at srup_adapter_first_size, in its own colours, or greyed (grey = 1: a
    tone adapter with a black-and-white or toned photo; refused for the others). No GPU; srup_engine_adapter_pass does this

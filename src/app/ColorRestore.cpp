@@ -99,7 +99,7 @@ namespace srup_app
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows)
     {
         return "{\"model\": " + JsonString(adapter.info.id) + ", \"highlights\": " + Number(highlights) + ", \"shadows\": " + Number(shadows) +
-               AdapterJson(adapter) + "}";
+               AdapterJson(adapter) + ", \"before_upscale\": true}";
     }
 
     ColorModels::~ColorModels()
