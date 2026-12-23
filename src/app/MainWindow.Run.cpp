@@ -1640,22 +1640,23 @@ namespace winrt::SRUpscale::implementation
             int32_t const device = ColorizeDevice();
             if (device < 0) return post;
             auto chroma = w.chroma.find(colorizer);
-            if (chroma == w.chroma.end())
+            if (chroma == w.chroma.end() && (!wait || !w.input))
             {
-                if (!wait || !w.input)
-                {
-                    EnsureColorEstimate(id);
-                    return post;
-                }
-                ChromaMap made = m_colorizers->Predict(colorizer, device, w.input.get());
-                if (!made) return post;
-                chroma = w.chroma.emplace(colorizer, std::move(made)).first;
+                EnsureColorEstimate(id);
+                return post;
             }
+            // Before the colorizer runs: when it cannot, WriteResult asks whether the picture was to be coloured.
             if (w.bwResidue < 0 && w.input)
             {
                 EngineApi const& api = Ctx().engine;
                 int32_t const iw = api.srup_image_width(w.input.get()), ih = api.srup_image_height(w.input.get());
                 w.bwResidue = MeasureBlackAndWhite(api.srup_image_rgb8(w.input.get()), iw, ih, size_t(iw) * 3).residue;
+            }
+            if (chroma == w.chroma.end())
+            {
+                ChromaMap made = m_colorizers->Predict(colorizer, device, w.input.get());
+                if (!made) return post;
+                chroma = w.chroma.emplace(colorizer, std::move(made)).first;
             }
             post.color.colorize = Ctx().engine.srup_colorize_apply;
             post.color.chroma = chroma->second;
