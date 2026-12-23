@@ -418,9 +418,14 @@ namespace srup_video
         // it from the first packet written, which can come after the file's header. So the header gets it from the source's
         // first packets (and not from the stream's parameters, which for HE-AAC give the rate and channels after decoding).
         // Reads on in `in`, no further than FFmpeg does to find the streams.
-        std::map<int32_t, std::vector<uint8_t>> AdtsConfigurations(AVFormatContext* in, std::vector<int32_t> const& streams)
+        struct AdtsStart
         {
-            std::map<int32_t, std::vector<uint8_t>> found;
+            std::vector<uint8_t> config;
+            PacketPtr packet; // the one the configuration is from, as in the source
+        };
+        std::map<int32_t, AdtsStart> AdtsConfigurations(AVFormatContext* in, std::vector<int32_t> const& streams)
+        {
+            std::map<int32_t, AdtsStart> found;
             std::set<int32_t> wanted;
             for (int32_t i : streams)
                 if (i >= 0 && unsigned(i) < in->nb_streams && in->streams[i]->codecpar->codec_id == AV_CODEC_ID_AAC &&
@@ -434,14 +439,16 @@ namespace srup_video
                 int32_t i = p->stream_index;
                 bytes += p->size;
                 AVBSFContext* bsf = nullptr;
-                if (wanted.count(i) && av_bsf_alloc(f, &bsf) >= 0 && avcodec_parameters_copy(bsf->par_in, in->streams[i]->codecpar) >= 0 &&
+                PacketPtr whole(wanted.count(i) ? av_packet_clone(p.get()) : nullptr);
+                if (whole && av_bsf_alloc(f, &bsf) >= 0 && avcodec_parameters_copy(bsf->par_in, in->streams[i]->codecpar) >= 0 &&
                     av_bsf_init(bsf) >= 0 && av_bsf_send_packet(bsf, p.get()) >= 0 && av_bsf_receive_packet(bsf, p.get()) >= 0)
                 {
                     size_t size = 0;
                     uint8_t const* d = av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, &size);
                     if (d && size > 0)
                     {
-                        found[i].assign(d, d + size);
+                        found[i].config.assign(d, d + size);
+                        found[i].packet = std::move(whole);
                         wanted.erase(i);
                     }
                 }
@@ -484,6 +491,7 @@ namespace srup_video
                 int64_t upTo = kNoTimestamp;      // resume: already in the file up to here (out time base)
                 int64_t lastDts = kNoTimestamp;   // last queued, out time base
                 AVBSFContext* bsf = nullptr;      // AAC with ADTS headers: takes them off
+                PacketPtr first;                  // for bsf: the source's first packet, until one has been written
             };
 
             Status Fail(Status s)
@@ -703,7 +711,7 @@ namespace srup_video
             }
 
             // Copied streams.
-            std::map<int32_t, std::vector<uint8_t>> adts;
+            std::map<int32_t, AdtsStart> adts;
             if (src.fmt) adts = AdtsConfigurations(src.fmt, opt_.copyStreams);
             for (size_t i = 0; i < opt_.copyStreams.size(); ++i)
             {
@@ -720,7 +728,7 @@ namespace srup_video
                 // codec that the muxer passes through as it is; the samples are copied unchanged either way.
                 if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
                     out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
-                std::vector<uint8_t> config = adts.count(si) ? adts[si] : std::vector<uint8_t>{};
+                std::vector<uint8_t> config = adts.count(si) ? adts[si].config : std::vector<uint8_t>{};
                 // MKV append: the muxer does not start without a configuration. This header is dropped, so when none was found
                 // any does (AAC-LC, 48 kHz, stereo).
                 if (opt_.append && opt_.container == Container::Mkv && out->codecpar->codec_id == AV_CODEC_ID_AAC &&
@@ -757,8 +765,9 @@ namespace srup_video
                         av_bsf_free(&c.bsf);
                         return Status::Error(Code::Mux, "The AAC sound cannot be prepared (" + AvErrorText(r) + ").");
                     }
+                    if (adts.count(si)) c.first = std::move(adts[si].packet);
                 }
-                copies_.push_back(c);
+                copies_.push_back(std::move(c));
             }
             // Chapters and the file's own metadata (not the old muxer's).
             if (src.fmt)
@@ -1044,6 +1053,12 @@ namespace srup_video
                 for (auto& c : copies_)
                     if (c.bsf && c.out->index == p->stream_index)
                     {
+                        // After a resume the stream goes on without its first packet. With a channel table, which often only
+                        // that one has, the filter takes no other before it has seen it.
+                        if (c.first && (c.first->size != p->size || std::memcmp(c.first->data, p->data, size_t(p->size)) != 0) &&
+                            av_bsf_send_packet(c.bsf, c.first.get()) >= 0)
+                            av_bsf_receive_packet(c.bsf, c.first.get());
+                        c.first.reset();
                         // One packet in, one out; a damaged header: the packet is dropped.
                         damaged = av_bsf_send_packet(c.bsf, p.get()) < 0 || av_bsf_receive_packet(c.bsf, p.get()) < 0;
                         if (c.out->codecpar->extradata_size > 0) // the header has the configuration already
