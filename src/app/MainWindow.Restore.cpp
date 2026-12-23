@@ -233,6 +233,7 @@ namespace winrt::SRUpscale::implementation
         UpdateSizesText();
         SyncAfter();
         UpdateRunEstimate();
+        RequestPreview(); // the picture on screen may have no saved result with these settings
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
