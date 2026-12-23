@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -42,6 +43,13 @@ namespace srup_video
         constexpr size_t kTailPieces = 3;
 
         bool Exists(std::wstring const& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+        // True when a job with these files would replace or empty its own source, however the paths are spelled.
+        bool OverwritesSource(std::wstring const& source, std::wstring const& output, std::wstring const& partial)
+        {
+            std::error_code ec; // both files must exist to be the same one: an error (one is missing) counts as no
+            return std::filesystem::equivalent(source, output, ec) || std::filesystem::equivalent(source, partial, ec);
+        }
 
         std::wstring Lower(std::wstring s)
         {
@@ -407,6 +415,8 @@ namespace srup_video
                 return Status::Error(Code::InvalidArgument, "The output " + FileNameUtf8(spec.output) + " exists already.");
             desc_.jobFile = JobFileFor(spec.output);
             desc_.partialPath = PartialPathFor(spec.output);
+            if (OverwritesSource(spec.source, spec.output, desc_.partialPath))
+                return Status::Error(Code::InvalidArgument, "The output would overwrite the source " + FileNameUtf8(spec.source) + "; choose another output name.");
             if (Exists(desc_.jobFile))
                 return Status::Error(Code::InvalidArgument, "An unfinished job for " + FileNameUtf8(spec.output) + " exists; resume it or discard it.");
 
@@ -551,6 +561,10 @@ namespace srup_video
             if (!Exists(desc_.spec.source)) return Status::Error(Code::SourceChanged, "The source " + FileNameUtf8(desc_.spec.source) + " is not there any more.");
             if (Fingerprint(desc_.spec.source) != fingerprint)
                 return Status::Error(Code::SourceChanged, "The source " + FileNameUtf8(desc_.spec.source) + " is not the file the job was started on.");
+            // Create refuses such a job; one started by version 0.3.4 or older can still be there.
+            if (OverwritesSource(desc_.spec.source, desc_.spec.output, desc_.partialPath))
+                return Status::Error(Code::InvalidArgument, "The job would overwrite its own source " + FileNameUtf8(desc_.spec.source) +
+                                                                " and is not continued; start it again with another output name.");
             fingerprint_ = fingerprint;
             int32_t width = desc_.plan.width, height = desc_.plan.height;
             s = OpenReader();

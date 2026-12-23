@@ -278,7 +278,6 @@ namespace srup_video
             bool filterFlushed_ = false;
 
             SwsContext* sws_ = nullptr;
-            int swsMatrix_ = -1, swsSrcRange_ = -1, swsDstRange_ = -1;
 
             std::vector<bool> copy_;
             bool demuxEof_ = false;
@@ -324,7 +323,6 @@ namespace srup_video
                 sws_freeContext(sws_);
                 sws_ = nullptr;
             }
-            swsMatrix_ = swsSrcRange_ = swsDstRange_ = -1; // the next converter is set up again (Restart)
             demux_.Close();
             st_ = nullptr;
         }
@@ -713,14 +711,10 @@ namespace srup_video
             int srcRange = (f->color_range == AVCOL_RANGE_JPEG || IsJpegFormat(f->format)) ? 1 : 0;
             bool rgbOut = opt_.format == PixelFormat::Rgb24 || opt_.format == PixelFormat::Bgra32;
             int dstRange = rgbOut ? 1 : srcRange;
-            if (coefficients != swsMatrix_ || srcRange != swsSrcRange_ || dstRange != swsDstRange_)
-            {
-                int const* table = sws_getCoefficients(coefficients);
-                sws_setColorspaceDetails(sws_, table, srcRange, table, dstRange, 0, 1 << 16, 1 << 16);
-                swsMatrix_ = coefficients;
-                swsSrcRange_ = srcRange;
-                swsDstRange_ = dstRange;
-            }
+            // For every frame: the call above gives a new converter, set to BT.601, when the picture's size or format changed,
+            // and every time for the full-range (yuvj) formats. It costs nothing when all is set already.
+            int const* table = sws_getCoefficients(coefficients);
+            sws_setColorspaceDetails(sws_, table, srcRange, table, dstRange, 0, 1 << 16, 1 << 16);
             out = Frame{};
             out.Allocate(info_.width, info_.height, opt_.format);
             uint8_t* planes[4] = {out.data[0], out.data[1], out.data[2], nullptr};
