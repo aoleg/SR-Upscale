@@ -992,14 +992,6 @@ namespace srup_video
                 if (!all && av_compare_ts((*best)->dts, st->time_base, ts, tb) > 0) break;
                 PacketPtr p = std::move(*best);
                 queued_.erase(best);
-                // As for the video (QueueVideoPacket): a gap in the sound at the end of a piece.
-                if (opt_.container == Container::Mp4 && st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
-                    for (auto const& q : queued_)
-                        if (q->stream_index == p->stream_index)
-                        {
-                            if (p->duration > 0 && q->dts > p->dts + p->duration) p->duration = q->dts - p->dts;
-                            break;
-                        }
                 Align(p.get());
                 int r = av_write_frame(oc_, p.get());
                 if (r < 0)
@@ -1027,6 +1019,9 @@ namespace srup_video
                 Status e = sink_.Error();
                 return Fail(!e.Ok() ? e : Status::Error(Code::Mux, "Ending a piece failed (" + AvErrorText(r) + ")."));
             }
+            // The muxer would start each track's next fragment where the last one ended. After a gap in the sound that is too
+            // early: with frag_discont, which holds for one fragment, it starts at its first packet's own time.
+            if (opt_.container == Container::Mp4) av_opt_set(oc_->priv_data, "movflags", "+frag_discont", 0);
             avio_flush(oc_->pb);
             s = sink_.Commit();
             if (!s) return Fail(s);
