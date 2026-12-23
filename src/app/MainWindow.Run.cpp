@@ -2036,6 +2036,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
         bool const colorsOnly = recolor && sharpKey == m_sharpKey;
         m_sharpKey = sharpKey;
+        m_afterPart = colors.starts_with(L",l") ? ShownPart(m_current, *work)->id : 0;
         m_afterSignature = signature;
         m_afterPlace = place;
         m_afterBase = base;

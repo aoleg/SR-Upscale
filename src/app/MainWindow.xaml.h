@@ -699,11 +699,13 @@ namespace winrt::SRUpscale::implementation
         {
             std::wstring signature, plainKey, sharpKey; // as m_afterSignature, m_plainKey, m_sharpKey
             std::weak_ptr<srup_app::EngineJob> job;     // gone with its version
+            uint64_t part = 0;                          // the unfinished colours it shows (ColorPart::id): gone with them
             std::shared_ptr<srup_app::ImagePyramid> after;
             std::shared_ptr<srup_app::HostImage> plain; // may be the one of other sides too
         };
         std::vector<AfterSide> m_sides; // the oldest first; the one on screen is not among them
         void KeepSide();
+        static bool PartThere(ItemWork const& w, uint64_t part);
         bool TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w);
         bool ComposedTogether(uint64_t id);
         uint64_t HostMemoryToCome() const;
@@ -768,6 +770,7 @@ namespace winrt::SRUpscale::implementation
         bool m_recolorAll = false; // then its colours are brought up to date once (OnColorsChanged)
         bool m_afterWhole = false; // apart from those, the "after" side has all it is to show (SyncAfter): it can be kept
         std::weak_ptr<srup_app::EngineJob> m_afterJob; // then: whose it is
+        uint64_t m_afterPart = 0; // the unfinished colours it shows, as AfterSide::part
         // What the "after" side shows where no tile is computed yet: the source with the colours to come
         // (SyncAfterSource), and the picture and part of it that belongs to.
         std::wstring m_afterSourceKey, m_afterSourcePlace;
