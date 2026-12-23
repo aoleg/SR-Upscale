@@ -285,19 +285,22 @@ void Transformer::rope_for(int th, int tw, cudaStream_t s) {
 
 // ---- adapters ----------------------------------------------------------------------------------------------------
 
-void Transformer::clear_adapter() {
-    if (!adapter_) return;
+void Transformer::free_adapter(std::unique_ptr<AdapterWeights>& a) {
+    if (!a) return;
     SRUP_CUDA(cudaDeviceSynchronize());  // no queued pass still reads its weights
-    graphs_.drop_adapted();
+    graphs_.drop_adapted(a->serial);
     active_ = nullptr;
-    adapter_.reset();
+    a.reset();
 }
+
+void Transformer::clear_adapter() { free_adapter(adapter_); }
+void Transformer::clear_spare_adapter() { free_adapter(spare_); }
 
 void Transformer::set_adapter(const SafeTensors& st, const AdapterInfo& info) {
     clear_adapter();
     if (info_.flash) throw AdapterUnsupported("adapter: made for the 4B model, not for Flash");
     timestep_index(info.recipe.first_t);
-    timestep_index(info.recipe.tile_t);
+    if (info.recipe.two_passes()) timestep_index(info.recipe.tile_t);
     auto ad = std::make_unique<AdapterWeights>();
     size_t used = 0;
     // layers: the names of the layers this matrix is made of (one below the other), N outputs each, K inputs
@@ -715,10 +718,10 @@ void Transformer::GraphCache::add(const GraphKey& k, cudaGraphExec_t exec) {
     }
 }
 
-void Transformer::GraphCache::drop_adapted() {
-    std::erase_if(entries_, [](const auto& e) {
-        if (e.first.adapter) cudaGraphExecDestroy(e.second);
-        return e.first.adapter != 0;
+void Transformer::GraphCache::drop_adapted(uint64_t serial) {
+    std::erase_if(entries_, [serial](const auto& e) {
+        if (e.first.adapter == serial) cudaGraphExecDestroy(e.second);
+        return e.first.adapter == serial;
     });
 }
 

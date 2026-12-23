@@ -77,6 +77,7 @@ namespace winrt::SRUpscale::implementation
         TileCapBox().Value(s.tileCap);
         TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
+        LoadOnDemandSwitch().IsOn(s.loadOnDemand);
         CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
         auto const& b = s.options.buckets;
@@ -246,9 +247,6 @@ namespace winrt::SRUpscale::implementation
                 DownloadCombo().Items().Append(box_value(hstring(DownloadChoiceText(f))));
                 if (before && &f == before) select = static_cast<int32_t>(i);
             }
-            if (!before && m_wanted)
-                for (size_t i = m_offered.size(); i-- > 0;)
-                    if (DownloadAt(m_offered[i]).kind == *m_wanted) select = static_cast<int32_t>(i); // the first of them
             DownloadCombo().SelectedIndex(select);
             m_loading = loading;
         }
@@ -289,19 +287,205 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
-    void SettingsDialog::ShowDownloads(std::optional<DownloadKind> wanted)
+    // ---- the list of adapters and colour models ----------------------------------------------------------------
+
+    // The files of the project's page in its groups, each with a check box, its size and whether it is here. The page is
+    // read when the list is opened (OnPageOpening), so the application goes online only when asked.
+    void SettingsDialog::RefreshPage()
     {
-        if (wanted)
+        if (!m_host) return;
+        PageView const& page = m_host->Page();
+        bool const reading = page.state == PageState::Reading;
+        std::wstring shown;
+        auto stateOf = [this](DownloadFile const& f) { return m_host->DownloadState(f) ? L'd' : m_host->Installed(f) ? L'i' : L'-'; };
+        for (DownloadFile const* f : page.files) shown += std::to_wstring(DownloadKey(*f)) + stateOf(*f);
+        if (shown != m_pageShown)
         {
-            m_wanted = wanted;
-            m_offered.clear(); // the choice is made again
-            RefreshDownloadChoice();
+            m_pageShown = shown;
+            m_pageBoxes.clear();
+            PageRows().Children().Clear();
+            PageGroup group = PageGroup::None;
+            for (DownloadFile const* f : page.files)
+            {
+                if (f->group != group)
+                {
+                    group = f->group;
+                    TextBlock heading;
+                    heading.Text(PageGroupName(group));
+                    heading.Style(NamedStyle(L"BodyStrongTextBlockStyle"));
+                    heading.Margin({0, PageRows().Children().Size() ? 10.0 : 0.0, 0, 0});
+                    heading.Tag(box_value(static_cast<int32_t>(group)));
+                    Automation::AutomationProperties::SetHeadingLevel(heading, Automation::Peers::AutomationHeadingLevel::Level2);
+                    PageRows().Children().Append(heading);
+                }
+                std::wstring name = PageRowName(*f);
+                // Two that read the same: the id too.
+                if (std::count_if(page.files.begin(), page.files.end(), [&](DownloadFile const* o) { return o->group == f->group && PageRowName(*o) == name; }) > 1)
+                    name += L" (" + std::wstring(to_hstring(f->id)) + L")";
+                wchar_t const state = stateOf(*f);
+                hstring const right = state == L'i' ? Str(L"PageInstalled") : state == L'd' ? Str(L"PageComing") : hstring(FormatBytes(f->bytes));
+                Grid row;
+                row.ColumnSpacing(12);
+                ColumnDefinition c0, c1;
+                c0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+                c1.Width(GridLengthHelper::Auto());
+                row.ColumnDefinitions().Append(c0);
+                row.ColumnDefinitions().Append(c1);
+                TextBlock left, size;
+                left.Text(name);
+                left.TextTrimming(TextTrimming::CharacterEllipsis);
+                size.Text(right);
+                size.Foreground(Application::Current().Resources().Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Media::Brush>());
+                Grid::SetColumn(size, 1);
+                row.Children().Append(left);
+                row.Children().Append(size);
+                CheckBox box;
+                box.Content(row);
+                box.HorizontalAlignment(HorizontalAlignment::Stretch);
+                box.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+                int const key = DownloadKey(*f);
+                bool const offered = state == L'-';
+                if (!offered) m_pageMarks.erase(key);
+                box.IsEnabled(offered);
+                box.IsChecked(!offered || m_pageMarks.count(key) > 0);
+                Automation::AutomationProperties::SetName(box, hstring(name + L", " + std::wstring(right)));
+                if (std::wstring const note = DownloadNoteText(*f); !note.empty()) ToolTipService::SetToolTip(box, box_value(note));
+                if (offered)
+                {
+                    auto mark = [this, key](bool on) {
+                        if (on) m_pageMarks.insert(key);
+                        else m_pageMarks.erase(key);
+                        UpdatePageChoice();
+                    };
+                    box.Checked([mark](auto const&, auto const&) { mark(true); });
+                    box.Unchecked([mark](auto const&, auto const&) { mark(false); });
+                    m_pageBoxes.emplace(key, box);
+                }
+                PageRows().Children().Append(box);
+            }
         }
+        PageScroll().Visibility(page.files.empty() ? Visibility::Collapsed : Visibility::Visible);
+        PageRing().IsActive(reading);
+        PageRing().Visibility(reading ? Visibility::Visible : Visibility::Collapsed);
+        hstring const note = reading                          ? Str(L"PageReading")
+                             : page.state == PageState::Failed ? StrF(L"PageFailed", {page.error})
+                             : page.state == PageState::Unread ? hstring()
+                             : page.newer > 0                  ? Str(L"PageNewer")
+                             : page.files.empty()              ? Str(L"PageEmpty")
+                                                               : hstring();
+        PageNote().Text(note);
+        PageStatus().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        PageReload().IsEnabled(!reading);
+        PageReload().Content(box_value(Str(page.state == PageState::Failed ? L"PageRetry" : L"PageRefresh")));
+        UpdatePageChoice();
+
+        // Opened for one group: that group at the top, its first box focused, once the rows have their places.
+        if (m_wanted && !reading && !page.files.empty() && PageFlyout().IsOpen())
+        {
+            PageGroup const wanted = *std::exchange(m_wanted, std::nullopt);
+            DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), wanted] {
+                auto self = weak.get();
+                if (!self) return;
+                bool in = false;
+                for (auto const& child : self->PageRows().Children())
+                {
+                    if (auto heading = child.try_as<TextBlock>())
+                    {
+                        in = unbox_value_or<int32_t>(heading.Tag(), 0) == static_cast<int32_t>(wanted);
+                        if (in) self->PageScroll().ChangeView(nullptr, heading.ActualOffset().y, nullptr, true);
+                    }
+                    else if (auto box = child.try_as<CheckBox>(); in && box && box.IsEnabled())
+                    {
+                        box.Focus(FocusState::Programmatic);
+                        return;
+                    }
+                }
+            });
+        }
+    }
+
+    // The line at the bottom: how many are marked, their size, and what comes with them.
+    void SettingsDialog::UpdatePageChoice()
+    {
+        if (!m_host) return;
+        uint64_t bytes = 0;
+        DownloadFile const* need = nullptr;
+        for (int key : m_pageMarks)
+        {
+            DownloadFile const& f = DownloadAt(key);
+            bytes += f.bytes;
+            if (!need) need = m_host->Needed(f);
+        }
+        std::wstring text = m_pageMarks.empty() ? std::wstring() : std::wstring(StrF(L"PageMarked", {std::to_wstring(m_pageMarks.size()), FormatBytes(bytes)}));
+        if (need) text += L" " + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
+        PageChoice().Text(text);
+        PageAll().IsEnabled(m_pageMarks.size() < m_pageBoxes.size());
+        PageDownload().IsEnabled(!m_pageMarks.empty());
+    }
+
+    void SettingsDialog::OnPageOpening(IInspectable const&, IInspectable const&)
+    {
+        if (!m_host) return;
+        // Once in a session, and again after a failure; Refresh reads it anew.
+        if (PageState const state = m_host->Page().state; state == PageState::Unread || state == PageState::Failed) m_host->ReadPage();
+        RefreshPage();
+    }
+
+    void SettingsDialog::OnPageAllClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        for (auto const& [key, box] : m_pageBoxes) box.IsChecked(true);
+    }
+
+    void SettingsDialog::OnPageReloadClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_host) m_host->ReadPage();
+    }
+
+    // All marked files, one after the other; their progress is in the dialog under the list.
+    void SettingsDialog::OnPageDownloadClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_host) return;
+        std::vector<DownloadFile const*> files;
+        for (DownloadFile const* f : m_host->Page().files) // in the list's order
+            if (m_pageMarks.count(DownloadKey(*f))) files.push_back(f);
+        m_pageMarks.clear();
+        PageFlyout().Hide();
+        for (DownloadFile const* f : files) m_host->StartDownload(*f);
+    }
+
+    // Opens the adapters' list at the group asked for. The dialog says it is open before its content is laid out, and a
+    // flyout can only be shown beside a button that is on the screen: until it is, this looks again, for 5 s at most.
+    void SettingsDialog::OpenPageList()
+    {
+        m_openTimer = DispatcherQueue().CreateTimer();
+        m_openTimer.Interval(std::chrono::milliseconds(50));
+        m_openTimer.Tick([weak = get_weak(), left = 100](auto const& timer, auto const&) mutable {
+            auto self = weak.get();
+            if (!self || !self->m_host || !self->m_wanted || --left < 0) return timer.Stop();
+            if (!self->PageButton().IsLoaded() || !self->PageButton().XamlRoot() || self->PageButton().ActualWidth() <= 0) return;
+            try
+            {
+                self->PageFlyout().ShowAt(self->PageButton());
+            }
+            catch (hresult_error const&)
+            {
+                return; // still not ready
+            }
+            timer.Stop();
+            self->RefreshPage();
+        });
+        m_openTimer.Start();
+    }
+
+    void SettingsDialog::ShowDownloads(std::optional<PageGroup> wanted)
+    {
+        m_wanted = wanted;
         SectionBar().SelectedItem(ModelsSectionItem());
         Opened([weak = get_weak()](auto const&, auto const&) {
             auto self = weak.get();
             if (!self) return;
-            if (self->DownloadCombo().IsEnabled()) self->DownloadCombo().Focus(FocusState::Programmatic);
+            if (self->m_wanted) self->OpenPageList();
+            else if (self->DownloadCombo().IsEnabled()) self->DownloadCombo().Focus(FocusState::Programmatic);
             else self->ModelList().Focus(FocusState::Programmatic);
         });
     }
@@ -312,8 +496,8 @@ namespace winrt::SRUpscale::implementation
     {
         std::map<int, Downloader::Status> shown;
         if (m_host)
-            for (auto const& f : DownloadFiles())
-                if (auto st = m_host->DownloadState(f); st && st->state != Downloader::State::Done) shown.emplace(DownloadKey(f), *st);
+            for (auto const& st : m_host->Downloads())
+                if (st.state != Downloader::State::Done) shown.emplace(st.key, st);
         for (auto it = m_progressRows.begin(); it != m_progressRows.end();)
         {
             if (shown.count(it->first))
@@ -384,6 +568,7 @@ namespace winrt::SRUpscale::implementation
         }
         DownloadRows().Visibility(m_progressRows.empty() ? Visibility::Collapsed : Visibility::Visible);
         RefreshDownloadChoice();
+        RefreshPage();
     }
 
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseModelsFolder(IInspectable const&, RoutedEventArgs const&)
@@ -752,6 +937,13 @@ namespace winrt::SRUpscale::implementation
         s.flashAttention = FlashAttentionSwitch().IsOn();
         s.int8Attention = Int8AttentionSwitch().IsOn();
         s.int8Fused = Int8FusedSwitch().IsOn();
+    }
+
+    // Turned off, the model loads when the dialog closes (RefreshModelList); turned on, one that is loaded stays.
+    void SettingsDialog::OnLoadOnDemandToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.loadOnDemand = LoadOnDemandSwitch().IsOn();
     }
 
     // The tile pipeline: from the next picture run, and from the next video job (SetVideoTilePipeline).

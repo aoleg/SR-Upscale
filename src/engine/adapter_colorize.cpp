@@ -6,13 +6,9 @@
 #include <stdexcept>
 #include <thread>
 
+#include "adapter_step.h"
 #include "cielab.h"
-#include "dit.h"
-#include "dit_kernels.h"
 #include "parallel.h"
-#include "tiling.h"
-#include "upscaler.h"
-#include "vae.h"
 
 namespace srup {
 
@@ -130,11 +126,6 @@ Axis plan_axis(int n, const AdapterRecipe& r, bool fixed) {
         a.pos.push_back(static_cast<int>(std::nearbyint(static_cast<double>(i) * (n - r.tile_side) / (k - 1))));
     return a;
 }
-// `n`, one of the picture's sides, when its long side becomes `side`
-int fit(int side, int n, int width, int height) {
-    return std::max(16, static_cast<int>(std::nearbyint(static_cast<double>(n) * side / std::max(width, height))));
-}
-int padded(int v) { return (v + 15) / 16 * 16; }
 // The blend weight along one side of a tile: 1, falling to the edge where another tile overlaps.
 std::vector<float> ramp(int n, bool before, bool after, int overlap) {
     std::vector<float> w(n, 1.0f);
@@ -145,48 +136,6 @@ std::vector<float> ramp(int n, bool before, bool after, int overlap) {
     }
     return w;
 }
-
-// ---- one step of the model ----
-
-class Step {
-public:
-    Step(Transformer& tr, Vae& vae, size_t max_pixels) : tr_(tr), vae_(vae) {
-        const size_t lat = max_pixels / 64 * 16;
-        in_.alloc(max_pixels * 3 * 4), out_.alloc(max_pixels * 3 * 4);
-        mode_.alloc(lat * 2), z_.alloc(lat * 4), v_.alloc(lat * 4), zo_.alloc(lat * 4);
-    }
-    // rgb: planar w x h, replaced by the model's output; padded to multiples of 16 by repeating the edge in between
-    void run(std::vector<float>& rgb, int w, int h, float t, SafeTensorsWriter* dump) {
-        const int W = padded(w), H = padded(h), lw = W / 8, lh = H / 8;
-        const size_t n = static_cast<size_t>(3) * W * H, lat = static_cast<size_t>(16) * lw * lh;
-        std::vector<float> p = pad_replicate(std::move(rgb), h, w, H, W);
-        cudaStream_t s = nullptr;
-        Stopwatch sw;
-        SRUP_CUDA(cudaMemcpy(in_.get(), p.data(), n * 4, cudaMemcpyHostToDevice));
-        vae_.encode(in_.as<float>(), H, W, mode_.as<bf16>(), z_.as<float>(), s);
-        tr_.predict(z_.as<float>(), lh, lw, t, v_.as<float>(), s, true);
-        dit_correct(z_.as<float>(), v_.as<float>(), t, zo_.as<float>(), lat, s);
-        vae_.decode(zo_.as<float>(), lh, lw, out_.as<float>(), s);
-        if (dump) dump->add_f32("rgb_in", {3, H, W}, p);
-        SRUP_CUDA(cudaMemcpy(p.data(), out_.get(), n * 4, cudaMemcpyDeviceToHost));
-        seconds += sw.seconds();
-        if (dump) {
-            dump->add_f32("z", {16, lh, lw}, download_f32(z_.as<float>(), lat));
-            dump->add_f32("z_out", {16, lh, lw}, download_f32(zo_.as<float>(), lat));
-            dump->add_f32("rgb_out", {3, H, W}, p);
-        }
-        rgb.resize(static_cast<size_t>(3) * w * h);
-        for (int c = 0; c < 3; ++c)
-            for (int y = 0; y < h; ++y)
-                std::copy_n(p.data() + (static_cast<size_t>(c) * H + y) * W, w, rgb.data() + (static_cast<size_t>(c) * h + y) * w);
-    }
-    double seconds = 0;
-
-private:
-    Transformer& tr_;
-    Vae& vae_;
-    DeviceBuffer in_, out_, mode_, z_, v_, zo_;
-};
 
 // The a*b* of planar RGB
 void chroma(const std::vector<float>& rgb, Plane& a, Plane& b) {
@@ -342,21 +291,22 @@ private:
 AdapterPlan adapter_plan(const AdapterRecipe& r, int width, int height, bool fixed_tiles) {
     SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
     const bool enlarge = std::max(width, height) < r.min_long_side;
-    const Axis ax = plan_axis(enlarge ? fit(r.min_long_side, width, width, height) : width, r, fixed_tiles),
-               ay = plan_axis(enlarge ? fit(r.min_long_side, height, width, height) : height, r, fixed_tiles);
-    return {padded(fit(r.first_long_side, width, width, height)), padded(fit(r.first_long_side, height, width, height)),
-            padded(ax.tile), padded(ay.tile), static_cast<int>(ax.pos.size() * ay.pos.size())};
+    const Axis ax = plan_axis(enlarge ? adapter_fit(r.min_long_side, width, width, height) : width, r, fixed_tiles),
+               ay = plan_axis(enlarge ? adapter_fit(r.min_long_side, height, width, height) : height, r, fixed_tiles);
+    return {adapter_padded(adapter_fit(r.first_long_side, width, width, height)),
+            adapter_padded(adapter_fit(r.first_long_side, height, width, height)),
+            adapter_padded(ax.tile), adapter_padded(ay.tile), static_cast<int>(ax.pos.size() * ay.pos.size())};
 }
 
 void adapter_first_size(const AdapterRecipe& r, int width, int height, int& w, int& h) {
     SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
-    w = fit(r.first_long_side, width, width, height), h = fit(r.first_long_side, height, width, height);
+    w = adapter_fit(r.first_long_side, width, width, height), h = adapter_fit(r.first_long_side, height, width, height);
 }
 
 void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const float* rgb, int width, int height,
                       const AdapterColorizeOptions& o, float* ab, AdapterColorizeStats* stats) {
     SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
-    SRUP_REQUIRE(r.name == "colorize-two-pass", "colorize: the adapter has another recipe");
+    SRUP_REQUIRE(r.kind == AdapterKind::Colorize, "colorize: the adapter has another recipe");
     Stopwatch total;
     AdapterColorizeStats st;
 
@@ -369,7 +319,7 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     });
     const bool enlarge = std::max(width, height) < r.min_long_side;
     if (enlarge) {
-        Plane big(fit(r.min_long_side, width, width, height), fit(r.min_long_side, height, width, height));
+        Plane big(adapter_fit(r.min_long_side, width, width, height), adapter_fit(r.min_long_side, height, width, height));
         const Enlarged e(grey, big.w, big.h);
         rows(big.h, [&](int y) {
             e.row(y, 0, big.w, big.row(y));
@@ -385,7 +335,8 @@ void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const f
     // 1: the whole picture, small and grey: the model chooses the colours
     int sw = 0, sh = 0;
     adapter_first_size(r, width, height, sw, sh);
-    Step step(tr, vae, static_cast<size_t>(std::max(padded(sw) * padded(sh), o.first_only ? 0 : padded(ax.tile) * padded(ay.tile))));
+    const int tile_px = o.first_only ? 0 : adapter_padded(ax.tile) * adapter_padded(ay.tile);
+    AdapterStep step(tr, vae, static_cast<size_t>(std::max(adapter_padded(sw) * adapter_padded(sh), tile_px)));
     check_cancel(current_cancel());
     Stopwatch part;
     Plane soft_a(sw, sh), soft_b(sw, sh);

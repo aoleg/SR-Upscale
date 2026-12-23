@@ -81,6 +81,17 @@ EXPORTS
     srup_adapter_run_options_init
     srup_engine_colorize
     srup_engine_colorize_first
+    srup_adapter_pass_input
+    srup_engine_adapter_pass
+    srup_restore_curve_init
+    srup_adapter_fields_size
+    srup_adapter_make_fields
+    srup_tone_tint_init
+    srup_tone_measure_tint
+    srup_tone_apply_options_init
+    srup_tone_apply
+    srup_restore_apply_options_init
+    srup_restore_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json

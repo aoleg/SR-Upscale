@@ -130,6 +130,7 @@ namespace winrt::SRUpscale::implementation
         if (d.state == SRUP_RECORD_NEWER || !d.parsed)
         {
             ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+            LoadForFiles();
             return;
         }
         if (!replacing)
@@ -137,9 +138,11 @@ namespace winrt::SRUpscale::implementation
             // Settings do not change under a running job, nor under the files already queued: the message offers them.
             ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
                                {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+            LoadForFiles();
             return;
         }
         ApplyDroppedSettings(id);
+        LoadForFiles(); // last: the settings may have chosen another model, which is loading then
     }
 
     void MainWindow::ApplyDroppedSettings(uint64_t id)
@@ -227,6 +230,14 @@ namespace winrt::SRUpscale::implementation
             colorFile = FindDownload(s.options.colorModel);
         }
 
+        // The same for the tone adapter it was made with.
+        std::wstring toneNote;
+        if (s.options.tone && !InstalledTone())
+        {
+            toneNote = std::wstring(s.options.toneModel.empty() ? Str(L"MsgToneNone") : StrF(L"MsgToneMissing", {MissingColorName(s.options.toneModel)}));
+            if (!colorFile) colorFile = FindDownload(s.options.toneModel);
+        }
+
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
@@ -247,12 +258,15 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
             actions.insert(actions.begin(), {StrF(L"MsgColorModelDownload", {DownloadName(*colorFile)}), [this, colorFile] { StartDownload(*colorFile); }});
-        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
+        else if (!colorFile && !(colorNote.empty() && toneNote.empty())) // not known here: the page is read when its list is opened
+            actions.insert(actions.begin(), {Str(L"ColorDownloadKandinsky"),
+                                             [this, group = colorNote.empty() ? PageGroup::Tones : PageGroup::None] { OpenSettings(true, false, group); }});
+        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() && toneNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()
