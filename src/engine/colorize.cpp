@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "cielab.h"
 #include "colorize_kernels.h"
 #include "conv2d.h"
 #include "device.h"
@@ -1037,13 +1038,26 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
     last_.free_before = free_b;
     const bool checks = memory_checks_enabled();
     const size_t headroom = local_headroom(total);
+    // the working memory kept from an earlier prediction, freed (as trim_others does)
+    const auto give_back = [&] {
+        m.drop_graph();
+        m.net.release();
+        m.pic.release();
+        m.cap = 0;
+        m.graph_key = nullptr;
+    };
     for (const int b : {9, 3, 1}) {
         if (b > cap_b) continue;
         // what this batch needs beyond what is held (a growing arena frees its block first)
         m.net_layout(size, size, b);
         m.pic_layout(width, height, true);
         const size_t need = m.net.extra() + m.pic.extra();
-        if (checks && need + headroom > free_b) continue;
+        SRUP_CUDA(cudaMemGetInfo(&free_b, &total));  // again: a larger batch that failed has freed its memory
+        if (checks && need + headroom > free_b) {
+            // too little beside what is held: with that given back (a larger batch's may be kept), it may fit
+            if (m.net.total + m.pic.total + headroom > free_b + m.net.buf.bytes() + m.pic.buf.bytes()) continue;
+            give_back();
+        }
         try {
             m.prepare(size, size, b);
             m.pic_layout(width, height, true);
@@ -1073,6 +1087,7 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
         }
     }
     // the global pass alone, resized to the picture
+    if (m.net.buf.bytes() > m.net.total) give_back();  // a larger batch's memory is not kept for this
     std::vector<float> small(2 * static_cast<size_t>(size) * size);
     m.prepare(size, size, 1);
     m.run(rgb, width, height, tone, small.data(), nullptr);
@@ -1085,26 +1100,6 @@ void Colorizer::predict(const uint8_t* rgb, int width, int height, int size, flo
 // ---- applying the chroma (CPU) --------------------------------------------------------------------------------------
 
 namespace {
-
-struct LabCpu {
-    float minv[9];
-    LabCpu() {
-        const double a[9] = {0.412453, 0.357580, 0.180423, 0.212671, 0.715160, 0.072169, 0.019334, 0.119193, 0.950227};
-        const double det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) +
-                           a[2] * (a[3] * a[7] - a[4] * a[6]);
-        const double c[9] = {a[4] * a[8] - a[5] * a[7], a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
-                             a[5] * a[6] - a[3] * a[8], a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
-                             a[3] * a[7] - a[4] * a[6], a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3]};
-        for (int i = 0; i < 9; ++i) minv[i] = static_cast<float>(c[i] / det);
-    }
-};
-const LabCpu kLab;
-
-inline float srgb_lin(float c) { return c > 0.04045f ? std::pow((c + 0.055f) / 1.055f, 2.4f) : c / 12.92f; }
-inline float lin_srgb(float l) {
-    return l > 0.0031308f ? 1.055f * std::pow(std::max(l, 1e-12f), 1.0f / 2.4f) - 0.055f : 12.92f * l;
-}
-inline float lab_finv(float f) { return f > 0.206893f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f; }
 
 // PyTorch's source index for bilinear resizing without corner alignment
 inline void src_index(int dst, float scale, int in, int& i0, int& i1, float& lam) {

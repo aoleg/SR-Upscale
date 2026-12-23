@@ -211,6 +211,51 @@ namespace srup_app
         }
     }
 
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed)
+    {
+        if (source.levels.empty() || region.w <= 0 || region.h <= 0) return nullptr;
+        size_t level = 0;
+        for (double area = region.w * region.h; area > 16e6 && level + 1 < source.levels.size(); area /= 4) ++level;
+        HostImage const& s = source.levels[level];
+        double const fx = double(s.w) / source.Width(), fy = double(s.h) / source.Height();
+        uint32_t const x0 = uint32_t(std::clamp(std::floor(region.x * fx), 0.0, s.w - 1.0)), y0 = uint32_t(std::clamp(std::floor(region.y * fy), 0.0, s.h - 1.0));
+        uint32_t const x1 = uint32_t(std::clamp(std::ceil((region.x + region.w) * fx), x0 + 1.0, double(s.w)));
+        uint32_t const y1 = uint32_t(std::clamp(std::ceil((region.y + region.h) * fy), y0 + 1.0, double(s.h)));
+        placed = {region.x * fx - x0, region.y * fy - y0, region.w * fx, region.h * fy};
+        try
+        {
+            auto out = std::make_shared<ImagePyramid>();
+            HostImage& d = out->levels.emplace_back();
+            if (!d.Allocate(x1 - x0, y1 - y0)) return nullptr;
+            constexpr uint32_t kBand = 512;
+            for (uint32_t y = 0; y < d.h; y += kBand)
+            {
+                AfterPatch band;
+                band.y = y;
+                band.w = d.w;
+                band.h = std::min(kBand, d.h - y);
+                RecolorPlain(color, s.Row(y0 + y) + size_t(x0) * 4, s.stride, int32_t(d.w), int32_t(d.h), band);
+                for (uint32_t i = 0; i < band.h; ++i)
+                {
+                    uint8_t const* from = s.Row(y0 + y + i) + size_t(x0) * 4;
+                    uint8_t const* colored = band.bgra.data() + size_t(i) * d.w * 4;
+                    uint8_t* to = d.Row(y + i);
+                    for (uint32_t x = 0; x < d.w; ++x)
+                    {
+                        uint8_t const a = from[x * 4 + 3]; // as transparent as the source
+                        for (int c = 0; c < 3; ++c) to[x * 4 + c] = std::min(colored[x * 4 + c], a);
+                        to[x * 4 + 3] = a;
+                    }
+                }
+            }
+            return BuildPyramid(*out, 512, [] { return false; }) ? out : nullptr;
+        }
+        catch (std::bad_alloc const&)
+        {
+            return nullptr;
+        }
+    }
+
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel)
     {
         srup_grid const& g = job.Grid();
@@ -301,33 +346,29 @@ namespace srup_app
         }
         count = 0;
 
-        // The model's output: every 8th row of the result, where a computed tile covers it.
-        std::vector<float> row(size_t(g.output_width) * 3);
-        std::vector<uint8_t> coverage(size_t(g.output_width));
-        for (int32_t y = 0; y < g.output_height; y += 8)
+        // The model's output: every 8th row of the result, where a computed tile covers it. Blended in bands: Flash's
+        // blend reads 31 rows around each region, so row by row it would cost many times the whole picture's.
+        constexpr int32_t kBand = 512;
+        size_t const w = size_t(g.output_width);
+        std::vector<float> band(w * std::min(kBand, g.output_height) * 3);
+        std::vector<uint8_t> coverage(w * std::min(kBand, g.output_height));
+        for (int32_t y0 = 0; y0 < g.output_height; y0 += kBand)
         {
+            srup_rect const area{0, y0, g.output_width, std::min(kBand, g.output_height - y0)};
             std::fill(coverage.begin(), coverage.end(), uint8_t(0));
-            srup_blend_options o{};
-            api.srup_blend_options_init(&o);
-            o.region = {0, y, g.output_width, 1};
-            o.mode = SRUP_BLEND_PARTIAL;
-            o.format = SRUP_FORMAT_RGB_F32;
-            o.pixels = row.data();
-            o.stride = row.size() * sizeof(float);
-            o.coverage = coverage.data();
-            o.coverage_stride = coverage.size();
-            if (!job.Blend(o).Ok()) return st;
-            for (int32_t x = 0; x < g.output_width; x += 4)
-            {
-                if (!coverage[x]) continue;
-                for (int c = 0; c < 3; ++c)
+            if (!BlendInto(job, area, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, band.data(), w * 12, coverage.data(), nullptr).Ok()) return st;
+            for (int32_t y = 0; y < area.height; y += 8)
+                for (size_t x = 0; x < w; x += 4)
                 {
-                    double const v = row[size_t(x) * 3 + c];
-                    sum[c] += v;
-                    sq[c] += v * v;
+                    if (!coverage[y * w + x]) continue;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        double const v = band[(y * w + x) * 3 + c];
+                        sum[c] += v;
+                        sq[c] += v * v;
+                    }
+                    ++count;
                 }
-                ++count;
-            }
         }
         if (count == 0) return st;
         for (int c = 0; c < 3; ++c)

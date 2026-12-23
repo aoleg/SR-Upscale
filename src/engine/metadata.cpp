@@ -74,6 +74,7 @@ public:
         if (!walk(ifd0, keep_, &next_at)) return false;
         for (const Entry& e : entries_of(ifd0)) {
             if (e.tag == 0x0112 && e.type == 3 && e.count == 1) w16(e.at + 8, 1);
+            if (e.tag == 0x0112 && e.type == 4 && e.count == 1) w32(e.at + 8, 1);
             if ((e.tag == 0x8769 || e.tag == 0x8825) && e.count == 1) sub_ifd(u32(e.at + 8), width, height, 0);
         }
         const size_t ifd1 = u32(next_at);
@@ -108,6 +109,7 @@ private:
     std::vector<uint8_t>& b_;
     bool le_ = true;
     bool sub_ok_ = true;
+    int sub_ifds_ = 0;
     std::vector<Region> keep_;
 
     bool in(size_t off, size_t n) const { return off <= b_.size() && n <= b_.size() - off; }
@@ -160,7 +162,8 @@ private:
         return true;
     }
     void sub_ifd(size_t ifd, int width, int height, int depth) {
-        if (depth > 2 || !walk(ifd, keep_, nullptr)) {
+        // a file has three (EXIF, GPS, interoperability); a crafted one can have thousands of entries that lead back here
+        if (depth > 2 || ++sub_ifds_ > 8 || !walk(ifd, keep_, nullptr)) {
             sub_ok_ = false;
             return;
         }
@@ -348,8 +351,8 @@ int exif_block_orientation(const std::vector<uint8_t>& b) {
     if (n > (b.size() - ifd - 2) / 12) return 0;
     for (size_t i = 0; i < n; ++i) {
         const size_t at = ifd + 2 + 12 * i;
-        if (u16(at) == 0x0112 && u16(at + 2) == 3) {
-            const uint32_t v = u16(at + 8);
+        if (u16(at) == 0x0112 && (u16(at + 2) == 3 || u16(at + 2) == 4)) {  // SHORT, or LONG as WIC takes it too
+            const uint32_t v = u16(at + 2) == 3 ? u16(at + 8) : le ? rd_le32(&b[at + 8]) : rd_be32(&b[at + 8]);
             return v >= 1 && v <= 8 ? static_cast<int>(v) : 0;
         }
     }

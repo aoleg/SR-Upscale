@@ -215,9 +215,19 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         flash = binding.bound && binding.transformer.variant == SRUP_VARIANT_FLASH;
     }
     // (a whole picture's one tile has had the wavelet step on the device: flash_pipeline.h)
-    if (flash && !partial && !bicubic && g.tiling != Tiling::Whole) {
-        blend_wavelet(o, r, cancel);
-        return;
+    if (flash && !bicubic && g.tiling != Tiling::Whole) {
+        // partial: only where every tile the step reads is present
+        bool complete = true;
+        for (int i = 0; partial && i < g.count(); ++i) {
+            const int x = g.lefts[i % g.cols()] * g.scale, y = g.tops[i / g.cols()] * g.scale;
+            if (x < r.x + r.w + kWaveletReach && x + g.tile_w > r.x - kWaveletReach && y < r.y + r.h + kWaveletReach &&
+                y + g.tile_h > r.y - kWaveletReach && !has(i))
+                complete = false;
+        }
+        if (complete) {
+            blend_wavelet(o, r, cancel);
+            return;
+        }
     }
     blend_rows(r, partial, bicubic, cancel, [&](int y, const float* v, const uint8_t* any) {
         uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
@@ -233,9 +243,9 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     });
 }
 
-// Flash's final blend: in bands of output rows, the blend of the band grown by the wavelet step's reach (31 px,
-// less at the picture's edges), the whole-picture bicubic enlargement of the same rectangle, the wavelet step, and
-// the band's own pixels written. Float until put_pixel.
+// Flash's final blend, and a partial one with every tile present: in bands of output rows, the blend of the band grown
+// by the wavelet step's reach (31 px, less at the picture's edges), the whole-picture bicubic enlargement of the same
+// rectangle, the wavelet step, and the band's own pixels written. Float until put_pixel.
 void Job::blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const {
     const Grid& g = grid_;
     constexpr int kBand = 512;
@@ -384,7 +394,8 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                     // a tile's first row or column next to a missing neighbour: the tile's own value
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = first[3 * j + c];
                 } else {
-                    const float d = std::max(ws[j], 1e-6f);
+                    // (the GPU blend and the reference divide by at least 1e-6, which darkens the pixels that weigh less)
+                    const float d = ws[j] > 0.0f ? ws[j] : 1e-6f;
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = acc[3 * j + c] / d;
                 }
             }

@@ -133,6 +133,8 @@ namespace srup_app
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
                                std::wstring const& extension = {});
+    // The part every one of those paths begins with: the folder and "<stem>_<suffix>", without a number or an extension.
+    std::wstring OutputStemFor(QueueItem const& item, Settings const& settings);
 
     class Queue
     {

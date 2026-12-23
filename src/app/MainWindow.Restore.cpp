@@ -72,7 +72,7 @@ namespace winrt::SRUpscale::implementation
         return state == SRUP_RECORD_VALID || state == SRUP_RECORD_NEWER; // a damaged record makes an ordinary image
     }
 
-    void MainWindow::OnResultDropped(DroppedResult d)
+    void MainWindow::OnResultDropped(DroppedResult d, bool append)
     {
         // The row: the original with the dropped file as its saved result, or the result alone, shown as it is.
         QueueItem item;
@@ -80,20 +80,36 @@ namespace winrt::SRUpscale::implementation
         item.path = withOriginal ? d.original : d.path;
         AddPlan plan;
         plan.files.push_back(item);
-        bool const replacing = !m_running;
+        bool const replacing = !m_running && (!append || m_queue.Items().empty());
         if (replacing)
         {
             StopPreview();
+            StopColoring();
             m_work.clear();
             m_sizeById.clear();
             m_current = 0;
         }
-        auto added = m_queue.Add(std::move(plan), m_running);
+        auto added = m_queue.Add(std::move(plan), !replacing);
         if (added.empty())
         {
-            // Already in the queue (during a run): show it.
-            for (auto const& q : m_queue.Items())
-                if (SamePath(q.path, item.path)) ShowItem(q.id);
+            // Already in the queue (during a run, or handed over by another start): show it, its state and its tiles
+            // untouched. Outside a run the settings are offered.
+            auto const& items = m_queue.Items();
+            auto const queued = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return SamePath(q.path, item.path); });
+            if (queued == items.end()) return;
+            uint64_t const id = queued->id;
+            ShowItem(id);
+            UpdateRunEstimate();
+            if (m_running) return;
+            std::wstring const name = FileNameOnly(d.path);
+            if (d.state == SRUP_RECORD_NEWER || !d.parsed)
+            {
+                ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+                return;
+            }
+            m_dropped[id] = std::move(d);
+            ShowMessageActions(StrF(L"MsgResultQueued", {name}), InfoBarSeverity::Informational,
+                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}});
             return;
         }
         uint64_t const id = added.front();
@@ -108,21 +124,25 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         if (replacing || m_current == 0) ShowItem(id);
         UpdateQueueSummary();
+        UpdateRunEstimate();
 
         std::wstring const name = FileNameOnly(d.path);
         if (d.state == SRUP_RECORD_NEWER || !d.parsed)
         {
             ShowMessage(StrF(L"MsgResultNewer", {name}), InfoBarSeverity::Informational);
+            LoadForFiles();
             return;
         }
-        if (m_running)
+        if (!replacing)
         {
-            // Settings do not change under a running job: the message offers them for later.
-            ShowMessageActions(StrF(L"MsgResultDuringRun", {name}), InfoBarSeverity::Informational,
+            // Settings do not change under a running job, nor under the files already queued: the message offers them.
+            ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
                                {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+            LoadForFiles();
             return;
         }
         ApplyDroppedSettings(id);
+        LoadForFiles(); // last: the settings may have chosen another model, which is loading then
     }
 
     void MainWindow::ApplyDroppedSettings(uint64_t id)
@@ -146,7 +166,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true, s.vaePrecision};
+        m_restoreUndo = CurrentStep();
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -159,6 +179,7 @@ namespace winrt::SRUpscale::implementation
             s.options.sharpen = before.sharpen;
             s.options.sharpenMethod = before.sharpenMethod;
         }
+        else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
@@ -187,6 +208,8 @@ namespace winrt::SRUpscale::implementation
                 match = int32_t(i);
         }
 
+        std::string const toneMade = std::exchange(s.options.toneModel, {}); // for the message; the latest version here is used
+
         LoadOptionsToUi();
         std::wstring modelNote;
         if (match >= 0 && match != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(match); // loads it (OnModelChanged)
@@ -200,6 +223,25 @@ namespace winrt::SRUpscale::implementation
         // The same model with the other VAE precision: loaded again (a model chosen above is loaded with it already).
         if (!vaeNote.empty() && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
 
+        // The colour entry it was made with is not here: the colour step stays off, and its download is offered.
+        std::wstring colorNote;
+        DownloadFile const* colorFile = nullptr;
+        if (s.options.colorRestore != ColorRestoreMode::Never && SelectedColorKind() == ColorKind::Missing)
+        {
+            colorNote = std::wstring(StrF(L"MsgColorModelMissing", {MissingColorName(s.options.colorModel)}));
+            colorFile = FindDownload(s.options.colorModel);
+        }
+
+        // No adapter for tones is here: the latest one is offered. Another version than the one it was made with: said.
+        std::wstring toneNote, toneOther;
+        if (s.options.tone && !InstalledTone())
+        {
+            toneNote = std::wstring(Str(L"MsgToneNone"));
+            if (!colorFile) colorFile = LaterTone();
+        }
+        else if (Adapters::Entry const* const tone = ToneAdapter(); tone && !toneMade.empty() && toneMade != tone->info.id)
+            toneOther = std::wstring(StrF(L"MsgToneOther", {to_hstring(toneMade), to_hstring(tone->info.id)}));
+
         // The kernel choices are about the machine, not the picture: shown when they differ, not applied.
         std::wstring engineNote;
         char const* attention = JobAttention() == SRUP_ATTENTION_INT8 ? "int8" : JobAttention() == SRUP_ATTENTION_FLASH2 ? "flash2" : "mea";
@@ -208,42 +250,36 @@ namespace winrt::SRUpscale::implementation
             (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
-        // The dropped file is the result of these settings: the viewer shows it on the "after" side.
-        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved) item->resultKey = JobKey();
+        // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
+        // row's result: a file already queued can have another one). Not when another tone adapter is used now.
+        if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
+            item->resultKey = toneOther.empty() ? JobKey() : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
+        SwitchVersion(m_current); // of a file already in the list: its upscale so far stays among the earlier ones
         SyncAfter();
         UpdateRunEstimate();
+        RequestPreview(); // the picture on screen may have no saved result with these settings
+        NoteStep();
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + engineNote;
-        ShowMessageActions(hstring(text), modelNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning,
-                           {{Str(L"UndoButton"), [this] { UndoRestore(); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + toneOther + engineNote;
+        std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
+                                                                          {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
+        if (colorFile && !DownloadState(*colorFile))
+            actions.insert(actions.begin(), {StrF(L"MsgColorModelDownload", {DownloadName(*colorFile)}), [this, colorFile] { StartDownload(*colorFile); }});
+        else if (!colorFile && !(colorNote.empty() && toneNote.empty())) // not known here: the page is read when its list is opened
+            actions.insert(actions.begin(), {Str(L"ColorDownloadKandinsky"),
+                                             [this, group = colorNote.empty() ? PageGroup::Tones : PageGroup::None] { OpenSettings(true, false, group); }});
+        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() && toneNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()
     {
-        if (!m_restoreUndo.valid || m_running) return;
-        auto& s = Ctx().settings;
-        s.options = m_restoreUndo.options;
-        s.overlap = m_restoreUndo.overlap;
-        s.tiling = m_restoreUndo.tiling;
-        bool const vaeChanged = s.vaePrecision != m_restoreUndo.vaePrecision;
-        s.vaePrecision = m_restoreUndo.vaePrecision;
-        std::wstring const model = m_restoreUndo.model;
-        m_restoreUndo.valid = false;
-        LoadOptionsToUi();
-        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
-            if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
-        CheckScaleForModel();
-        UpdateScaleButtons();
-        if (vaeChanged && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
-        Ctx().Save();
-        UpdateViewerGeometry();
-        UpdateSizesText();
-        OnJobOptionsChanged();
+        if (!m_restoreUndo || m_running) return;
+        ApplyStep(*std::exchange(m_restoreUndo, std::nullopt));
         MessageBar().IsOpen(false);
     }
 
@@ -262,6 +298,7 @@ namespace winrt::SRUpscale::implementation
         item->outputPath.clear();
         item->resultKey.clear();
         item->tileDone = item->tileCount = 0;
+        StopColoringOf(id);
         m_work.erase(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
@@ -272,7 +309,9 @@ namespace winrt::SRUpscale::implementation
             m_imageId = 0;
         }
         MessageBar().IsOpen(false);
+        m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
+        m_stepsItem = 0; // another picture under the same id: undo starts anew
         ShowItem(id);
         UpdateQueueSummary();
         UpdateUpscaleUi();

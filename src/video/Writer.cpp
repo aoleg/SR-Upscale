@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <deque>
 #include <mutex>
@@ -36,6 +37,7 @@
 
 extern "C"
 {
+#include <libavcodec/ac3_parser.h>
 #include <libavcodec/avcodec.h>
 #include <libavcodec/bsf.h>
 #include <libavformat/avformat.h>
@@ -337,6 +339,13 @@ namespace srup_video
             }
 
             uint64_t Committed() const { return committed_.load(); }
+            bool HasPieces() const { return !append_ || headerDropped_; } // append mode: a piece has come after the header
+            // Whether a piece is in the file or complete in memory.
+            bool PieceReady() const
+            {
+                return (append_ ? headerDropped_ : fileSize_ > 0) ||
+                       detail::FindFirstPiece(pending_.data(), pending_.size(), container_) != SIZE_MAX;
+            }
             WriterIoStats Stats() const
             {
                 std::lock_guard<std::mutex> lock(statsMutex_);
@@ -413,6 +422,73 @@ namespace srup_video
         };
         using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
 
+        // AAC from MPEG-TS has no configuration of its own: each packet says in its ADTS header what it is. The muxers take
+        // it from the first packet written, which can come after the file's header. So the header gets it from the source's
+        // first packets (and not from the stream's parameters, which for HE-AAC give the rate and channels after decoding).
+        // Reads on in `in`, no further than FFmpeg does to find the streams.
+        // With `dolby` also the first good packet of each (E-)AC-3 stream, which the MP4 muxer cannot write its header
+        // without. It is looked for up to the end of the source: one that has none cannot go into the file.
+        struct StreamStart
+        {
+            std::vector<uint8_t> config; // AAC
+            PacketPtr packet;            // the one the configuration is from, or the first (E-)AC-3 one, as in the source
+        };
+        bool IsDolby(AVCodecParameters const* p) { return p->codec_id == AV_CODEC_ID_AC3 || p->codec_id == AV_CODEC_ID_EAC3; }
+        std::map<int32_t, StreamStart> StreamStarts(AVFormatContext* in, std::vector<int32_t> const& streams, bool dolby)
+        {
+            std::map<int32_t, StreamStart> found;
+            std::set<int32_t> wanted, wantedDolby;
+            for (int32_t i : streams)
+                if (dolby && i >= 0 && unsigned(i) < in->nb_streams && IsDolby(in->streams[i]->codecpar)) wantedDolby.insert(i);
+            for (int32_t i : streams)
+                if (i >= 0 && unsigned(i) < in->nb_streams && in->streams[i]->codecpar->codec_id == AV_CODEC_ID_AAC &&
+                    in->streams[i]->codecpar->extradata_size == 0)
+                    wanted.insert(i);
+            AVBitStreamFilter const* f = av_bsf_get_by_name("aac_adtstoasc");
+            PacketPtr p(av_packet_alloc());
+            int64_t bytes = 0;
+            bool aac = true;
+            while (f && p)
+            {
+                if (aac && (wanted.empty() || bytes >= in->probesize))
+                {
+                    aac = false;
+                    wanted.clear();
+                    for (unsigned k = 0; k < in->nb_streams; ++k) // a long search reads no more than it must
+                        if (!wantedDolby.count(int32_t(k))) in->streams[k]->discard = AVDISCARD_ALL;
+                }
+                if (!aac && wantedDolby.empty()) break;
+                if (av_read_frame(in, p.get()) < 0) break;
+                int32_t i = p->stream_index;
+                bytes += p->size;
+                uint8_t bsid = 0;
+                uint16_t frameSize = 0;
+                if (wantedDolby.count(i) && (p->pts != AV_NOPTS_VALUE || p->dts != AV_NOPTS_VALUE) &&
+                    av_ac3_parse_header(p->data, size_t(p->size), &bsid, &frameSize) >= 0)
+                {
+                    found[i].packet.reset(av_packet_clone(p.get()));
+                    wantedDolby.erase(i);
+                }
+                AVBSFContext* bsf = nullptr;
+                PacketPtr whole(wanted.count(i) ? av_packet_clone(p.get()) : nullptr);
+                if (whole && av_bsf_alloc(f, &bsf) >= 0 && avcodec_parameters_copy(bsf->par_in, in->streams[i]->codecpar) >= 0 &&
+                    av_bsf_init(bsf) >= 0 && av_bsf_send_packet(bsf, p.get()) >= 0 && av_bsf_receive_packet(bsf, p.get()) >= 0)
+                {
+                    size_t size = 0;
+                    uint8_t const* d = av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, &size);
+                    if (d && size > 0)
+                    {
+                        found[i].config.assign(d, d + size);
+                        found[i].packet = std::move(whole);
+                        wanted.erase(i);
+                    }
+                }
+                av_bsf_free(&bsf);
+                av_packet_unref(p.get());
+            }
+            return found;
+        }
+
         // ---- the writer -----------------------------------------------------------------------------------------
 
         class WriterImpl final : public Writer
@@ -428,6 +504,12 @@ namespace srup_video
             uint64_t CommittedBytes() const override { return sink_.Committed(); }
             WriterIoStats Stats() const override { return sink_.Stats(); }
             std::string EncoderName() const override { return encoderName_; }
+            std::vector<int32_t> CopiedStreams() const override
+            {
+                std::vector<int32_t> r;
+                for (auto const& c : copies_) r.push_back(c.source);
+                return r;
+            }
             int64_t LastVideoPts() const override { return lastPieceVideoPts_.load(); }
             bool AlreadyWritten(int64_t sourcePts) const override
             {
@@ -445,6 +527,9 @@ namespace srup_video
                 int64_t origin = 0;               // the origin in the source stream's time base
                 int64_t upTo = kNoTimestamp;      // resume: already in the file up to here (out time base)
                 int64_t lastDts = kNoTimestamp;   // last queued, out time base
+                AVBSFContext* bsf = nullptr;      // AAC with ADTS headers: takes them off
+                PacketPtr first;                  // for bsf: the source's first packet, until one has been written
+                PacketPtr opening;                // MP4, not a resume: the first (E-)AC-3 packet (out time base), until written
             };
 
             Status Fail(Status s)
@@ -453,9 +538,12 @@ namespace srup_video
                 return failed_;
             }
             Status Drain(bool flush);       // encoder -> bsf -> muxer
+            Status QueueVideoPacket(AVPacket* pkt); // null: no more come
             Status WriteVideoPacket(AVPacket* pkt);
             Status WriteCopiesUpTo(int64_t ts, AVRational tb, bool all);
+            Status WriteOpenings();
             Status Cut();
+            PacketPtr OutPacket(Copy const& c, AVPacket const* packet) const; // with the output's times and stream
             void Release();
             void Align(AVPacket* p); // notes the stream as written; MP4 append: see WriterOptions::trackShift
             bool FirstPieceReady() const;
@@ -471,6 +559,7 @@ namespace srup_video
             AVRational encTimeBase_{1, 1};
             std::string encoderName_;
 
+            PacketPtr held_;               // MP4: the last video packet, until the next one tells its duration
             std::vector<Copy> copies_;
             std::deque<PacketPtr> queued_; // copied packets waiting for the video to reach them (out time base)
             int64_t originVideo_ = 0;      // origin in the video time base
@@ -537,12 +626,15 @@ namespace srup_video
             }
             if (enc_) avcodec_free_context(&enc_);
             if (bsf_) av_bsf_free(&bsf_);
+            for (auto& c : copies_)
+                if (c.bsf) av_bsf_free(&c.bsf);
             if (sws_)
             {
                 sws_freeContext(sws_);
                 sws_ = nullptr;
             }
             queued_.clear();
+            held_.reset();
             sink_.Close();
         }
 
@@ -659,11 +751,17 @@ namespace srup_video
             }
 
             // Copied streams.
+            std::map<int32_t, StreamStart> starts;
+            bool const firstMp4 = opt_.container == Container::Mp4 && !opt_.append;
+            if (src.fmt) starts = StreamStarts(src.fmt, opt_.copyStreams, firstMp4);
+            if (src.file.Failed()) return Status::Error(Code::Io, "Reading " + FileNameUtf8(opt_.source->path) + " failed.");
             for (size_t i = 0; i < opt_.copyStreams.size(); ++i)
             {
                 int32_t si = opt_.copyStreams[i];
                 if (!src.fmt || si < 0 || unsigned(si) >= src.fmt->nb_streams) continue;
                 AVStream* in = src.fmt->streams[si];
+                bool const dolby = IsDolby(in->codecpar);
+                if (firstMp4 && dolby && !starts.count(si)) continue; // a track without sound (CopiedStreams tells)
                 AVStream* out = avformat_new_stream(oc_, nullptr);
                 if (!out) return Status::Error(Code::Internal, "Out of memory.");
                 avcodec_parameters_copy(out->codecpar, in->codecpar);
@@ -674,6 +772,27 @@ namespace srup_video
                 // codec that the muxer passes through as it is; the samples are copied unchanged either way.
                 if (opt_.append && opt_.container == Container::Mp4 && out->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT)
                     out->codecpar->codec_id = AV_CODEC_ID_DVD_SUBTITLE;
+                // The same for (E-)AC-3: the muxer cannot write its moov, and so no piece, before the first such packet, which
+                // can be far off after a resume in a gap. (Short E-AC-3 frames are then not joined to samples of 1536.)
+                if (opt_.append && opt_.container == Container::Mp4 && dolby)
+                {
+                    out->codecpar->codec_id = AV_CODEC_ID_DTS;
+                    // Unknown when the sound of a TS starts late, and the muxer asks for one. This header is dropped: any does.
+                    if (out->codecpar->sample_rate <= 0) out->codecpar->sample_rate = 48000;
+                }
+                std::vector<uint8_t> config = starts.count(si) ? starts[si].config : std::vector<uint8_t>{};
+                // MKV append: the muxer does not start without a configuration. This header is dropped, so when none was found
+                // any does (AAC-LC, 48 kHz, stereo).
+                if (opt_.append && opt_.container == Container::Mkv && out->codecpar->codec_id == AV_CODEC_ID_AAC &&
+                    out->codecpar->extradata_size == 0 && config.empty())
+                    config = {0x11, 0x90};
+                if (!config.empty())
+                {
+                    out->codecpar->extradata = static_cast<uint8_t*>(av_mallocz(config.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+                    if (!out->codecpar->extradata) return Status::Error(Code::Internal, "Out of memory.");
+                    std::memcpy(out->codecpar->extradata, config.data(), config.size());
+                    out->codecpar->extradata_size = int(config.size());
+                }
                 out->time_base = in->time_base;
                 out->disposition = in->disposition;
                 av_dict_copy(&out->metadata, in->metadata, 0);
@@ -682,7 +801,26 @@ namespace srup_video
                 c.out = out;
                 c.sourceTimeBase = in->time_base;
                 c.origin = av_rescale_q(originUs, AVRational{1, AV_TIME_BASE}, in->time_base);
-                copies_.push_back(c);
+                // AAC without extradata has ADTS headers (MPEG-TS), which MP4 does not take; the muxer takes them off by
+                // itself only when it does not write fragments. The Matroska muxer always does, but then it also writes the
+                // configuration again, over what follows it in a header that had it from the start.
+                if (in->codecpar->codec_id == AV_CODEC_ID_AAC && in->codecpar->extradata_size == 0 &&
+                    (opt_.container == Container::Mp4 || starts.count(si)))
+                {
+                    AVBitStreamFilter const* f = av_bsf_get_by_name("aac_adtstoasc");
+                    r = f ? av_bsf_alloc(f, &c.bsf) : AVERROR_BSF_NOT_FOUND;
+                    if (r >= 0) r = avcodec_parameters_copy(c.bsf->par_in, in->codecpar);
+                    if (r >= 0) c.bsf->time_base_in = in->time_base;
+                    if (r >= 0) r = av_bsf_init(c.bsf);
+                    if (r < 0)
+                    {
+                        av_bsf_free(&c.bsf);
+                        return Status::Error(Code::Mux, "The AAC sound cannot be prepared (" + AvErrorText(r) + ").");
+                    }
+                    if (starts.count(si)) c.first = std::move(starts[si].packet);
+                }
+                if (firstMp4 && dolby) c.opening = std::move(starts[si].packet);
+                copies_.push_back(std::move(c));
             }
             // Chapters and the file's own metadata (not the old muxer's).
             if (src.fmt)
@@ -690,7 +828,10 @@ namespace srup_video
                 av_dict_copy(&oc_->metadata, src.fmt->metadata, 0);
                 for (char const* k : {"encoder", "major_brand", "minor_version", "compatible_brands", "creation_time"})
                     av_dict_set(&oc_->metadata, k, nullptr, 0);
-                for (unsigned i = 0; i < src.fmt->nb_chapters; ++i)
+                // MP4 append: the file has its chapters already, and the muxer would write them again as samples of its
+                // chapter track.
+                bool chapters = !opt_.append || opt_.container != Container::Mp4;
+                for (unsigned i = 0; chapters && i < src.fmt->nb_chapters; ++i)
                 {
                     AVChapter const* ch = src.fmt->chapters[i];
                     int64_t origin = av_rescale_q(originUs, AVRational{1, AV_TIME_BASE}, ch->time_base);
@@ -746,7 +887,12 @@ namespace srup_video
                 else
                     flags += "+skip_trailer";
                 av_dict_set(&mo, "movflags", flags.c_str(), 0);
-                if (opt_.append) av_dict_set_int(&mo, "fragment_index", std::max(1, opt_.nextFragmentIndex), 0);
+                if (opt_.append)
+                {
+                    av_dict_set_int(&mo, "fragment_index", std::max(1, opt_.nextFragmentIndex), 0);
+                    // The file has its timecode track already; made again it would take the number of the chapter track left out here.
+                    av_dict_set_int(&mo, "write_tmcd", 0, 0);
+                }
             }
             else
             {
@@ -758,8 +904,21 @@ namespace srup_video
             r = avformat_write_header(oc_, &mo);
             av_dict_free(&mo);
             if (r < 0) return Status::Error(Code::Mux, "The output file cannot be started (" + AvErrorText(r) + ").");
+            if (opt_.container == Container::Mp4)
+            {
+                // MP4 keeps a track's start in milliseconds (edit list), so what a resume reads back can be up to 1 ms early.
+                auto ms = [](AVRational tb) { return av_rescale_q(1, AVRational{1, 1000}, tb); };
+                if (opt_.videoUpTo != kNoTimestamp) opt_.videoUpTo += ms(vst_->time_base);
+                for (auto& c : copies_)
+                    if (c.upTo != kNoTimestamp) c.upTo += ms(c.out->time_base);
+            }
             for (auto& c : copies_)
+            {
                 if (c.upTo != kNoTimestamp) c.lastDts = c.upTo;
+                if (!c.opening) continue;
+                c.opening = OutPacket(c, c.opening.get());
+                if (!c.opening) return Status::Error(Code::Internal, "Out of memory.");
+            }
 
             pieceTicks_ = std::max<int64_t>(1, av_rescale_q(int64_t(std::llround(opt_.pieceSeconds * 1000.0)), AVRational{1, 1000}, encTimeBase_));
             return Status::Success();
@@ -845,7 +1004,7 @@ namespace srup_video
                         av_bsf_send_packet(bsf_, nullptr);
                         while (av_bsf_receive_packet(bsf_, pkt) >= 0)
                         {
-                            result = WriteVideoPacket(pkt);
+                            result = QueueVideoPacket(pkt);
                             av_packet_unref(pkt);
                             if (!result) break;
                         }
@@ -866,20 +1025,39 @@ namespace srup_video
                     }
                     while (av_bsf_receive_packet(bsf_, pkt) >= 0)
                     {
-                        result = WriteVideoPacket(pkt);
+                        result = QueueVideoPacket(pkt);
                         av_packet_unref(pkt);
                         if (!result) break;
                     }
                 }
                 else
                 {
-                    result = WriteVideoPacket(pkt);
+                    result = QueueVideoPacket(pkt);
                     av_packet_unref(pkt);
                 }
                 if (!result) break;
             }
             av_packet_free(&pkt);
+            if (flush && result) result = QueueVideoPacket(nullptr);
             return result;
+        }
+
+        // MP4: the muxer starts each fragment where the last frame of the one before ends. The encoders give no durations
+        // and the muxer would take the average one, which with a variable frame rate puts the first frame of a piece at a
+        // wrong time. So each packet is written when the next one has come, with the true distance as its duration.
+        Status WriterImpl::QueueVideoPacket(AVPacket* pkt)
+        {
+            if (opt_.container != Container::Mp4) return pkt ? WriteVideoPacket(pkt) : Status::Success();
+            PacketPtr last = std::move(held_);
+            if (pkt)
+            {
+                held_.reset(av_packet_alloc());
+                if (!held_) return Fail(Status::Error(Code::Internal, "Out of memory."));
+                av_packet_move_ref(held_.get(), pkt);
+                if (last && held_->dts != AV_NOPTS_VALUE && last->dts != AV_NOPTS_VALUE && held_->dts > last->dts)
+                    last->duration = held_->dts - last->dts;
+            }
+            return last ? WriteVideoPacket(last.get()) : Status::Success();
         }
 
         Status WriterImpl::WriteVideoPacket(AVPacket* pkt)
@@ -929,6 +1107,24 @@ namespace srup_video
                 if (!all && av_compare_ts((*best)->dts, st->time_base, ts, tb) > 0) break;
                 PacketPtr p = std::move(*best);
                 queued_.erase(best);
+                bool damaged = false;
+                for (auto& c : copies_)
+                    if (c.bsf && c.out->index == p->stream_index)
+                    {
+                        // After a resume the stream goes on without its first packet. With a channel table, which often only
+                        // that one has, the filter takes no other before it has seen it.
+                        if (c.first && (c.first->size != p->size || std::memcmp(c.first->data, p->data, size_t(p->size)) != 0) &&
+                            av_bsf_send_packet(c.bsf, c.first.get()) >= 0)
+                            av_bsf_receive_packet(c.bsf, c.first.get());
+                        c.first.reset();
+                        // One packet in, one out; a damaged header: the packet is dropped.
+                        damaged = av_bsf_send_packet(c.bsf, p.get()) < 0 || av_bsf_receive_packet(c.bsf, p.get()) < 0;
+                        if (c.out->codecpar->extradata_size > 0) // the header has the configuration already
+                            av_packet_side_data_remove(p->side_data, &p->side_data_elems, AV_PKT_DATA_NEW_EXTRADATA);
+                    }
+                if (damaged) continue;
+                for (auto& c : copies_)
+                    if (c.opening && c.out->index == p->stream_index && p->dts >= c.opening->dts) c.opening.reset();
                 Align(p.get());
                 int r = av_write_frame(oc_, p.get());
                 if (r < 0)
@@ -940,6 +1136,23 @@ namespace srup_video
             return Status::Success();
         }
 
+        // The MP4 muxer cannot write its header before it has seen a packet of each (E-)AC-3 track. Where that sound starts
+        // later than the first piece ends, its first packet goes into this piece, at its own time.
+        Status WriterImpl::WriteOpenings()
+        {
+            for (auto& c : copies_)
+            {
+                if (!c.opening) continue;
+                PacketPtr p = std::move(c.opening);
+                c.upTo = p->pts;
+                std::erase_if(queued_, [&](PacketPtr const& q) { return q->stream_index == p->stream_index && q->dts <= p->dts; });
+                Align(p.get());
+                int r = av_write_frame(oc_, p.get());
+                if (r < 0) return Fail(Status::Error(Code::Mux, "Copying a packet failed (" + AvErrorText(r) + ")."));
+            }
+            return Status::Success();
+        }
+
         Status WriterImpl::Cut()
         {
             Status s = WriteCopiesUpTo(prefixPts_, encTimeBase_, false);
@@ -947,6 +1160,8 @@ namespace srup_video
             int r = 0;
             if (opt_.container == Container::Mp4 && !headerOut_)
             {
+                s = WriteOpenings();
+                if (!s) return s;
                 r = av_write_frame(oc_, nullptr); // delay_moov: the first flush writes only the moov
                 headerOut_ = true;
             }
@@ -956,13 +1171,36 @@ namespace srup_video
                 Status e = sink_.Error();
                 return Fail(!e.Ok() ? e : Status::Error(Code::Mux, "Ending a piece failed (" + AvErrorText(r) + ")."));
             }
+            // The muxer would start each track's next fragment where the last one ended. After a gap in the sound that is too
+            // early: with frag_discont, which holds for one fragment, it starts at its first packet's own time.
+            if (opt_.container == Container::Mp4) av_opt_set(oc_->priv_data, "movflags", "+frag_discont", 0);
             avio_flush(oc_->pb);
+            // The MP4 muxer does not report that it could not write its header. Without one no piece can be read.
+            if (!sink_.PieceReady())
+            {
+                Status e = sink_.Error();
+                return Fail(!e.Ok() ? e : Status::Error(Code::Mux, "The output file cannot be started: a sound track does not fit into an MP4. Choose MKV."));
+            }
             s = sink_.Commit();
             if (!s) return Fail(s);
             sink_.CountPiece();
             lastCutPts_ = prefixPts_;
             lastPieceVideoPts_ = prefixPts_ + originVideo_;
             return Status::Success();
+        }
+
+        PacketPtr WriterImpl::OutPacket(Copy const& c, AVPacket const* packet) const
+        {
+            PacketPtr p(av_packet_clone(packet));
+            if (!p) return p;
+            if (p->dts == AV_NOPTS_VALUE) p->dts = p->pts;
+            if (p->pts == AV_NOPTS_VALUE) p->pts = p->dts;
+            p->pts -= c.origin;
+            p->dts -= c.origin;
+            av_packet_rescale_ts(p.get(), c.sourceTimeBase, c.out->time_base);
+            p->stream_index = c.out->index;
+            p->pos = -1;
+            return p;
         }
 
         Status WriterImpl::CopyPacket(AVPacket const* packet, int32_t sourceStream)
@@ -974,17 +1212,27 @@ namespace srup_video
                 if (x.source == sourceStream) c = &x;
             if (!c) return Status::Success();
             if (packet->pts == AV_NOPTS_VALUE && packet->dts == AV_NOPTS_VALUE) return Status::Success();
-            PacketPtr p(av_packet_clone(packet));
+            PacketPtr p = OutPacket(*c, packet);
             if (!p) return Fail(Status::Error(Code::Internal, "Out of memory."));
-            if (p->dts == AV_NOPTS_VALUE) p->dts = p->pts;
-            if (p->pts == AV_NOPTS_VALUE) p->pts = p->dts;
-            p->pts -= c->origin;
-            p->dts -= c->origin;
-            av_packet_rescale_ts(p.get(), c->sourceTimeBase, c->out->time_base);
-            p->stream_index = c->out->index;
-            p->pos = -1;
+            // A resume's seek can start over from further back, before any frame has come: what it gives now takes the place of
+            // what is queued, which can begin with a cut packet (sound in a TS or VOB is put together from the seek point on).
+            if (opt_.append && lastFedPts_ == kNoTimestamp && c->lastDts != kNoTimestamp && p->dts < c->lastDts)
+            {
+                std::erase_if(queued_, [&](PacketPtr const& q) { return q->stream_index == p->stream_index && q->dts >= p->dts; });
+                c->lastDts = c->upTo;
+            }
             // Given again after a seek, already in the file (resume), or not moving forward: dropped.
-            if (c->lastDts != kNoTimestamp && p->dts <= c->lastDts) return Status::Success();
+            if (c->lastDts != kNoTimestamp && p->dts < c->lastDts) return Status::Success();
+            if (p->dts == c->lastDts)
+            {
+                // MKV may hold several packets with one timestamp (TrueHD has 1200 a second, MKV's clock is 1 ms): only the
+                // same one again is dropped. A seek comes before any frame, so what it gives again is still queued.
+                if (!(oc_->oformat->flags & AVFMT_TS_NONSTRICT)) return Status::Success();
+                for (auto const& q : queued_)
+                    if (q->stream_index == p->stream_index && q->dts == p->dts && q->size == p->size &&
+                        std::memcmp(q->data, p->data, size_t(p->size)) == 0)
+                        return Status::Success();
+            }
             if (c->upTo != kNoTimestamp && p->pts <= c->upTo) return Status::Success();
             c->lastDts = p->dts;
             queued_.push_back(std::move(p));
@@ -1008,6 +1256,8 @@ namespace srup_video
             avio_flush(oc_->pb);
             s = sink_.Commit();
             if (!s) return Fail(s);
+            if (prefixPts_ != kNoTimestamp && !sink_.HasPieces())
+                return Fail(Status::Error(Code::Mux, "The resumed part of the video could not be written."));
             if (prefixPts_ != kNoTimestamp) lastPieceVideoPts_ = prefixPts_ + originVideo_;
             closed_ = true;
             sink_.Close();

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,7 @@ namespace srup_video::detail
         int64_t videoFrames = 0;             // video samples in the whole pieces
         std::vector<int64_t> trackShift;     // MP4: per track (file order), what the edit list adds to the media
                                              // times, in the track's time scale (empty edits less the media start)
+        std::map<uint32_t, size_t> lastPieceOf; // MP4: per track ID, the last piece with a sample of it
         bool finished = false;               // a finished file: an MP4 no longer fragmented (finished hybrid), an MKV
                                              // whose segment size is written
     };
@@ -39,16 +41,22 @@ namespace srup_video::detail
         struct Stream
         {
             int index = -1;
+            int id = 0; // MP4: the track ID
             bool video = false;
+            bool attachment = false; // has no packets
             Rational timeBase;
             int64_t lastPts = kNoTimestamp; // largest pts in the pieces read; kNoTimestamp if none
         };
         std::vector<Stream> streams;           // the file's streams in order
-        int64_t tailFirstVideoDts = kNoTimestamp; // video stream time base: first video packet of the pieces read
+        int64_t firstVideoPts = kNoTimestamp;  // video stream time base: smallest video pts in the pieces read
         Rational videoTimeBase;
     };
-    // Reads the last `pieces` whole pieces (with the header) through libavformat, no decoding.
-    Status ReadTail(std::wstring const& path, Container c, PieceScan const& scan, size_t pieces, TailFacts& out);
+    // Reads the whole pieces from `first` up to but not including `end` (with the header) through libavformat, no decoding.
+    Status ReadTail(std::wstring const& path, Container c, PieceScan const& scan, size_t first, size_t end, TailFacts& out);
+    // How far each copied stream got, as timestamps in its own time base. `tail` holds the pieces from `first` to the
+    // last. A stream that has nothing there is looked for further back; kNoTimestamp when the file has nothing of it.
+    Status CopiedUpTo(std::wstring const& path, Container c, PieceScan const& scan, TailFacts const& tail, size_t first, size_t copies,
+                      std::vector<int64_t>& out);
 
     // Cuts a file to `size` bytes.
     Status TruncateFile(std::wstring const& path, uint64_t size);

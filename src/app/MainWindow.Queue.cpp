@@ -127,10 +127,19 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Expands the paths on the thread pool (a folder can hold thousands of files) and applies the result on the UI
-    // thread. A newer add makes an unfinished scan stop and its result be dropped.
+    // thread. A newer add makes an unfinished scan stop and its result be dropped; one that joins the queue waits for it
+    // instead (NextAdd), so that files handed over one after the other all arrive, each hand-over judged on its own.
     fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
+        append = append || m_running;
+        if (append && m_scanning)
+        {
+            m_addsWaiting.push_back(std::move(paths));
+            co_return;
+        }
+        if (!append) m_addsWaiting.clear();
+        m_scanning = true;
         auto weak = get_weak();
         auto generation = m_addGeneration;
         uint64_t const mine = ++*generation;
@@ -151,11 +160,13 @@ namespace winrt::SRUpscale::implementation
                 if (generation->load() != mine) co_return;
                 if (d.state == SRUP_RECORD_VALID || d.state == SRUP_RECORD_NEWER)
                 {
-                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine]() mutable {
+                    dispatcher.TryEnqueue([weak, d = std::move(d), generation, mine, append]() mutable {
                         auto self = weak.get();
                         if (!self || generation->load() != mine) return;
+                        self->m_scanning = false;
                         self->RunStatusText().Text(L"");
-                        self->OnResultDropped(std::move(d));
+                        self->OnResultDropped(std::move(d), append);
+                        self->NextAdd();
                     });
                     co_return;
                 }
@@ -167,9 +178,19 @@ namespace winrt::SRUpscale::implementation
         dispatcher.TryEnqueue([weak, plan, paths = std::move(paths), generation, mine, append] {
             auto self = weak.get();
             if (!self || generation->load() != mine) return;
+            self->m_scanning = false;
             self->RunStatusText().Text(L"");
             self->ApplyPlan(std::move(*plan), paths, append);
+            self->NextAdd();
         });
+    }
+
+    void MainWindow::NextAdd()
+    {
+        if (m_addsWaiting.empty()) return;
+        std::vector<std::wstring> paths = std::move(m_addsWaiting.front());
+        m_addsWaiting.pop_front();
+        AddPaths(std::move(paths), true);
     }
 
     void MainWindow::ApplyPlan(AddPlan&& plan, std::vector<std::wstring> const& paths, bool append)
@@ -199,6 +220,7 @@ namespace winrt::SRUpscale::implementation
         // Tree copies found beside their sources were not scanned: said in the status line, ahead of the estimate,
         // until the next add or run.
         m_scanNote.clear();
+        m_runNote.clear();
         if (!plan.copies.empty())
             m_scanNote = plan.copies.size() == 1 ? std::wstring(StrF(L"StatusCopyLeftOut", {FileName(plan.copies.front())}))
                                                  : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));
@@ -211,6 +233,7 @@ namespace winrt::SRUpscale::implementation
             ClosePlayer();
             m_videoSources.clear();
             StopPreview();
+            StopColoring();
             m_work.clear(); // the tiles of the files replaced
             m_sizeById.clear();
             m_current = 0;
@@ -221,6 +244,7 @@ namespace winrt::SRUpscale::implementation
         else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
         UpdateQueueSummary();
         UpdateRunEstimate();
+        LoadForFiles();
     }
 
     void MainWindow::OnIncludeSkippedClick(IInspectable const&, RoutedEventArgs const&)
@@ -229,6 +253,7 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         if (m_current == 0 && !added.empty()) ShowItem(added.front());
         UpdateQueueSummary();
+        LoadForFiles();
     }
 
     // ---- the queue list ----------------------------------------------------------------------------------------
@@ -243,11 +268,21 @@ namespace winrt::SRUpscale::implementation
         case ItemState::Waiting: return Str(L"QueueStateWaiting");
         case ItemState::Decoding: return Str(L"QueueStateDecoding");
         case ItemState::Decoded: return Str(L"QueueStateDecoded");
-        case ItemState::Running: return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
+        case ItemState::Running:
+            if (ColorRun const* c = PassOf(item.id); c && (item.tileDone == 0 || item.tileDone == item.tileCount))
+            {
+                Adapters::Entry const* const adapter = m_adapters->Find(c->adapter);
+                return Str(adapter && adapter->info.kind == SRUP_ADAPTER_TONE ? L"QueueStateTones" : L"QueueStateRestoring");
+            }
+            if (ColorRun const* c = ColoringOf(item.id))
+                return c->done < 1 ? Str(L"QueueStateColoring") : StrF(L"QueueStateColoringTile", {std::to_wstring(c->done - 1), std::to_wstring(c->total - 1)});
+            return StrF(L"QueueStateTile", {std::to_wstring(item.tileDone), std::to_wstring(item.tileCount)});
         case ItemState::Saving: return Str(L"QueueStateSaving");
         case ItemState::Saved:
         {
-            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : m_dropped.count(item.id) ? L"QueueStateRestored" : L"QueueStateSaved");
+            auto const dropped = m_dropped.find(item.id);
+            bool const restored = dropped != m_dropped.end() && SamePath(dropped->second.path, item.outputPath);
+            hstring state = Str(item.doneEarlier ? L"QueueStateDoneEarlier" : restored ? L"QueueStateRestored" : L"QueueStateSaved");
             if (!item.detail.empty()) state = StrF(L"QueueStateWithNote", {std::wstring(state), item.detail}); // Auto: "1152 x 768, faithful"
             return item.error.empty() ? state : StrF(L"QueueStateWithNote", {std::wstring(state), item.error}); // a sidecar not copied
         }
@@ -493,6 +528,7 @@ namespace winrt::SRUpscale::implementation
                 m_pipeline.Removed(id);
                 m_sizeById.erase(id);
                 if (id == m_previewItem) StopPreview();
+                StopColoringOf(id);
                 m_work.erase(id);
                 if (id == m_playerItem) ClosePlayer();
                 m_videoSources.erase(id);
@@ -515,6 +551,7 @@ namespace winrt::SRUpscale::implementation
         m_pipeline.Removed(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
+        StopColoringOf(id);
         m_work.erase(id);
         if (id == m_playerItem) ClosePlayer();
         m_videoSources.erase(id);
@@ -551,8 +588,10 @@ namespace winrt::SRUpscale::implementation
         if (previous != id)
         {
             if (previous == m_previewItem) StopPreview();
+            StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
             ReleaseWork(previous);
         }
+        ResetHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
