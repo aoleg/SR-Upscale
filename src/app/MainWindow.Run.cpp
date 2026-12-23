@@ -2009,15 +2009,29 @@ namespace winrt::SRUpscale::implementation
                 signature += L"|p" + std::to_wstring(reinterpret_cast<uintptr_t>(made == work->fields.end() ? nullptr : made->second.get()));
             }
         }
-        if (signature == m_afterSignature) return;
+        // All tiles, and no colours to come but an adapter's, which are brought up to date when their step goes on.
+        bool const all = work && work->job->TilesDone() == work->job->Grid().tile_count && !work->overlayPending && !PassOf(m_current) &&
+                         (colors.empty() || colors == L",c" || colors.starts_with(L",l"));
+        auto canKeep = [&] { return all && (!ComposedTogether(m_current) || m_afterStatsTiles == work->job->Grid().tile_count); };
+        if (signature == m_afterSignature)
+        {
+            m_afterWhole = canKeep();
+            if (m_afterWhole) m_afterJob = work->job;
+            return;
+        }
         // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
         bool const keep = work && !base.empty() && base == m_afterBase;
         if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
         // The same while an adapter's pass is to come, a fraction of a second.
         if (keep && m_after && PassOf(m_current)) return;
+        // The side shown is kept, and one of the settings as they are now is there again at once.
+        KeepSide();
+        if (work && TakeSide(signature, place, base, *work)) return;
+        m_afterWhole = false; // until it is made
         // Only Restore colors or Sharpen changed: the side before them is still good, and recoloured at once.
         std::wstring const plainKey = base.empty() ? std::wstring() : base + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
+        if (plainKey != m_plainKey && m_afterPlain.use_count() > 1) m_afterPlain = nullptr; // a kept side's: not written over
         m_plainKey = o.colorRestore != ColorRestoreMode::Never ? plainKey : std::wstring(); // what the patches from now on keep
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
         bool const colorsOnly = recolor && sharpKey == m_sharpKey;
@@ -2030,6 +2044,8 @@ namespace winrt::SRUpscale::implementation
         {
             ++*m_afterGeneration; // the recolouring before it stops
             PostRecolor(true);
+            m_afterWhole = canKeep();
+            if (m_afterWhole) m_afterJob = work->job;
             return;
         }
         ResyncAfter(keep || whole, recolor);
@@ -2040,6 +2056,7 @@ namespace winrt::SRUpscale::implementation
         ++*m_afterGeneration;
         if (m_composer) m_composer->Clear();
         m_patchesDue = 0;
+        m_recolorAll = false;
         m_afterStats = std::make_shared<ColorStats>();
         m_afterStatsTiles = 0;
         if (!keepShown || !m_after)
@@ -2096,8 +2113,13 @@ namespace winrt::SRUpscale::implementation
         if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
         srup_grid const& g = it->second.job->Grid();
         if (g.tile_count < 2 || it->second.job->TilesDone() < g.tile_count) return;
+        if (ComposedTogether(id)) ResyncAfter(true);
+    }
+
+    bool MainWindow::ComposedTogether(uint64_t id)
+    {
         ModelFile const* model = SelectedModel();
-        if (OptionsFor(id).colorFix == ColorFix::AdaIN || (model && model->info.variant == SRUP_VARIANT_FLASH)) ResyncAfter(true);
+        return OptionsFor(id).colorFix == ColorFix::AdaIN || (model && model->info.variant == SRUP_VARIANT_FLASH);
     }
 
     // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown, over
@@ -2213,7 +2235,7 @@ namespace winrt::SRUpscale::implementation
         double const reduction = m_shownReduction;
         int32_t const threads = Ctx().settings.threadCount;
         bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while Restore colors is on
-        if (withPlain) m_patchesDue += int64_t(changed.size());
+        m_patchesDue += int64_t(changed.size());
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
                           generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain]() mutable {
             if (current->load() != generation) return;
@@ -2230,6 +2252,7 @@ namespace winrt::SRUpscale::implementation
                     if (current->load() != generation) return;
                     auto patch = std::make_shared<AfterPatch>();
                     if (!ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok() || current->load() != generation) continue;
+                    patch->due = true;
                     dispatcher.TryEnqueue([weak, patch, generation] {
                         if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
                     });
@@ -2254,13 +2277,24 @@ namespace winrt::SRUpscale::implementation
             m_afterPlain = nullptr;
             m_renderer->SetAfter(m_after);
         }
+        else if (std::any_of(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.after == m_after; }))
+        {
+            // Kept for its version: what changes now goes into a copy.
+            auto copy = std::make_shared<ImagePyramid>();
+            if (CopyPyramid(*m_after, *copy))
+            {
+                m_after = copy;
+                m_renderer->ReplaceAfter(copy);
+            }
+            else std::erase_if(m_sides, [&](AfterSide const& s) { return s.after == m_after; });
+        }
         HostImage& level = m_after->levels[0];
         if (patch.x + patch.w > level.w || patch.y + patch.h > level.h) return;
         for (uint32_t y = 0; y < patch.h; ++y)
             std::memcpy(level.Row(patch.y + y) + size_t(patch.x) * 4, patch.bgra.data() + size_t(y) * patch.w * 4, size_t(patch.w) * 4);
+        if (patch.due) --m_patchesDue;
         if (!patch.plain.empty())
         {
-            --m_patchesDue;
             if (!m_afterPlain || m_afterPlain->w != level.w || m_afterPlain->h != level.h)
             {
                 auto plain = std::make_shared<HostImage>();
@@ -2273,6 +2307,7 @@ namespace winrt::SRUpscale::implementation
         UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         m_renderer->InvalidateAfter(patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         RequestRender();
+        if (m_patchesDue == 0 && std::exchange(m_recolorAll, false)) PostRecolor(true);
     }
 
     // Operations changed (Fidelity, Color fix, Sharpen, Restore colors): reapplied at once to the tiles held, with no GPU pass;

@@ -37,6 +37,7 @@ namespace srup_app
         // The upscaled side: a pyramid whose level 0 is drawn over the whole displayed image, transparent where nothing
         // is computed yet (the source shows there). nullptr: the "after" side shows the source too.
         void SetAfter(std::shared_ptr<ImagePyramid const> after);
+        void ReplaceAfter(std::shared_ptr<ImagePyramid const> copy); // the same pixels in other memory
         // What the "after" side shows where nothing is computed yet, in place of the source: the source with the colours to
         // come (`region` of it fills the displayed image). nullptr: the source.
         void SetAfterSource(std::shared_ptr<ImagePyramid const> source, SourceRect region);

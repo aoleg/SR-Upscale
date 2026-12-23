@@ -150,6 +150,8 @@ namespace srup_app
         DropLayer(kAfterLayer);
     }
 
+    void ViewRenderer::ReplaceAfter(std::shared_ptr<ImagePyramid const> copy) { m_after = std::move(copy); }
+
     void ViewRenderer::SetAfterSource(std::shared_ptr<ImagePyramid const> source, SourceRect region)
     {
         m_afterSource = std::move(source);

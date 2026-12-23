@@ -30,6 +30,14 @@ namespace winrt::SRUpscale::implementation
         // A colour step that was stopped: the engine's sums, and the viewer's colours.
         uint64_t PartBytes(srup_grid const& g) { return uint64_t(g.output_width) * uint64_t(g.output_height) * 20; }
 
+        // The side on screen with its reduced levels, and what the colours are laid on.
+        uint64_t SideBytes(ImagePyramid const& after, HostImage const* plain)
+        {
+            uint64_t bytes = plain ? uint64_t(plain->stride) * plain->h : 0;
+            for (HostImage const& level : after.levels) bytes += uint64_t(level.stride) * level.h;
+            return bytes;
+        }
+
         uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return uint64_t(tiles) * uint64_t(g.tile_width) * uint64_t(g.tile_height) * 6; }
     }
 
@@ -104,8 +112,49 @@ namespace winrt::SRUpscale::implementation
         return back;
     }
 
+    // The "after" side on screen, before another state of the settings takes its place: kept when it is whole.
+    void MainWindow::KeepSide()
+    {
+        if (!m_afterWhole || !m_after || m_patchesDue != 0 || m_afterSignature.empty() || m_afterJob.expired() || !KeepsVersions(m_current)) return;
+        auto it = m_work.find(m_current);
+        std::shared_ptr<EngineJob> const job = m_afterJob.lock();
+        // of this picture, not of the one shown before it
+        if (it == m_work.end() || (it->second.job != job && std::none_of(it->second.kept.begin(), it->second.kept.end(), [&](Version const& v) { return v.job == job; })))
+            return;
+        std::erase_if(m_sides, [&](AfterSide const& s) { return s.signature == m_afterSignature; });
+        m_sides.push_back({m_afterSignature, m_plainKey, m_sharpKey, m_afterJob, m_after, m_plainKey.empty() ? nullptr : m_afterPlain});
+        TrimVersions();
+    }
+
+    bool MainWindow::TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w)
+    {
+        auto const found = std::find_if(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.signature == signature && s.job.lock() == w.job; });
+        if (found == m_sides.end() || !m_renderer) return false;
+        AfterSide side = std::move(*found);
+        m_sides.erase(found);
+        ++*m_afterGeneration;
+        if (m_composer) m_composer->Clear();
+        m_patchesDue = 0;
+        m_recolorAll = false;
+        m_afterStats = std::make_shared<ColorStats>();
+        m_afterStatsTiles = w.job->Grid().tile_count;
+        m_after = std::move(side.after);
+        m_afterPlain = std::move(side.plain);
+        m_afterSignature = signature;
+        m_afterPlace = place;
+        m_afterBase = base;
+        m_plainKey = std::move(side.plainKey);
+        m_sharpKey = std::move(side.sharpKey);
+        m_afterWhole = true;
+        m_afterJob = w.job;
+        m_renderer->SetAfter(m_after);
+        RequestRender();
+        return true;
+    }
+
     void MainWindow::DropVersions()
     {
+        m_sides.clear();
         Adapters::Entry const* const adapter = SelectedAdapter();
         for (auto& [id, w] : m_work)
         {
@@ -133,11 +182,13 @@ namespace winrt::SRUpscale::implementation
     // The earlier versions the setting and the memory allow, the oldest going first. The memory: what the picture shown can still
     // need must be free, and beside it an eighth of the RAM (at least 2 GB) for the system and other programs. Looked at whenever
     // a version is added, at every tile, before a model is loaded (`besides`: what that takes), and every two seconds as long as
-    // there are any. The colour steps of the picture shown that were stopped, for another adapter, go last.
+    // there are any. The sides kept for the screen go first: they can be made again without the card. The colour steps of the
+    // picture shown that were stopped, for another adapter, go last.
     void MainWindow::TrimVersions(uint64_t besides)
     {
         auto it = m_work.find(m_current);
-        if (it == m_work.end() || (it->second.kept.empty() && it->second.parts.empty()))
+        auto none = [&] { return it->second.kept.empty() && it->second.parts.empty() && m_sides.empty(); };
+        if (it == m_work.end() || none())
         {
             if (m_versionTimer) m_versionTimer.Stop();
             return;
@@ -145,11 +196,17 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = it->second;
         size_t const most = size_t(std::max(0, Ctx().settings.earlierVersions));
         if (w.kept.size() > most) w.kept.erase(w.kept.begin(), w.kept.end() - std::ptrdiff_t(most));
+        if (m_sides.size() > most) m_sides.erase(m_sides.begin(), m_sides.end() - std::ptrdiff_t(most));
         HostMemory const memory = ReadHostMemory();
         if (memory.total)
         {
             uint64_t const wanted = besides + HostMemoryToCome() + std::max<uint64_t>(memory.total / 8, 2ull << 30);
             uint64_t free = memory.free;
+            while (!m_sides.empty() && free < wanted)
+            {
+                free += SideBytes(*m_sides.front().after, m_sides.front().plain.get());
+                m_sides.erase(m_sides.begin());
+            }
             while (!w.kept.empty() && free < wanted)
             {
                 Version const& v = w.kept.front();
@@ -165,7 +222,8 @@ namespace winrt::SRUpscale::implementation
                     return std::none_of(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->part == p.second; });
                 });
         }
-        if (w.kept.empty() && w.parts.empty())
+        std::erase_if(m_sides, [](AfterSide const& s) { return s.job.expired(); });
+        if (none())
         {
             if (m_versionTimer) m_versionTimer.Stop();
             return;
