@@ -2103,7 +2103,7 @@ int heal_picture(const Opts& o, PhotoAdapter& a) {
     return 0;
 }
 
-// tone: recovers burnt-out and blocked tones of one picture with a tone adapter.
+// tone: generative recovery of blown-out highlights and clipped shadows in one picture with a tone adapter.
 int cmd_tone(const std::vector<std::string>& args) {
     const Opts o = parse_opts("tone", args, {}, {"model", "transformer", "vae", "adapter-vae", "int8", "gpu", "grey", "highlights", "shadows",
                                                  "dump", "reps"});
@@ -2688,10 +2688,11 @@ void usage() {
         "      --colorize with an adapter of the 4B model: the upscaler itself colours the finished result, at its full\n"
         "      size, in about as many steps as the upscale has tiles; --adapter-vae (or --colorize-vae, its older name)\n"
         "      is needed when --vae is TAEF1.\n"
-        "      --tone: brings back the tones of burnt-out skies and blocked shadows with a tone adapter of the 4B model: one\n"
-        "      step on the source, whose changes are laid on the result; --tone-highlights and --tone-shadows (default 1)\n"
-        "      say how much. --grey: whether the photo is a black-and-white or toned one, which keeps its own tint (auto\n"
-        "      measures it). With --colorize the colours are chosen on the photo with its tones recovered in full.\n"
+        "      --tone: generative recovery of blown-out highlights and clipped shadows with a tone adapter of the 4B model:\n"
+        "      one step on the source, whose changes are laid on the result; --tone-highlights and --tone-shadows set the\n"
+        "      strength (default 1; 0 is off). --grey: whether the photo is a black-and-white or toned one, which keeps\n"
+        "      its own tint (auto measures it). With --colorize the colours are chosen on the photo with its tones\n"
+        "      recovered in full.\n"
         "      --restore: gives a faded photo its colours back with a restoration adapter, in the same way;\n"
         "      --keep-tint returns that share of the photo's own tint. Not together with --tone or --colorize.\n"
         "  srupscale-cli color <in> <out.png> --model <colour model.safetensors> [--gpu <index>|cpu] [--mode auto|always]\n"
@@ -2703,7 +2704,8 @@ void usage() {
         "  srupscale-cli tone <in> <out.png> --model <adapter.safetensors> --transformer <4B file> --vae <file>\n"
         "                    [--highlights 0..2] [--shadows 0..2] [--grey auto|yes|no] [--adapter-vae <official VAE>]\n"
         "                    [--int8 fused|dequant] [--gpu <index>] [--dump <f.safetensors>] [--reps N]\n"
-        "                    recovers burnt-out and blocked tones with a tone adapter of the 4B model (no upscaling)\n"
+        "                    generative recovery of blown-out highlights and clipped shadows with a tone adapter of the 4B\n"
+        "                    model (no upscaling)\n"
         "  srupscale-cli adapter-fields --model <adapter> --seen <a.png> --made <b.png> [--dump <f.safetensors>]\n"
         "                    [--apply <photo or upscale> <out.png>] [--photo <in.png>] [--seen-out <a.png>] [--grey auto|yes|no]\n"
         "                    [--highlights 0..2] [--shadows 0..2] [--weight 0..1] [--keep-tint 0..1]\n"
