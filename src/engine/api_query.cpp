@@ -431,6 +431,15 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
         r.weight_bytes = adapter_weight_bytes(st);
         r.first_long_side = a.recipe.first_long_side, r.tile_side = a.recipe.tile_side;
         r.tile_overlap = a.recipe.tile_overlap, r.min_long_side = a.recipe.min_long_side;
+        r.kind = static_cast<int32_t>(a.recipe.kind);
+        const ToneNumbers& t = a.recipe.tone;
+        const RestoreNumbers& g = a.recipe.restore;
+        std::vector<double> numbers;
+        if (a.recipe.kind == AdapterKind::Tone)
+            numbers = {t.from, t.to, double(t.radius), double(t.lay_radius), t.color_from, t.color_to};
+        if (a.recipe.kind == AdapterKind::Restore)
+            numbers = {double(g.steps), double(g.radius), g.eps, double(g.remainder), g.saturation};
+        std::transform(numbers.begin(), numbers.end(), r.numbers, [](double v) { return static_cast<float>(v); });
         write_struct(out, r);
         return SRUP_OK;
     });
@@ -463,6 +472,10 @@ srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width
         srup_adapter_info d;
         srup_adapter_info_init(&d);
         const srup_adapter_info i = read_struct(info, d);
+        if (i.kind != SRUP_ADAPTER_COLORIZE && i.first_long_side >= 16) {  // one pass, and no tiles
+            *count = 1;
+            return SRUP_OK;
+        }
         if (i.first_long_side < 16 || i.tile_side < 16 || i.tile_overlap < 1 || i.tile_overlap >= i.tile_side)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "info is not from srup_adapter_identify");
         AdapterRecipe r;
@@ -485,10 +498,12 @@ srup_status srup_estimate_adapter_memory(const srup_adapter_info* info, const sr
         srup_adapter_info d;
         srup_adapter_info_init(&d);
         const srup_file_info t = read_struct(transformer, srup_file_info{}), v = read_struct(vae, srup_file_info{});
-        r.device_weights += read_struct(info, d).weight_bytes;
+        const srup_adapter_info i = read_struct(info, d);
+        r.device_weights += i.weight_bytes;
         if (v.vae_layout == SRUP_VAE_TAEF1) r.device_weights += vae_device_bytes(false);  // the official one beside it
         const bool fused = t.precision == SRUP_PRECISION_INT8_CONVROT && int8 != SRUP_INT8_DEQUANT;
-        r.device_scratch = std::max(r.device_scratch, adapter_scratch_bytes(fused, kMaxTileOut, kMaxTileOut));
+        const int side = i.kind == SRUP_ADAPTER_COLORIZE ? kMaxTileOut : (std::clamp(i.first_long_side, 16, kMaxTileOut) + 15) / 16 * 16;
+        r.device_scratch = std::max(r.device_scratch, adapter_scratch_bytes(fused, side, side));
         r.device_total = r.device_weights + r.device_scratch + r.device_runtime + device_margin_bytes();
         write_struct(out, r);
         return SRUP_OK;

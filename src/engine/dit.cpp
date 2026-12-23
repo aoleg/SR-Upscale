@@ -297,7 +297,7 @@ void Transformer::set_adapter(const SafeTensors& st, const AdapterInfo& info) {
     clear_adapter();
     if (info_.flash) throw AdapterUnsupported("adapter: made for the 4B model, not for Flash");
     timestep_index(info.recipe.first_t);
-    timestep_index(info.recipe.tile_t);
+    if (info.recipe.two_passes()) timestep_index(info.recipe.tile_t);
     auto ad = std::make_unique<AdapterWeights>();
     size_t used = 0;
     // layers: the names of the layers this matrix is made of (one below the other), N outputs each, K inputs

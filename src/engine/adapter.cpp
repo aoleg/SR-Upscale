@@ -13,8 +13,17 @@ namespace {
 
 constexpr int kFormat = 1;
 constexpr const char* kArch = "kandinsky-imagesr-2.0-4b";
-constexpr const char* kTwoPass = "colorize-two-pass";
-constexpr int kTwoPassVersion = 1;
+
+struct KnownRecipe {
+    const char* name;
+    AdapterKind kind;
+    int version;  // the newest this program runs
+};
+constexpr KnownRecipe kRecipes[] = {
+    {"colorize-two-pass", AdapterKind::Colorize, 1},
+    {"tone-fields", AdapterKind::Tone, 1},
+    {"restore-guided", AdapterKind::Restore, 1},
+};
 
 std::string meta(const SafeTensors& st, const std::string& key) {
     const auto it = st.metadata().find(key);
@@ -77,11 +86,53 @@ AdapterRecipe read_recipe(const std::string& text) {
     AdapterRecipe r;
     Fields f(j, "recipe");
     r.name = f.text("name");
-    if (r.name != kTwoPass) unknown("the recipe \"" + r.name + "\" needs another version of the program");
+    const KnownRecipe* known = nullptr;
+    for (const KnownRecipe& k : kRecipes)
+        if (r.name == k.name) known = &k;
+    if (!known) unknown("the recipe \"" + r.name + "\" needs another version of the program");
+    r.kind = known->kind;
     r.version = f.whole("version", 1, 1 << 20);
-    if (r.version > kTwoPassVersion)
+    if (r.version > known->version)
         unknown("version " + std::to_string(r.version) + " of the recipe \"" + r.name + "\" needs a newer version of the program");
     r.strength = static_cast<float>(f.number("strength", 0.0, 4.0));
+    if (!r.two_passes()) {
+        Fields pass(f.get("pass"), "recipe.pass");
+        r.first_t = static_cast<float>(pass.number("t", 1e-6, 1.0));
+        r.first_long_side = pass.whole("long_side", 256, kFitCeiling);
+        pass.done();
+    }
+    if (r.kind == AdapterKind::Tone) {
+        // two numbers between which something fades in
+        auto between = [](const char* key, Fields& g, double& from, double& to) {
+            from = g.number("from", 0.0, 50.0), to = g.number("to", 0.0, 50.0);
+            if (!(to > from)) unknown(std::string("recipe.") + key + ".to must be above " + key + ".from");
+        };
+        Fields changes(f.get("changes"), "recipe.changes");
+        between("changes", changes, r.tone.from, r.tone.to);
+        r.tone.radius = changes.whole("radius", 1, 64);
+        changes.done();
+        Fields lay(f.get("lay"), "recipe.lay");
+        r.tone.lay_radius = lay.whole("radius", 1, 16);
+        lay.done();
+        Fields color(f.get("color"), "recipe.color");
+        between("color", color, r.tone.color_from, r.tone.color_to);
+        color.done();
+        f.done();
+        return r;
+    }
+    if (r.kind == AdapterKind::Restore) {
+        Fields curve(f.get("curve"), "recipe.curve");
+        r.restore.steps = curve.whole("steps", 9, 129);
+        curve.done();
+        Fields guide(f.get("guide"), "recipe.guide");
+        r.restore.radius = guide.whole("radius", 4, 256);
+        r.restore.eps = guide.number("eps", 0.5, 50.0);
+        r.restore.remainder = guide.whole("remainder", 0, 64);
+        guide.done();
+        r.restore.saturation = f.number("saturation", 0.5, 2.0);
+        f.done();
+        return r;
+    }
     Fields first(f.get("first"), "recipe.first");
     r.first_t = static_cast<float>(first.number("t", 1e-6, 1.0));
     r.first_long_side = first.whole("long_side", 256, kFitCeiling);

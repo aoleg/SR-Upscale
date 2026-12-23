@@ -15,6 +15,7 @@
 
 #include "adapter.h"
 #include "adapter_colorize.h"
+#include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
 #include "api_objects.h"
@@ -1476,7 +1477,7 @@ srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const w
         Transformer& tr = *sl.up->transformer();
         try {
             tr.timestep_index(info.recipe.first_t);
-            tr.timestep_index(info.recipe.tile_t);
+            if (info.recipe.two_passes()) tr.timestep_index(info.recipe.tile_t);
         } catch (const std::exception& ex) {
             throw ApiError(SRUP_E_MISMATCH, std::string("the adapter does not go with this model file: ") + ex.what());
         }
@@ -1535,8 +1536,49 @@ void srup_adapter_run_options_init(srup_adapter_run_options* o) {
     o->focus_x = o->focus_y = -1;
 }
 
-static srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_adapter_run_options* opt,
-                            bool first_only, float* ab, size_t ab_count, srup_cancel* cancel) {
+namespace {
+
+// A run of the engine's adapter on the first device: fn(slot, the VAE to use, the gate it may release early), with the
+// checks, the memory and the attention kernel every such run has. size: the largest pass, from the recipe.
+extern "C++" template <typename Size, typename F>
+void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& size, F&& fn) {
+    BusyFlag eb(e->busy, "the engine");
+    e->busy_thread.store(GetCurrentThreadId());
+    if (e->abort.load()) throw Cancelled();
+    if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
+    if (!e->adapter) throw ApiError(SRUP_E_NOT_FOUND, "the engine has no adapter (srup_engine_set_adapter)");
+    const AdapterRecipe& recipe = e->adapter->recipe;
+    if (colorizing != (recipe.kind == AdapterKind::Colorize))
+        throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + e->adapter->id + "\" has the recipe \"" + recipe.name +
+                                            "\", which is not run this way");
+    const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
+    CancelScope cancel_scope(cf);
+    check_cancel(cf);
+    require_system_commit();
+
+    EngineSlot& sl = *e->slots[0];
+    select_device(sl.device);
+    const auto [w, h] = size(recipe);
+    // held until the first step is done: by then the working memory is allocated
+    GrowthGate gate(sl.device);
+    SpillGuard spill_guard;
+    try {
+        prepare_adapter_memory(*e, sl, w, h);
+        // always the same way, whatever the last upscale was asked for
+        std::string name;
+        Vae& vae = sl.color_vae ? *sl.color_vae : *sl.up->vae();
+        sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, &name));
+        vae.set_exact_input(false);
+        fn(sl, vae, gate);
+        sl.ran = true;
+    } catch (const CudaError& ce) {
+        if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
+        throw;
+    }
+}
+
+srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_adapter_run_options* opt,
+                     bool first_only, float* ab, size_t ab_count, srup_cancel* cancel) {
     return api_guard([&] {
         if (!e || !rgb || !ab) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb or ab is null");
         if (width < 1 || height < 1 || (!first_only && ab_count < static_cast<size_t>(2) * width * height))
@@ -1546,42 +1588,24 @@ static srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int
         const srup_adapter_run_options o = read_struct(opt, d);
         if (o.tiling != SRUP_TILING_FITTED && o.tiling != SRUP_TILING_GRID1024)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "colour runs use fitted tiles or the 1024 grid");
-        BusyFlag eb(e->busy, "the engine");
-        e->busy_thread.store(GetCurrentThreadId());
-        if (e->abort.load()) throw Cancelled();
-        if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
-        if (!e->adapter) throw ApiError(SRUP_E_NOT_FOUND, "the engine has no adapter (srup_engine_set_adapter)");
-        const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
-        CancelScope cancel_scope(cf);
-        check_cancel(cf);
-        require_system_commit();
-
-        EngineSlot& sl = *e->slots[0];
-        select_device(sl.device);
         AdapterColorizeOptions co;
         co.fixed_tiles = o.tiling == SRUP_TILING_GRID1024;
         co.first_only = first_only;
         co.focus_x = o.focus_x, co.focus_y = o.focus_y;
-        if (first_only) {
-            int fw = 0, fh = 0;
-            adapter_first_size(e->adapter->recipe, width, height, fw, fh);
-            if (ab_count < static_cast<size_t>(2) * fw * fh)
-                throw ApiError(SRUP_E_INVALID_ARGUMENT, "ab needs 2 floats for each pixel of srup_adapter_first_size");
-        }
-        const AdapterPlan plan = adapter_plan(e->adapter->recipe, width, height, co.fixed_tiles);
-        const bool first = first_only || plan.first_w * plan.first_h > plan.tile_w * plan.tile_h;
-        // held until the first tile is done: by then the working memory of both kinds of pass is allocated
-        GrowthGate gate(sl.device);
-        SpillGuard spill_guard;
-        try {
-            prepare_adapter_memory(*e, sl, first ? plan.first_w : plan.tile_w, first ? plan.first_h : plan.tile_h);
-            // always the same way, whatever the last upscale was asked for
-            std::string name;
-            Vae& vae = sl.color_vae ? *sl.color_vae : *sl.up->vae();
-            sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, &name));
-            vae.set_exact_input(false);
+        auto size = [&](const AdapterRecipe& r) {
+            if (first_only) {
+                int fw = 0, fh = 0;
+                adapter_first_size(r, width, height, fw, fh);
+                if (ab_count < static_cast<size_t>(2) * fw * fh)
+                    throw ApiError(SRUP_E_INVALID_ARGUMENT, "ab needs 2 floats for each pixel of srup_adapter_first_size");
+            }
+            const AdapterPlan plan = adapter_plan(r, width, height, co.fixed_tiles);
+            const bool first = first_only || plan.first_w * plan.first_h > plan.tile_w * plan.tile_h;
+            return first ? std::pair(plan.first_w, plan.first_h) : std::pair(plan.tile_w, plan.tile_h);
+        };
+        adapter_run(e, true, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate& gate) {
             co.on_step = [&](int done, int total) {
-                if (done > 1) gate.release();
+                if (done > 1) gate.release();  // the first tile is done: both kinds of pass have run
                 if (o.on_step) o.on_step(o.user, done, total);
             };
             if (o.on_colors)
@@ -1590,11 +1614,31 @@ static srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int
                     o.on_colors(o.user, &s);
                 };
             adapter_colorize(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, co, ab);
-            sl.ran = true;
-        } catch (const CudaError& ce) {
-            if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
-            throw;
-        }
+        });
+        return SRUP_OK;
+    });
+}
+
+}  // namespace
+
+srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t width, int32_t height, int32_t grey, float* seen,
+                                     float* made, size_t count, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e || !rgb || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, seen or made is null");
+        if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
+        auto size = [&](const AdapterRecipe& r) {
+            if (grey && r.kind != AdapterKind::Tone)
+                throw ApiError(SRUP_E_MISMATCH, "only a tone adapter may be shown a greyed photo");
+            int w = 0, h = 0;
+            adapter_first_size(r, width, height, w, h);
+            if (count < static_cast<size_t>(3) * w * h)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "seen and made need 3 floats for each pixel of srup_adapter_first_size");
+            return std::pair((w + 15) / 16 * 16, (h + 15) / 16 * 16);
+        };
+        adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
+            adapter_pass(*sl.up->transformer(), vae, e->adapter->recipe, rgb, width, height, grey != 0, seen, made,
+                         adapter_pass_dump);
+        });
         return SRUP_OK;
     });
 }
