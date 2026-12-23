@@ -827,6 +827,7 @@ struct PhotoAdapter {
     double load_s = 0, pass_s = 0, fields_s = 0;
     bool given() const { return !file.empty(); }
     bool tone() const { return info.kind == SRUP_ADAPTER_TONE; }
+    bool changes() const { return given() && (tone() ? highlights != 0 || shadows != 0 : weight != 0); }
 };
 
 // --grey auto|yes|no: whether the photo is a black-and-white or toned one (auto: the application's own measure).
@@ -1247,7 +1248,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     srup_blend_options_init(&bo);
     bo.mode = SRUP_BLEND_FINAL;
     std::vector<float> fres;  // with --tone, --restore or --colorize: the result in float, then rounded to 8 bits
-    const bool in_float = o.has("colorize") || photo.given();
+    const bool in_float = o.has("colorize") || photo.changes();  // with 0 asked for: the plain upscale, byte for byte
     if (in_float) {
         fres.resize(static_cast<size_t>(3) * H * W);
         bo.format = SRUP_FORMAT_RGB_F32;
