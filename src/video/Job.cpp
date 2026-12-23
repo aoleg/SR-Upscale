@@ -382,6 +382,11 @@ namespace srup_video
             Status s = Writer::Open(MakeWriterOptions(false), w);
             if (!s) return s;
             writer_ = std::move(w);
+            if (writer_->CopiedStreams().size() < copyStreams_.size())
+            {
+                copyStreams_ = writer_->CopiedStreams();
+                desc_.encodingNote += std::string(desc_.encodingNote.empty() ? "" : " ") + "A sound track that is empty in the source was left out.";
+            }
             // Back to the first frame now that the writer takes the copied packets (opening the reader read some).
             s = reader_->Seek(INT64_MIN / 2, SeekMode::AtOrAfter, pending_);
             if (!s) return s;
@@ -582,7 +587,11 @@ namespace srup_video
                 alreadyComplete_ = true; // finished, but the rename did not happen
                 return Status::Success();
             }
-            if (pos.scan.pieceStarts.empty()) return StartFresh(); // nothing whole was written: start again
+            if (pos.scan.pieceStarts.empty()) // nothing whole was written: start again
+            {
+                s = StartFresh();
+                return s ? WriteRecord() : s; // the streams copied can be fewer than an older version wrote down
+            }
 
             if (pos.scan.validEnd < pos.scan.fileSize)
             {

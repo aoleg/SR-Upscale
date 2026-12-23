@@ -222,6 +222,8 @@ namespace srup_video
         virtual uint64_t CommittedBytes() const = 0;
         virtual WriterIoStats Stats() const = 0; // any thread
         virtual std::string EncoderName() const = 0; // FFmpeg's name of the encoder opened ("h264_nvenc")
+        // The streams of copyStreams that are in the file. In MP4 an (E-)AC-3 track without any sound is left out.
+        virtual std::vector<int32_t> CopiedStreams() const = 0;
         virtual int64_t LastVideoPts() const = 0; // of the last frame in a written piece; kNoTimestamp before
         // Resume: whether the file already holds the frame with this source timestamp (options.videoUpTo).
         virtual bool AlreadyWritten(int64_t sourcePts) const = 0;
