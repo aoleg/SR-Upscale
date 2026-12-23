@@ -240,6 +240,7 @@ namespace winrt::SRUpscale::implementation
         }
         ProbeVideos(); // the videos added are read; those kept get their frame sources back
         RefreshQueueRows();
+        if (m_current == 0 && !m_queue.Items().empty()) NewPicture(); // files that join a queue leave the picture shown as it is
         if (replacing) ShowItem(m_queue.Items().empty() ? 0 : m_queue.Items().front().id);
         else if (m_current == 0 && !added.empty()) ShowItem(added.front()); // joined an empty queue
         UpdateQueueSummary();
@@ -251,6 +252,7 @@ namespace winrt::SRUpscale::implementation
     {
         auto added = m_queue.IncludeSkipped();
         RefreshQueueRows();
+        if (m_current == 0 && !added.empty()) NewPicture();
         if (m_current == 0 && !added.empty()) ShowItem(added.front());
         UpdateQueueSummary();
         LoadForFiles();
@@ -667,7 +669,7 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         // Auto: once the picture is prepared, its measured plan (the recipe depends on its pixels).
-        InputPlan plan = PlanInput(src, o);
+        InputPlan plan = PlanInput(src, StillOptions(m_current));
         if (auto w = m_work.find(m_current); w != m_work.end() && w->second.automatic && w->second.key == JobKey()) plan = w->second.plan;
         PixelSize const in = plan.input;
         PixelSize out = plan.result;

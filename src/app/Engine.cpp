@@ -82,16 +82,27 @@ namespace srup_app
     }
 
     std::shared_ptr<EngineJob> EngineJob::Create(EngineApi const& api, EngineImage image, srup_job_settings const& settings,
-                                                 EngineError& error)
+                                                 EngineError& error, std::shared_ptr<EngineJob> first)
     {
         std::shared_ptr<EngineJob> job(new EngineJob(api));
         error = CaptureError(api, api.srup_job_create(image.get(), &settings, &job->m_job));
         if (!error.Ok()) return {};
         job->m_image = std::move(image);
+        job->m_first = std::move(first);
         job->m_grid.size = sizeof(srup_grid);
         error = CaptureError(api, api.srup_job_get_grid(job->m_job, &job->m_grid));
         if (!error.Ok()) return {};
         return job;
+    }
+
+    std::shared_ptr<EngineJob> EngineJob::Planned(std::shared_ptr<EngineJob> const& first, EngineError& error)
+    {
+        std::shared_ptr<EngineJob> job(new EngineJob(first->m_api));
+        srup_grid const& g = first->m_grid;
+        job->m_first = first;
+        job->m_grid.size = sizeof(srup_grid);
+        error = CaptureError(first->m_api, first->m_api.srup_grid_compute_ex(g.output_width, g.output_height, 4, g.overlap, g.tiling, &job->m_grid));
+        return error.Ok() ? job : nullptr;
     }
 
     EngineJob::~EngineJob()
@@ -100,8 +111,8 @@ namespace srup_app
         if (m_job) m_api.srup_job_destroy(m_job);
     }
 
-    bool EngineJob::TileDone(int32_t index) const { return m_api.srup_job_tile_done(m_job, index) != 0; }
-    int32_t EngineJob::TilesDone() const { return m_api.srup_job_tiles_done(m_job); }
+    bool EngineJob::TileDone(int32_t index) const { return m_job && m_api.srup_job_tile_done(m_job, index) != 0; }
+    int32_t EngineJob::TilesDone() const { return m_job ? m_api.srup_job_tiles_done(m_job) : 0; }
 
     EngineError EngineJob::Blend(srup_blend_options const& options, srup_cancel* cancel) const
     {

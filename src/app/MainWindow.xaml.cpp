@@ -471,6 +471,7 @@ namespace winrt::SRUpscale::implementation
         int32_t const creativity = automatic ? o.buckets.creativity : o.creativity;
         CreativitySlider().Value(creativity);
         CreativityValueBox().Value(creativity);
+        FidelityRow().Visibility(Ctx().settings.showFidelity ? Visibility::Visible : Visibility::Collapsed); // Settings > Advanced
         FidelitySlider().Value(o.fidelity);
         FidelityValueBox().Value(o.fidelity);
         SharpenSlider().Value(automatic ? 0.0 : o.sharpen);
@@ -489,12 +490,12 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The scale buttons: the selected one, and those the model can do. Auto (training buckets) sets the scale of each
-    // picture itself: the buttons are greyed out with a note.
+    // picture itself: the buttons are greyed out with a note. 16x stands apart: 4x twice, for the pictures open now only.
     void MainWindow::UpdateScaleButtons()
     {
         auto const& o = Ctx().settings.options;
         bool const automatic = o.resize.mode == ResizeMode::Auto;
-        int32_t const sc = o.scale;
+        int32_t const sc = o.twice ? 0 : o.scale;
         ModelFile const* m = SelectedModel();
         Scale1Button().IsChecked(!automatic && sc == 1);
         Scale2Button().IsChecked(!automatic && sc == 2);
@@ -502,6 +503,8 @@ namespace winrt::SRUpscale::implementation
         Scale1Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 1)));
         Scale2Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 2)));
         Scale4Button().IsEnabled(!automatic && (!m || SupportsScale(m->info, 4)));
+        Scale16Button().IsChecked(!automatic && o.twice);
+        Scale16Button().IsEnabled(Scale4Button().IsEnabled());
         ScaleAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
         UpdatePaneSummaries();
     }
@@ -509,7 +512,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnScaleClick(IInspectable const& sender, RoutedEventArgs const&)
     {
         auto tag = unbox_value<hstring>(sender.as<FrameworkElement>().Tag());
-        Ctx().settings.options.scale = tag == L"1" ? 1 : tag == L"4" ? 4 : 2;
+        auto& o = Ctx().settings.options;
+        o.twice = tag == L"16" && !o.twice; // a second click: back to the scale before
+        if (tag != L"16") o.scale = tag == L"1" ? 1 : tag == L"4" ? 4 : 2;
         m_scaleNote.clear();
         UpdateScaleButtons();
         UpdateResizeUi();
@@ -909,6 +914,7 @@ namespace winrt::SRUpscale::implementation
         Ctx().Save();
         RefreshModelList();
         UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
+        SyncValueControls(); // Fidelity is shown or hidden
         OnJobOptionsChanged(); // overlap, the engine choices and the bucket settings make the tiles too
         RecheckVideoSizes();   // the encoder chosen there decides which sizes can be written
         UpdateVideoUi();       // the Videos group names the codec, container and encoder chosen there

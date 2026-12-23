@@ -44,13 +44,18 @@ namespace srup_app
     class EngineJob
     {
     public:
+        // `first`: for the second pass of 16x (TwoPasses.h), the job whose result `image` was made of.
         static std::shared_ptr<EngineJob> Create(EngineApi const& api, EngineImage image, srup_job_settings const& settings,
-                                                 EngineError& error);
+                                                 EngineError& error, std::shared_ptr<EngineJob> first = nullptr);
+        // The second pass until there is a first result to make it of: its grid, and no tile.
+        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error);
         ~EngineJob();
         EngineJob(EngineJob const&) = delete;
         EngineJob& operator=(EngineJob const&) = delete;
 
-        srup_job* Get() const { return m_job; }
+        srup_job* Get() const { return m_job; } // nullptr while planned
+        bool IsPlanned() const { return !m_job; }
+        EngineJob const* First() const { return m_first.get(); }
         EngineApi const& Api() const { return m_api; }
         srup_grid const& Grid() const { return m_grid; }
         EngineImage const& Image() const { return m_image; }
@@ -64,6 +69,7 @@ namespace srup_app
         EngineImage m_image; // the job copied it; kept for the PNG's metadata and the record's hash
         srup_job* m_job = nullptr;
         srup_grid m_grid{};
+        std::shared_ptr<EngineJob> m_first;
     };
 
     // The order of a preview run, changed while the run takes tiles from it (UI design 6.2: the engine asks for the

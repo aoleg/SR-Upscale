@@ -117,6 +117,9 @@ namespace winrt::SRUpscale::implementation
         void OnZoomModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSwapSidesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void PlaceSides();
+        void ShowSides(bool both);
+        void ToggleAfterOnly(); // a right-click: the upscaled side alone, or both again
+        void NewPicture();      // one was opened: what lasts only for the picture before it goes
         // The video player's controls (MainWindow.Player.cpp)
         void OnPlayClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFrameStepClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -272,6 +275,11 @@ namespace winrt::SRUpscale::implementation
         {
             srup_app::EngineImage input;               // after the pre-resize; the photo's own tones, whatever Recover tones does
             std::shared_ptr<srup_app::EngineJob> job;  // the tiles
+            // 16x (TwoPasses.h): the first pass, the same job as 4x has; `job` is the second then, only planned until the first
+            // has every tile (FirstWaits). Null otherwise.
+            std::shared_ptr<srup_app::EngineJob> first;
+            std::shared_ptr<srup_app::ImagePyramid const> firstView; // its result, shown where the second pass has no tile yet
+            bool secondFailed = false;                               // the second job could not be made: not again by itself
             // Recover tones comes before the upscale. The job is made for the adapter `toneId` ("": none); until that has made
             // its pass, `toned` is empty, and the job says only which tiles there will be: none is computed (JobWaits). Then
             // HealJob makes the job anew, of `input` with `toned` laid on as far as `options` say.
@@ -312,6 +320,7 @@ namespace winrt::SRUpscale::implementation
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
             srup_app::EngineImage source; // the file as the engine read it (hash, metadata)
             std::shared_ptr<Healing> healing;
+            std::shared_ptr<Healing> second; // 16x: the second pass's job being made, of the first's result
             bool preparing = false;
             std::wstring preparingKey;
             std::vector<std::function<void(bool)>> waiters;
@@ -343,6 +352,23 @@ namespace winrt::SRUpscale::implementation
         };
         std::wstring JobKey() const { return JobKey(m_current); }
         std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)
+        std::wstring JobKey(uint64_t id, srup_app::UpscaleOptions const& o) const;
+        // 16x: whether a file is made in two passes with the settings as they are, and the options that say so (off for a
+        // video and in Auto).
+        srup_app::UpscaleOptions StillOptions(uint64_t id) const;
+        bool Twice(uint64_t id) const { return StillOptions(id).twice; }
+        static bool FirstWaits(Version const& v) { return v.first && v.job && v.job->IsPlanned(); }
+        // The job whose result a colour adapter colours, and the one made of the picture itself: of 16x the first pass.
+        static std::shared_ptr<srup_app::EngineJob> const& FirstJob(Version const& v) { return v.first ? v.first : v.job; }
+        static int32_t TileCount(Version const& v) { return v.job->Grid().tile_count + (v.first ? v.first->Grid().tile_count : 0); }
+        static int32_t TilesHeld(Version const& v) { return v.job->TilesDone() + (v.first ? v.first->TilesDone() : 0); }
+        void MakeSecond(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
+        void OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<srup_app::EngineJob> const& job,
+                          std::shared_ptr<srup_app::ImagePyramid const> const& view, srup_app::EngineError const& e);
+        void PreviewFirst(uint64_t id);
+        void RunPreview(uint64_t id, std::shared_ptr<srup_app::EngineJob> job, std::vector<int32_t> wanted);
+        bool RoomForSecond(uint64_t id);
+        std::vector<int32_t> TilesNearView(uint64_t id, srup_app::EngineJob const& job, int32_t of) const; // `of`: output pixels to one of the job's
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
@@ -450,7 +476,7 @@ namespace winrt::SRUpscale::implementation
         bool PreviewColors(uint64_t id, ItemWork const& w, srup_app::ColorStep& color);
         std::wstring ColorState(uint64_t id, ItemWork const& w); // for the viewer's signature
         void SyncAfterSource();
-        void OnColorsChanged(srup_rect const& changed);
+        void OnColorsChanged(srup_rect changed);
         void WithColors(uint64_t id, std::function<void(srup_app::EngineError const&)> then);
         void UpdateColoringUi();
         winrt::hstring ColoringText(ColorRun const& c, std::wstring const& name, std::wstring const& left = {}) const;
@@ -462,7 +488,8 @@ namespace winrt::SRUpscale::implementation
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
-        bool CurrentGrid(srup_grid& grid) const;
+        // `first`: that of 16x's first pass, without tiles for another scale.
+        bool CurrentGrid(srup_grid& grid, srup_grid* first = nullptr) const;
         // Auto with a copy of the folder tree: a line in the copy's report (Report.h).
         void AppendReport(uint64_t id, char const* status, std::wstring const& note);
         static std::wstring AutoDetail(srup_app::InputPlan const& plan);
@@ -692,6 +719,7 @@ namespace winrt::SRUpscale::implementation
         // Earlier versions of the picture shown, undo and redo (MainWindow.Versions.cpp).
         bool KeepsVersions(uint64_t id);
         bool SwitchVersion(uint64_t id);
+        static bool Convert(Version& v, bool twice, std::wstring const& key); // 4x to 16x, or back
         void DropVersions();
         void TrimVersions(uint64_t besides = 0);
         // The "after" side of a state of the settings, whole, as it was when the settings changed: shown again as it is.
@@ -709,6 +737,7 @@ namespace winrt::SRUpscale::implementation
         bool TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w);
         bool ComposedTogether(uint64_t id);
         uint64_t HostMemoryToCome() const;
+        static uint64_t MemoryToCome(Version const& v); // what one upscale can still take, to its saved result
         // The settings an upscale of a still and its operations are made with: all that JobKey has, and the operations.
         struct SettingsStep
         {
@@ -877,6 +906,9 @@ namespace winrt::SRUpscale::implementation
         double m_shownReduction = 1;              // below 1 when the output is over what a graphics card shows in one piece
         winrt::com_ptr<BeforeAfterDivider> m_divider;
         bool m_holdBefore = false;                // B held: the "before" side everywhere
+        bool m_afterOnly = false;                 // the "after" side everywhere, after a right-click (ToggleAfterOnly)
+        bool m_twoSides = false;                  // there are two sides to compare (ShowSides)
+        uint64_t m_afterOnlyAt = 0;
         bool m_renderPending = false;
         winrt::event_token m_renderingToken{};
         bool m_viewPressed = false, m_viewMoved = false, m_viewDragging = false;
