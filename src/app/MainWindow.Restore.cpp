@@ -260,6 +260,9 @@ namespace winrt::SRUpscale::implementation
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
             actions.insert(actions.begin(), {StrF(L"MsgColorModelDownload", {DownloadName(*colorFile)}), [this, colorFile] { StartDownload(*colorFile); }});
+        else if (!colorFile && !(colorNote.empty() && toneNote.empty())) // not known here: the page is read when its list is opened
+            actions.insert(actions.begin(), {Str(L"ColorDownloadKandinsky"),
+                                             [this, group = colorNote.empty() ? PageGroup::Tones : PageGroup::None] { OpenSettings(true, false, group); }});
         ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() && toneNote.empty() ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 

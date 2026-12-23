@@ -74,11 +74,11 @@ namespace winrt::SRUpscale::implementation
         return m && m->info.variant == SRUP_VARIANT_4B && ColorizeDevice() >= 0;
     }
 
-    // The name of a colour entry that is not here: as the download list has it, else its id.
+    // The name of a colour or tone entry that is not here: as the page has it once that has been read, else its id.
     std::wstring MainWindow::MissingColorName(std::string const& id) const
     {
         DownloadFile const* f = FindDownload(id);
-        return f ? DownloadName(*f) : std::wstring(to_hstring(id));
+        return f ? PageRowName(*f) : std::wstring(to_hstring(id));
     }
 
     // The black-and-white measure that Auto weighs, measured now if the picture was prepared without it.

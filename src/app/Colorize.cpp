@@ -65,6 +65,12 @@ namespace srup_app
         }
     }
 
+    std::string SafetensorsMetadata(std::wstring const& path, std::string_view key)
+    {
+        JsonValue metadata;
+        return ReadMetadata(path, metadata) ? StringOf(metadata, key) : std::string();
+    }
+
     double ColorizeWeight(ColorRestoreMode mode, double residue)
     {
         if (mode == ColorRestoreMode::Never) return 0.0;
@@ -90,6 +96,24 @@ namespace srup_app
 
     Colorizers::~Colorizers() { Release(); }
 
+    bool Colorizers::Identify(std::wstring const& path, Entry& e, bool* newer)
+    {
+        JsonValue metadata;
+        if (!ReadMetadata(path, metadata) || StringOf(metadata, "srup.kind") != "colorize") return false;
+        // As the engine's loader has it (src/engine/colorize.cpp).
+        if (StringOf(metadata, "srup.format") != "1" || StringOf(metadata, "srup.arch") != "ddcolor-l")
+        {
+            if (newer) *newer = true;
+            return false;
+        }
+        e.path = path;
+        e.id = StringOf(metadata, "id");
+        e.name = StringOf(metadata, "name");
+        e.description = StringOf(metadata, "description");
+        if (e.name.empty()) e.name = e.id;
+        return !e.id.empty() && e.id.size() <= 63;
+    }
+
     size_t Colorizers::Scan(EngineApi const& api, std::wstring const& folder)
     {
         m_api = &api;
@@ -110,15 +134,8 @@ namespace srup_app
         for (auto const& n : names)
         {
             Entry e;
-            e.path = folder + n;
-            JsonValue metadata;
-            if (!ReadMetadata(e.path, metadata) || StringOf(metadata, "srup.kind") != "colorize") continue;
-            e.id = StringOf(metadata, "id");
-            e.name = StringOf(metadata, "name");
-            e.description = StringOf(metadata, "description");
-            if (e.name.empty()) e.name = e.id;
-            bool const duplicate = std::any_of(m_entries.begin(), m_entries.end(), [&](Entry const& o) { return o.id == e.id; });
-            if (e.id.empty() || e.id.size() > 63 || duplicate) continue;
+            if (!Identify(folder + n, e)) continue;
+            if (std::any_of(m_entries.begin(), m_entries.end(), [&](Entry const& o) { return o.id == e.id; })) continue;
             std::lock_guard<std::mutex> guard(m_lock); // a prediction holds an entry's path
             m_entries.push_back(std::move(e));
         }

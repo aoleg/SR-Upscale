@@ -146,15 +146,11 @@
   <data name="DownloadModelsButtonText.Text" xml:space="preserve"><value>Download models</value></data>
   <data name="DownloadModelsCommand" xml:space="preserve"><value>Download models...</value></data>
   <data name="DownloadNameBf16" xml:space="preserve"><value>BF16 model</value></data>
-  <data name="DownloadNameColorizeArtistic" xml:space="preserve"><value>Artistic colorizer</value></data>
-  <data name="DownloadNameColorizeNatural" xml:space="preserve"><value>Natural colorizer</value></data>
-  <data name="DownloadNameColorizeOldPhotos" xml:space="preserve"><value>Old photos colorizer</value></data>
   <data name="DownloadNameFlash" xml:space="preserve"><value>Flash model</value></data>
   <data name="DownloadNameInt8" xml:space="preserve"><value>INT8 model</value></data>
   <data name="DownloadNameTaef1" xml:space="preserve"><value>TAEF1 fast VAE</value></data>
   <data name="DownloadNameVae" xml:space="preserve"><value>VAE</value></data>
   <data name="DownloadNoteBf16" xml:space="preserve"><value>Full precision. For cards with 16 GB or more.</value></data>
-  <data name="DownloadNoteColorize" xml:space="preserve"><value>Colorizes black-and-white photos. Choose it under Color model.</value></data>
   <data name="DownloadNoteFlash" xml:space="preserve"><value>Faster, for quick jobs and video. Less detail than the full model.</value></data>
   <data name="DownloadNoteInt8" xml:space="preserve"><value>Recommended. Needs less graphics memory.</value></data>
   <data name="DownloadNoteNeeds" xml:space="preserve"><value>The {0} ({1}) is downloaded with it.</value></data>
@@ -307,6 +303,7 @@
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgPassFailed" xml:space="preserve"><value>The tones or colors could not be restored: {0}</value></data>
   <data name="MsgPassNoMemory" xml:space="preserve"><value>Not enough graphics memory to restore the tones or colors: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
+  <data name="MsgToneDownloaded" xml:space="preserve"><value>The {0} is downloaded: switch on Recover tones to use it.</value></data>
   <data name="MsgToneMissing" xml:space="preserve"><value> {0} is not installed: the tones are left as they are.</value></data>
   <data name="MsgToneNone" xml:space="preserve"><value> No adapter for tones is installed: they are left as they are.</value></data>
   <data name="MsgColoringFailed" xml:space="preserve"><value>The picture could not be colored: {0}</value></data>
@@ -430,6 +427,27 @@
   <data name="QueueStateResult" xml:space="preserve"><value>Upscaled result, original not found</value></data>
   <data name="QueueStateSaved" xml:space="preserve"><value>Saved</value></data>
   <data name="QueueStateSaving" xml:space="preserve"><value>Saving</value></data>
+  <data name="PageAll.Content" xml:space="preserve"><value>Select all</value></data>
+  <data name="PageButton.Content" xml:space="preserve"><value>Choose adapters and color models</value></data>
+  <data name="PageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Colors and tones for photos. The list comes from huggingface.co/aoleg/colorize.</value></data>
+  <data name="PageComing" xml:space="preserve"><value>Downloading</value></data>
+  <data name="PageDownload.Content" xml:space="preserve"><value>Download</value></data>
+  <data name="PageEmpty" xml:space="preserve"><value>There are no files for this version.</value></data>
+  <data name="PageFailed" xml:space="preserve"><value>The list could not be read: {0}. What is installed works as before.</value></data>
+  <data name="PageGroupKandinsky" xml:space="preserve"><value>Colorize with Kandinsky</value></data>
+  <data name="PageGroupRestore" xml:space="preserve"><value>Restore faded colors</value></data>
+  <data name="PageGroupSmall" xml:space="preserve"><value>Colorize, small models</value></data>
+  <data name="PageGroupTones" xml:space="preserve"><value>Recover tones</value></data>
+  <data name="PageInstalled" xml:space="preserve"><value>Installed</value></data>
+  <data name="PageLabel.Text" xml:space="preserve"><value>Adapters</value></data>
+  <data name="PageMarked" xml:space="preserve"><value>{0} selected, {1}.</value></data>
+  <data name="PageNameAdapter" xml:space="preserve"><value>{0} adapter</value></data>
+  <data name="PageNameColorModel" xml:space="preserve"><value>{0} color model</value></data>
+  <data name="PageNameColorizer" xml:space="preserve"><value>{0} colorizer</value></data>
+  <data name="PageNewer" xml:space="preserve"><value>A newer version of SR Upscale can use more files.</value></data>
+  <data name="PageReading" xml:space="preserve"><value>Reading the list…</value></data>
+  <data name="PageRefresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="PageRetry" xml:space="preserve"><value>Try again</value></data>
   <data name="QueueStateRestoring" xml:space="preserve"><value>Restoring colors</value></data>
   <data name="QueueStateTones" xml:space="preserve"><value>Recovering tones</value></data>
   <data name="QueueStateColoring" xml:space="preserve"><value>Coloring</value></data>

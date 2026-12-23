@@ -13,6 +13,7 @@
 #include "Gpus.h"
 #include "ImageDecode.h"
 #include "ModelCatalog.h"
+#include "ModelPage.h"
 #include "ModelsHost.h"
 #include "Restore.h"
 #include "RunPipeline.h"
@@ -65,7 +66,7 @@ namespace winrt::SRUpscale::implementation
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
-        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false, std::optional<srup_app::DownloadKind> wanted = {}); // `wanted`: chosen in the downloads
+        winrt::fire_and_forget OpenSettings(bool downloads, bool video = false, std::optional<srup_app::PageGroup> wanted = {}); // `wanted`: the list of adapters opened there
         void OnDownloadModelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&) { OpenSettings(true); }
 
         // Keyboard accelerators
@@ -173,7 +174,13 @@ namespace winrt::SRUpscale::implementation
         bool CatalogPending() const override { return m_scanPending; }
         bool Installed(srup_app::DownloadFile const& f) const override;
         std::optional<srup_app::Downloader::Status> DownloadState(srup_app::DownloadFile const& f) const override;
+        std::vector<srup_app::Downloader::Status> Downloads() const override
+        {
+            return m_downloader ? m_downloader->All() : std::vector<srup_app::Downloader::Status>{};
+        }
         srup_app::DownloadFile const* Needed(srup_app::DownloadFile const& f) const override;
+        srup_app::PageView const& Page() const override { return m_page; }
+        void ReadPage() override;
         void StartDownload(srup_app::DownloadFile const& f) override;
         void PauseDownload(srup_app::DownloadFile const& f) override;
         void CancelDownload(srup_app::DownloadFile const& f) override;
@@ -590,6 +597,9 @@ namespace winrt::SRUpscale::implementation
         srup_app::ModelCatalog m_catalog;
         bool m_scanPending = false;
         std::unique_ptr<srup_app::Downloader> m_downloader; // made at the first download
+        srup_app::PageView m_page;                          // the project's page of colour and tone files
+        std::shared_ptr<srup_app::ModelPage> m_pageReader;  // made when it is first asked for
+        std::vector<std::shared_ptr<srup_app::ColorModels>> m_earlierColorModels; // lists replaced after a download: work under way may use them
         std::function<void(bool)> m_modelsListener;          // the open Settings dialog
         int32_t m_comboIndex = -1;                           // the model shown in the drop-down (commands never stay)
         bool m_comboOpen = false;                            // its list is open: a command runs on a click or Enter only

@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "EngineApi.h"
@@ -35,6 +36,9 @@ namespace srup_app
 
     // Never: 0; Always: 1; Auto: by `residue` as above (a negative residue, not measured: 0).
     double ColorizeWeight(ColorRestoreMode mode, double residue);
+
+    // One metadata string of a safetensors file, read from its header only; empty when it has none, or is no such file.
+    std::string SafetensorsMetadata(std::wstring const& path, std::string_view key);
 
     // The chroma a colorizer predicted for one picture (ImageOps.h).
     using ChromaMap = std::shared_ptr<ChromaPlanes const>;
@@ -60,6 +64,10 @@ namespace srup_app
             std::string name;        // "Artistic" (UTF-8)
             std::string description; // may be empty
         };
+
+        // Whether the file is a colorizer this version can run, from its header only, and what it says of itself. `newer`: it
+        // is a colorizer, but needs a newer version.
+        static bool Identify(std::wstring const& path, Entry& e, bool* newer = nullptr);
 
         Colorizers() = default;
         Colorizers(Colorizers const&) = delete;

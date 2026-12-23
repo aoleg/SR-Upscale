@@ -272,7 +272,7 @@ namespace winrt::SRUpscale::implementation
         bool const flash = upscaler && upscaler->info.variant != SRUP_VARIANT_4B;
         // The entries, each group under a heading that cannot be chosen: the colour models, then what colorizes, by
         // architecture, the better first. Without a graphics card these are listed but off. A group with none of its
-        // files here has a row that leads to their download, when there is one. Short texts: the pane is narrow.
+        // files here has a row that leads to their download. Short texts: the pane is narrow.
         struct Row
         {
             hstring text;
@@ -286,24 +286,24 @@ namespace winrt::SRUpscale::implementation
         // stays when another entry is chosen (no rebuild from the list's own SelectionChanged, see below).
         if (kind == ColorKind::Missing) m_missingColor = o.colorModel;
         bool const missing = !m_missingColor.empty() && ColorKindOf(m_missingColor) == ColorKind::Missing;
-        DownloadFile const* const missingFile = missing ? FindDownload(m_missingColor) : nullptr;
+        PageGroup lostGroup = PageGroup::None; // the group it belongs to, when that is known
         hstring lostRow;
         if (missing)
         {
             ColorizerText const* const text = FindColorizerText(m_missingColor);
-            lostRow = StrF(L"ColorModelMissing", {text ? std::wstring(Str(text->name)) : MissingColorName(m_missingColor)});
+            DownloadFile const* const file = FindDownload(m_missingColor);
+            lostGroup = text ? PageGroup::Small : file ? file->group : PageGroup::None;
+            lostRow = StrF(L"ColorModelMissing", {text ? std::wstring(Str(text->name)) : file ? PageRowName(*file) : std::wstring(to_hstring(m_missingColor))});
         }
         bool const gpu = ColorizeDevice() >= 0;
         bool colorize = false; // its heading is there
-        auto const addGroup = [&](hstring const& heading, std::vector<Row> const& entries, DownloadKind files, hstring const& download, char const* downloadId) {
-            bool const lost = missingFile && missingFile->kind == files;
-            bool const offered = entries.empty() && std::any_of(DownloadFiles().begin(), DownloadFiles().end(), [&](auto const& f) { return f.kind == files; });
-            if (entries.empty() && !lost && !offered) return;
+        auto const addGroup = [&](hstring const& heading, std::vector<Row> const& entries, PageGroup group, hstring const& download, char const* downloadId) {
+            bool const offered = entries.empty();
             if (!colorize) rows.push_back({Str(gpu ? L"ColorGroupColorize" : L"ColorGroupColorizeNoGpu"), std::string(), false, false});
             colorize = true;
             rows.push_back({heading, std::string(), false, false});
             rows.insert(rows.end(), entries.begin(), entries.end());
-            if (lost) rows.push_back({lostRow, m_missingColor, false});
+            if (missing && lostGroup == group) rows.push_back({lostRow, m_missingColor, false});
             if (offered) rows.push_back({download, downloadId, gpu});
         };
         // Faded colours: the small models, and the adapters that do the same with the upscaler.
@@ -317,15 +317,16 @@ namespace winrt::SRUpscale::implementation
                     restore.push_back({StrF(L"ColorModelKandinsky", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true, Str(L"RestorerTip")});
                 else if (e.info.kind == SRUP_ADAPTER_COLORIZE) entries.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
             }
+        if (missing && lostGroup == PageGroup::Restore) restore.push_back({lostRow, m_missingColor, false});
         if (!restore.empty()) rows.push_back({Str(L"ColorGroupRestore"), std::string(), false, false});
         rows.insert(rows.end(), restore.begin(), restore.end());
-        addGroup(Str(flash ? L"ColorGroupKandinskyNot4B" : L"ColorGroupKandinsky"), entries, DownloadKind::Adapter, Str(L"ColorDownloadKandinsky"),
+        addGroup(Str(flash ? L"ColorGroupKandinskyNot4B" : L"ColorGroupKandinsky"), entries, PageGroup::Kandinsky, Str(L"ColorDownloadKandinsky"),
                  kDownloadAdapters);
         entries.clear();
         if (colorizers > 0)
             for (auto const& e : m_colorizers->Entries()) entries.push_back({to_hstring(e.name), e.id, gpu});
-        addGroup(Str(L"ColorGroupDDColor"), entries, DownloadKind::Colorizer, Str(L"ColorDownloadDDColor"), kDownloadColorizers);
-        if (missing && !missingFile) rows.push_back({lostRow, m_missingColor, false, false});
+        addGroup(Str(L"ColorGroupDDColor"), entries, PageGroup::Small, Str(L"ColorDownloadDDColor"), kDownloadColorizers);
+        if (missing && (lostGroup == PageGroup::None || lostGroup == PageGroup::Tones)) rows.push_back({lostRow, m_missingColor, false, false});
         // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
         // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
         std::wstring key;
@@ -422,7 +423,7 @@ namespace winrt::SRUpscale::implementation
         OnColorStepsChanged();
     }
 
-    void MainWindow::OnToneDownloadClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(true, false, DownloadKind::Adapter); }
+    void MainWindow::OnToneDownloadClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(true, false, PageGroup::Tones); }
 
     // Steps that are no longer wanted stop, their adapter leaves the card when none is in use, and what the shown file lacks
     // now is asked for, also after a Cancel or a failure.
@@ -768,7 +769,7 @@ namespace winrt::SRUpscale::implementation
             if (!self || self->m_closing || size_t(row) >= self->m_colorModelIds.size()) return;
             ComboBox const combo = self->ColorModelCombo();
             auto const& ids = self->m_colorModelIds;
-            DownloadKind const wanted = ids[size_t(row)] == kDownloadAdapters ? DownloadKind::Adapter : DownloadKind::Colorizer;
+            PageGroup const wanted = ids[size_t(row)] == kDownloadAdapters ? PageGroup::Kandinsky : PageGroup::Small;
             self->UpdateColorUi();
             if (open)
             {
@@ -866,7 +867,7 @@ namespace winrt::SRUpscale::implementation
         co_return;
     }
 
-    winrt::fire_and_forget MainWindow::OpenSettings(bool downloads, bool video, std::optional<DownloadKind> wanted)
+    winrt::fire_and_forget MainWindow::OpenSettings(bool downloads, bool video, std::optional<PageGroup> wanted)
     {
         if (m_settingsOpen) co_return;
         m_settingsOpen = true;
