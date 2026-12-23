@@ -18,6 +18,8 @@
             <KeyboardAccelerator Key="Escape" Invoked="OnAcceleratorCancel" />
             <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnAcceleratorPaste" />
             <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnAcceleratorCopy" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnAcceleratorUndo" />
+            <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="OnAcceleratorRedo" />
         </Grid.KeyboardAccelerators>
 
         <!-- Command row -->

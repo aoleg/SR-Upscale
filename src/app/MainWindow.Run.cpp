@@ -192,6 +192,11 @@ namespace winrt::SRUpscale::implementation
             if (then) then(false);
             return;
         }
+        if (SwitchVersion(id)) // made before with these settings
+        {
+            SyncAfter();
+            UpdateSeedUsed();
+        }
         std::wstring const key = JobKey(id);
         ItemWork& w = m_work[id];
         if (w.job && w.key == key)
@@ -428,11 +433,7 @@ namespace winrt::SRUpscale::implementation
             w.chroma = colorize ? colorize->chroma : ChromaMaps{};
             w.colorDeclined.clear();
             // The overlay and the fields are the input's: another scale or Creativity keeps them.
-            EngineApi const& api = Ctx().engine;
-            auto const bytes = [&](EngineImage const& i) { return size_t(api.srup_image_width(i.get())) * api.srup_image_height(i.get()) * 3; };
-            if (w.overlayInput && w.overlayInput != input &&
-                (api.srup_image_width(w.overlayInput.get()) != api.srup_image_width(input.get()) || bytes(w.overlayInput) != bytes(input) ||
-                 std::memcmp(api.srup_image_rgb8(w.overlayInput.get()), api.srup_image_rgb8(input.get()), bytes(input)) != 0))
+            if (w.overlayInput && !SamePixels(Ctx().engine, w.overlayInput, input))
             {
                 w.overlay.clear();
                 w.overlayInput = nullptr;
@@ -456,6 +457,7 @@ namespace winrt::SRUpscale::implementation
         if (ok && id == m_current && item->kind == ItemKind::Video) UpdateViewerGeometry();
         if (ok && id == m_current)
         {
+            TrimVersions(); // now it is known what this one takes
             SyncAfter();
             UpdateSeedUsed();
         }
@@ -475,9 +477,12 @@ namespace winrt::SRUpscale::implementation
         SeedUsedText().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
     }
 
-    // Drops the jobs that no longer match the settings, except a file in progress: their tiles cannot be used again.
+    // Drops the jobs that no longer match the settings, except a file in progress: their tiles cannot be used again. The
+    // picture shown keeps its own for a while, among its earlier versions.
     void MainWindow::DropStaleJobs()
     {
+        SwitchVersion(m_current);
+        TrimVersions(); // the setting itself may be another
         for (auto& [id, w] : m_work)
         {
             if (id == m_runItem && m_running) continue;
@@ -570,6 +575,7 @@ namespace winrt::SRUpscale::implementation
 
         StopPreview();
         DropStaleJobs();
+        if (ids.size() > 1 || ids.front() != m_current) DropVersions(); // the memory is the run's
         MessageBar().IsOpen(false);
         if (!treeNotice.empty()) ShowMessage(hstring(treeNotice), InfoBarSeverity::Informational);
         m_running = true;
@@ -863,6 +869,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RunItem(uint64_t id)
     {
         m_runItem = id;
+        if (id != m_current) DropVersions(); // a file added since the run began
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
         item->state = ItemState::Running;
@@ -953,7 +960,9 @@ namespace winrt::SRUpscale::implementation
             if (fullRun) RefreshRow(id);
         }
         if (fullRun) UpdateRunProgress();
-        if (id == m_current) ComposeAfter(id, t.visible);
+        if (id != m_current) return;
+        TrimVersions();
+        ComposeAfter(id, t.visible);
     }
 
     void MainWindow::OnRunDone(uint64_t id, uint64_t generation, EngineError const& ended)
@@ -1918,7 +1927,7 @@ namespace winrt::SRUpscale::implementation
                     if (it == self->m_work.end()) return;
                     ItemWork& w = it->second;
                     w.colorizing = false;
-                    if (w.input != input) return; // prepared again meanwhile: its own chroma comes with it
+                    if (w.input != input) return self->EnsureColorEstimate(id); // another job meanwhile: its own chroma, if it lacks it
                     if (w.bwResidue < 0) w.bwResidue = residue;
                     if (chroma) w.chroma.try_emplace(key, chroma);
                     if (id == self->m_current) self->SyncAfter();
@@ -1955,7 +1964,7 @@ namespace winrt::SRUpscale::implementation
                 if (it == self->m_work.end()) return;
                 ItemWork& w = it->second;
                 w.colorPredicting = false;
-                if (w.input != input) return; // prepared again meanwhile: its own estimates come with it
+                if (w.input != input) return self->EnsureColorEstimate(id); // another job meanwhile: its own estimates, if it lacks them
                 for (auto const& [modelId, e] : *made) w.colors.try_emplace(modelId, e);
                 if (id == self->m_current) self->SyncAfter();
                 self->EnsurePasses(id); // now it is known whether the photo gets its colours restored
@@ -1971,7 +1980,8 @@ namespace winrt::SRUpscale::implementation
         if (!m_renderer || m_closing) return;
         SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
-        std::wstring signature, base, colors;
+        std::wstring signature, place, base, colors;
+        bool whole = false;
         ItemWork* work = nullptr;
         double sharpen = o.sharpen;
         QueueItem const* item = m_queue.Find(m_current);
@@ -1979,9 +1989,12 @@ namespace winrt::SRUpscale::implementation
         {
             if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey()) work = &it->second;
             signature = std::to_wstring(m_current) + L"|" + std::to_wstring(int64_t(m_view.imageW)) + L"x" + std::to_wstring(int64_t(m_view.imageH)) + L"|";
+            place = signature;
             if (work) signature += work->key + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(work->job.get()));
             else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
             base = signature;
+            // Another version of the same picture with every tile there: the one shown stays until its patches replace it.
+            whole = work && m_after && place == m_afterPlace && work->job->TilesDone() == work->job->Grid().tile_count;
             if (work && ColorsToCome(m_current, *work)) sharpen = 0; // as PostFor
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
@@ -2008,6 +2021,7 @@ namespace winrt::SRUpscale::implementation
         bool const colorsOnly = recolor && sharpKey == m_sharpKey;
         m_sharpKey = sharpKey;
         m_afterSignature = signature;
+        m_afterPlace = place;
         m_afterBase = base;
         // An adapter's colours before they are finished: recoloured at once and no more, for its tiles come next.
         if (colorsOnly && sharpen <= 0 && m_patchesDue == 0 && !colors.empty() && colors != L",c")
@@ -2016,7 +2030,7 @@ namespace winrt::SRUpscale::implementation
             PostRecolor(true);
             return;
         }
-        ResyncAfter(keep, recolor);
+        ResyncAfter(keep || whole, recolor);
     }
 
     void MainWindow::ResyncAfter(bool keepShown, bool recolor)
@@ -2263,6 +2277,7 @@ namespace winrt::SRUpscale::implementation
     // for a slider, a moment after the last change so that a drag does not restart the work each step.
     void MainWindow::OnPostOptionsChanged(bool now)
     {
+        NoteStep();
         if (now)
         {
             if (m_afterTimer) m_afterTimer.Stop();
@@ -2299,6 +2314,7 @@ namespace winrt::SRUpscale::implementation
         UpdateRunEstimate();
         UpdateUpscaleUi();
         RequestPreview();
+        NoteStep();
     }
 
     // ---- tiles on demand (UI design 5.3) -----------------------------------------------------------------------

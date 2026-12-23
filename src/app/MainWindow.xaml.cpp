@@ -739,12 +739,7 @@ namespace winrt::SRUpscale::implementation
             else if (size_t(i) < m_colorModelIds.size() && m_colorModelIds[size_t(i)].starts_with('?')) return OnColorDownloadRow(i);
             else if (size_t(i) < m_colorModelIds.size() && !m_colorModelIds[size_t(i)].empty()) o.colorModel = m_colorModelIds[size_t(i)];
             UpdateColorUi();
-            // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
-            if (m_colorizers && (o.colorRestore == ColorRestoreMode::Never || SelectedColorizer().empty()))
-                [](std::shared_ptr<Colorizers> colorizers) -> fire_and_forget {
-                    co_await resume_background();
-                    colorizers->Release();
-                }(m_colorizers);
+            ReleaseColorizer();
             // The same for an adapter; one chosen anew colours the shown file again even after a Cancel.
             OnColorStepsChanged();
             return;

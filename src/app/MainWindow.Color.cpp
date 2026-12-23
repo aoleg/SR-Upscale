@@ -93,6 +93,16 @@ namespace winrt::SRUpscale::implementation
         return f ? PageRowName(*f) : std::wstring(to_hstring(id));
     }
 
+    // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
+    void MainWindow::ReleaseColorizer()
+    {
+        if (!m_colorizers || (Ctx().settings.options.colorRestore != ColorRestoreMode::Never && !SelectedColorizer().empty())) return;
+        [](std::shared_ptr<Colorizers> colorizers) -> fire_and_forget {
+            co_await resume_background();
+            colorizers->Release();
+        }(m_colorizers);
+    }
+
     // The black-and-white measure that Auto weighs, measured now if the picture was prepared without it.
     double MainWindow::BwResidue(ItemWork& w)
     {

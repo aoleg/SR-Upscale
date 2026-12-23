@@ -32,6 +32,8 @@ namespace srup_app
     EngineImage LoadEngineImage(EngineApi const& api, std::wstring const& path, EngineError& error);
     EngineImage EngineImageFromPixels(EngineApi const& api, int32_t width, int32_t height, srup_pixel_format format,
                                       void const* pixels, size_t stride, EngineError& error);
+    // The same pixels, in one object or two.
+    bool SamePixels(EngineApi const& api, EngineImage const& a, EngineImage const& b);
     // The picture with its tones recovered: as far as the sliders say it is what the engine upscales; in full (1 and 1) it is
     // what a colorizer looks at (a burnt-out sky would stay white).
     EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,

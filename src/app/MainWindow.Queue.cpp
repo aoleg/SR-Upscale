@@ -591,6 +591,7 @@ namespace winrt::SRUpscale::implementation
             StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
             ReleaseWork(previous);
         }
+        ResetHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();

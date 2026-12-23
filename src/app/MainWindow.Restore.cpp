@@ -166,7 +166,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
-        m_restoreUndo = {s.options, s.overlap, s.tiling, s.model, true, s.vaePrecision};
+        m_restoreUndo = CurrentStep();
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
@@ -257,9 +257,11 @@ namespace winrt::SRUpscale::implementation
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
+        SwitchVersion(m_current); // of a file already in the list: its upscale so far stays among the earlier ones
         SyncAfter();
         UpdateRunEstimate();
         RequestPreview(); // the picture on screen may have no saved result with these settings
+        NoteStep();
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
@@ -276,25 +278,8 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::UndoRestore()
     {
-        if (!m_restoreUndo.valid || m_running) return;
-        auto& s = Ctx().settings;
-        s.options = m_restoreUndo.options;
-        s.overlap = m_restoreUndo.overlap;
-        s.tiling = m_restoreUndo.tiling;
-        bool const vaeChanged = s.vaePrecision != m_restoreUndo.vaePrecision;
-        s.vaePrecision = m_restoreUndo.vaePrecision;
-        std::wstring const model = m_restoreUndo.model;
-        m_restoreUndo.valid = false;
-        LoadOptionsToUi();
-        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
-            if (SamePath(m_catalog.transformers[i].path, model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
-        CheckScaleForModel();
-        UpdateScaleButtons();
-        if (vaeChanged && !m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
-        Ctx().Save();
-        UpdateViewerGeometry();
-        UpdateSizesText();
-        OnJobOptionsChanged();
+        if (!m_restoreUndo || m_running) return;
+        ApplyStep(*std::exchange(m_restoreUndo, std::nullopt));
         MessageBar().IsOpen(false);
     }
 
@@ -326,6 +311,7 @@ namespace winrt::SRUpscale::implementation
         MessageBar().IsOpen(false);
         m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
+        m_stepsItem = 0; // another picture under the same id: undo starts anew
         ShowItem(id);
         UpdateQueueSummary();
         UpdateUpscaleUi();

@@ -239,11 +239,13 @@ namespace winrt::SRUpscale::implementation
         CheckScaleForModel();
         StopColoring([](ColorRun const& c) { return !c.ofRun; }); // of upscales the old model made
         UpdateColorUi(); // a colour adapter runs on the 4B model only
-        // Switching is an unload and a load; the tiles of the old model are not used again (UI design 10.1).
+        SwitchVersion(m_current); // what the model chosen now had made of the picture is there again
+        // Switching is an unload and a load (UI design 10.1).
         if (!m_ejected && LoadsByItself()) LoadSelectedModel();
         else UpdateModelUi();
         SyncAfter();
         UpdateRunEstimate();
+        NoteStep();
     }
 
     // The scales a checkpoint supports: generation A files have no 1x. A saved choice the model lacks becomes 2x, and
@@ -338,6 +340,9 @@ namespace winrt::SRUpscale::implementation
         m_loadedVae.clear();
         m_modelProblem.clear();
         UpdateModelUi();
+        // On its way to a card the model takes as much memory as its file has bytes: room for that first.
+        std::error_code unknown;
+        if (auto const bytes = std::filesystem::file_size(m->path, unknown); !unknown) TrimVersions(uint64_t(bytes) * std::max<size_t>(1, gpus.devices.size()));
 
         Engine::LoadOptions options;
         options.transformer = m->path;

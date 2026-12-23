@@ -77,6 +77,7 @@ namespace winrt::SRUpscale::implementation
         TileCapBox().Value(s.tileCap);
         TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
+        VersionsBox().Value(s.earlierVersions);
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
         CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
@@ -1007,6 +1008,18 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         Ctx().settings.tileCap = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 256);
+    }
+
+    void SettingsDialog::OnVersionsChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(Ctx().settings.earlierVersions);
+            return;
+        }
+        Ctx().settings.earlierVersions = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 20);
     }
 
     // ---- graphics cards ----------------------------------------------------------------------------------------
