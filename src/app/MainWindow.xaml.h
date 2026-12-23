@@ -476,7 +476,7 @@ namespace winrt::SRUpscale::implementation
         HWND m_hwnd{nullptr};
         HWND m_forward{nullptr};                // message-only window that receives other starts' files
         bool m_commandLineOpened = false;       // the files of the command line were added: forwarded ones go straight in
-        std::vector<std::wstring> m_forwardedEarly; // files handed over before that
+        std::vector<std::vector<std::wstring>> m_forwardedEarly; // files handed over before that, by hand-over
         HICON m_iconSmall{nullptr};
         HICON m_iconBig{nullptr};
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
