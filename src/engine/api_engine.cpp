@@ -1404,14 +1404,16 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
             size_t li = 0;
+            bool stopped = false;  // next_tile returned -1: not asked again after the pipeline ends
             // the next tile to compute, or -1 (a tile the job has is skipped)
             auto next = [&]() -> int {
                 for (;;) {
                     int idx;
                     if (o.next_tile) {
-                        if (J.done() == g.count()) return -1;
+                        if (stopped || J.done() == g.count()) return -1;
                         idx = o.next_tile(o.user, job);
-                        if (idx < 0) return -1;
+                        stopped = idx < 0;
+                        if (stopped) return -1;
                         if (idx >= g.count())
                             throw ApiError(SRUP_E_INVALID_ARGUMENT, "next_tile returned " + std::to_string(idx));
                     } else if (o.tiles) {

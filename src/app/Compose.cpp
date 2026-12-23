@@ -346,33 +346,29 @@ namespace srup_app
         }
         count = 0;
 
-        // The model's output: every 8th row of the result, where a computed tile covers it.
-        std::vector<float> row(size_t(g.output_width) * 3);
-        std::vector<uint8_t> coverage(size_t(g.output_width));
-        for (int32_t y = 0; y < g.output_height; y += 8)
+        // The model's output: every 8th row of the result, where a computed tile covers it. Blended in bands: Flash's
+        // blend reads 31 rows around each region, so row by row it would cost many times the whole picture's.
+        constexpr int32_t kBand = 512;
+        size_t const w = size_t(g.output_width);
+        std::vector<float> band(w * std::min(kBand, g.output_height) * 3);
+        std::vector<uint8_t> coverage(w * std::min(kBand, g.output_height));
+        for (int32_t y0 = 0; y0 < g.output_height; y0 += kBand)
         {
+            srup_rect const area{0, y0, g.output_width, std::min(kBand, g.output_height - y0)};
             std::fill(coverage.begin(), coverage.end(), uint8_t(0));
-            srup_blend_options o{};
-            api.srup_blend_options_init(&o);
-            o.region = {0, y, g.output_width, 1};
-            o.mode = SRUP_BLEND_PARTIAL;
-            o.format = SRUP_FORMAT_RGB_F32;
-            o.pixels = row.data();
-            o.stride = row.size() * sizeof(float);
-            o.coverage = coverage.data();
-            o.coverage_stride = coverage.size();
-            if (!job.Blend(o).Ok()) return st;
-            for (int32_t x = 0; x < g.output_width; x += 4)
-            {
-                if (!coverage[x]) continue;
-                for (int c = 0; c < 3; ++c)
+            if (!BlendInto(job, area, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, band.data(), w * 12, coverage.data(), nullptr).Ok()) return st;
+            for (int32_t y = 0; y < area.height; y += 8)
+                for (size_t x = 0; x < w; x += 4)
                 {
-                    double const v = row[size_t(x) * 3 + c];
-                    sum[c] += v;
-                    sq[c] += v * v;
+                    if (!coverage[y * w + x]) continue;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        double const v = band[(y * w + x) * 3 + c];
+                        sum[c] += v;
+                        sq[c] += v * v;
+                    }
+                    ++count;
                 }
-                ++count;
-            }
         }
         if (count == 0) return st;
         for (int c = 0; c < 3; ++c)

@@ -28,6 +28,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <set>
 #include <ShObjIdl_core.h>
 #include <map>
@@ -243,6 +244,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::EngineJob> job;  // the tiles
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
+            srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
             bool preparing = false;
             std::wstring preparingKey;
             std::vector<std::function<void(bool)>> waiters;
@@ -272,6 +274,7 @@ namespace winrt::SRUpscale::implementation
             std::string overlayAsked;
             bool overlayPending = false; // not there yet: until then the viewer keeps the colours it shows
             std::string colorDeclined; // the adapter whose colour step was cancelled or failed: not started by itself again
+            bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma.
         struct ColorizePrepared
@@ -288,11 +291,12 @@ namespace winrt::SRUpscale::implementation
             srup_app::BwMeasure bw;
             srup_app::PictureMeasures measures;
         };
-        std::wstring JobKey() const;
+        std::wstring JobKey() const { return JobKey(m_current); }
+        std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
-                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::EngineError const& error,
+                           std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::UpscaleOptions const& options, srup_app::EngineError const& error,
                            std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors,
                            std::shared_ptr<ColorizePrepared const> colorize);
         // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
@@ -406,6 +410,8 @@ namespace winrt::SRUpscale::implementation
         void PostRecolor(bool all = false);
         void RecolorRows(uint32_t y0);
         void RecolorPart(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, std::function<void()> then = {});
+        // The shown file once every tile is there: what the patches so far could not have is composed now.
+        void ResyncComplete(uint64_t id);
         void ShowSavedResult(uint64_t id, std::wstring const& path);
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed); // several tiles at once
@@ -418,7 +424,7 @@ namespace winrt::SRUpscale::implementation
         int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t limit = INT32_MAX);
 
         // A dropped upscaled picture (MainWindow.Restore.cpp).
-        void OnResultDropped(DroppedResult d);
+        void OnResultDropped(DroppedResult d, bool append); // append: it joins a queue that has files, as in AddPaths
         void ApplyDroppedSettings(uint64_t id);
         void UndoRestore();
         void UseAsSource(uint64_t id);
@@ -431,6 +437,7 @@ namespace winrt::SRUpscale::implementation
         // A drop or an Open replaces the queue when nothing runs; with `append` (files another start handed over) and
         // during a run the files join it.
         winrt::fire_and_forget AddPaths(std::vector<std::wstring> paths, bool append = false);
+        void NextAdd(); // the next of m_addsWaiting
         winrt::fire_and_forget PasteFromClipboard();
         // Pictures through the clipboard (MainWindow.Clipboard.cpp).
         winrt::fire_and_forget CopyResult();
@@ -516,7 +523,7 @@ namespace winrt::SRUpscale::implementation
         void RefreshVideoSources(uint64_t id, bool reopen);
         winrt::hstring VideoStateText(srup_app::QueueItem const& item) const;
         bool AnyVideoToRun() const;
-        void StartVideoRun(uint64_t prefer = 0);
+        void StartVideoRun(uint64_t prefer = 0, bool keepMessage = false);
         void RunNextVideo(uint64_t prefer);
         void OnVideoTimer();
         void FinishVideoRun(winrt::hstring const& status);
@@ -532,7 +539,7 @@ namespace winrt::SRUpscale::implementation
         HWND m_hwnd{nullptr};
         HWND m_forward{nullptr};                // message-only window that receives other starts' files
         bool m_commandLineOpened = false;       // the files of the command line were added: forwarded ones go straight in
-        std::vector<std::wstring> m_forwardedEarly; // files handed over before that
+        std::vector<std::vector<std::wstring>> m_forwardedEarly; // files handed over before that, by hand-over
         HICON m_iconSmall{nullptr};
         HICON m_iconBig{nullptr};
         Microsoft::UI::Windowing::AppWindow m_appWindow{nullptr};
@@ -739,6 +746,8 @@ namespace winrt::SRUpscale::implementation
         HCURSOR m_viewCursor = nullptr;           // the viewer's own cursor while the pointer is over it (nullptr: WinUI's)
     private:
         std::shared_ptr<std::atomic<uint64_t>> m_addGeneration = std::make_shared<std::atomic<uint64_t>>(0);
+        bool m_scanning = false; // an add is being scanned
+        std::deque<std::vector<std::wstring>> m_addsWaiting; // joining adds that came meanwhile, scanned after it one by one
         winrt::event_token m_closingToken{};
     };
 }

@@ -346,7 +346,9 @@ SRUP_API void srup_blend_options_init(srup_blend_options* o);
 /* Adds the covering tiles of each pixel in row-major grid order, whatever order they were computed in. Partial
    mode: where the present tiles' weights sum to zero (a tile's first row or column next to a missing neighbour),
    the first present covering tile's own value is written; pixels covered by no present tile are left untouched
-   (coverage 0). Where all covering tiles are present the result equals SRUP_BLEND_FINAL. */
+   (coverage 0). Where all covering tiles are present the result equals SRUP_BLEND_FINAL. The final blend of a
+   tiled Flash job ends with a colour correction that reads up to 31 pixels around the region: partial mode applies
+   it when every tile covering those pixels is present, and leaves it out of the whole region otherwise. */
 SRUP_API srup_status srup_job_blend(const srup_job* job, const srup_blend_options* o, srup_cancel* cancel);
 
 /* ---- engine (GPU) ---------------------------------------------------------------------------------------------- */

@@ -26,7 +26,8 @@ namespace srup_app
     std::wstring SourceRootOf(QueueItem const& item);
 
     // The copy of a source root: "<where>\<root name>_<suffix>", where is Settings::treeCopyFolder, or the root's own
-    // parent folder when that is empty. Empty when the root has no name of its own (a drive root such as D:\).
+    // parent folder when that is empty. Empty when the root has no name of its own (a drive root such as D:\), or is
+    // a network share's root (\\nas\photos) and would be copied beside itself.
     std::wstring TreeCopyRootFor(std::wstring const& sourceRoot, Settings const& settings);
 
     // "<copy root>\<subfolders below the root>\<source stem><extension of the output format>": never numbered, so that
@@ -36,7 +37,7 @@ namespace srup_app
     enum class TreeCopyProblem
     {
         None,
-        NoFolderName, // the source root is a drive root: its copy would have no name
+        NoFolderName, // the source root is the root of a drive or a share: its copy would have no name or no place
         Same,         // the copy root is the source root
         Inside,       // the copy root lies inside the source root
         Contains,     // the source root lies inside the copy root
@@ -120,8 +121,9 @@ namespace srup_app
 
     // Decides each file of a run at its start. `queue` is every item in queue order: the first file that claims a
     // result name has it, whether or not it is part of this run; `run` are the ids of the run. Items that are only
-    // viewed or pasted are left out (a pasted picture is not saved automatically). `sources` lists the source folders
-    // (for sidecars), `targets` the folders of the copy (for results already there).
+    // viewed or pasted are left out (a pasted picture is not saved automatically), and so are videos (OutputPathFor
+    // names theirs). `sources` lists the source folders (for sidecars), `targets` the folders of the copy (for results
+    // already there).
     std::vector<TreeCopyStep> PlanTreeCopy(std::vector<QueueItem> const& queue, std::vector<uint64_t> const& run,
                                            Settings const& settings, FolderFiles& sources, FolderFiles& targets);
 

@@ -227,12 +227,12 @@ namespace srup_video::detail
             return shifts;
         }
 
-        // Sequence number and the video samples of a moof.
-        void ReadMoof(std::vector<uint8_t> const& moof, uint32_t header, uint32_t videoTrack, uint32_t& sequence, int64_t& samples)
+        // Sequence number, the video samples and the tracks of a moof (the last piece in `out`).
+        void ReadMoof(std::vector<uint8_t> const& moof, uint32_t header, uint32_t videoTrack, PieceScan& out)
         {
             ForChildren(moof.data() + header, moof.size() - header, [&](uint8_t const* c, Box const& b, uint64_t size) {
                 if (std::strcmp(b.type, "mfhd") == 0 && size >= b.header + 8)
-                    sequence = Be32(c + b.header + 4);
+                    out.lastFragmentSequence = Be32(c + b.header + 4);
                 else if (std::strcmp(b.type, "traf") == 0)
                 {
                     uint32_t track = 0;
@@ -241,7 +241,8 @@ namespace srup_video::detail
                         if (std::strcmp(tb.type, "tfhd") == 0 && ts >= tb.header + 8) track = Be32(t + tb.header + 4);
                         if (std::strcmp(tb.type, "trun") == 0 && ts >= tb.header + 8) count += Be32(t + tb.header + 4);
                     });
-                    if (track == videoTrack) samples += count;
+                    if (track == videoTrack) out.videoFrames += count;
+                    if (count > 0) out.lastPieceOf[track] = out.pieceStarts.size() - 1;
                 }
             });
         }
@@ -279,7 +280,7 @@ namespace srup_video::detail
                     if (out.pieceStarts.empty()) out.headerEnd = pos;
                     out.pieceStarts.push_back(pos);
                     auto moof = f.Read(pos, size);
-                    ReadMoof(moof, b.header, videoTrack, out.lastFragmentSequence, out.videoFrames);
+                    ReadMoof(moof, b.header, videoTrack, out);
                     pos += size + msize;
                     out.validEnd = pos;
                     continue;
@@ -424,19 +425,20 @@ namespace srup_video::detail
         return c == Container::Mkv ? ScanMkv(f, out) : ScanMp4(f, out);
     }
 
-    Status ReadTail(std::wstring const& path, Container c, PieceScan const& scan, size_t pieces, TailFacts& out)
+    Status ReadTail(std::wstring const& path, Container c, PieceScan const& scan, size_t first, size_t end, TailFacts& out)
     {
         out = {};
-        if (scan.pieceStarts.empty()) return Status::Success();
+        end = std::min(end, scan.pieceStarts.size());
+        if (first >= end) return Status::Success();
         FileReader f;
         Status s = f.Open(path);
         if (!s) return s;
-        size_t first = scan.pieceStarts.size() > pieces ? scan.pieceStarts.size() - pieces : 0;
+        uint64_t length = (end < scan.pieceStarts.size() ? scan.pieceStarts[end] : scan.validEnd) - scan.pieceStarts[first];
         Splice sp;
         sp.file = &f;
         sp.ranges.push_back({0, scan.headerEnd});
-        sp.ranges.push_back({scan.pieceStarts[first], scan.validEnd - scan.pieceStarts[first]});
-        sp.total = scan.headerEnd + (scan.validEnd - scan.pieceStarts[first]);
+        sp.ranges.push_back({scan.pieceStarts[first], length});
+        sp.total = scan.headerEnd + length;
 
         constexpr int kBuf = 1 << 16;
         auto* buffer = static_cast<uint8_t*>(av_malloc(kBuf));
@@ -470,7 +472,9 @@ namespace srup_video::detail
         {
             TailFacts::Stream st;
             st.index = int(i);
+            st.id = fmt->streams[i]->id;
             st.video = fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
+            st.attachment = fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_ATTACHMENT;
             st.timeBase = {fmt->streams[i]->time_base.num, fmt->streams[i]->time_base.den};
             if (st.video && !out.videoTimeBase.Valid()) out.videoTimeBase = st.timeBase;
             out.streams.push_back(st);
@@ -481,12 +485,62 @@ namespace srup_video::detail
             auto& st = out.streams[size_t(pkt->stream_index)];
             int64_t pts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
             if (pts != AV_NOPTS_VALUE && (st.lastPts == kNoTimestamp || pts > st.lastPts)) st.lastPts = pts;
-            if (st.video && out.tailFirstVideoDts == kNoTimestamp)
-                out.tailFirstVideoDts = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pts;
+            if (st.video && pts != AV_NOPTS_VALUE && (out.firstVideoPts == kNoTimestamp || pts < out.firstVideoPts)) out.firstVideoPts = pts;
             av_packet_unref(pkt);
         }
         av_packet_free(&pkt);
         cleanup();
+        return Status::Success();
+    }
+
+    Status CopiedUpTo(std::wstring const& path, Container c, PieceScan const& scan, TailFacts const& tail, size_t first, size_t copies,
+                      std::vector<int64_t>& out)
+    {
+        out.assign(copies, kNoTimestamp);
+        std::vector<size_t> missing;
+        for (size_t i = 0; i < copies; ++i)
+        {
+            out[i] = tail.streams[i + 1].lastPts;
+            if (out[i] == kNoTimestamp && !tail.streams[i + 1].attachment) missing.push_back(i);
+        }
+        TailFacts part;
+        if (c == Container::Mp4)
+        {
+            // The scan has seen every fragment's header and knows the piece.
+            for (size_t i : missing)
+            {
+                auto it = scan.lastPieceOf.find(uint32_t(tail.streams[i + 1].id));
+                if (it == scan.lastPieceOf.end()) continue;
+                Status s = ReadTail(path, c, scan, it->second, it->second + 1, part);
+                if (!s) return s;
+                if (part.streams.size() > i + 1) out[i] = part.streams[i + 1].lastPts;
+            }
+            return Status::Success();
+        }
+        // MKV: back in steps, up to a limit (a subtitle track can be empty for the whole of a long file).
+        constexpr uint64_t kStep = 16ull << 20, kLimit = 256ull << 20;
+        uint64_t const from = scan.pieceStarts[first];
+        int64_t videoPts = tail.firstVideoPts;
+        while (!missing.empty() && first > 0 && from - scan.pieceStarts[first] < kLimit)
+        {
+            size_t const end = first;
+            while (first > 0 && scan.pieceStarts[end] - scan.pieceStarts[first] < kStep) --first;
+            Status s = ReadTail(path, c, scan, first, end, part);
+            if (!s) return s;
+            if (part.firstVideoPts != kNoTimestamp) videoPts = part.firstVideoPts;
+            std::erase_if(missing, [&](size_t i) {
+                if (part.streams.size() > i + 1) out[i] = part.streams[i + 1].lastPts;
+                return out[i] != kNoTimestamp;
+            });
+        }
+        // Not found within the limit: copies are written in step with the video, so what the file holds is from before the
+        // first picture read.
+        if (first > 0 && videoPts != kNoTimestamp)
+            for (size_t i : missing)
+            {
+                Rational const tb = tail.streams[i + 1].timeBase;
+                out[i] = av_rescale_q_rnd(videoPts, AVRational{tail.videoTimeBase.num, tail.videoTimeBase.den}, AVRational{tb.num, tb.den}, AV_ROUND_DOWN) - 1;
+            }
         return Status::Success();
     }
 

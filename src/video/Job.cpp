@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -40,6 +41,7 @@ namespace srup_video
         constexpr char const* kJobMagic = "srupscale-video-job 1";
         constexpr wchar_t const* kListName = L"unfinished-video-jobs.txt";
         constexpr size_t kTailPieces = 3;
+        constexpr int64_t kSoundBackSeconds = 30; // a resume reads at most this far back for sound
 
         bool Exists(std::wstring const& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
@@ -380,6 +382,11 @@ namespace srup_video
             Status s = Writer::Open(MakeWriterOptions(false), w);
             if (!s) return s;
             writer_ = std::move(w);
+            if (writer_->CopiedStreams().size() < copyStreams_.size())
+            {
+                copyStreams_ = writer_->CopiedStreams();
+                desc_.encodingNote += std::string(desc_.encodingNote.empty() ? "" : " ") + "A sound track that is empty in the source was left out.";
+            }
             // Back to the first frame now that the writer takes the copied packets (opening the reader read some).
             s = reader_->Seek(INT64_MIN / 2, SeekMode::AtOrAfter, pending_);
             if (!s) return s;
@@ -407,6 +414,9 @@ namespace srup_video
                 return Status::Error(Code::InvalidArgument, "The output " + FileNameUtf8(spec.output) + " exists already.");
             desc_.jobFile = JobFileFor(spec.output);
             desc_.partialPath = PartialPathFor(spec.output);
+            std::error_code ec; // both files must exist to be the same one: an error (one is missing) counts as no
+            if (std::filesystem::equivalent(spec.source, spec.output, ec) || std::filesystem::equivalent(spec.source, desc_.partialPath, ec))
+                return Status::Error(Code::InvalidArgument, "The output would overwrite the source " + FileNameUtf8(spec.source) + "; choose another output name.");
             if (Exists(desc_.jobFile))
                 return Status::Error(Code::InvalidArgument, "An unfinished job for " + FileNameUtf8(spec.output) + " exists; resume it or discard it.");
 
@@ -498,8 +508,8 @@ namespace srup_video
             return Status::Success();
         }
 
-        // What the partial output holds, from its last pieces: the video's last timestamp (file time base) and how far
-        // each copied stream got.
+        // What the partial output holds: the video's last timestamp (file time base), from its last pieces, and (with
+        // copied) how far each copied stream got.
         struct OutputPosition
         {
             detail::PieceScan scan;
@@ -508,28 +518,19 @@ namespace srup_video
             std::vector<int64_t> copiedUpTo;
         };
 
-        Status ReadPosition(std::wstring const& partial, Container c, size_t copies, OutputPosition& pos)
+        Status ReadPosition(std::wstring const& partial, Container c, size_t copies, bool copied, OutputPosition& pos)
         {
             Status s = detail::ScanPieces(partial, c, pos.scan);
             if (!s || pos.scan.pieceStarts.empty()) return s;
-            s = detail::ReadTail(partial, c, pos.scan, kTailPieces, pos.tail);
+            size_t const pieces = pos.scan.pieceStarts.size(), first = pieces > kTailPieces ? pieces - kTailPieces : 0;
+            s = detail::ReadTail(partial, c, pos.scan, first, pieces, pos.tail);
             if (!s) return s;
-            if (pos.tail.streams.size() != copies + 1 || !pos.tail.streams[0].video)
+            // An MP4 with chapters ends with one stream more: the muxer writes the chapters as a text track too.
+            if (pos.tail.streams.size() < copies + 1 || !pos.tail.streams[0].video)
                 return Status::Error(Code::CannotResume, "The output's streams do not match the job.");
             pos.videoUpTo = pos.tail.streams[0].lastPts;
             if (pos.videoUpTo == kNoTimestamp) return Status::Error(Code::CannotResume, "The output's last pieces hold no video.");
-            for (size_t i = 0; i < copies; ++i)
-            {
-                auto const& st = pos.tail.streams[i + 1];
-                int64_t v = st.lastPts;
-                // Nothing of this stream in the last pieces: everything up to their start is in the file (copies are
-                // written in step with the video), nothing after it.
-                if (v == kNoTimestamp && pos.tail.tailFirstVideoDts != kNoTimestamp)
-                    v = av_rescale_q(pos.tail.tailFirstVideoDts, AVRational{pos.tail.videoTimeBase.num, pos.tail.videoTimeBase.den},
-                                     AVRational{st.timeBase.num, st.timeBase.den});
-                pos.copiedUpTo.push_back(v);
-            }
-            return Status::Success();
+            return copied ? detail::CopiedUpTo(partial, c, pos.scan, pos.tail, first, copies, pos.copiedUpTo) : Status::Success();
         }
 
         // The source timestamp of a video timestamp of the output (file time base), rounded down.
@@ -573,7 +574,7 @@ namespace srup_video
             OutputPosition pos;
             if (Exists(desc_.partialPath))
             {
-                s = ReadPosition(desc_.partialPath, c, copyStreams_.size(), pos);
+                s = ReadPosition(desc_.partialPath, c, copyStreams_.size(), true, pos);
                 if (!s) return s;
             }
             if (!Exists(desc_.partialPath) && Exists(desc_.spec.output))
@@ -586,7 +587,11 @@ namespace srup_video
                 alreadyComplete_ = true; // finished, but the rename did not happen
                 return Status::Success();
             }
-            if (pos.scan.pieceStarts.empty()) return StartFresh(); // nothing whole was written: start again
+            if (pos.scan.pieceStarts.empty()) // nothing whole was written: start again
+            {
+                s = StartFresh();
+                return s ? WriteRecord() : s; // the streams copied can be fewer than an older version wrote down
+            }
 
             if (pos.scan.validEnd < pos.scan.fileSize)
             {
@@ -614,7 +619,20 @@ namespace srup_video
             // Onto the first frame the output does not hold. The seek aims a little early (a container's rounding of
             // timestamps), and frames the output holds are skipped.
             int64_t margin = std::max<int64_t>(1, av_rescale_q(1, AVRational{1, 1000}, AVRational{info.timeBase.num, info.timeBase.den}));
-            s = reader_->Seek(lastSource - margin, SeekMode::AtOrAfter, pending_);
+            // Sound that stopped shortly before the end is read on from its last packet: a source can hold the end of such
+            // sound back until more of it comes, and in MPEG-TS a packet of it can begin before the seek point.
+            int64_t from = lastSource;
+            int64_t const most = av_rescale_q(kSoundBackSeconds, AVRational{1, 1}, AVRational{info.timeBase.num, info.timeBase.den});
+            for (size_t i = 0; i < copyStreams_.size(); ++i)
+            {
+                if (pos.copiedUpTo[i] == kNoTimestamp) continue;
+                bool const sound = std::any_of(info.streams.begin(), info.streams.end(), [&](auto const& st) {
+                    return st.index == copyStreams_[i] && st.kind == StreamKind::Audio;
+                });
+                int64_t const last = SourcePtsOf(pos.copiedUpTo[i], pos.tail.streams[i + 1].timeBase, info);
+                if (sound && last >= lastSource - most) from = std::min(from, last);
+            }
+            s = reader_->Seek(from - margin, SeekMode::AtOrAfter, pending_);
             while (s && writer_->AlreadyWritten(pending_.pts)) s = reader_->Next(pending_);
             if (s.code == Code::EndOfStream)
             {
@@ -855,7 +873,7 @@ namespace srup_video
         if (!s) return s;
         if (!Exists(out.partialPath)) return Status::Success();
         OutputPosition pos;
-        s = ReadPosition(out.partialPath, out.spec.encode.container, copies.size(), pos);
+        s = ReadPosition(out.partialPath, out.spec.encode.container, copies.size(), false, pos);
         if (!s) return s;
         if (pos.videoUpTo == kNoTimestamp) return Status::Success();
         out.lastPts = SourcePtsOf(pos.videoUpTo, pos.tail.videoTimeBase, out.source);
@@ -955,7 +973,7 @@ namespace srup_video
         if (r < 0) return fail(Status::Error(Code::Mux, "The rewrite cannot start (" + detail::AvErrorText(r) + ")."));
         double total = in.fmt->duration > 0 ? double(in.fmt->duration) / AV_TIME_BASE : 0.0;
         AVPacket* pkt = av_packet_alloc();
-        while (pkt && av_read_frame(in.fmt, pkt) >= 0)
+        while (pkt && (r = av_read_frame(in.fmt, pkt)) >= 0)
         {
             AVStream* ist = in.fmt->streams[pkt->stream_index];
             int o = map[size_t(pkt->stream_index)];
@@ -975,7 +993,11 @@ namespace srup_video
                 return fail(Status::Error(Code::Mux, "The rewrite failed (" + detail::AvErrorText(r) + ")."));
             }
         }
+        if (!pkt) return fail(Status::Error(Code::Internal, "Out of memory."));
         av_packet_free(&pkt);
+        // Not the end but a read error: the copy is cut short and must not replace the file.
+        if (r != AVERROR_EOF || in.file.Failed())
+            return fail(Status::Error(Code::Io, "Reading " + FileNameUtf8(path) + " failed; the file is left as it was."));
         r = av_write_trailer(oc);
         if (r < 0) return fail(Status::Error(Code::Mux, "The rewrite cannot be finished (" + detail::AvErrorText(r) + ")."));
         avio_closep(&oc->pb);
