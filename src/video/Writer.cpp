@@ -1045,6 +1045,13 @@ namespace srup_video
             av_packet_rescale_ts(p.get(), c->sourceTimeBase, c->out->time_base);
             p->stream_index = c->out->index;
             p->pos = -1;
+            // A resume's seek can start over from further back, before any frame has come: what it gives now takes the place of
+            // what is queued, which can begin with a cut packet (sound in a TS or VOB is put together from the seek point on).
+            if (opt_.append && lastFedPts_ == kNoTimestamp && c->lastDts != kNoTimestamp && p->dts < c->lastDts)
+            {
+                std::erase_if(queued_, [&](PacketPtr const& q) { return q->stream_index == p->stream_index && q->dts >= p->dts; });
+                c->lastDts = c->upTo;
+            }
             // Given again after a seek, already in the file (resume), or not moving forward: dropped.
             if (c->lastDts != kNoTimestamp && p->dts <= c->lastDts) return Status::Success();
             if (c->upTo != kNoTimestamp && p->pts <= c->upTo) return Status::Success();
