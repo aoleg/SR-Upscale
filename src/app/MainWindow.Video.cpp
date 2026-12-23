@@ -445,6 +445,8 @@ namespace winrt::SRUpscale::implementation
             MessageBar().IsOpen(false);
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the PC stays awake during a run (UI design 9)
         }
+        // Unloaded by a lost graphics device: loaded again first, on the engine's thread ahead of the video's frames.
+        if (m_modelState == ModelState::NotLoaded && !m_ejected && SelectedModel() && m_videoBackend->NeedsModel()) LoadSelectedModel();
         RunNextVideo(prefer);
     }
 
