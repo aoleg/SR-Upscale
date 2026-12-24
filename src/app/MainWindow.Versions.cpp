@@ -43,12 +43,19 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the versions ------------------------------------------------------------------------------------------
 
+    // The whole result as it is saved, and the engine's copy of it: a PNG over 4 GiB goes out in parts of 256 MiB.
+    static uint64_t SavedBytes(uint64_t pixels)
+    {
+        uint64_t const bytes = pixels * 3;
+        return bytes + (bytes > UINT32_MAX ? uint64_t(256) << 20 : bytes);
+    }
+
     uint64_t MainWindow::MemoryToCome(Version const& v)
     {
         srup_grid const& g = v.job->Grid();
         return TileBytes(g, g.tile_count - v.job->TilesDone()) + (v.job->IsPlanned() ? InputBytes(g) : 0) +
                (v.first ? TileBytes(v.first->Grid(), v.first->Grid().tile_count - v.first->TilesDone()) : 0) +
-               uint64_t(g.output_width) * uint64_t(g.output_height) * 6;
+               SavedBytes(uint64_t(g.output_width) * uint64_t(g.output_height));
     }
 
     // 16x is made of the 4x upscale with the same settings: one goes on where the other is.
@@ -249,7 +256,7 @@ namespace winrt::SRUpscale::implementation
         if (Twice(m_current)) // shown reduced, and coloured at a sixteenth of the size
         {
             double const reduction = std::min(1.0, 16384.0 / std::max(g.output_width, g.output_height));
-            return (made ? MemoryToCome(it->second) : TileBytes(g, g.tile_count) + InputBytes(g) + pixels * 6) + uint64_t(double(pixels) * reduction * reduction * 10) + pixels / 2;
+            return (made ? MemoryToCome(it->second) : TileBytes(g, g.tile_count) + InputBytes(g) + SavedBytes(pixels)) + uint64_t(double(pixels) * reduction * reduction * 10) + pixels / 2;
         }
         return TileBytes(g, g.tile_count - (made ? it->second.job->TilesDone() : 0)) + (made ? 0 : InputBytes(g)) + pixels * kResultBytes;
     }
