@@ -480,11 +480,15 @@ namespace srup_app
         // and Keep tone (both scale the share of the new colours: a grey picture's tone is grey).
         float const share = float(std::clamp(color.weight, 0.0, 1.0) * (1.0 - std::clamp(color.keepTint, 0.0, 1.0)));
         if (share <= 0) return;
+        if (color.grey)
+            for (size_t i = 0; i < n * 3; i += 3) rgb[i] = rgb[i + 1] = rgb[i + 2] = (rgb[i] + rgb[i + 1] + rgb[i + 2]) / 3.0f;
         std::vector<float> original;
         if (share < 1) original.assign(rgb, rgb + n * 3);
         srup_colorize_apply_options co{};
         co.size = sizeof(co);
         co.strength = 1.0f;
+        co.curve = color.curve ? &color.curve->curve : nullptr;
+        co.contrast = float(std::clamp(color.contrast, 0.0, 1.0));
         co.x = place.x;
         co.y = place.y;
         co.full_width = place.fullWidth;

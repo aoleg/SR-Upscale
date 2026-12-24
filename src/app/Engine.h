@@ -36,6 +36,8 @@ namespace srup_app
     bool SamePixels(EngineApi const& api, EngineImage const& a, EngineImage const& b);
     // The picture with its tones recovered: as far as the sliders say it is what the engine upscales; in full (1 and 1) it is
     // what a colorizer looks at (a burnt-out sky would stay white).
+    // Its black-and-white copy, the mean of red, green and blue: what is upscaled for a guided colorizer (Adapters.h).
+    EngineImage GreyImage(EngineApi const& api, EngineImage const& picture, EngineError& error);
     EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
                             double shadows, EngineError& error);
 
@@ -165,7 +167,7 @@ namespace srup_app
             std::shared_mutex mutex;
             ChromaPlanes planes;
         };
-        // The one pass of a tone or restoration adapter on the picture that is upscaled (srup_engine_adapter_pass), and the
+        // The one pass of a tone or restoration adapter, or a guided colorizer's first, on the picture (srup_engine_adapter_pass), and the
         // fields made of it. Those take CPU threads some tenths of a second, during which the engine thread goes on with
         // the next call: `pending`, when asked for, is what a call queued behind it can wait for (empty: it failed).
         using Fields = std::shared_ptr<AdapterFields const>;
@@ -187,6 +189,7 @@ namespace srup_app
             std::wstring adapter;           // the adapter's file; put beside the model at its first use and kept there
             std::wstring officialVae;       // for a model loaded with TAEF1
             srup_tiling tiling = SRUP_TILING_FITTED;
+            Fields first;                   // a guided colorizer's first pass (MakeFields)
             std::shared_ptr<LiveChroma> live; // filled while it runs; may be null
             // What the step has made, kept when it is cancelled: the next one with it, for the same job, does only the rest.
             // Empty again after a success. May be null.

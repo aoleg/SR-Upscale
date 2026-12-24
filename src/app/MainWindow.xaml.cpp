@@ -116,7 +116,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -319,6 +319,7 @@ namespace winrt::SRUpscale::implementation
                     restorers.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash, true,
                                          StrF(L"RestorerTip", {std::wstring(to_hstring(e.info.description))})});
                 else if (e.info.kind == SRUP_ADAPTER_COLORIZE) colorizing.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
+                else if (e.info.kind == SRUP_ADAPTER_GUIDED) colorizing.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash, true, Str(L"GuidedTip")});
             }
         if (colorizers > 0)
             for (auto const& e : m_colorizers->Entries())
@@ -366,6 +367,13 @@ namespace winrt::SRUpscale::implementation
         ColorModelCombo().IsEnabled(on && std::any_of(rows.begin(), rows.end(), [&](Row const& r) { return !r.id.empty() && r.id != chosen; }));
         KeepTintSlider().IsEnabled(on && !none);
         KeepTintValueBox().IsEnabled(on && !none);
+        // A guided colorizer makes every colour anew: nothing of the photo's own to keep, but it proposes a contrast.
+        Adapters::Entry const* const adapter = kind == ColorKind::Adapter ? m_adapters->Find(o.colorModel) : nullptr;
+        bool const guided = adapter && adapter->info.kind == SRUP_ADAPTER_GUIDED;
+        KeepTintRow().Visibility(guided ? Visibility::Collapsed : Visibility::Visible);
+        ContrastRow().Visibility(guided ? Visibility::Visible : Visibility::Collapsed);
+        ContrastSlider().IsEnabled(on);
+        ContrastValueBox().IsEnabled(on);
         ColorRestoreNoModel().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
         // One line on the look of what colorizes, and the model it needs; or that the colour step is off for want of the
         // file.
@@ -426,7 +434,8 @@ namespace winrt::SRUpscale::implementation
         OnToneChanged();
     }
 
-    // Switched, or another version of the adapter is in use. The tones come before the upscale: other tiles.
+    // Switched, or another version of the adapter is in use. The tones come before the upscale: other tiles. So does what a guided
+    // colorizer takes away.
     void MainWindow::OnToneChanged()
     {
         DropStaleJobs();
@@ -445,6 +454,7 @@ namespace winrt::SRUpscale::implementation
         if (Ctx().settings.options.colorRestore != ColorRestoreMode::Never)
             for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer()})
                 if (a) wanted.push_back(a->path);
+        if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
         if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
         if (m_engine) m_engine->KeepAdapters(std::move(wanted));
         if (auto w = m_work.find(m_current); w != m_work.end())
@@ -482,6 +492,8 @@ namespace winrt::SRUpscale::implementation
         SharpenAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
         KeepTintSlider().Value(o.keepTint);
         KeepTintValueBox().Value(o.keepTint);
+        ContrastSlider().Value(o.contrast);
+        ContrastValueBox().Value(o.contrast);
         ToneHighlightsSlider().Value(o.toneHighlights);
         ToneHighlightsValueBox().Value(o.toneHighlights);
         ToneShadowsSlider().Value(o.toneShadows);
@@ -533,6 +545,7 @@ namespace winrt::SRUpscale::implementation
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
+        else if (slider == ContrastSlider()) o.contrast = SnapToStep(v, 0, 1, 0.05);
         else if (slider == ToneHighlightsSlider()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
         else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
@@ -555,6 +568,7 @@ namespace winrt::SRUpscale::implementation
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
             else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
+            else if (box == ContrastValueBox()) o.contrast = SnapToStep(v, 0, 1, 0.05);
             else if (box == ToneHighlightsValueBox()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
             else if (box == ToneShadowsValueBox()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         }
@@ -739,14 +753,16 @@ namespace winrt::SRUpscale::implementation
         else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
         else if (combo == ColorRestoreCombo() || combo == ColorModelCombo())
         {
+            std::wstring const jobs = JobKey(0); // of the pictures
             if (combo == ColorRestoreCombo())
                 o.colorRestore = i == 0 ? ColorRestoreMode::Auto : i == 1 ? ColorRestoreMode::Always : ColorRestoreMode::Never;
             else if (size_t(i) < m_colorModelIds.size() && m_colorModelIds[size_t(i)].starts_with('?')) return OnColorDownloadRow(i);
             else if (size_t(i) < m_colorModelIds.size() && !m_colorModelIds[size_t(i)].empty()) o.colorModel = m_colorModelIds[size_t(i)];
             UpdateColorUi();
             ReleaseColorizer();
-            // The same for an adapter; one chosen anew colours the shown file again even after a Cancel.
-            OnColorStepsChanged();
+            // The same for an adapter; one chosen anew colours the shown file again even after a Cancel. A guided colorizer: other tiles.
+            if (JobKey(0) != jobs) OnToneChanged();
+            else OnColorStepsChanged();
             return;
         }
         else if (combo == ResizeModeCombo())

@@ -59,7 +59,8 @@ namespace srup_app
         int32_t tiles = 0;
         std::string sha256;
     };
-    // What the one pass of a tone or restoration adapter (Adapters.h) changed in a picture: smooth fields, made once from
+    // What the one pass of a tone or restoration adapter (Adapters.h) changed in a picture, or the colours a guided colorizer's
+    // first pass gave it: smooth fields, made once from
     // the picture the engine upscales (srup_adapter_make_fields) and laid on whatever is shown or saved of it, pixel by
     // pixel, by srup_tone_apply (on the picture, before the upscale) or srup_restore_apply (on the upscale). No GPU: a control's
     // change needs no new pass.
@@ -68,7 +69,7 @@ namespace srup_app
         srup_adapter_info info{};   // the adapter's: its id, its recipe and the recipe's numbers
         std::vector<float> planes;  // info's planes of width x height each
         int32_t width = 0, height = 0;
-        srup_restore_curve curve{}; // a restoration adapter's
+        srup_restore_curve curve{}; // a restoration adapter's, or a guided colorizer's
         bool ownTint = false;       // a tone adapter on a black-and-white or toned photo: what was healed gets `tint`
         srup_tone_tint tint{};
         std::string sha256;         // the adapter file's, for the record
@@ -89,6 +90,9 @@ namespace srup_app
         ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
         std::shared_ptr<ChromaPlanes const> chroma;      // for a colorizer
         std::shared_ptr<std::shared_mutex> guard;        // set while `chroma` is still being made: held to read it
+        std::shared_ptr<AdapterFields const> curve;      // for a guided colorizer: the tones go towards its curve
+        double contrast = 0;                             // how far, 0..1
+        bool grey = false;                               // for a guided colorizer: the picture has its own colours still
         decltype(&srup_restore_apply) restore = nullptr; // set instead of both for a restoration adapter
         std::shared_ptr<AdapterFields const> restored;   // for a restoration adapter
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode

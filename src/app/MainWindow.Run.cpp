@@ -171,6 +171,9 @@ namespace winrt::SRUpscale::implementation
         // Recover tones: the upscale is of the photo healed as far as the sliders say. Not for videos (VideoFrameOptions).
         if (Adapters::Entry const* const tone = ToneAdapter(); tone && !video)
             k += L"|t" + std::wstring(to_hstring(tone->info.id)) + L"," + std::to_wstring(o.toneHighlights) + L"," + std::to_wstring(o.toneShadows);
+        // A guided colorizer: the upscale is of the photo's black-and-white copy, whichever adapter colours it then; in Auto only of
+        // a photo that needs it.
+        if (!video && GuidedIn(o)) k += o.colorRestore == ColorRestoreMode::Always ? L"|grey" : L"|grey?";
         // A still of a video (MainWindow.Player.cpp): each frame is a picture of its own.
         if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == id)
         {
@@ -275,7 +278,8 @@ namespace winrt::SRUpscale::implementation
         // Restore colors: the estimates are made here too, from the picture the engine upscales, when the mode is on:
         // every model's, so that a change of model needs no new one.
         // A video's still: none of the Stills group's operations (OptionsFor), so no colour estimates either.
-        UpscaleOptions const options = OptionsFor(id);
+        // The settings' own: a job there may be is for others.
+        UpscaleOptions const options = item->kind == ItemKind::Video ? VideoFrameOptions(s.options) : s.options;
         std::shared_ptr<ColorModels const> colorModels = options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
         int32_t const colorThreads = Ctx().settings.threadCount;
         // Recover tones: the job is made of the picture as it is, and anew once the adapter's pass is there (HealJob).
@@ -285,10 +289,12 @@ namespace winrt::SRUpscale::implementation
         // tones on that comes later, from the picture healed (EnsureColorEstimate).
         std::string const colorizeId = options.colorRestore != ColorRestoreMode::Never && !tone ? SelectedColorizer() : std::string();
         int32_t const colorizeDevice = ColorizeDevice();
+        // A guided colorizer: the job is of the picture's black-and-white copy, when it is to get the colours.
+        bool const guided = GuidedIn(options) != nullptr;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
            int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice, std::string toneId,
-           std::shared_ptr<StillRequest> still, std::wstring videoStillFailed) -> fire_and_forget {
+           bool guided, std::shared_ptr<StillRequest> still, std::wstring videoStillFailed) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
             EngineApi const& api = Ctx().engine;
@@ -300,6 +306,27 @@ namespace winrt::SRUpscale::implementation
             VideoStillPlan stillPlan;
             std::string stillError;
             HostImage const* frame = still ? &still->image->levels[0] : nullptr;
+            std::shared_ptr<ColorEstimates> colors;
+            double residue = -1;
+            bool greyed = false;
+            // The job of a picture, from its `input`: what the colours need to know of it comes first.
+            auto const makeJob = [&] {
+                if (!input) return;
+                if (options.colorRestore != ColorRestoreMode::Never || !toneId.empty())
+                {
+                    int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                    residue = automatic ? automatic->bw.residue : MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                }
+                if (colorModels)
+                {
+                    colors = std::make_shared<ColorEstimates>();
+                    colorModels->PredictAll(input.get(), colorThreads, *colors);
+                }
+                ColorModels::Entry const* const first = colors ? colorModels->Find(std::string()) : nullptr;
+                greyed = guided && GuidedWeight(options.colorRestore, residue, first ? FindEstimate(*colors, first->id) : nullptr) > 0;
+                EngineImage const seen = greyed ? GreyImage(api, input, error) : input;
+                if (seen) job = EngineJob::Create(api, seen, js, error);
+            };
             if (source && still &&
                 still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
                                              int32_t(frame->h), frame->stride, stillPlan, stillError))
@@ -354,7 +381,7 @@ namespace winrt::SRUpscale::implementation
                                                       size_t(plan.input.w) * 3, error);
                     }
                     js.scale = plan.scale;
-                    if (input) job = EngineJob::Create(api, input, js, error);
+                    makeJob();
                 }
             }
             else if (source)
@@ -377,21 +404,15 @@ namespace winrt::SRUpscale::implementation
                         error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
                     }
                 }
-                if (input) job = EngineJob::Create(api, input, js, error);
-            }
-            std::shared_ptr<ColorEstimates> colors;
-            if (colorModels && job)
-            {
-                colors = std::make_shared<ColorEstimates>();
-                colorModels->PredictAll(input.get(), colorThreads, *colors);
+                makeJob();
             }
             std::shared_ptr<ColorizePrepared> colorize;
             if ((options.colorRestore != ColorRestoreMode::Never || !toneId.empty()) && job)
             {
                 colorize = std::make_shared<ColorizePrepared>();
                 colorize->toneId = toneId;
-                int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
-                colorize->residue = automatic ? automatic->bw.residue : MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                colorize->greyed = greyed;
+                colorize->residue = residue;
                 if (colorizers && !colorizeId.empty())
                     if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
             }
@@ -399,7 +420,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize);
             });
         }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
-          toneId, still, videoStillFailed);
+          toneId, guided, still, videoStillFailed);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
@@ -452,6 +473,7 @@ namespace winrt::SRUpscale::implementation
             w.second = nullptr;
             w.secondFailed = false;
             w.toneId = colorize ? colorize->toneId : std::string();
+            w.greyed = colorize && colorize->greyed;
             w.toned = nullptr;
             w.healing = nullptr;
             w.key = key;
@@ -1395,7 +1417,8 @@ namespace winrt::SRUpscale::implementation
             else if (s.options.colorRestore != ColorRestoreMode::Never && SelectedColorKind() != ColorKind::Restorer && ColorReady(id, w)) // a colorizer: no change measured
             {
                 f.colorMeasured = true;
-                f.colorWeight = ColorizeWeight(s.options.colorRestore, w.bwResidue);
+                Adapters::Entry const* const adapter = AdapterFor(id);
+                f.colorWeight = adapter ? AdapterWeight(OptionsFor(id), *adapter, it->second) : ColorizeWeight(s.options.colorRestore, w.bwResidue);
             }
             if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
         }
@@ -1655,7 +1678,9 @@ namespace winrt::SRUpscale::implementation
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
         if (!item || !w.job) return;
-        if (NeedsPass(id))
+        Adapters::Entry const* const adapter = AdapterFor(id);
+        bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
+        if (NeedsPass(id) || uncoloured)
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
@@ -1682,9 +1707,11 @@ namespace winrt::SRUpscale::implementation
         }
         // The operations as they are set now, the pre-resize as the job was made: it can have been changed while the
         // tiles were computed.
-        UpscaleOptions o = Ctx().settings.options;
+        UpscaleOptions o = item->kind == ItemKind::Picture ? OptionsFor(id) : Ctx().settings.options;
         o.resize = w.options.resize;
         o.buckets = w.options.buckets;
+        bool const guided = GuidedIn(o) != nullptr;
+        if (guided) o.keepTint = 0; // not for these
         PostOptions post = PostFor(id, true);
         EngineApi const& api = Ctx().engine;
         PixelSize const sourceSize{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
@@ -1697,7 +1724,7 @@ namespace winrt::SRUpscale::implementation
         int8_t const knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
         // The colour model's id, the first one's for an empty setting; a colorizer's or an adapter's, and one that is not
         // installed, as set.
-        ColorModels::Entry const* colorModel = SelectedColorKind() == ColorKind::Model ? m_colorModels->Find(o.colorModel) : nullptr;
+        ColorModels::Entry const* colorModel = ColorKindOf(o.colorModel) == ColorKind::Model ? m_colorModels->Find(o.colorModel) : nullptr;
         std::string const colorizer = SelectedColorizer();
         w.colorizeFailed = !colorizer.empty() && ColorizeDevice() >= 0 && !ColorReady(id, w) &&
                            (w.bwResidue < 0 ? o.colorRestore != ColorRestoreMode::Never : ColorizeWeight(o.colorRestore, w.bwResidue) > 0);
@@ -1708,7 +1735,7 @@ namespace winrt::SRUpscale::implementation
         bool const colorized = post.color.Colors() && post.color.colorize;
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
-                                                                  *post.color.chroma, w.toned != nullptr)
+                                                                  *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
                                              : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first != nullptr);
@@ -1968,7 +1995,15 @@ namespace winrt::SRUpscale::implementation
     UpscaleOptions MainWindow::OptionsFor(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
-        return item && item->kind == ItemKind::Video ? VideoFrameOptions(Ctx().settings.options) : Ctx().settings.options;
+        if (item && item->kind == ItemKind::Video) return VideoFrameOptions(Ctx().settings.options);
+        UpscaleOptions o = Ctx().settings.options;
+        if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && it->second.greyed && !GuidedIn(o))
+        {
+            // Its upscale is of the black-and-white copy: whatever is chosen during its run, it is finished as it was begun.
+            o.colorRestore = it->second.options.colorRestore;
+            o.colorModel = it->second.options.colorModel;
+        }
+        return o;
     }
 
     PostOptions MainWindow::PostFor(uint64_t id, bool wait)
@@ -1981,14 +2016,14 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = it->second;
         if (!wait) EnsurePasses(id);
         for (Pass const& pass : PassesFor(id, wait))
-            if (auto const made = w.fields.find(pass.key); made != w.fields.end() && pass.adapter->info.kind != SRUP_ADAPTER_TONE)
+            if (auto const made = w.fields.find(pass.key); made != w.fields.end() && pass.adapter->info.kind == SRUP_ADAPTER_RESTORE)
                 AddPass(post.color, pass, made->second, o, RestoredWeight(o, w, wait));
         if (o.colorRestore == ColorRestoreMode::Never) return post;
-        ColorKind const kind = SelectedColorKind();
+        ColorKind const kind = ColorKindOf(o.colorModel);
         if (kind == ColorKind::Missing || kind == ColorKind::Restorer) return post; // not installed: no colour step, and no other model instead
         if (kind == ColorKind::Adapter)
         {
-            Adapters::Entry const* adapter = SelectedAdapter();
+            Adapters::Entry const* adapter = AdapterFor(id);
             if (!adapter) return post;
             if (auto chroma = w.chroma.find(ColorKey(id, adapter->info.id)); chroma != w.chroma.end()) post.color.chroma = chroma->second;
             else if (wait) return post;
@@ -1999,8 +2034,13 @@ namespace winrt::SRUpscale::implementation
                 if (!PreviewColors(id, w, post.color)) return post; // the viewer's, until they are there
             }
             post.color.colorize = Ctx().engine.srup_colorize_apply;
-            post.color.weight = ColorizeWeight(o.colorRestore, BwResidue(w));
-            post.color.keepTint = o.keepTint;
+            post.color.weight = AdapterWeight(o, *adapter, w);
+            bool const guided = adapter->info.kind == SRUP_ADAPTER_GUIDED;
+            post.color.keepTint = guided ? 0 : o.keepTint;
+            post.color.grey = guided && !w.greyed; // chosen while the upscale was under way
+            if (guided && o.contrast > 0)
+                if (auto const first = w.fields.find(ColorKey(id, adapter->info.id)); first != w.fields.end())
+                    post.color.curve = first->second, post.color.contrast = o.contrast;
             return post;
         }
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
@@ -2068,8 +2108,8 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::ColorReady(uint64_t id, ItemWork const& w)
     {
+        if (Adapters::Entry const* adapter = AdapterFor(id)) return w.chroma.count(ColorKey(id, adapter->info.id)) > 0;
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty()) return w.chroma.count(ColorKey(id, colorizer)) > 0;
-        if (Adapters::Entry const* adapter = SelectedAdapter()) return w.chroma.count(ColorKey(id, adapter->info.id)) > 0;
         if (Adapters::Entry const* restorer = SelectedRestorer()) return w.fields.count(ColorKey(id, restorer->info.id)) > 0;
         return SelectedColor(w) != nullptr;
     }
@@ -2088,7 +2128,7 @@ namespace winrt::SRUpscale::implementation
         UpscaleOptions const o = OptionsFor(id);
         EnsurePasses(id);
         if (o.colorRestore == ColorRestoreMode::Never) return;
-        ColorKind const kind = SelectedColorKind();
+        ColorKind const kind = ColorKindOf(o.colorModel);
         if (kind == ColorKind::Adapter && id == m_current) ColorShown();
         if (kind == ColorKind::Adapter || kind == ColorKind::Missing) return;
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty())
@@ -2198,7 +2238,8 @@ namespace winrt::SRUpscale::implementation
             if (work && ColorsToCome(m_current, *work)) sharpen = 0; // as PostFor
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
-                         std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint);
+                         std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
+                         std::to_wstring(o.contrast);
             if (work) signature += colors = ColorState(m_current, *work);
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
             {

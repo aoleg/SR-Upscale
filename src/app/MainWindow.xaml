@@ -448,6 +448,19 @@
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
+                                <Grid x:Name="ContrastRow" x:Uid="ContrastRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ContrastLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="ContrastSlider" x:Uid="ContrastSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="ContrastValueBox" x:Uid="ContrastValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
                                 <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 

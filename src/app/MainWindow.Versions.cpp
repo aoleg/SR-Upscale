@@ -232,12 +232,12 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::DropVersions()
     {
         m_sides.clear();
-        Adapters::Entry const* const adapter = SelectedAdapter();
         for (auto& [id, w] : m_work)
         {
             w.kept.clear();
             // The colour step of the picture shown can still go on, in a run too.
-            std::string const wanted = adapter && id == m_current ? ColorKey(id, adapter->info.id) : std::string();
+            Adapters::Entry const* const adapter = id == m_current ? AdapterFor(id) : nullptr;
+            std::string const wanted = adapter ? ColorKey(id, adapter->info.id) : std::string();
             std::erase_if(w.parts, [&](auto const& p) { return p.first != wanted; });
         }
         if (m_versionTimer) m_versionTimer.Stop();

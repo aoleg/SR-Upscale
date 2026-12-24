@@ -274,7 +274,9 @@ namespace winrt::SRUpscale::implementation
             if (ColorRun const* c = PassOf(item.id); c && (item.tileDone == 0 || item.tileDone == item.tileCount))
             {
                 Adapters::Entry const* const adapter = m_adapters->Find(c->adapter);
-                return Str(adapter && adapter->info.kind == SRUP_ADAPTER_TONE ? L"QueueStateTones" : L"QueueStateRestoring");
+                return Str(adapter && adapter->info.kind == SRUP_ADAPTER_TONE      ? L"QueueStateTones"
+                           : adapter && adapter->info.kind == SRUP_ADAPTER_RESTORE ? L"QueueStateRestoring"
+                                                                                   : L"QueueStateColoring");
             }
             if (ColorRun const* c = ColoringOf(item.id))
                 return c->done < 1 ? Str(L"QueueStateColoring") : StrF(L"QueueStateColoringTile", {std::to_wstring(c->done - 1), std::to_wstring(c->total - 1)});

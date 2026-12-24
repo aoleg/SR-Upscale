@@ -310,6 +310,8 @@ namespace srup_app
                     r.colorWeight = std::clamp(w->number, 0.0, 1.0);
             }
         }
+        // Of a guided colorizer's result: with the colours it made.
+        o.contrast = std::clamp(NumberOr(root.Path({"options", "colorize", "contrast"}), UpscaleOptions{}.contrast), 0.0, 1.0);
         // Recover tones (Adapters.h). A record made before it, or with it off, has none.
         if (JsonValue const* t = root.Path({"options", "tone"}); t && t->type == JsonValue::Type::Object)
         {

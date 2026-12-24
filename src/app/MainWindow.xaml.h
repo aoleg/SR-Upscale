@@ -285,6 +285,9 @@ namespace winrt::SRUpscale::implementation
             // HealJob makes the job anew, of `input` with `toned` laid on as far as `options` say.
             std::string toneId;
             srup_app::Engine::Fields toned;
+            // The job is of the black-and-white copy of the photo (healed, with Recover tones), for a guided colorizer: its result
+            // is never to be had without that one's colours. `options` say for which adapter it was made; any of its kind will do.
+            bool greyed = false;
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
             srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
@@ -334,12 +337,13 @@ namespace winrt::SRUpscale::implementation
             bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
-        // tones the job is made for.
+        // tones the job is made for, and whether a guided colorizer is to colour it.
         struct ColorizePrepared
         {
             double residue = -1;
             srup_app::ChromaMaps chroma;
             std::string toneId;
+            bool greyed = false; // it is of the black-and-white copy
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
         struct AutoPrepared
@@ -405,15 +409,21 @@ namespace winrt::SRUpscale::implementation
         srup_app::Adapters::Entry const* InstalledTone() const;
         srup_app::DownloadFile const* LaterTone() const; // the page's latest, when it is later than the one here
         void OnToneChanged();
+        // The colour adapter of a file: the one selected. A file whose job is greyed keeps one of that kind when something else
+        // is chosen during its run (OptionsFor). And the guided colorizer that `o` mean, when it can run.
+        srup_app::Adapters::Entry const* AdapterFor(uint64_t id);
+        srup_app::Adapters::Entry const* GuidedIn(srup_app::UpscaleOptions const& o) const;
+        double AdapterWeight(srup_app::UpscaleOptions const& o, srup_app::Adapters::Entry const& adapter, ItemWork& w);
+        srup_app::Adapters::Entry const* GuidedPass(uint64_t id);
         void ReleaseColorizer();
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
-        // its tones, then its faded colours, those of the photo with its tones recovered.
+        // its tones, then its faded colours, those of the photo with its tones recovered; or a guided colorizer's first pass.
         // `now`: what Auto weighs is made here if it is missing.
         struct Pass
         {
             srup_app::Adapters::Entry const* adapter = nullptr;
-            std::string key; // of ItemWork::fields: ColorKey's for a restoration adapter, the id for a tone adapter
+            std::string key; // of ItemWork::fields: the id for a tone adapter, ColorKey's for another
         };
         double RestoredWeight(srup_app::UpscaleOptions const& o, ItemWork& w, bool now); // negative: not known yet
         srup_app::Adapters::Entry const* TonePass(uint64_t id);
@@ -428,7 +438,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<Pass> PassesFor(uint64_t id, bool now = false);
         bool NeedsPass(uint64_t id);
         int32_t PassSteps(uint64_t id);
-        std::string ColorKey(uint64_t id, std::string const& adapter); // of ItemWork::chroma, overlay and fields
+        std::string ColorKey(uint64_t id, std::string const& adapter); // of ItemWork::chroma, parts, overlay and fields
         srup_app::Engine::PendingFields FieldsToCome(uint64_t id, std::string const& key);
         void EnsurePasses(uint64_t id); // the picture shown: by themselves, before its tiles
         // `tones`: `then` runs once the first of them, the tones, is there, whatever comes of the other.
@@ -441,7 +451,7 @@ namespace winrt::SRUpscale::implementation
         struct ColorRun
         {
             uint64_t item = 0, request = 0;
-            bool pass = false;           // the pass of a tone or restoration adapter, not a colour step
+            bool pass = false;           // the pass of a tone or restoration adapter or a guided colorizer's first, not a colour step
             srup_app::Engine::PendingFields fields; // a pass: what it will give
             std::string adapter;
             std::string key;             // what it gives is kept under: a colour step's ColorKey, a Pass::key
@@ -483,7 +493,8 @@ namespace winrt::SRUpscale::implementation
         winrt::hstring ColoringErrorText(srup_app::EngineError const& e) const;
         bool ColorReady(uint64_t id, ItemWork const& w);
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
-        // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions).
+        // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions). A file whose job
+        // is greyed keeps its colorizer (AdapterFor).
         srup_app::UpscaleOptions OptionsFor(uint64_t id);
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
         int32_t PlannedTiles(srup_app::PixelSize source) const;
