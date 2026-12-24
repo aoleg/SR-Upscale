@@ -78,25 +78,29 @@ namespace srup_app
             };
             auto const across = tapsOf(area.x, area.width, from.x, from.width), down = tapsOf(area.y, area.height, from.y, from.height);
             std::vector<float> wide(size_t(area.width) * from.height * 3, 0.0f);
-            for (int32_t y = 0; y < from.height; ++y)
-            {
-                float const* s = small.data() + size_t(y) * from.width * 3;
-                float* d = wide.data() + size_t(y) * area.width * 3;
-                for (Taps const& t : across)
-                    for (int32_t c = 0; c < 3; ++c)
-                        *d++ = t.weight[0] * s[t.at[0] * 3 + c] + t.weight[1] * s[t.at[1] * 3 + c] + t.weight[2] * s[t.at[2] * 3 + c] + t.weight[3] * s[t.at[3] * 3 + c];
-            }
-            size_t const row = size_t(area.width) * 3;
-            for (int32_t y = 0; y < area.height; ++y)
-            {
-                float* d = out.px.data() + size_t(y) * row;
-                Taps const& t = down[size_t(y)];
-                for (int32_t k = 0; k < 4; ++k)
+            ParallelFor(from.height, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
                 {
-                    float const* s = wide.data() + size_t(t.at[k]) * row;
-                    for (size_t x = 0; x < row; ++x) d[x] += t.weight[k] * s[x];
+                    float const* s = small.data() + size_t(y) * from.width * 3;
+                    float* d = wide.data() + size_t(y) * area.width * 3;
+                    for (Taps const& t : across)
+                        for (int32_t c = 0; c < 3; ++c)
+                            *d++ = t.weight[0] * s[t.at[0] * 3 + c] + t.weight[1] * s[t.at[1] * 3 + c] + t.weight[2] * s[t.at[2] * 3 + c] + t.weight[3] * s[t.at[3] * 3 + c];
                 }
-            }
+            });
+            size_t const row = size_t(area.width) * 3;
+            ParallelFor(area.height, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float* d = out.px.data() + size_t(y) * row;
+                    Taps const& t = down[size_t(y)];
+                    for (int32_t k = 0; k < 4; ++k)
+                    {
+                        float const* s = wide.data() + size_t(t.at[k]) * row;
+                        for (size_t x = 0; x < row; ++x) d[x] += t.weight[k] * s[x];
+                    }
+                }
+            });
             return {};
         }
 

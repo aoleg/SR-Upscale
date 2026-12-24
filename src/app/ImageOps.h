@@ -9,6 +9,7 @@
 #include <srup.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <shared_mutex>
 #include <string>
@@ -126,6 +127,9 @@ namespace srup_app
     };
 
     PostOptions PostOptionsFrom(UpscaleOptions const& o);
+
+    // Splits [0, n) into bands, one per hardware thread, and runs them in parallel.
+    void ParallelFor(int32_t n, std::function<void(int32_t, int32_t)> const& fn);
 
     // How far (in pixels) the operations reach: a change of one pixel alters the result this far around it.
     int32_t OperationsMargin(PostOptions const& post);
