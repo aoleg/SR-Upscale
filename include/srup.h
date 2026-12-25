@@ -200,8 +200,9 @@ typedef enum srup_tiling {
        neighbours overlap by at least overlap * 1024 output pixels, to the nearest 16 (96 at the default 0.10, and at any
        smaller overlap). The plan is centred: two or more tiles in a row reach up to 16 output pixels past each edge of the
        picture, and what they are longer still goes into wider overlaps; a single one reaches past both edges alike. What
-       lies there is the picture mirrored. Two neighbours are blended over 64 pixels in the middle of their overlap, and
-       the fine detail there is given the strength it has in the tiles, which a plain blend softens. */
+       lies there is the picture mirrored, for the first 16 output pixels; from there on the last of them is repeated. Two
+       neighbours are blended over 64 pixels in the middle of their overlap, and the fine detail there is given the
+       strength it has in the tiles, which a plain blend softens. */
     SRUP_TILING_AREA = 3
 } srup_tiling;
 

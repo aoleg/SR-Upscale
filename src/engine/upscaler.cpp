@@ -95,12 +95,12 @@ std::vector<float> pad_replicate(std::vector<float>&& img, int H, int W, int Hp,
     return out;
 }
 
-std::vector<float> pad_mirror(std::vector<float>&& img, int H, int W, int top, int left, int Hp, int Wp) {
+std::vector<float> pad_mirror(std::vector<float>&& img, int H, int W, int top, int left, int Hp, int Wp, int reach) {
     if (Hp == H && Wp == W) return std::move(img);
-    auto places = [](int before, int length, int total) {
+    auto places = [reach](int before, int length, int total) {
         std::vector<int> v(static_cast<size_t>(total));
         for (int i = 0; i < total; ++i) {
-            int k = (i - before) % (2 * length);
+            int k = std::clamp(i - before, -reach, length - 1 + reach) % (2 * length);
             if (k < 0) k += 2 * length;
             v[static_cast<size_t>(i)] = k < length ? k : 2 * length - 1 - k;
         }

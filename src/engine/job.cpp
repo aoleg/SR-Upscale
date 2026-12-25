@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "api_internal.h"
+#include "area_plan.h"
 #include "parallel.h"
 #include "seam_texture.h"
 #include "upscale_kernels.h"
@@ -210,7 +211,7 @@ Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s)
     const size_t n = static_cast<size_t>(W) * H;
     for (size_t i = 0; i < n; ++i)
         for (int c = 0; c < 3; ++c) planar[c * n + i] = static_cast<float>(rgb[i * 3 + c]) / 255.0f;
-    padded_ = area ? pad_mirror(std::move(planar), H, W, grid_.padY, grid_.padX, grid_.Hp, grid_.Wp)
+    padded_ = area ? pad_mirror(std::move(planar), H, W, grid_.padY, grid_.padX, grid_.Hp, grid_.Wp, kAreaOver / grid_.scale)
                    : pad_replicate(std::move(planar), H, W, grid_.Hp, grid_.Wp);
     tiles_.resize(grid_.count());
 }
