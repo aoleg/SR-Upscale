@@ -1100,15 +1100,9 @@ namespace winrt::SRUpscale::implementation
         if (m_videoRunning) return;
         ColorRun const* c = m_colorings.empty() ? nullptr : m_colorings.front().get();
         QueueItem const* item = c ? m_queue.Find(c->item) : nullptr;
-        RunProgress().IsIndeterminate(false);
-        RunProgress().Value(c && c->total > 0 ? double(c->done) / c->total : 0.0);
-        if (auto tb = Taskbar())
-        {
-            tb->SetProgressState(m_hwnd, c ? TBPF_NORMAL : TBPF_NOPROGRESS);
-            if (c) tb->SetProgressValue(m_hwnd, ULONGLONG(c->done), ULONGLONG(std::max(1, c->total)));
-        }
+        if (!c) return UpdateRunEstimate(); // the preview's progress, or none
+        ShowProgress(c->done, std::max(1, c->total));
         if (item) RunStatusText().Text(ColoringText(*c, ShortenMiddle(FileNameOf(item->path), kStatusName)));
-        else UpdateRunEstimate();
     }
 
     // "name: coloring, tile 3 of 9"; before the first tile, the pass over the whole picture. "name: recovering tones".

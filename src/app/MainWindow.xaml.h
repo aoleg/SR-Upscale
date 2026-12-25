@@ -556,6 +556,10 @@ namespace winrt::SRUpscale::implementation
         int32_t JobScale(uint64_t id) const;  // the scale of the file's job, else the one set
         double SecondsPerWrite() const;       // this session's average time to write a result, 0 before the first
         void UpdateRunProgress();
+        bool UpdatePreviewProgress(); // true while a preview is under way
+        void ShowProgress(int64_t done, int64_t total, bool counted = true); // the bar and the taskbar button
+        void ClearProgress();
+        winrt::hstring TilesText(std::wstring const& name, int32_t done, int32_t tiles, std::wstring const& left) const;
         void UpdateRunEstimate();
         void UpdateUpscaleUi();
         void RefreshRow(uint64_t id);
@@ -586,7 +590,11 @@ namespace winrt::SRUpscale::implementation
         void RequestPreview();
         void StopPreview();
         void UpdatePreview();
-        int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t limit = INT32_MAX);
+        bool PreviewUnderWay() const;
+        void HoldPreview();
+        std::wstring PreviewView() const;
+        size_t RoomForPreview(srup_grid const& g) const;
+        int32_t TilesUnderView(std::vector<int32_t>* wanted, int32_t* done = nullptr);
 
         // A dropped upscaled picture (MainWindow.Restore.cpp).
         void OnResultDropped(DroppedResult d, bool append); // append: it joins a queue that has files, as in AddPaths
@@ -848,6 +856,8 @@ namespace winrt::SRUpscale::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{nullptr};
         uint64_t m_previewRequest = 0, m_previewItem = 0;
         std::shared_ptr<srup_app::TileOrder> m_previewOrder;
+        int32_t m_previewLeftOut = 0; // tiles in view that the memory has no room for
+        std::wstring m_previewHeld;   // the PreviewView() whose preview, or run, was cancelled: none starts by itself until it is another
         bool m_previewFocusSet = false;
         double m_previewFocusX = 0, m_previewFocusY = 0; // output pixels: the last click on the image
         winrt::hstring m_engineProblemTitle, m_engineProblem; // why there is no engine; empty while loading or when it works

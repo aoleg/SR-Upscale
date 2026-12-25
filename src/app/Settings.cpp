@@ -108,7 +108,6 @@ namespace srup_app
         // over a contradicting encoder (a file edited by hand).
         if (vd.codec == VideoCodec::H265 && vd.encoder == VideoEncoder::Windows) vd.encoder = VideoEncoder::Automatic;
         overlap = SnapToStep(overlap, MinOverlap(tiling), 0.75, 0.05);
-        tileCap = std::clamp(tileCap, 1, 256);
         earlierVersions = std::clamp(earlierVersions, 0, 20);
         threadCount = std::clamp(threadCount, 1, 64);
         gpus = NormalizeGpuList(gpus);
@@ -299,7 +298,6 @@ namespace srup_app
         kb("crash_log", s.crashLog);
         kd("tile_overlap", s.overlap);
         kv("tiling", TilingName(s.tiling));
-        ki("tile_cap", s.tileCap);
         kv("gpus", JoinGpuList(s.gpus));
         if (s.window.valid)
         {
@@ -410,7 +408,6 @@ namespace srup_app
             else if (key == "tile_overlap" && ParseDouble(v, d)) s.overlap = d, overlapKnown = true;
             else if (key == "overlap" && ParseDouble(v, d)) earlierOverlap = d;
             else if (key == "tiling") ParseTiling(v, s.tiling);
-            else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "gpus") s.gpus = SplitGpuList(v);
             else if (key == "window")
             {

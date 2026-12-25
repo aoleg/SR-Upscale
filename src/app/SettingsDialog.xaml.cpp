@@ -73,7 +73,6 @@ namespace winrt::SRUpscale::implementation
         TilePipelineSwitch().IsOn(s.tilePipeline);
         OverlapValueBox().NumberFormatter(MakeValueFormatter(2));
         ShowOverlap();
-        TileCapBox().Value(s.tileCap);
         for (uint32_t i = TilingCombo().Items().Size(); i-- > 0;)
         {
             hstring const name = unbox_value<hstring>(TilingCombo().Items().GetAt(i).as<ComboBoxItem>().Tag());
@@ -1043,18 +1042,6 @@ namespace winrt::SRUpscale::implementation
             self->ShowOverlap();
             self->m_loading = false;
         });
-    }
-
-    void SettingsDialog::OnTileCapChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
-    {
-        if (m_loading) return;
-        double v = e.NewValue();
-        if (!std::isfinite(v))
-        {
-            box.Value(Ctx().settings.tileCap);
-            return;
-        }
-        Ctx().settings.tileCap = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 256);
     }
 
     void SettingsDialog::OnVersionsChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)

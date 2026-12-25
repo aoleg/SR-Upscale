@@ -229,8 +229,6 @@
                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                ValueChanged="OnOverlapBoxChanged" />
                 </Grid>
-                <NumberBox x:Name="TileCapBox" x:Uid="TileCapBox" Minimum="1" Maximum="256" SmallChange="1" LargeChange="4" Width="220"
-                           HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValueChanged="OnTileCapChanged" />
                 <!-- Graphics cards: one check box per CUDA device, made in code (SettingsDialog::BuildGpuList) -->
                 <StackPanel Spacing="4" Margin="0,8,0,0">
                     <TextBlock x:Uid="GpuHeader" Style="{StaticResource BodyStrongTextBlockStyle}" />
