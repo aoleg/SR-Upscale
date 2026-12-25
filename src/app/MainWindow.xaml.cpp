@@ -839,7 +839,7 @@ namespace winrt::SRUpscale::implementation
             self->UpdateColorUi();
             if (open)
             {
-                self->OpenSettings(true, false, PageGroup::Colorize);
+                self->OpenSettings(true, false, PageGroup::Colors);
                 return;
             }
             int32_t const step = row > combo.SelectedIndex() ? 1 : -1;

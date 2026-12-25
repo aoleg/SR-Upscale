@@ -293,7 +293,16 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
-    // ---- the list of adapters and colour models ----------------------------------------------------------------
+    // ---- the list of signals and styles ------------------------------------------------------------------------
+
+    // The files of the list's row that `f` begins which are not here yet and not coming: a signal has one for each model.
+    std::vector<DownloadFile const*> SettingsDialog::RowFiles(DownloadFile const& f) const
+    {
+        std::vector<DownloadFile const*> out;
+        for (DownloadFile const* o : m_host->Page().files)
+            if ((o == &f || SameRow(*o, f)) && !m_host->Installed(*o) && !m_host->DownloadState(*o)) out.push_back(o);
+        return out;
+    }
 
     // The files of the project's page in its groups, each with a check box, its size and whether it is here. The page is
     // read when the list is opened (OnPageOpening), so the application goes online only when asked.
@@ -303,7 +312,10 @@ namespace winrt::SRUpscale::implementation
         PageView const& page = m_host->Page();
         bool const reading = page.state == PageState::Reading;
         std::wstring shown;
-        auto stateOf = [this](DownloadFile const& f) { return m_host->DownloadState(f) ? L'd' : m_host->Installed(f) ? L'i' : m_host->Superseded(f) ? L's' : L'-'; };
+        auto stateOf = [this](DownloadFile const& f) {
+            if (RowFiles(f).empty()) return m_host->DownloadState(f) ? L'd' : L'i';
+            return m_host->Superseded(f) ? L's' : L'-';
+        };
         for (DownloadFile const* f : page.files) shown += std::to_wstring(DownloadKey(*f)) + stateOf(*f);
         if (shown != m_pageShown)
         {
@@ -312,8 +324,10 @@ namespace winrt::SRUpscale::implementation
             m_pageEarlier.clear();
             PageRows().Children().Clear();
             PageGroup group = PageGroup::None;
-            for (DownloadFile const* f : page.files)
+            for (size_t i = 0; i < page.files.size(); ++i)
             {
+                DownloadFile const* const f = page.files[i];
+                if (i && SameRow(*page.files[i - 1], *f)) continue; // for the other model: in the row above
                 if (f->group != group)
                 {
                     group = f->group;
@@ -327,13 +341,15 @@ namespace winrt::SRUpscale::implementation
                 }
                 std::wstring name = PageRowName(*f);
                 // Two that read the same: the id too.
-                if (std::count_if(page.files.begin(), page.files.end(), [&](DownloadFile const* o) { return o->group == f->group && PageRowName(*o) == name; }) > 1)
+                if (std::any_of(page.files.begin(), page.files.end(), [&](DownloadFile const* o) { return o != f && !SameRow(*o, *f) && o->group == f->group && PageRowName(*o) == name; }))
                     name += L" (" + std::wstring(to_hstring(f->id)) + L")";
                 wchar_t const state = stateOf(*f);
+                uint64_t bytes = 0;
+                for (DownloadFile const* o : RowFiles(*f)) bytes += o->bytes;
                 hstring const right = state == L'i'   ? Str(L"PageInstalled")
                                       : state == L'd' ? Str(L"PageComing")
-                                      : state == L's' ? StrF(L"PageEarlier", {FormatBytes(f->bytes)})
-                                                      : hstring(FormatBytes(f->bytes));
+                                      : state == L's' ? StrF(L"PageEarlier", {FormatBytes(bytes)})
+                                                      : hstring(FormatBytes(bytes));
                 Grid row;
                 row.ColumnSpacing(12);
                 ColumnDefinition c0, c1;
@@ -423,9 +439,11 @@ namespace winrt::SRUpscale::implementation
         DownloadFile const* need = nullptr;
         for (int key : m_pageMarks)
         {
-            DownloadFile const& f = DownloadAt(key);
-            bytes += f.bytes;
-            if (!need) need = m_host->Needed(f);
+            for (DownloadFile const* f : RowFiles(DownloadAt(key)))
+            {
+                bytes += f->bytes;
+                if (!need) need = m_host->Needed(*f);
+            }
         }
         std::wstring text = m_pageMarks.empty() ? std::wstring() : std::wstring(StrF(L"PageMarked", {std::to_wstring(m_pageMarks.size()), FormatBytes(bytes)}));
         if (need) text += L" " + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
@@ -459,7 +477,8 @@ namespace winrt::SRUpscale::implementation
         if (!m_host) return;
         std::vector<DownloadFile const*> files;
         for (DownloadFile const* f : m_host->Page().files) // in the list's order
-            if (m_pageMarks.count(DownloadKey(*f))) files.push_back(f);
+            if (m_pageMarks.count(DownloadKey(*f)))
+                for (DownloadFile const* o : RowFiles(*f)) files.push_back(o);
         m_pageMarks.clear();
         PageFlyout().Hide();
         for (DownloadFile const* f : files) m_host->StartDownload(*f);

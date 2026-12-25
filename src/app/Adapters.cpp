@@ -59,9 +59,12 @@ namespace srup_app
 
     void Adapters::Add(Entry e)
     {
-        for (auto const& o : m_entries)
-            if (std::string_view(o.info.id) == e.info.id && o.info.variant == e.info.variant) return;
-        m_entries.push_back(std::move(e));
+        if (!Has(e.info.id, e.info.variant)) m_entries.push_back(std::move(e));
+    }
+
+    bool Adapters::Has(std::string_view id, int32_t variant) const
+    {
+        return std::any_of(m_entries.begin(), m_entries.end(), [&](Entry const& e) { return id == e.info.id && e.info.variant == variant; });
     }
 
     Adapters::Entry const* Adapters::Find(std::string const& id) const

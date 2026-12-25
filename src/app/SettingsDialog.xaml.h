@@ -82,6 +82,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<int> m_offered;
         // The list of adapters and colour models: a check box for each file of the project's page, under its group's
         // heading. The marks are kept by catalogue key, so that the list can be built again.
+        std::vector<srup_app::DownloadFile const*> RowFiles(srup_app::DownloadFile const& f) const;
         std::optional<srup_app::PageGroup> m_wanted; // the group it is to open at
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_openTimer{nullptr}; // while it waits to be shown
         std::wstring m_pageShown;                    // the files and their states, as listed

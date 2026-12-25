@@ -722,9 +722,8 @@ namespace winrt::SRUpscale::implementation
         srup_app::ModelCatalog m_catalog;
         bool m_scanPending = false;
         std::unique_ptr<srup_app::Downloader> m_downloader; // made at the first download
-        srup_app::PageView m_page;                          // the project's page of colour and tone files
+        srup_app::PageView m_page;                          // the project's page of signals and styles
         std::shared_ptr<srup_app::ModelPage> m_pageReader;  // made when it is first asked for
-        std::vector<std::shared_ptr<srup_app::ColorModels>> m_earlierColorModels; // lists replaced after a download: work under way may use them
         std::function<void(bool)> m_modelsListener;          // the open Settings dialog
         int32_t m_comboIndex = -1;                           // the model shown in the drop-down (commands never stay)
         bool m_comboOpen = false;                            // its list is open: a command runs on a click or Enter only

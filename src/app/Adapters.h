@@ -57,6 +57,7 @@ namespace srup_app
         std::vector<Entry> const& Entries() const { return m_entries; }
         // The adapter with exactly this id, or nullptr. Not kept beyond the next Scan.
         Entry const* Find(std::string const& id) const;
+        bool Has(std::string_view id, int32_t variant) const; // the file for that model
         // The latest version of the adapters for tones, signals or LoRAs, or nullptr. Earlier ones stay in the folder, unused.
         Entry const* LatestTone(bool signal) const { return Latest(SRUP_ADAPTER_TONE, signal); }
         // The same of the signals for the tiles of a painted photo. A LoRA for them runs only when the settings file names it

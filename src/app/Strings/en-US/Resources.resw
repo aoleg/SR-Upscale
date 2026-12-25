@@ -100,6 +100,7 @@
   <data name="GroupColorizeNot4B" xml:space="preserve"><value>Colorize (needs 4B)</value></data>
   <data name="GroupColorizeNoGpu" xml:space="preserve"><value>Colorize (no graphics card)</value></data>
   <data name="GroupColorizeFast" xml:space="preserve"><value>Colorize (fast)</value></data>
+  <data name="GroupColors" xml:space="preserve"><value>Colors</value></data>
   <data name="GroupTones" xml:space="preserve"><value>Recover tones</value></data>
   <data name="GroupStyles" xml:space="preserve"><value>Styles</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
@@ -457,8 +458,8 @@
   <data name="QueueStateSaved" xml:space="preserve"><value>Saved</value></data>
   <data name="QueueStateSaving" xml:space="preserve"><value>Saving</value></data>
   <data name="PageAll.Content" xml:space="preserve"><value>Select all</value></data>
-  <data name="PageButton.Content" xml:space="preserve"><value>Choose adapters and color models</value></data>
-  <data name="PageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Models for color restoration, colorizing and tone recovery, from huggingface.co/aoleg/colorize.</value></data>
+  <data name="PageButton.Content" xml:space="preserve"><value>Choose adapters</value></data>
+  <data name="PageButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Adapters for colors, tones and styles, from huggingface.co/aoleg/colorize.</value></data>
   <data name="PageComing" xml:space="preserve"><value>Downloading</value></data>
   <data name="PageDownload.Content" xml:space="preserve"><value>Download</value></data>
   <data name="PageEarlier" xml:space="preserve"><value>Earlier version, {0}</value></data>
@@ -468,8 +469,6 @@
   <data name="PageLabel.Text" xml:space="preserve"><value>Adapters</value></data>
   <data name="PageMarked" xml:space="preserve"><value>{0} selected, {1}.</value></data>
   <data name="PageNameAdapter" xml:space="preserve"><value>{0} adapter</value></data>
-  <data name="PageNameColorModel" xml:space="preserve"><value>{0} color model</value></data>
-  <data name="PageNameColorizer" xml:space="preserve"><value>{0} colorizer</value></data>
   <data name="PageNewer" xml:space="preserve"><value>A newer version of SR Upscale can use more files.</value></data>
   <data name="PageReading" xml:space="preserve"><value>Reading the list…</value></data>
   <data name="PageRefresh" xml:space="preserve"><value>Refresh</value></data>
