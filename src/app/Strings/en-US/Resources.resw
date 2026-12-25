@@ -642,8 +642,6 @@
   <data name="VersionsBox.Header" xml:space="preserve"><value>Earlier versions to keep</value></data>
   <data name="VersionsBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Earlier versions to keep</value></data>
   <data name="VersionsNote.Text" xml:space="preserve"><value>Compare settings on the picture shown without upscaling it again: Ctrl+Z and Ctrl+Y step through its last versions, kept in memory. Fewer are kept when memory is short. 0 turns this off.</value></data>
-  <data name="TileCapBox.Header" xml:space="preserve"><value>Preview tiles at most</value></data>
-  <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Maximum preview tiles</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
   <data name="TileCountOnePass" xml:space="preserve"><value>One pass</value></data>

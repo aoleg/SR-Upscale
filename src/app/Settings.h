@@ -178,7 +178,6 @@ namespace srup_app
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.10;      // MinOverlap(tiling)..0.75, step 0.05; "tile_overlap" in the file (before 0.5.0 "overlap", 0.25 by default)
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
-        int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
         // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
         // file yet (a later "Advanced" setting).

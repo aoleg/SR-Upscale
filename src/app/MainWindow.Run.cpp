@@ -639,11 +639,16 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::OnAcceleratorCancel(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (!m_running && !m_videoRunning && m_colorings.empty()) return;
+        bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
+        if (!m_running && !m_videoRunning && m_colorings.empty() && !preview) return;
         e.Handled(true);
         if (m_running) CancelRun();
         else if (m_videoRunning) StopVideo();
-        else CancelColoring();
+        else
+        {
+            if (!m_colorings.empty()) CancelColoring();
+            if (preview) HoldPreview();
+        }
     }
 
     // Every waiting file (UI design 3.4); with none waiting, the file shown again (a new, numbered result).
@@ -700,6 +705,7 @@ namespace winrt::SRUpscale::implementation
         }
 
         StopPreview();
+        m_previewHeld.clear();
         DropStaleJobs();
         if (ids.size() > 1 || ids.front() != m_current) DropVersions(); // the memory is the run's
         MessageBar().IsOpen(false);
@@ -1144,9 +1150,12 @@ namespace winrt::SRUpscale::implementation
             ShowMessage(result.status == SRUP_E_HOST_OUT_OF_MEMORY ? Str(L"MsgHostMemory") : StrF(L"MsgPreviewFailed", {std::wstring(to_hstring(result.message))}),
                         InfoBarSeverity::Error);
         for (auto const& fn : waiters) fn(result);
-        if (!result.Ok() || id != m_current) return;
-        SyncAfter();
-        UpdatePreview();
+        if (result.Ok() && id == m_current)
+        {
+            SyncAfter();
+            UpdatePreview();
+        }
+        UpdateRunEstimate();
     }
 
     // The first pass for the picture shown: all of it, whatever part is in view, for the second is made of the whole result.
@@ -1366,9 +1375,8 @@ namespace winrt::SRUpscale::implementation
         UpdateQueueSummary();
         UpdateModelUi();
         m_runSizesPending = false;
-        RunProgress().IsIndeterminate(false);
-        RunProgress().Value(0);
-        if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
+        ClearProgress();
+        if (cancelled) m_previewHeld = PreviewView(); // nor does a preview go on with it
         if (cancelled) RunStatusText().Text(Str(L"RunStatusCancelled"));
         else
         {
@@ -1562,6 +1570,32 @@ namespace winrt::SRUpscale::implementation
 
     double MainWindow::SecondsPerWrite() const { return m_writesMeasured > 0 ? m_writeSeconds / m_writesMeasured : 0.0; }
 
+    // The bar, and the same on the taskbar button; activity while there is nothing to count yet.
+    void MainWindow::ShowProgress(int64_t done, int64_t total, bool counted)
+    {
+        RunProgress().IsIndeterminate(!counted);
+        if (counted) RunProgress().Value(double(done) / double(total));
+        auto tb = Taskbar();
+        if (!tb) return;
+        tb->SetProgressState(m_hwnd, counted ? TBPF_NORMAL : TBPF_INDETERMINATE);
+        if (counted) tb->SetProgressValue(m_hwnd, ULONGLONG(done), ULONGLONG(total));
+    }
+
+    void MainWindow::ClearProgress()
+    {
+        RunProgress().IsIndeterminate(false);
+        RunProgress().Value(0);
+        if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
+    }
+
+    // "name: tile 3 of 20, about 4 s left"; of a single tile or one pass "name: upscaling, about 1 s left". `left` may be empty.
+    hstring MainWindow::TilesText(std::wstring const& name, int32_t done, int32_t tiles, std::wstring const& left) const
+    {
+        if (tiles == 1) return left.empty() ? StrF(L"RunStatusUpscaling", {name}) : StrF(L"RunStatusUpscalingLeft", {name, left});
+        std::wstring const n = std::to_wstring(done), m = std::to_wstring(tiles);
+        return left.empty() ? StrF(L"RunStatusTile", {name, n, m}) : StrF(L"RunStatusTileLeft", {name, n, m, left});
+    }
+
     // One bar for the whole queue, counted in tiles and one step per file for its end, so that it is full only when
     // every result is written; with the time left from the measured seconds per tile and write. The same on the
     // taskbar button (UI design 3.4). While the sizes are still being read it shows activity instead of a value.
@@ -1601,17 +1635,7 @@ namespace winrt::SRUpscale::implementation
         // One tile, or the whole picture in one pass: nothing to count until it is there.
         QueueItem const* running = m_queue.Find(m_runItem);
         bool const counted = p.known && !(m_runIds.size() == 1 && running && running->state == ItemState::Running && running->tileCount == 1 && running->tileDone == 0);
-        RunProgress().IsIndeterminate(!counted);
-        if (counted) RunProgress().Value(double(p.done) / double(p.total));
-        if (auto tb = Taskbar())
-        {
-            if (!counted) tb->SetProgressState(m_hwnd, TBPF_INDETERMINATE);
-            else
-            {
-                tb->SetProgressState(m_hwnd, TBPF_NORMAL);
-                tb->SetProgressValue(m_hwnd, ULONGLONG(p.done), ULONGLONG(p.total));
-            }
-        }
+        ShowProgress(p.done, p.total, counted);
         if (!running || running->state != ItemState::Running)
         {
             if (!m_runWrites.empty())
@@ -1620,27 +1644,40 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         double const spt = SecondsPerTile(JobScale(m_runItem));
-        std::wstring const name = ShortenMiddle(FileNameOf(running->path), kStatusName), n = std::to_wstring(running->tileDone), m = std::to_wstring(running->tileCount);
+        std::wstring const name = ShortenMiddle(FileNameOf(running->path), kStatusName);
+        std::wstring const left = spt > 0 && p.tilesLeft > 0 ? Duration(SecondsLeft(p, spt, SecondsPerWrite())) : std::wstring();
         ColorRun const* coloring = ColoringOf(m_runItem);
         if (!coloring && (running->tileDone == 0 || running->tileDone == running->tileCount)) coloring = PassOf(m_runItem); // else its tiles are under way
-        if (coloring)
-        {
-            RunStatusText().Text(ColoringText(*coloring, name, spt > 0 && p.tilesLeft > 0 ? Duration(SecondsLeft(p, spt, SecondsPerWrite())) : std::wstring()));
-            return;
-        }
-        if (running->tileCount == 1)
-            RunStatusText().Text(spt > 0 && p.tilesLeft > 0 ? StrF(L"RunStatusUpscalingLeft", {name, Duration(SecondsLeft(p, spt, SecondsPerWrite()))})
-                                                            : StrF(L"RunStatusUpscaling", {name}));
-        else if (spt > 0 && p.tilesLeft > 0)
-            RunStatusText().Text(StrF(L"RunStatusTileLeft", {name, n, m, Duration(SecondsLeft(p, spt, SecondsPerWrite()))}));
-        else
-            RunStatusText().Text(StrF(L"RunStatusTile", {name, n, m}));
+        RunStatusText().Text(coloring ? ColoringText(*coloring, name, left) : TilesText(name, running->tileDone, running->tileCount, left));
     }
 
-    // Before a run, what it will cost for the file shown: "16 tiles, about 6 s" (UI design 3.4).
+    // The preview's progress, where a run's is and as a run has it: the tiles in view, and of 16x the first pass before them. Not of
+    // a video's still: the line has the video's own state.
+    bool MainWindow::UpdatePreviewProgress()
+    {
+        QueueItem const* item = m_queue.Find(m_current);
+        auto const it = m_work.find(m_current);
+        if (!item || item->kind != ItemKind::Picture || it == m_work.end() || !it->second.job || it->second.key != JobKey() || !PreviewUnderWay()) return false;
+        ItemWork const& w = it->second;
+        int32_t done = 0;
+        int32_t const inView = TilesUnderView(nullptr, &done);
+        ProgressFile f = PreviewProgress(w.first ? w.first->Grid().tile_count : 0, w.first ? w.first->TilesDone() : 0, inView, done, m_previewLeftOut);
+        if (f.tiles <= 0) return false;
+        f.tileWeight = TileAreaFactor(w.job->Grid());
+        ProgressCount const p = CountProgress({f}, false);
+        ShowProgress(p.done, p.total, f.tiles > 1 || f.tilesDone > 0);
+        double const spt = SecondsPerTile(JobScale(m_current));
+        RunStatusText().Text(TilesText(ShortenMiddle(FileNameOf(item->path), kStatusName), int32_t(f.tilesDone), int32_t(f.tiles),
+                                       spt > 0 && p.tilesLeft > 0 ? Duration(SecondsLeft(p, spt, 0)) : std::wstring()));
+        return true;
+    }
+
+    // Before a run, what it will cost for the file shown: "16 tiles, about 6 s" (UI design 3.4); while its preview is under way, that.
     void MainWindow::UpdateRunEstimate()
     {
-        if (m_running || m_videoRunning || !m_colorings.empty()) return; // the line shows their progress
+        if (m_closing || m_running || m_videoRunning || !m_colorings.empty()) return; // the line shows their progress
+        if (UpdatePreviewProgress()) return;
+        ClearProgress();
         if (!m_runNote.empty() && m_runNoteKey == std::to_wstring(m_current) + L"|" + JobKey())
         {
             RunStatusText().Text(m_runNote); // the preview that goes on after the run does not replace it
@@ -2722,8 +2759,8 @@ namespace winrt::SRUpscale::implementation
 
     // ---- tiles on demand (UI design 5.3) -----------------------------------------------------------------------
 
-    // The tiles under the viewport are computed, nearest the click first: all of them, or the cap's worth nearest
-    // the click when more show. Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
+    // The tiles under the viewport are computed, nearest the click first: all of them, or as many as the memory has room for.
+    // Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
     void MainWindow::RequestPreview()
     {
         if (m_closing) return;
@@ -2744,10 +2781,37 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_previewTimer) m_previewTimer.Stop();
         if (m_previewRequest && m_engine) m_engine->Cancel(m_previewRequest);
-        m_previewRequest = 0;
+        bool const ran = std::exchange(m_previewRequest, 0) != 0;
         if (m_previewOrder) m_previewOrder->Set({});
         m_previewOrder = nullptr;
         m_previewItem = 0;
+        if (ran) UpdateRunEstimate(); // its progress goes
+    }
+
+    // Tiles are being made for the picture shown, or the job of the next ones: of the healed photo, or 16x's second pass.
+    bool MainWindow::PreviewUnderWay() const
+    {
+        if (m_running || m_videoRunning) return false;
+        if (m_previewRequest) return m_previewItem == m_current;
+        auto const it = m_work.find(m_current);
+        return m_previewHeld.empty() && !m_ejected && m_modelState == ModelState::Loaded && it != m_work.end() && (it->second.healing || it->second.second);
+    }
+
+    // Esc: the tiles made so far stay, and the others wait until the view or a setting is another.
+    void MainWindow::HoldPreview()
+    {
+        m_previewHeld = PreviewView();
+        StopPreview();
+        RefreshAfterStats();
+        if (!IsVideo(m_current)) RunStatusText().Text(Str(L"RunStatusCancelled")); // the line of a video says how its job stands
+    }
+
+    // What a preview is of: the picture, its settings and the part in view.
+    std::wstring MainWindow::PreviewView() const
+    {
+        std::wstring k = std::to_wstring(m_current) + L"|" + JobKey();
+        for (double const v : {m_view.zoom, m_view.ox, m_view.oy, m_view.viewW, m_view.viewH}) k += L"|" + std::to_wstring(v);
+        return k;
     }
 
     void MainWindow::UpdatePreview()
@@ -2762,6 +2826,11 @@ namespace winrt::SRUpscale::implementation
         {
             if (m_modelState == ModelState::Loading) LoadSelectedModel([this](bool ok) { if (ok) RequestPreview(); });
             return;
+        }
+        if (!m_previewHeld.empty())
+        {
+            if (m_previewHeld == PreviewView()) return;
+            m_previewHeld.clear();
         }
         uint64_t const id = m_current;
         auto it = m_work.find(id);
@@ -2783,6 +2852,7 @@ namespace winrt::SRUpscale::implementation
             });
             return;
         }
+        m_previewLeftOut = 0;
         if (JobWaits(it->second))
         {
             // Recover tones: the pass and the job of the photo it heals come before any tile, under a second (OnJobHealed). The
@@ -2795,7 +2865,13 @@ namespace winrt::SRUpscale::implementation
         }
         if (FirstWaits(it->second)) return PreviewFirst(id);
         std::vector<int32_t> wanted;
-        TilesUnderView(&wanted, Ctx().settings.tileCap);
+        TilesUnderView(&wanted);
+        TrimVersions(); // the earlier versions go before any of these is left out
+        if (size_t const room = RoomForPreview(it->second.job->Grid()); wanted.size() > room)
+        {
+            m_previewLeftOut = int32_t(wanted.size() - room);
+            wanted.resize(room);
+        }
         if (wanted.empty())
         {
             StopPreview();
@@ -2809,7 +2885,7 @@ namespace winrt::SRUpscale::implementation
     // The tiles `wanted` of a job of the picture shown, in this order; a preview under way takes the new order.
     void MainWindow::RunPreview(uint64_t id, std::shared_ptr<EngineJob> const job, std::vector<int32_t> wanted)
     {
-        if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return; // the running preview follows the view
+        if (m_previewItem == id && m_previewOrder && m_previewOrder->Set(wanted)) return UpdateRunEstimate(); // the running preview follows the view
         StopPreview();
         EnsurePasses(id); // both before the tiles: the engine takes its calls in order
         EnsureOverlay(id);
@@ -2820,9 +2896,9 @@ namespace winrt::SRUpscale::implementation
         m_tilesSinceMark = 0;
         auto order = m_previewOrder;
         Engine::RunCallbacks callbacks;
-        callbacks.tile = [this, id](srup_tile_result const& t) {
+        callbacks.tile = [this, id, order](srup_tile_result const& t) {
             OnRunTile(id, t, false);
-            if (id == m_current) UpdateRunEstimate();
+            if (order == m_previewOrder) UpdateRunEstimate(); // not of one just stopped
         };
         if (OnePass(*job)) callbacks.started = [this] { m_lastTileAt = std::chrono::steady_clock::now(); };
         callbacks.done = [this, id, order](EngineError const& e) {
@@ -2845,14 +2921,15 @@ namespace winrt::SRUpscale::implementation
                 if (auto it = m_work.find(id); id == m_current && it != m_work.end() && FirstWaits(it->second)) UpdatePreview(); // 16x: now the second pass
                 else ColorShown();
             }
+            UpdateRunEstimate();
         };
         m_previewRequest = m_engine->Run({job, {}, order, Ctx().settings.tilePipeline, TileAdapterFile(*job)}, std::move(callbacks));
+        UpdateRunEstimate();
     }
 
-    // The tiles of the current job that the viewport shows and that are not computed yet, nearest the focus point
-    // first, among the `limit` shown tiles nearest it; returns how many tiles the viewport shows in all (computed or
-    // not).
-    int32_t MainWindow::TilesUnderView(std::vector<int32_t>* wanted, int32_t limit)
+    // The tiles of the current job that the viewport shows and that are not computed yet, nearest the focus point first;
+    // returns how many tiles the viewport shows in all, `done` of them computed.
+    int32_t MainWindow::TilesUnderView(std::vector<int32_t>* wanted, int32_t* done)
     {
         auto known = m_sizeById.find(m_current);
         if (known == m_sizeById.end() || known->second.w == 0 || !HasImage(m_view) || m_shownReduction <= 0) return 0;
@@ -2883,7 +2960,9 @@ namespace winrt::SRUpscale::implementation
             srup_rect const& v = info.visible;
             if (v.x >= x1 || v.x + v.width <= x0 || v.y >= y1 || v.y + v.height <= y0) continue;
             ++shown;
-            if (wanted && shown <= limit && !(job && job->TileDone(index))) wanted->push_back(index);
+            bool const there = job && job->TileDone(index);
+            if (there && done) ++*done;
+            if (wanted && !there) wanted->push_back(index);
         }
         return shown;
     }

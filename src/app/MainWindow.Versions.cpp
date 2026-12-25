@@ -8,6 +8,7 @@
 
 #include "AppContext.h"
 #include "MemoryCheck.h"
+#include "Progress.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -262,6 +263,13 @@ namespace winrt::SRUpscale::implementation
         return TileBytes(g, g.tile_count - (made ? it->second.job->TilesDone() : 0)) + (made ? 0 : InputBytes(g)) + pixels * kResultBytes;
     }
 
+    // How many more tiles of the picture shown the preview may make. The earlier versions have made room by then (TrimVersions).
+    size_t MainWindow::RoomForPreview(srup_grid const& g) const
+    {
+        HostMemory const memory = ReadHostMemory();
+        return memory.total ? size_t(PreviewRoom(memory.free, HostReserve(memory), TileBytes(g, 1))) : SIZE_MAX;
+    }
+
     // The earlier versions the setting and the memory allow, the oldest going first. The memory: what the picture shown can still
     // need must be free, and beside it an eighth of the RAM (at least 2 GB) for the system and other programs. Looked at whenever
     // a version is added, at every tile, before a model is loaded (`besides`: what that takes), and every two seconds as long as
@@ -285,7 +293,7 @@ namespace winrt::SRUpscale::implementation
         HostMemory const memory = ReadHostMemory();
         if (memory.total)
         {
-            uint64_t const wanted = besides + HostMemoryToCome() + std::max<uint64_t>(memory.total / 8, 2ull << 30);
+            uint64_t const wanted = besides + HostMemoryToCome() + HostReserve(memory);
             uint64_t free = memory.free;
             while (!m_sides.empty() && free < wanted)
             {

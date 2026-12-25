@@ -488,6 +488,7 @@ namespace winrt::SRUpscale::implementation
             m_ejected = true;
             m_afterLoad = nullptr;
             StopPreview();
+            m_previewHeld.clear(); // with the model loaded again it goes on
             StopColoring();
             m_modelState = ModelState::Ejecting;
             m_loadedModel.clear();
