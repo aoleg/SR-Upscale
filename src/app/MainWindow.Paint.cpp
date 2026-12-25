@@ -24,7 +24,13 @@ namespace winrt::SRUpscale::implementation
         return o.colorRestore != ColorRestoreMode::Never && ColorKindOf(o.colorModel) == ColorKind::Painter && AdaptersRun() ? m_adapters->Find(o.colorModel) : nullptr;
     }
 
-    Adapters::Entry const* MainWindow::TileAdapter() const { return m_adapters ? m_adapters->LatestUpscale() : nullptr; }
+    Adapters::Entry const* MainWindow::TileAdapter() const
+    {
+        if (!m_adapters) return nullptr;
+        std::string const& named = Ctx().settings.upscaleAdapter;
+        Adapters::Entry const* const chosen = named.empty() ? nullptr : m_adapters->Find(named);
+        return chosen && chosen->info.kind == SRUP_ADAPTER_UPSCALE ? chosen : m_adapters->LatestUpscale();
+    }
 
     std::wstring MainWindow::TileAdapterFile(EngineJob const& job) const
     {

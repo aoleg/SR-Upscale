@@ -507,6 +507,16 @@ srup_status srup_estimate_adapter_memory(const srup_adapter_info* info, const sr
         r.device_weights += i.weight_bytes;
         if (i.kind == SRUP_ADAPTER_UPSCALE) {  // no pass of its own: it runs in the tiles
             r.device_total += i.weight_bytes;
+            if (i.form == SRUP_ADAPTER_LORA) {
+                const bool fused = t.precision == SRUP_PRECISION_INT8_CONVROT && int8 != SRUP_INT8_DEQUANT, tiny = v.vae_layout == SRUP_VAE_TAEF1;
+                int w = kMaxTileOut, h = kMaxTileOut;
+                if (grid && grid->size >= sizeof(uint32_t)) {
+                    const Grid g = grid_of(grid);
+                    w = g.tile_w, h = g.tile_h;
+                }
+                const uint64_t with = scratch_device_bytes(fused, attention, tiny, w, h, false, true);
+                if (with > r.device_scratch) r.device_total += with - r.device_scratch, r.device_scratch = with;
+            }
             write_struct(out, r);
             return SRUP_OK;
         }

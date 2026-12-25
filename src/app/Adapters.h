@@ -48,7 +48,8 @@ namespace srup_app
         Entry const* Find(std::string const& id) const;
         // The latest version of the adapters for tones, signals or LoRAs, or nullptr. Earlier ones stay in the folder, unused.
         Entry const* LatestTone(bool signal) const { return Latest(SRUP_ADAPTER_TONE, signal); }
-        // The same of those for the tiles of a painted photo; the engine runs signals there.
+        // The same of the signals for the tiles of a painted photo. A LoRA for them runs only when the settings file names it
+        // (Settings::upscaleAdapter).
         Entry const* LatestUpscale() const { return Latest(SRUP_ADAPTER_UPSCALE, true); }
 
         // The file's SHA-256 for the parameter record, read once (about 300 MB: not on the UI thread). Any thread.

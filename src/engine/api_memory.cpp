@@ -109,8 +109,8 @@ uint64_t transformer_lease_bytes(bool fused, srup_attention attention, int tile_
 }
 }  // namespace
 
-uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w, int tile_h, bool pipeline) {
-    const uint64_t tr = transformer_lease_bytes(fused, attention, tile_w, tile_h, false);
+uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w, int tile_h, bool pipeline, bool lora) {
+    const uint64_t tr = transformer_lease_bytes(fused, attention, tile_w, tile_h, lora);
     // the VAE's activations grow with the tile's area (TAEF1's too: TinyVae::scratch_bytes)
     const uint64_t base = tiny ? kTaeArena : kVaeArena;
     const uint64_t vae = tile_w == kTileOut && tile_h == kTileOut

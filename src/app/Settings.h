@@ -132,6 +132,9 @@ namespace srup_app
         std::wstring modelsFolder;              // empty = "models" beside the executable; relative = inside the application's folder
         std::wstring vaeFolder;                 // where the VAE was found or chosen; empty = not settled yet (searched)
         bool vaeFolderManual = false;           // chosen by hand: never searched again
+        // No control of its own, only in the file, for comparing: the id of the adapter for the tiles of painted photos, a signal
+        // or a LoRA; empty: the latest signal.
+        std::string upscaleAdapter;
 
         // Settings dialog: output
         OutputLocation outputLocation = OutputLocation::BesideImage;

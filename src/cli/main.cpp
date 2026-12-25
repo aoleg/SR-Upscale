@@ -2893,7 +2893,7 @@ void usage() {
         "      --upscale-adapter: colours and upscales in one go, with no steps after the upscale. The adapter of --colorize\n"
         "      paints the photo first, seen small and as a whole; the tiles of the upscale, which run with this adapter,\n"
         "      fit the paint to the borders of things. An adapter that only paints does so without this option too. The\n"
-        "      files are LoRA adapters (--colorize only) or signals. --grey as below; --contrast as above, but 0 by default\n"
+        "      files are LoRA adapters or signals. --grey as below; --contrast as above, but 0 by default\n"
         "      for a black-and-white or toned photo\n"
         "      --tone: generative recovery of blown-out highlights and clipped shadows with a tone adapter of the 4B model:\n"
         "      one step on the source, whose changes are laid on it before the upscale, so that the upscaler draws the\n"

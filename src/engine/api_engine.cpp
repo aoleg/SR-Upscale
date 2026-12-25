@@ -384,13 +384,16 @@ void validate_settings(const srup_job_settings& s) {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "upscale_adapter is not a text");
 }
 
+// Whether the tiles of the job run with the engine's upscale adapter.
+AdapterUse tile_use(const Job& job) { return job.settings().upscale_adapter[0] ? AdapterUse::Tiles : AdapterUse::None; }
+
 // The device memory a run of this job's plan works in beyond the weights (see srup_engine_run's checks); pipeline:
-// with the tile pipeline (tiled plans only).
-uint64_t plan_device_bytes(const srup_engine& e, const Grid& g, bool fused, srup_attention attention, bool pipeline) {
+// with the tile pipeline (tiled plans only); lora: with a LoRA in the tiles.
+uint64_t plan_device_bytes(const srup_engine& e, const Grid& g, bool fused, srup_attention attention, bool pipeline, bool lora) {
     const bool tiny = e.vinfo.vae_layout == SRUP_VAE_TAEF1;
     if (g.tiling == Tiling::Whole)
         return whole_device_bytes(e.slots[0]->up->transformer()->info(), g.W, g.H, g.scale, fused, tiny);
-    return scratch_device_bytes(fused, attention, tiny, g.tile_w, g.tile_h, pipeline);
+    return scratch_device_bytes(fused, attention, tiny, g.tile_w, g.tile_h, pipeline, lora);
 }
 
 // The tile pipeline's memory: the second tile's buffers, the pinned host memory and the VAE's own arena. Streams and
@@ -446,14 +449,16 @@ void require_or_drop_spare(srup_engine& e, EngineSlot& sl, uint64_t bytes) {
 // must fit in dedicated memory (refuse at once instead of spilling). Returns whether the run uses the tile pipeline:
 // asked for, a tiled plan, and its extra memory free; otherwise the stages run one at a time, with the pipeline's
 // memory freed. Then allocates the first tile's buffers.
-bool prepare_memory(srup_engine& e, EngineSlot& sl, const Grid& g, srup_attention attention, bool pipeline) {
+bool prepare_memory(srup_engine& e, EngineSlot& sl, const Job& job, srup_attention attention, bool pipeline) {
+    const Grid& g = job.grid();
     const bool fused = e.int8 == 1;
+    const bool lora = tile_use(job) == AdapterUse::Tiles && e.upscale && e.upscale->info.form == AdapterForm::Lora;
     const uint64_t extra = sl.ran ? 0 : run_extra_bytes(fused);
     constexpr uint64_t kGrowth = 64 * (1ull << 20);  // below this, an allocation is not a growth worth checking
     auto held = [&] { return mem_stats(sl.device).current - sl.weights - other_bytes(sl.device); };
     bool pipe = pipeline && g.tiling != Tiling::Whole;
     if (pipe) {
-        const uint64_t want = plan_device_bytes(e, g, fused, attention, true) + extra, have = held();
+        const uint64_t want = plan_device_bytes(e, g, fused, attention, true, lora) + extra, have = held();
         if (want > have + kGrowth) {  // it will grow: a colouriser's cached working memory goes first
             trim_others(sl.device);
             try {
@@ -465,7 +470,7 @@ bool prepare_memory(srup_engine& e, EngineSlot& sl, const Grid& g, srup_attentio
     }
     if (!pipe) {
         release_pipeline(sl);
-        const uint64_t want = plan_device_bytes(e, g, fused, attention, false) + extra, have = held();
+        const uint64_t want = plan_device_bytes(e, g, fused, attention, false, lora) + extra, have = held();
         if (want > have + kGrowth) {
             trim_others(sl.device);
             require_or_drop_spare(e, sl, want - have);
@@ -609,10 +614,6 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
     next.info = open_adapter(path.c_str(), st);
     if (next.info.recipe.whole_photo())
         throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for whole photos, not for the tiles of an upscale");
-    // Transformer::set_tile_adapter takes either form; what a LoRA still wants is its memory in the tiles' plans
-    // (transformer_lease_bytes, scratch_device_bytes), on every device.
-    if (next.info.form != AdapterForm::Signal)
-        throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this version runs signals in the tiles of an upscale, not LoRA adapters");
     {
         Sha256 h;
         h.update(st.raw(), st.file_size());
@@ -628,12 +629,20 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
         check_cancel(cf);
         select_device(sl.device);
         GrowthGate gate(sl.device);
-        require_or_drop_spare(e, sl, need);
+        try {
+            require_or_drop_spare(e, sl, need);
+        } catch (const DeviceOutOfMemory&) {
+            trim_others(sl.device);
+            free_scratch(sl);  // an upscale's working memory: the next run asks for what it needs
+            require_dedicated(need, device_margin_bytes());
+        }
+        SpillGuard spill_guard;
         const size_t before = mem_stats(sl.device).current;
         try {
             sl.up->transformer()->set_tile_adapter(st, next.info);
         } catch (const std::exception& ex) {
-            if (dynamic_cast<const CudaError*>(&ex) || dynamic_cast<const std::bad_alloc*>(&ex)) throw;
+            if (dynamic_cast<const CudaError*>(&ex) || dynamic_cast<const DeviceOutOfMemory*>(&ex) || dynamic_cast<const std::bad_alloc*>(&ex))
+                throw;
             throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
         }
         next.bytes = mem_stats(sl.device).current - before;
@@ -641,9 +650,6 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
     for (auto& sp : e.slots) sp->weights += next.bytes;
     e.upscale = std::move(next);
 }
-
-// Whether the tiles of the job run with the engine's upscale adapter.
-AdapterUse tile_use(const Job& job) { return job.settings().upscale_adapter[0] ? AdapterUse::Tiles : AdapterUse::None; }
 
 // A tile's result before its timings.
 srup_tile_result tile_result(const Grid& g, int idx, int device) {
@@ -1009,7 +1015,7 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            pipelined[k] = prepare_memory(e, sl, g, s.attention, o.tile_pipeline != 0);
+            pipelined[k] = prepare_memory(e, sl, J, s.attention, o.tile_pipeline != 0);
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
         } catch (const CudaError& ce) {
@@ -1641,7 +1647,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         GrowthGate gate(sl.device);
         SpillGuard spill_guard;
         try {
-            const bool pipelined = prepare_memory(*e, sl, J.grid(), s.attention, o.tile_pipeline != 0);
+            const bool pipelined = prepare_memory(*e, sl, J, s.attention, o.tile_pipeline != 0);
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
             size_t li = 0;

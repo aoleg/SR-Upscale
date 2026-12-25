@@ -786,9 +786,10 @@ typedef struct srup_adapter_colors {
 
 /* The same for the adapter of the upscale's tiles (SRUP_ADAPTER_UPSCALE; API version 9), which has a place of its own and
    goes on every device of the engine. Only the jobs that name it (srup_job_settings.upscale_adapter) run with it; all others
-   have the result they have without it, byte for byte. path NULL: takes it away. SRUP_E_UNSUPPORTED_SETTING: a LoRA, which
-   this version does not run in the tiles, though it reads the file; SRUP_E_MISMATCH: an adapter for whole photos, or a model
-   other than the 4B one. After a failure the engine has none. No VAE is needed for it. */
+   have the result they have without it, byte for byte. It may be a signal or a LoRA; a LoRA takes memory of its own beside
+   the tiles' (srup_estimate_adapter_memory) and makes each tile a little slower. path NULL: takes it away. SRUP_E_MISMATCH:
+   an adapter for whole photos, or a model other than the 4B one. After a failure the engine has none. No VAE is needed for
+   it. */
 SRUP_API srup_status srup_engine_set_upscale_adapter(srup_engine* e, const wchar_t* path, srup_cancel* cancel);
 
 /* What a colour run has made so far. A run that is given one leaves there the first pass and every tile it finished, so
