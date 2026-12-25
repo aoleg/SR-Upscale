@@ -9,6 +9,7 @@ build-*/
 !build-docs/
 out/
 RELEASE/
+RELEASE-old-color/
 *.obj
 *.pdb
 *.ilk

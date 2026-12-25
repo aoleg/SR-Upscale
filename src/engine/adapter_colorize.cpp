@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "adapter_fields.h"
+#include "adapter_pass.h"
 #include "adapter_step.h"
 #include "cielab.h"
 #include "color_hold.h"
@@ -244,11 +245,6 @@ AdapterPlan adapter_plan(const AdapterRecipe& r, int width, int height, bool fix
     return {adapter_padded(adapter_fit(r.first_long_side, width, width, height)),
             adapter_padded(adapter_fit(r.first_long_side, height, width, height)),
             adapter_padded(ax.tile), adapter_padded(ay.tile), static_cast<int>(ax.pos.size() * ay.pos.size())};
-}
-
-void adapter_first_size(const AdapterRecipe& r, int width, int height, int& w, int& h) {
-    SRUP_REQUIRE(width > 0 && height > 0, "colorize: empty picture");
-    w = adapter_fit(r.first_long_side, width, width, height), h = adapter_fit(r.first_long_side, height, width, height);
 }
 
 void adapter_colorize(Transformer& tr, Vae& vae, const AdapterRecipe& r, const float* rgb, int width, int height,

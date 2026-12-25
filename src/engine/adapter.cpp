@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "json.h"
+#include "old_color.h"
 #include "tiling.h"
 
 namespace srup {
@@ -64,6 +65,7 @@ public:
         if (!v) bad(where_ + " has no \"" + key + "\"");
         return *v;
     }
+    bool has(const std::string& key) const { return j_.find(key) != nullptr; }
     void done() const {
         for (const auto& [k, v] : j_.object())
             if (!seen_.count(k)) unknown(where_ + " has the entry \"" + k + "\", which this version does not know");
@@ -127,6 +129,10 @@ AdapterRecipe read_recipe(const std::string& text) {
         Fields pass(f.get("pass"), "recipe.pass");
         r.first_t = static_cast<float>(pass.number("t", 1e-6, 1.0));
         r.first_long_side = pass.whole("long_side", 256, kFitCeiling);
+        if (r.kind == AdapterKind::Paint && pass.has("input")) {  // left out: it learnt photos in colour too
+            if (pass.text("input") != "grey") unknown("recipe.pass.input is outside what this version can run");
+            r.grey_only = true;
+        }
         pass.done();
     }
     if (r.kind == AdapterKind::Tone) {
@@ -216,6 +222,9 @@ AdapterInfo read_adapter_info(const SafeTensors& st) {
         if (st.tensors().size() != 2) bad("a signal has two tensors, not " + std::to_string(st.tensors().size()));
         return a;
     }
+
+    if (!kOldColor && a.recipe.kind != AdapterKind::Paint)
+        unknown("\"" + a.id + "\" is for one of the earlier color methods (\"" + a.recipe.name + "\"), which this version does not have");
 
     const std::string alphas = meta(st, "alphas");
     if (alphas.empty()) bad("the file has no alphas");

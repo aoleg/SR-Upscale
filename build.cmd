@@ -1,9 +1,10 @@
 @echo off
-rem Builds srupscale-cli.exe and srupengine.dll. Usage: build.cmd [release|dev|package]
+rem Builds srupscale-cli.exe and srupengine.dll. Usage: build.cmd [release|release-old-color|dev|package]
 rem Finds Visual Studio (or its Build Tools) with vswhere, puts its bundled CMake and Ninja
 rem on PATH (another installation's when the newest has none), loads the newest x64 MSVC
 rem environment and runs the CMake preset. release also fills the RELEASE folder; package
-rem does that and then makes the release archive from it.
+rem does that and then makes the release archive from it. release-old-color has the earlier
+rem color methods as well (SRUP_OLD_COLOR) and fills RELEASE-old-color, for comparison.
 setlocal
 set "PRESET=%~1"
 if "%PRESET%"=="" set "PRESET=release"
@@ -54,4 +55,4 @@ cmake --preset %PRESET% || (popd & exit /b 1)
 cmake --build --preset %PRESET% || (popd & exit /b 1)
 if defined TARGET cmake --build --preset %PRESET% %TARGET% || (popd & exit /b 1)
 popd
-if /i "%PRESET%"=="release" (echo Built RELEASE\srupscale-cli.exe) else (echo Built build\%PRESET%\bin\srupscale-cli.exe)
+if /i "%PRESET%"=="release" (echo Built RELEASE\srupscale-cli.exe) else if /i "%PRESET%"=="release-old-color" (echo Built RELEASE-old-color\srupscale-cli.exe) else (echo Built build\%PRESET%\bin\srupscale-cli.exe)

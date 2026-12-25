@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstring>
 
-#include "adapter_colorize.h"
 #include "adapter_fields.h"
 #include "adapter_pass.h"
 #include "api_internal.h"
@@ -106,6 +105,7 @@ srup_status srup_adapter_pass_input(const srup_adapter_info* info, const float* 
         const AdapterKind kind = static_cast<AdapterKind>(i.kind);
         if (grey && !adapter_takes_grey(kind))
             throw ApiError(SRUP_E_MISMATCH, "only an adapter for tones, or one that paints, may be shown a greyed photo");
+        if (!grey && i.pass_input == SRUP_PASS_INPUT_GREY) throw ApiError(SRUP_E_MISMATCH, adapter_needs_grey(i.id));
         int w = 0, h = 0;
         first_size(i, width, height, w, h);
         if (count < static_cast<size_t>(3) * w * h) bad("seen needs 3 floats for each pixel of srup_adapter_first_size");

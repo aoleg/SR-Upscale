@@ -23,10 +23,9 @@
 #include <wincodec.h>
 
 #include "adapter.h"
-#include "adapter_colorize.h"
 #include "adapter_fields.h"
 #include "adapter_pass.h"
-#include "colorize.h"
+#include "colorize_apply.h"
 #include "common.h"
 #include "job.h"
 #include "srup.h"
@@ -45,6 +44,11 @@
 #include "vae.h"
 #include "wavelet.h"
 #include "flash_kernels.h"
+#include "old_color.h"
+#if SRUP_OLD_COLOR
+#include "adapter_colorize.h"
+#include "colorize.h"
+#endif
 
 #include "../app/Grey.h"
 #include "../app/ResultNames.h"
@@ -563,6 +567,16 @@ const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t
                                                  "vae-precision", "tile-pipeline", "colorize-vae", "tone", "tone-highlights", "tone-shadows",
                                                  "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "upscale-adapter"};
 
+// The options and commands of the earlier colour methods (old_color.h), which a build without them refuses. The options stay
+// in the lists above, so that the answer is not "unknown option".
+constexpr const char* kNoOldColor = " belongs to the earlier color methods, which this version does not have";
+void refuse_old_options(const Opts& o) {
+    if (kOldColor) return;
+    for (const char* k : {"restore", "restore-weight", "keep-tint", "colorize-tone", "colorize-local", "colorize-local-batch", "colorize-after-run",
+                          "colorize-keep-loaded"})
+        if (o.has(k)) throw UsageError(std::string("--") + k + kNoOldColor, false);
+}
+
 // The output file type, from the output path's extension.
 struct OutputType {
     srup_file_type type = SRUP_FILE_TYPE_PNG;
@@ -775,6 +789,31 @@ bool is_adapter(const std::string& file, srup_adapter_info& info, srup_adapter_k
     return true;
 }
 
+// --grey auto|yes|no: whether the photo is a black-and-white or toned one (auto: the application's own measure).
+// signals: they are shown a faded photo as it is, also one that is hardly told from a toned print.
+bool grey_option(const Opts& o, const std::vector<uint8_t>& rgb, int W, int H, bool signals = false) {
+    const std::string g = o.get("grey", "auto");
+    if (g == "yes" || g == "no") return g == "yes";
+    if (g != "auto") throw UsageError("--grey is auto, yes or no", false);
+    const srup_app::BwMeasure m = srup_app::MeasureBlackAndWhite(rgb.data(), W, H, static_cast<size_t>(W) * 3);
+    return signals ? m.colourless : m.blackAndWhite;
+}
+bool grey_option(const Opts& o, const srup_image* img, bool signals = false) {
+    const int W = srup_image_width(img), H = srup_image_height(img);
+    const uint8_t* p = srup_image_rgb8(img);
+    return grey_option(o, std::vector<uint8_t>(p, p + static_cast<size_t>(3) * W * H), W, H, signals);
+}
+
+// Whether the pass over a photo that an adapter paints sees it without its colours. --grey auto: a black-and-white or toned
+// photo; one with the recipe of the color signals, a signal or a style, is shown a faded photo as it is, also one that is hardly
+// told from a toned print. A style that was taught with black-and-white photos only sees every photo without its colours.
+bool paint_grey(const Opts& o, const srup_image* img, const srup_adapter_info& info) {
+    if (info.pass_input != SRUP_PASS_INPUT_GREY) return grey_option(o, img, info.kind == SRUP_ADAPTER_PAINT);
+    if (o.get("grey", "auto") == "no")
+        throw UsageError(std::string(info.id) + " was taught with black-and-white photos only: it cannot be shown the colors of a photo (--grey no)", false);
+    return true;
+}
+
 std::string json_escape(const std::string& s) {
     std::string r;
     for (char ch : s) {
@@ -862,21 +901,6 @@ struct PhotoAdapter {
     const char* use() const { return tone() ? "tone" : guided() ? "colorize, first pass" : "restore"; }
     bool changes() const { return given() && (tone() ? highlights != 0 || shadows != 0 : weight != 0); }
 };
-
-// --grey auto|yes|no: whether the photo is a black-and-white or toned one (auto: the application's own measure).
-// signals: they are shown a faded photo as it is, also one that is hardly told from a toned print.
-bool grey_option(const Opts& o, const std::vector<uint8_t>& rgb, int W, int H, bool signals = false) {
-    const std::string g = o.get("grey", "auto");
-    if (g == "yes" || g == "no") return g == "yes";
-    if (g != "auto") throw UsageError("--grey is auto, yes or no", false);
-    const srup_app::BwMeasure m = srup_app::MeasureBlackAndWhite(rgb.data(), W, H, static_cast<size_t>(W) * 3);
-    return signals ? m.colourless : m.blackAndWhite;
-}
-bool grey_option(const Opts& o, const srup_image* img, bool signals = false) {
-    const int W = srup_image_width(img), H = srup_image_height(img);
-    const uint8_t* p = srup_image_rgb8(img);
-    return grey_option(o, std::vector<uint8_t>(p, p + static_cast<size_t>(3) * W * H), W, H, signals);
-}
 
 // Reads the adapter's header; it must be of this kind.
 void read_photo_adapter(PhotoAdapter& a, srup_adapter_kind kind) {
@@ -1819,6 +1843,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         if (o.has("out-dir")) throw UsageError("--out-dir does not go with --identity");
         return cmd_upscale_identity(args);
     }
+    refuse_old_options(o);
     if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
         throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
     if ((o.has("tone-highlights") || o.has("tone-shadows")) && !o.has("tone"))
@@ -1853,6 +1878,8 @@ int cmd_upscale(const std::vector<std::string>& args) {
     Prepared p = prepare_picture(o.positional[0], s.js, out_type, "");
     // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
+    if (!kOldColor && o.has("colorize") && !is_adapter(o.get("colorize"), chroma.info))
+        throw UsageError(o.get("colorize") + " is not a signal or style for this version", false);
     if (o.has("colorize") && is_adapter(o.get("colorize"), chroma.info)) {
         for (const char* k : {"colorize-tone", "colorize-local", "colorize-local-batch", "colorize-after-run", "colorize-keep-loaded"})
             if (o.has(k)) throw UsageError(std::string("--") + k + " is not for an adapter of the upscaler", false);
@@ -1915,7 +1942,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
             remake_job(p, grey);
         }
         if (chroma.painted) {
-            const bool grey = grey_option(o, p.img.get(), chroma.info.form == SRUP_ADAPTER_SIGNAL);
+            const bool grey = paint_grey(o, p.img.get(), chroma.info);
             run_paint(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0, grey);
             if (grey && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
             paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr);
@@ -2288,6 +2315,7 @@ int cmd_tone(const std::vector<std::string>& args) {
     return heal_picture(o, a);
 }
 
+#if SRUP_OLD_COLOR
 // Colour restoration of one picture (no upscaling): the model's transform, applied in float, saved as an 8-bit PNG
 // (rounded to nearest). --json writes the transform and the engine's measures.
 int cmd_color(const std::vector<std::string>& args) {
@@ -2576,6 +2604,8 @@ int cmd_colorize(const std::vector<std::string>& args) {
     return 0;
 }
 
+#endif  // SRUP_OLD_COLOR
+
 // adapter-fields: everything after the pass of a tone or restoration adapter (and what follows a guided colouriser's first
 // pass, but for the tiles), with no graphics card: the fields from two
 // pictures, "seen" (what the model was shown) and "made" (what it painted), PNG or the tensors of a --dump file, laid on
@@ -2656,6 +2686,7 @@ int cmd_adapter_fields(const std::vector<std::string>& args) {
     return 0;
 }
 
+#if SRUP_OLD_COLOR
 // adapter-colorize --check-upscale: the upscale must not change with an adapter loaded, nor after a colour run. The
 // passes of one transformer with and without the adapter, at the same sizes, timesteps and buffers, are recorded as
 // graphs and replayed in turn; `check` compares each with what the first call kept.
@@ -2832,6 +2863,7 @@ int cmd_adapter_colorize(const std::vector<std::string>& args) {
     for (const auto& [name, w] : dump) w.write(upath(o.get("dump-passes")) / (name + ".safetensors"));
     return check && check->failed ? 1 : 0;
 }
+#endif  // SRUP_OLD_COLOR
 
 void usage() {
     std::printf("SR Upscale %s\n", srup_engine_version());
@@ -2844,12 +2876,17 @@ void usage() {
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"
         "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
         "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except those of --colorize,\n"
+#if SRUP_OLD_COLOR
         "                    --tone and --restore, --identity and --out-tensor]\n"
+#else
+        "                    --tone and --upscale-adapter, --identity and --out-tensor]\n"
+#endif
         "                    [--t <t>] [--seed N] [--overlap 0.1] [--tiling auto|area|fitted|grid1024|whole]\n"
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
         "                    [--tile-pipeline on|off]\n"
+#if SRUP_OLD_COLOR
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
@@ -2858,6 +2895,11 @@ void usage() {
         "                    [--tone <adapter.safetensors> [--tone-highlights 0..2] [--tone-shadows 0..2] [--grey auto|yes|no]\n"
         "                    [--adapter-vae <official VAE>]] [--restore <adapter.safetensors> [--restore-weight 0..1]\n"
         "                    [--keep-tint 0..1] [--adapter-vae <official VAE>]]\n"
+#else
+        "                    [--colorize <signal or style> [--colorize-strength 0..2] [--contrast 0..1] [--grey auto|yes|no]]\n"
+        "                    [--tone <signal> [--tone-highlights 0..2] [--tone-shadows 0..2] [--grey auto|yes|no]]\n"
+        "                    [--upscale-adapter <signal>] [--adapter-vae <official VAE>]\n"
+#endif
         "                    --gpu: CUDA device indices as `gpu` lists them: 0 (the default), 1, 0,1, or all (every\n"
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
@@ -2877,6 +2919,7 @@ void usage() {
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"
         "      left alone unless --overwrite, so a stopped batch continues where it ended. A picture that fails is\n"
         "      reported and the batch goes on; the exit code is then 1.\n"
+#if SRUP_OLD_COLOR
         "      --colorize: colours a black-and-white picture. The colour model predicts the colour once from the source\n"
         "      (on the first --gpu, before the upscaler loads); the upscaler works on the picture as it is, and the\n"
         "      colour goes on the result's lightness. --colorize-tone (default 0.5) moves the colour model's input\n"
@@ -2911,6 +2954,21 @@ void usage() {
         "  srupscale-cli color <in> <out.png> --model <adapter.safetensors> --transformer <4B file> --vae <file>\n"
         "                    [--weight 0..1] [--keep-tint 0..1] [the options of tone below, except --grey]\n"
         "                    the same with a restoration adapter of the 4B model\n"
+#else
+        "      --colorize: a signal or a style of the 4B model paints the photo in one step, seen small and as a whole, before\n"
+        "      the upscale, whose tiles fit the paint to the borders of things. --colorize-strength: how strong the colors\n"
+        "      are (default 1). --contrast: how much of the contrast the first look proposes the photo takes (default 0.5; 0\n"
+        "      for a black-and-white or toned photo). --grey: whether the photo is a black-and-white or toned one (auto\n"
+        "      measures it), whose tint is not shown to the model. A style that was taught with black-and-white photos only is\n"
+        "      never shown a photo's colors.\n"
+        "      --upscale-adapter: the tiles of the upscale run with this signal, which keeps the paint inside the borders of\n"
+        "      things; it needs --colorize.\n"
+        "      --tone: recovers blown-out highlights and clipped shadows with a tone signal of the 4B model: one step on the\n"
+        "      photo, whose changes are laid on it before the upscale, so that the upscaler draws the detail there;\n"
+        "      --tone-highlights and --tone-shadows set the strength (default 1; 0 is off). A black-and-white or toned photo\n"
+        "      (--grey) keeps its own tint. With --colorize the colors are chosen on the photo with its tones recovered.\n"
+        "      --adapter-vae: the official VAE, for these when --vae is TAEF1.\n"
+#endif
         "  srupscale-cli tone <in> <out.png> --model <adapter.safetensors> --transformer <4B file> --vae <file>\n"
         "                    [--highlights 0..2] [--shadows 0..2] [--grey auto|yes|no] [--adapter-vae <official VAE>]\n"
         "                    [--int8 fused|dequant] [--gpu <index>] [--dump <f.safetensors>] [--reps N]\n"
@@ -2921,6 +2979,7 @@ void usage() {
         "                    [--highlights 0..2] [--shadows 0..2] [--weight 0..1] [--keep-tint 0..1] [--contrast 0..1]\n"
         "                    a test: what follows the pass of either adapter, on the CPU, from what the model saw and painted\n"
         "                    (pictures, or a --dump file with both); --photo makes what it is shown\n"
+#if SRUP_OLD_COLOR
         "  srupscale-cli colorize <in> <out.png> --model <colour model.safetensors> [--gpu <index>] [--input-size 512]\n"
         "                    [--tone 0.5] [--local auto|0|1] [--strength 1] [--dump <ab.safetensors>] [--reps N] [--profile]\n"
         "                    [--dump-features <f.safetensors>]\n"
@@ -2931,6 +2990,7 @@ void usage() {
         "                    the same with an adapter of the 4B model, at the picture's own size\n"
         "  srupscale-cli colorize <in> <out.png> --ab-in <ab.safetensors> [--strength 1] [--dump <f.safetensors>]\n"
         "                    puts a saved chroma (from --dump) on a picture, such as the upscaled result (CPU only)\n"
+#endif
         "  srupscale-cli convrot-check --int8 <INT8 ConvRot file> --bf16 <BF16 file> [--bar 0.999] [--out <list.tsv>]\n"
         "  srupscale-cli bicubic-tile --in <image> --scale <s> --row <r> --col <c> --out <file.safetensors>\n"
         "  srupscale-cli wavelet --in <image> --scale <s> --blend <file.safetensors> --out <file.safetensors> | --size <N>\n"
@@ -2939,10 +2999,12 @@ void usage() {
         "  srupscale-cli predict --transformer <file> --in <tile.safetensors> [--key lq] [--t <t>] --out <out.safetensors>\n"
         "                    [--vae <file>] [--attention flash2|mea|int8|naive] [--int8 fused|dequant] [--dump <stages.safetensors> [--dump-blocks 0,1,24,49]] [--reps N] [--graph] [--no-graphs]\n"
         "                    [--gemm cutlass|cutlass-sk] [--adapter <file>]\n"
+#if SRUP_OLD_COLOR
         "  srupscale-cli adapter-colorize <in> <out.png> --adapter <file> --transformer <file> --vae <file> [--int8 fused|dequant]\n"
         "                    [--fixed-tiles] [--dump <ab.safetensors>] [--dump-passes <folder>] [--check-upscale <picture>]\n"
         "                    [--vae-precision fp16|bf16] [--attention ...] [--gpu <index>] [--reps N] [--no-graphs]\n"
         "                    a test: the same past the C interface, with each pass's values and checks of the upscale\n"
+#endif
         "  srupscale-cli vae-decode --vae <file> --in <tensors.safetensors> [--key corrected] --out <out.safetensors> [--reps N] [--profile]\n"
         "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli video <in> <out.mp4|.mkv> --mode hd|fullhd|2x|4x [--codec h264|h265] [--bits 8|10]\n"
@@ -2997,11 +3059,16 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "vae-decode") return cmd_vae_decode(args);
         if (cmd == "predict") return cmd_predict(args);
         if (cmd == "upscale") return cmd_upscale(args);
-        if (cmd == "color") return cmd_color(args);
         if (cmd == "tone") return cmd_tone(args);
         if (cmd == "adapter-fields") return cmd_adapter_fields(args);
+#if SRUP_OLD_COLOR
+        if (cmd == "color") return cmd_color(args);
         if (cmd == "colorize") return cmd_colorize(args);
         if (cmd == "adapter-colorize") return cmd_adapter_colorize(args);
+#else
+        if (cmd == "color" || cmd == "colorize" || cmd == "adapter-colorize")
+            throw UsageError(cmd + kNoOldColor + "; upscale --colorize colors a photo with a signal or a style", false);
+#endif
         if (cmd == "convrot-check") return cmd_convrot_check(args);
         if (cmd == "bicubic-tile") return cmd_bicubic_tile(args);
         if (cmd == "window-table") return cmd_window_table(args);

@@ -14,7 +14,6 @@
 #include <cuda_runtime.h>
 
 #include "adapter.h"
-#include "adapter_colorize.h"
 #include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
@@ -29,15 +28,14 @@
 #include "int8_attention.h"
 #include "job.h"
 #include "model_info.h"
+#include "old_color.h"
 #include "upscaler.h"
 #include "vae.h"
 #include "tile_dispatch.h"
 #include "w8a8.h"
-
-struct srup_adapter_progress {
-    srup::AdapterColorProgress made;
-};
-
+#if SRUP_OLD_COLOR
+#include "adapter_colorize.h"
+#endif
 
 namespace srup {
 
@@ -1852,6 +1850,40 @@ void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& si
     }
 }
 
+}  // namespace
+
+srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t width, int32_t height, int32_t grey, float* seen,
+                                     float* made, size_t count, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e || !rgb || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, seen or made is null");
+        if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
+        auto size = [&](const AdapterRecipe& r) {
+            if (grey && !adapter_takes_grey(r.kind))
+                throw ApiError(SRUP_E_MISMATCH, "only an adapter for tones, or one that paints, may be shown a greyed photo");
+            if (!grey && r.grey_only) throw ApiError(SRUP_E_MISMATCH, adapter_needs_grey(e->adapter->info.id));
+            int w = 0, h = 0;
+            adapter_first_size(r, width, height, w, h);
+            if (count < static_cast<size_t>(3) * w * h)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "seen and made need 3 floats for each pixel of srup_adapter_first_size");
+            return std::pair((w + 15) / 16 * 16, (h + 15) / 16 * 16);
+        };
+        adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
+            adapter_pass(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, grey != 0, seen, made,
+                         adapter_pass_dump);
+        });
+        return SRUP_OK;
+    });
+}
+
+// ---- colouring the finished upscale: an earlier method (old_color.h; without it these are in api_old_color_off.cpp) ----
+#if SRUP_OLD_COLOR
+
+struct srup_adapter_progress {
+    srup::AdapterColorProgress made;
+};
+
+namespace {
+
 srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_adapter_run_options* opt,
                      bool first_only, float* ab, size_t ab_count, srup_cancel* cancel) {
     return api_guard([&] {
@@ -1907,28 +1939,6 @@ srup_status colorize(srup_engine* e, const float* rgb, int32_t width, int32_t he
 
 }  // namespace
 
-srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t width, int32_t height, int32_t grey, float* seen,
-                                     float* made, size_t count, srup_cancel* cancel) {
-    return api_guard([&] {
-        if (!e || !rgb || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, seen or made is null");
-        if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
-        auto size = [&](const AdapterRecipe& r) {
-            if (grey && !adapter_takes_grey(r.kind))
-                throw ApiError(SRUP_E_MISMATCH, "only an adapter for tones, or one that paints, may be shown a greyed photo");
-            int w = 0, h = 0;
-            adapter_first_size(r, width, height, w, h);
-            if (count < static_cast<size_t>(3) * w * h)
-                throw ApiError(SRUP_E_INVALID_ARGUMENT, "seen and made need 3 floats for each pixel of srup_adapter_first_size");
-            return std::pair((w + 15) / 16 * 16, (h + 15) / 16 * 16);
-        };
-        adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
-            adapter_pass(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, grey != 0, seen, made,
-                         adapter_pass_dump);
-        });
-        return SRUP_OK;
-    });
-}
-
 srup_status srup_adapter_progress_create(srup_adapter_progress** out) {
     return api_guard([&] {
         if (!out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "out is null");
@@ -1947,5 +1957,7 @@ srup_status srup_engine_colorize_first(srup_engine* e, const float* rgb, int32_t
                                        size_t ab_count, srup_cancel* cancel) {
     return colorize(e, rgb, width, height, nullptr, true, ab, ab_count, cancel);
 }
+
+#endif  // SRUP_OLD_COLOR
 
 }  // extern "C"

@@ -1,9 +1,13 @@
 #include "adapter_pass.h"
 
-#include "adapter_colorize.h"
 #include "adapter_step.h"
 
 namespace srup {
+
+void adapter_first_size(const AdapterRecipe& r, int width, int height, int& w, int& h) {
+    SRUP_REQUIRE(width > 0 && height > 0, "adapter pass: empty picture");
+    w = adapter_fit(r.first_long_side, width, width, height), h = adapter_fit(r.first_long_side, height, width, height);
+}
 
 SeenAs adapter_sees(AdapterKind kind, bool grey) {
     return !grey ? SeenAs::Color : kind == AdapterKind::Paint ? SeenAs::Mean : SeenAs::Lightness;

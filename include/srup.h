@@ -40,7 +40,8 @@ extern "C" {
                               9: signals; photos painted before their upscale (SRUP_ADAPTER_PAINT, SRUP_ADAPTER_UPSCALE,
                                  srup_engine_set_upscale_adapter, srup_job_hold_colors, srup_contrast_apply);
                               10: tiles fitted by area (SRUP_TILING_AREA), the default of srup_job_settings_init together with
-                                 an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it */
+                                 an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it;
+                                 LoRA adapters that paint (srup_adapter_info.variant, .pass_input) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -746,6 +747,11 @@ typedef enum srup_adapter_kind {
     SRUP_ADAPTER_UPSCALE = 5   /* "upscale-painted": srup_engine_set_upscale_adapter (API version 9) */
 } srup_adapter_kind;
 
+typedef enum srup_pass_input {
+    SRUP_PASS_INPUT_ANY = 0, /* the photo in its own colours, or without them (black-and-white and toned ones) */
+    SRUP_PASS_INPUT_GREY = 1 /* always without its colours: taught with black-and-white photos only */
+} srup_pass_input;
+
 typedef struct srup_adapter_info {
     uint32_t size;
     int32_t recipe_version;
@@ -767,11 +773,13 @@ typedef struct srup_adapter_info {
     float numbers[8];
     int32_t form;    /* srup_adapter_form (API version 9) */
     uint32_t scales; /* SRUP_ADAPTER_UPSCALE: the scales it was made for (SRUP_SCALE_X1, ...), else 0 (API version 9) */
+    int32_t variant;    /* srup_variant: the model it was made for, SRUP_VARIANT_4B so far (API version 10) */
+    int32_t pass_input; /* srup_pass_input: what its pass over the photo must see (API version 10) */
 } srup_adapter_info;
 SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
 /* Reads and checks the file's header; no GPU, no weights. SRUP_E_UNSUPPORTED_FILE: not an adapter, or a damaged one;
    SRUP_E_UNSUPPORTED_SETTING: an adapter whose format, model or recipe this version does not know (never run by a
-   recipe that is only partly understood). */
+   recipe that is only partly understood), or a LoRA of the earlier color methods in a build without them. */
 SRUP_API srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out);
 /* How many steps srup_engine_colorize takes for a picture of this size: the first pass (a guided colouriser's too, though
    it is made before) and every tile; 1 for the kinds with one pass. A step costs about what a tile of an upscale does. */

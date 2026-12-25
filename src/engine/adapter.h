@@ -4,6 +4,8 @@
 //   Lora    low-rank additions to the linear layers: y = W x + b + strength * (alpha / rank) * B (A x);
 //   Signal  additions to two tables the model reads its strength from, the blocks' modulation and their
 //           cross-attention bias: table[timestep] + strength * signal, the same whatever the timestep.
+// A LoRA that paints the whole photo ("paint-photo") is what the application calls a style. LoRAs of every other recipe belong
+// to the earlier colour methods and are refused by a build without those (old_color.h).
 #pragma once
 
 #include <cstdint>
@@ -65,6 +67,7 @@ struct AdapterRecipe {
     // Upscale too: what is broader than sigma (pixels) comes from the first pass
     double keep_sigma = 0.0, keep_gain = 0.0;
     int curve_steps = 0;        // Guided and Paint: of the tone curve
+    bool grey_only = false;     // Paint: taught with black-and-white photos only, so its pass never sees a photo's colours
     std::vector<int> scales;    // Upscale: the scales it was made for
     ToneNumbers tone;
     RestoreNumbers restore;
@@ -80,7 +83,7 @@ struct AdapterInfo {
     AdapterRecipe recipe;
 };
 
-// The file is an adapter of a format, base model or recipe this version does not know (a file that is not an adapter,
+// The file is an adapter of a format, base model or recipe this version does not know or run (a file that is not an adapter,
 // or a damaged one, gives a plain std::runtime_error).
 class AdapterUnsupported : public std::runtime_error {
 public:

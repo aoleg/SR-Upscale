@@ -9,6 +9,7 @@
 
 #include "adapter.h"
 #include "adapter_colorize.h"
+#include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
 #include "hash.h"
@@ -449,6 +450,8 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
         if (a.recipe.kind == AdapterKind::Upscale) numbers = {a.recipe.keep_sigma, a.recipe.keep_gain};
         r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
         for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
+        r.variant = SRUP_VARIANT_4B;  // no other is read (adapter.cpp)
+        r.pass_input = a.recipe.grey_only ? SRUP_PASS_INPUT_GREY : SRUP_PASS_INPUT_ANY;
         std::transform(numbers.begin(), numbers.end(), r.numbers, [](double v) { return static_cast<float>(v); });
         write_struct(out, r);
         return SRUP_OK;
