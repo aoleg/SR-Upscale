@@ -111,7 +111,11 @@
     X(srup_tone_apply_options_init)                                                                                    \
     X(srup_tone_apply)                                                                                                 \
     X(srup_restore_apply_options_init)                                                                                 \
-    X(srup_restore_apply)
+    X(srup_restore_apply)                                                                                              \
+    X(srup_engine_set_upscale_adapter)                                                                                 \
+    X(srup_color_hold_init)                                                                                            \
+    X(srup_job_hold_colors)                                                                                            \
+    X(srup_contrast_apply)
 
 namespace srup_app
 {

@@ -119,6 +119,7 @@ namespace srup_app
             if (!error.Ok()) return {};
             js.scale = 4;
             js.creativity = 0;
+            js.upscale_adapter[0] = 0; // a painted photo has its colours by now
             js.timestep = SecondTimestep(api, transformer);
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             std::vector<uint8_t> rgb;

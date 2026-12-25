@@ -111,6 +111,12 @@ namespace srup_app
                AdapterJson(adapter) + ", \"before_upscale\": true}";
     }
 
+    std::string PaintRecordJson(AdapterFields const& adapter, double const* contrast, bool afterTone)
+    {
+        return "{\"model\": " + JsonString(adapter.info.id) + ", \"strength\": 1" + AdapterJson(adapter) + ", \"before_upscale\": true" +
+               (contrast ? ", \"contrast\": " + Number(*contrast) : std::string()) + (afterTone ? ", \"after_tone\": true}" : "}");
+    }
+
     ColorModels::~ColorModels()
     {
         for (auto& e : m_entries)

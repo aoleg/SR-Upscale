@@ -103,6 +103,12 @@
   <data name="GroupTones" xml:space="preserve"><value>Recover tones</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
   <data name="ColorDownloadDDColor" xml:space="preserve"><value>Download models...</value></data>
+  <data name="GroupSignals" xml:space="preserve"><value>Signals (Kandinsky)</value></data>
+  <data name="GroupSignalsNot4B" xml:space="preserve"><value>Signals (needs 4B)</value></data>
+  <data name="GroupSignalsNoGpu" xml:space="preserve"><value>Signals (no graphics card)</value></data>
+  <data name="SignalEntry" xml:space="preserve"><value>{0} (signal)</value></data>
+  <data name="SignalTip" xml:space="preserve"><value>{0} The photo is colored first and upscaled in color, with no coloring step afterwards.</value></data>
+  <data name="SignalNote" xml:space="preserve"><value>Colored before the upscale. Needs the 4B model.</value></data>
   <data name="GuidedTip" xml:space="preserve"><value>For faded or tinted color photos: uses the colors that are left. Also colorizes black-and-white photos.</value></data>
   <data name="ContrastLabel.Text" xml:space="preserve"><value>Contrast</value></data>
   <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>

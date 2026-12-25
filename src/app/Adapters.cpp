@@ -61,11 +61,11 @@ namespace srup_app
         return nullptr;
     }
 
-    Adapters::Entry const* Adapters::LatestTone() const
+    Adapters::Entry const* Adapters::Latest(srup_adapter_kind kind, bool signal) const
     {
         Entry const* latest = nullptr;
         for (auto const& e : m_entries)
-            if (e.info.kind == SRUP_ADAPTER_TONE && (!latest || LaterVersion(e.info.id, latest->info.id))) latest = &e;
+            if (e.info.kind == kind && e.Signal() == signal && (!latest || LaterVersion(e.info.id, latest->info.id))) latest = &e;
         return latest;
     }
 

@@ -192,6 +192,7 @@ namespace srup_app
             api.srup_adapter_info_init(&info);
             srup_status const st = api.srup_adapter_identify(path.c_str(), &info);
             if (st != SRUP_OK) return st == SRUP_E_UNSUPPORTED_SETTING ? Verdict::NeedsNewer : Verdict::Unusable;
+            if (info.form == SRUP_ADAPTER_SIGNAL) return Verdict::Unusable; // those come with the application
             f.kind = DownloadKind::Adapter;
             f.group = info.kind == SRUP_ADAPTER_TONE      ? PageGroup::Tones
                       : info.kind == SRUP_ADAPTER_RESTORE ? PageGroup::Restore

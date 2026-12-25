@@ -213,6 +213,7 @@
     <ClCompile Include="MainWindow.Engine.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Run.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Color.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Paint.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Versions.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Restore.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Clipboard.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -372,6 +373,13 @@
       <SrupAdapter Include="$(MSBuildThisFileDirectory)..\..\assets\adapters\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupAdapter)" DestinationFolder="$(OutDir)adapters\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each, git-ignored for now) go into signals\ the same way. -->
+  <Target Name="SrupCopySignals" AfterTargets="Build">
+    <ItemGroup>
+      <SrupSignal Include="$(MSBuildThisFileDirectory)..\..\assets\signals\*.safetensors" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupSignal)" DestinationFolder="$(OutDir)signals\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

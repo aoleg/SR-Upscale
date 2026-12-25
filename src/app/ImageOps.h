@@ -95,10 +95,14 @@ namespace srup_app
         bool grey = false;                               // for a guided colorizer: the picture has its own colours still
         decltype(&srup_restore_apply) restore = nullptr; // set instead of both for a restoration adapter
         std::shared_ptr<AdapterFields const> restored;   // for a restoration adapter
+        // Set instead of all of these for a photo painted before its upscale: the colours are there, and only the contrast that goes
+        // with them (`curve`, `contrast`) is to come.
+        decltype(&srup_contrast_apply) contrasted = nullptr;
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
         bool Colors() const
         {
+            if (contrasted) return curve && contrast > 0;
             return weight > 0 && (restore ? restored != nullptr : colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
         }
         bool Active() const { return tone.Active() || Colors(); }
@@ -123,6 +127,9 @@ namespace srup_app
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
         int waveletLevels = 5; // Wavelet: 5 as in StableSR, made for 4x; the split between detail and colour is 2^levels pixels wide
+        // Wavelet acts on the lightness only: for a painted photo, whose painted colours run over the borders of things (the upscale
+        // has put that right, and the job holds the broad colours itself).
+        bool waveletLightness = false;
         ColorStats stats;      // for AdaIN
         ColorStep color;       // Recover tones and Restore colors; per picture, so PostOptionsFrom leaves it off
 

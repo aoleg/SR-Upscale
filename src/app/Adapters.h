@@ -9,6 +9,8 @@
 // A guided colorizer (SRUP_ADAPTER_GUIDED) is for faded and tinted colour photos. It makes its colours in a first pass on the
 // photo as it is, led by what is left of its own; what is upscaled then is the photo's black-and-white copy, so that no tint
 // comes through, and the tiles put the colours on that. So the job is another one than without it (MainWindow::JobKey).
+//
+// The signals of res\signals\ (SRUP_ADAPTER_SIGNAL, under 2 MB each) are adapters too, and work another way: MainWindow.Paint.cpp.
 // Plain C++ with no WinRT dependency; the engine's functions come in through EngineApi.
 #pragma once
 
@@ -33,6 +35,7 @@ namespace srup_app
         {
             std::wstring path;
             srup_adapter_info info{}; // id, name, recipe, memory: as srup_adapter_identify gives them
+            bool Signal() const { return info.form == SRUP_ADAPTER_SIGNAL; }
         };
 
         // Lists every *.safetensors of `folder` (with a trailing backslash) that is an adapter this engine can run, in
@@ -43,13 +46,16 @@ namespace srup_app
         std::vector<Entry> const& Entries() const { return m_entries; }
         // The adapter with exactly this id, or nullptr. Not kept beyond the next Scan.
         Entry const* Find(std::string const& id) const;
-        // The latest version of the adapters for tones, or nullptr. Earlier ones stay in the folder, unused.
-        Entry const* LatestTone() const;
+        // The latest version of the adapters for tones, signals or LoRAs, or nullptr. Earlier ones stay in the folder, unused.
+        Entry const* LatestTone(bool signal) const { return Latest(SRUP_ADAPTER_TONE, signal); }
+        // The same of those for the tiles of a painted photo; the engine runs signals there.
+        Entry const* LatestUpscale() const { return Latest(SRUP_ADAPTER_UPSCALE, true); }
 
         // The file's SHA-256 for the parameter record, read once (about 300 MB: not on the UI thread). Any thread.
         std::string Sha256(std::wstring const& path);
 
     private:
+        Entry const* Latest(srup_adapter_kind kind, bool signal) const;
         std::vector<Entry> m_entries;
         std::mutex m_lock;
         std::map<std::wstring, std::string> m_sha256;

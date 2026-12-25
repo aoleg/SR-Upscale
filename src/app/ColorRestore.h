@@ -63,6 +63,9 @@ namespace srup_app
     // The record's "tone" object: {"model": ..., "highlights": ..., "shadows": ..., "recipe": ..., "recipe_version": ..., "sha256": ...}.
     // "before_upscale": true, for earlier builds laid the tones on the finished upscale.
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows);
+    // The colours a photo was painted in before its upscale ("colorize", as the command line writes it). `contrast`: nullptr when
+    // none goes with them.
+    std::string PaintRecordJson(AdapterFields const& adapter, double const* contrast, bool afterTone);
 
     // The colour models of a folder, loaded on the CPU (device -1): no CUDA context, no GPU memory, nothing to release
     // before a device is. Loaded once; the list does not change while the application runs.

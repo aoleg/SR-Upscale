@@ -294,6 +294,7 @@ namespace winrt::SRUpscale::implementation
     // Where a downloaded colorizer goes: res\colorize, where LoadColorModels lists them (no trailing backslash).
     std::wstring MainWindow::ColorizeFolder() const { return Ctx().exeDir + L"colorize"; }
     std::wstring MainWindow::AdapterFolder() const { return Ctx().exeDir + L"adapters"; } // colour adapters likewise
+    std::wstring MainWindow::SignalFolder() const { return Ctx().exeDir + L"signals"; }   // with the application, never downloaded
 
     // Where a downloaded VAE goes: the VAE folder when one is settled or chosen, else the models folder (UI design 7).
     std::wstring MainWindow::VaeTarget() const
@@ -456,7 +457,7 @@ namespace winrt::SRUpscale::implementation
                     models->Load(Ctx().engine, Ctx().exeDir + L"color\\");
                     m_earlierColorModels.push_back(std::exchange(m_colorModels, models));
                 }
-                Adapters::Entry const* const tone = f.group == PageGroup::Tones ? InstalledTone() : nullptr;
+                Adapters::Entry const* const tone = f.group == PageGroup::Tones && m_adapters ? m_adapters->LatestTone(false) : nullptr;
                 if (tone && tone->info.id != std::string_view(f.id))
                     ShowMessage(StrF(L"MsgToneSuperseded", {to_hstring(f.id), to_hstring(tone->info.id)}), InfoBarSeverity::Informational);
                 else if (tone)

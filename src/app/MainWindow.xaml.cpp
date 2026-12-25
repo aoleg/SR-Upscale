@@ -251,6 +251,7 @@ namespace winrt::SRUpscale::implementation
         m_colorizers = colorizers;
         // The colour adapters of res\adapters\: the upscaler runs them (MainWindow.Color.cpp).
         auto adapters = std::make_shared<Adapters>();
+        adapters->Scan(Ctx().engine, SignalFolder() + L"\\");
         adapters->Scan(Ctx().engine, AdapterFolder() + L"\\");
         m_adapters = adapters;
         if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
@@ -309,13 +310,16 @@ namespace winrt::SRUpscale::implementation
             if (lost) rows.push_back({lostRow, m_missingColor, false});
             if (entries.empty() && downloadId) rows.push_back({download, downloadId, gpu});
         };
-        std::vector<Row> restorers, restorersFast, colorizing, colorizingFast;
+        std::vector<Row> painters, restorers, restorersFast, colorizing, colorizingFast;
         if (count > 0)
             for (auto const& e : m_colorModels->Entries()) restorersFast.push_back({to_hstring(e.name), e.id, true});
         if (adapters > 0)
             for (auto const& e : m_adapters->Entries())
             {
-                if (e.info.kind == SRUP_ADAPTER_RESTORE)
+                if (e.info.kind == SRUP_ADAPTER_PAINT)
+                    painters.push_back({StrF(L"SignalEntry", {std::wstring(to_hstring(e.info.name))}), e.info.id, gpu && !flash, true,
+                                        StrF(L"SignalTip", {std::wstring(to_hstring(e.info.description))})});
+                else if (e.info.kind == SRUP_ADAPTER_RESTORE)
                     restorers.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash, true,
                                          StrF(L"RestorerTip", {std::wstring(to_hstring(e.info.description))})});
                 else if (e.info.kind == SRUP_ADAPTER_COLORIZE) colorizing.push_back({to_hstring(e.info.name), e.info.id, gpu && !flash});
@@ -327,6 +331,12 @@ namespace winrt::SRUpscale::implementation
                 ColorizerText const* const text = FindColorizerText(e.id);
                 colorizingFast.push_back({to_hstring(e.name), e.id, gpu, true, StrF(L"ColorizerTip", {std::wstring(text ? Str(text->look) : to_hstring(e.description))})});
             }
+        if (!painters.empty())
+        {
+            above = Str(!gpu ? L"GroupSignalsNoGpu" : flash ? L"GroupSignalsNot4B" : L"GroupSignals");
+            rows.push_back({above, std::string(), false, false});
+            rows.insert(rows.end(), painters.begin(), painters.end());
+        }
         addGroup(PageGroup::Restore, !gpu ? Str(L"GroupRestoreNoGpu") : flash ? Str(L"GroupRestoreNot4B") : PageGroupName(PageGroup::Restore), restorers,
                  Str(L"ColorDownloadKandinsky"), kDownloadRestorers);
         addGroup(PageGroup::RestoreFast, PageGroupName(PageGroup::RestoreFast), restorersFast, {}, nullptr);
@@ -369,7 +379,7 @@ namespace winrt::SRUpscale::implementation
         KeepTintValueBox().IsEnabled(on && !none);
         // A guided colorizer makes every colour anew: nothing of the photo's own to keep, but it proposes a contrast.
         Adapters::Entry const* const adapter = kind == ColorKind::Adapter ? m_adapters->Find(o.colorModel) : nullptr;
-        bool const guided = adapter && adapter->info.kind == SRUP_ADAPTER_GUIDED;
+        bool const guided = (adapter && adapter->info.kind == SRUP_ADAPTER_GUIDED) || kind == ColorKind::Painter;
         KeepTintRow().Visibility(guided ? Visibility::Collapsed : Visibility::Visible);
         ContrastRow().Visibility(guided ? Visibility::Visible : Visibility::Collapsed);
         ContrastSlider().IsEnabled(on);
@@ -383,6 +393,8 @@ namespace winrt::SRUpscale::implementation
             std::wstring const look = std::wstring(to_hstring(m_adapters->Find(o.colorModel)->info.description));
             note = (look.empty() ? look : look + L" ") + std::wstring(Str(flash ? L"AdapterNoteFlash" : L"AdapterNote"));
         }
+        else if (on && kind == ColorKind::Painter)
+            note = std::wstring(to_hstring(m_adapters->Find(o.colorModel)->info.description)) + L" " + std::wstring(Str(flash ? L"AdapterNoteFlash" : L"SignalNote"));
         else if (on && kind == ColorKind::Restorer) note = std::wstring(Str(flash ? L"RestorerNoteFlash" : L"AdapterNote"));
         else if (on && kind == ColorKind::Colorizer)
         {
@@ -416,7 +428,7 @@ namespace winrt::SRUpscale::implementation
         if (ToneNote().Text() != note) ToneNote().Text(note);
         ToneNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
         // The link: without an adapter, and when the page (read when its list was opened) has a later version.
-        DownloadFile const* const later = known && installed ? LaterTone() : nullptr;
+        DownloadFile const* const later = known && installed && !(InstalledTone() && InstalledTone()->Signal()) ? LaterTone() : nullptr;
         ToneDownloadLink().Content(box_value(later ? StrF(L"ToneDownloadLater", {to_hstring(later->id)}) : Str(L"ColorDownloadKandinsky")));
         ToneDownloadLink().Visibility(!installed || later ? Visibility::Visible : Visibility::Collapsed);
         Adapters::Entry const* const tone = InstalledTone();
@@ -452,7 +464,7 @@ namespace winrt::SRUpscale::implementation
         StopColoring([this](ColorRun const& c) { return c.waiters.empty() && !StepWanted(c); });
         std::vector<std::wstring> wanted;
         if (Ctx().settings.options.colorRestore != ColorRestoreMode::Never)
-            for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer()})
+            for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer(), PainterIn(Ctx().settings.options)})
                 if (a) wanted.push_back(a->path);
         if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
         if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);

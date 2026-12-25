@@ -40,6 +40,8 @@ namespace srup_app
     EngineImage GreyImage(EngineApi const& api, EngineImage const& picture, EngineError& error);
     EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
                             double shadows, EngineError& error);
+    // The picture in the colours a painting adapter gave it, on its black-and-white copy (MainWindow.Paint.cpp).
+    EngineImage PaintedImage(EngineApi const& api, EngineImage const& picture, AdapterFields const& paint, EngineError& error);
 
     // One image with one set of pixel-affecting settings and its tile cache (engine API section 2). Lives in host
     // memory only, so it outlasts an Eject. Blending and tile reads work from any thread, also during a run.
@@ -64,6 +66,10 @@ namespace srup_app
         bool TileDone(int32_t index) const;
         int32_t TilesDone() const;
         EngineError Blend(srup_blend_options const& options, srup_cancel* cancel = nullptr) const;
+        // The id of the adapter its tiles run with, "" without one. And the colours the result's are held at (srup_job_hold_colors),
+        // for a painted picture: set right after Create. `tiles`: that adapter's, whose numbers say how; nullptr without one.
+        std::string const& UpscaleAdapter() const { return m_upscaleAdapter; }
+        EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles);
 
     private:
         EngineJob(EngineApi const& api) : m_api(api) {}
@@ -72,6 +78,7 @@ namespace srup_app
         srup_job* m_job = nullptr;
         srup_grid m_grid{};
         std::shared_ptr<EngineJob> m_first;
+        std::string m_upscaleAdapter;
     };
 
     // The order of a preview run, changed while the run takes tiles from it (UI design 6.2: the engine asks for the
@@ -151,6 +158,7 @@ namespace srup_app
             std::vector<int32_t> tiles;       // in this order; empty with no order: all tiles in grid order
             std::shared_ptr<TileOrder> order; // set: the run takes its tiles from it instead
             bool tilePipeline = true;         // srup_run_options.tile_pipeline
+            std::wstring upscaleAdapter;      // the file of EngineJob::UpscaleAdapter, put on every card at its first use
         };
         struct RunCallbacks
         {
@@ -177,7 +185,7 @@ namespace srup_app
             EngineImage picture;
             std::wstring adapter, officialVae;   // as ColorizeRequest's
             srup_adapter_info info{};            // the adapter's
-            bool grey = false;                   // for a tone adapter: the picture is black-and-white or toned, and stays so
+            bool grey = false;                   // for tones and paint: the picture is black-and-white or toned; with tones it stays so
             PendingFields tone;                  // for a restoration adapter with Recover tones on: it is shown the picture healed in full
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };
@@ -286,6 +294,7 @@ namespace srup_app
         uint64_t m_load = 0;       // the number of the load m_engine came from (CallBlocking)
         std::wstring m_transformer; // the file m_engine's transformer came from
         std::wstring m_adapter;     // the file of the adapter m_engine runs, "" without one
+        std::wstring m_upscaleAdapter; // the same for the tiles of an upscale
         std::vector<std::wstring> m_adaptersUsed; // the files m_engine may hold: it keeps the one before for a while
         ReleaseGuard m_releaseGuard;
         std::future<void> m_fieldsWork; // the fields being made of the last pass (MakeFields), one at a time

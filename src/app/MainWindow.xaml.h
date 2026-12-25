@@ -288,6 +288,10 @@ namespace winrt::SRUpscale::implementation
             // The job is of the black-and-white copy of the photo (healed, with Recover tones), for a guided colorizer: its result
             // is never to be had without that one's colours. `options` say for which adapter it was made; any of its kind will do.
             bool greyed = false;
+            // The job is of the photo painted (MainWindow.Paint.cpp) by the adapter `paintId` ("": not); as with the tones, `painted` is
+            // empty until that has made its pass.
+            std::string paintId;
+            srup_app::Engine::Fields painted;
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
             srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
@@ -307,6 +311,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::ChromaMaps chroma;
             std::map<std::string, std::shared_ptr<ColorPart>> parts; // of the steps not finished, by ColorKey
             double bwResidue = -1;
+            std::optional<bool> colourless; // the measure's word for the signals (Grey.h); not measured until one asks
             // For the viewer only, before a colour adapter's own colours are there: its first pass on `input`, stretched
             // over the picture. Never in a result: they run over the borders of things. `overlayInput` is the input
             // they belong to.
@@ -344,6 +349,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::ChromaMaps chroma;
             std::string toneId;
             bool greyed = false; // it is of the black-and-white copy
+            std::string paintId; // it is to be painted by this one
         };
         // What PrepareJob learns of a picture in Auto (training buckets), on its worker thread.
         struct AutoPrepared
@@ -397,8 +403,8 @@ namespace winrt::SRUpscale::implementation
         int32_t ColorizeDevice() const;
         // The colour adapters (MainWindow.Color.cpp). Missing: the chosen id is not installed; the colour step is off
         // and the id is kept, never replaced by another model. Adapter: one that colours; Restorer: one that restores faded
-        // colours, beside the small models.
-        enum class ColorKind { None, Model, Colorizer, Adapter, Restorer, Missing };
+        // colours, beside the small models. Painter: one that paints the photo before its upscale (MainWindow.Paint.cpp).
+        enum class ColorKind { None, Model, Colorizer, Adapter, Restorer, Painter, Missing };
         ColorKind SelectedColorKind() const;
         ColorKind ColorKindOf(std::string const& id) const;
         srup_app::Adapters::Entry const* SelectedAdapter() const; // the one in use, or nullptr
@@ -408,6 +414,15 @@ namespace winrt::SRUpscale::implementation
         // runs).
         srup_app::Adapters::Entry const* InstalledTone() const;
         srup_app::DownloadFile const* LaterTone() const; // the page's latest, when it is later than the one here
+        // Colours before the upscale (MainWindow.Paint.cpp).
+        srup_app::Adapters::Entry const* PainterIn(srup_app::UpscaleOptions const& o) const; // the one that `o` mean, when it can run
+        srup_app::Adapters::Entry const* PaintPass(uint64_t id);
+        srup_app::Adapters::Entry const* TileAdapter() const; // the one for the tiles of a painted photo, or nullptr
+        std::wstring TileAdapterFile(srup_app::EngineJob const& job) const;
+        static bool Painted(Version const& v) { return v.job && !v.paintId.empty(); }
+        bool PaintedFromGrey(ItemWork& w);
+        void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, double contrast);
+        std::wstring SignalFolder() const;
         void OnToneChanged();
         // The colour adapter of a file: the one selected. A file whose job is greyed keeps one of that kind when something else
         // is chosen during its run (OptionsFor). And the guided colorizer that `o` mean, when it can run.
@@ -427,13 +442,15 @@ namespace winrt::SRUpscale::implementation
         };
         double RestoredWeight(srup_app::UpscaleOptions const& o, ItemWork& w, bool now); // negative: not known yet
         srup_app::Adapters::Entry const* TonePass(uint64_t id);
-        static bool JobWaits(ItemWork const& w) { return w.job && !w.toneId.empty() && !w.toned; } // for its tones: no tiles before
+        // For its tones, or its paint: no tiles before. And whether the passes for them have been made.
+        static bool JobWaits(ItemWork const& w) { return w.job && ((!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted)); }
+        bool InputsReady(uint64_t id, ItemWork const& w);
         // Sees to it that the job of `id` is of the photo with its tones recovered: the pass, if it is still to be made, then
         // HealJob, the job made anew on a worker thread. `then` runs on the UI thread.
         void WithTones(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
         void HealJob(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
         void OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<srup_app::EngineJob> const& job,
-                         srup_app::Engine::Fields const& fields, srup_app::EngineError const& e);
+                         srup_app::Engine::Fields const& fields, srup_app::Engine::Fields const& paint, srup_app::EngineError const& e);
         srup_app::Adapters::Entry const* RestorePass(uint64_t id, bool now = false);
         std::vector<Pass> PassesFor(uint64_t id, bool now = false);
         bool NeedsPass(uint64_t id);
