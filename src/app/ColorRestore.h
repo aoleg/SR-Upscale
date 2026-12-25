@@ -49,6 +49,9 @@ namespace srup_app
     // Auto those that are black-and-white (`residue`: MeasureBlackAndWhite, Grey.h) or faded, as a colour model's `estimate`
     // (may be null) has it.
     double GuidedWeight(ColorRestoreMode mode, double residue, ColorEstimate const* estimate);
+    // The same for a signal or a style, which paints a picture or does not. One that was taught with black-and-white photos only
+    // (`greyOnly`) is for those and for toned prints in Auto, never for faded ones.
+    double PaintWeight(ColorRestoreMode mode, double residue, ColorEstimate const* estimate, bool greyOnly);
 
     // "never", "auto", "always" (the settings file and the record use the same words).
     char const* ColorRestoreKey(ColorRestoreMode mode);
@@ -86,11 +89,13 @@ namespace srup_app
         ColorModels& operator=(ColorModels const&) = delete;
         ~ColorModels();
 
-        // Loads every *.safetensors of `folder` (with a trailing backslash) that is a colour model, in name order.
-        // Files of another kind are skipped. Returns how many loaded.
-        size_t Load(EngineApi const& api, std::wstring const& folder);
+        // Loads every *.safetensors of `folder` (with a trailing backslash) that is a colour model, in name order; with
+        // `detectorOnly` just the one below. Files of another kind are skipped. Returns how many loaded.
+        size_t Load(EngineApi const& api, std::wstring const& folder, bool detectorOnly = false);
 
         std::vector<Entry> const& Entries() const { return m_entries; }
+        // The model that tells Auto whether a photo is faded, whatever restores it ("faded-prints-1"); nullptr when it is not here.
+        Entry const* Detector() const;
         // The model with this id; an empty id or one not found gives the first model; nullptr when there is none.
         Entry const* Find(std::string const& id) const;
 

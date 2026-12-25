@@ -294,7 +294,8 @@ namespace winrt::SRUpscale::implementation
     // Where a downloaded colorizer goes: res\colorize, where LoadColorModels lists them (no trailing backslash).
     std::wstring MainWindow::ColorizeFolder() const { return Ctx().exeDir + L"colorize"; }
     std::wstring MainWindow::AdapterFolder() const { return Ctx().exeDir + L"adapters"; } // colour adapters likewise
-    std::wstring MainWindow::SignalFolder() const { return Ctx().exeDir + L"signals"; }   // with the application, never downloaded
+    std::wstring MainWindow::SignalFolder() const { return Ctx().exeDir + L"signals"; }
+    std::wstring MainWindow::StyleFolder() const { return Ctx().exeDir + L"styles"; }
 
     // Where a downloaded VAE goes: the VAE folder when one is settled or chosen, else the models folder (UI design 7).
     std::wstring MainWindow::VaeTarget() const
@@ -450,7 +451,7 @@ namespace winrt::SRUpscale::implementation
                 // Listed under Color model (or in use by Recover tones) at once; it loads on the card at its first use.
                 std::wstring const jobs = JobKey(0);
                 if (m_colorizers && f.kind == DownloadKind::Colorizer) m_colorizers->Scan(Ctx().engine, ColorizeFolder() + L"\\");
-                if (m_adapters && f.kind == DownloadKind::Adapter) m_adapters->Scan(Ctx().engine, AdapterFolder() + L"\\");
+                if (m_adapters && f.kind == DownloadKind::Adapter) m_adapters->Scan(Ctx().engine, AdapterFolder() + L"\\", Adapters::Folder::Earlier);
                 if (m_colorModels && f.kind == DownloadKind::ColorModel)
                 {
                     auto models = std::make_shared<ColorModels>(); // a new list: other threads read the one there

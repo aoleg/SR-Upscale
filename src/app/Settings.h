@@ -83,7 +83,7 @@ namespace srup_app
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
         ColorRestoreMode colorRestore = ColorRestoreMode::Never;
-        std::string colorModel;  // the colour model's id ("faded-prints-1"); empty = the first one found
+        std::string colorModel;  // the id of the Color model list's entry ("signal-vintage-2"); empty = the first one found
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         double contrast = 0.5;   // 0..1, step 0.05: of a guided colorizer (Adapters.h): from the photo's own tones to those it proposes
         bool tone = false;       // Recover tones
@@ -138,8 +138,8 @@ namespace srup_app
         std::wstring modelsFolder;              // empty = "models" beside the executable; relative = inside the application's folder
         std::wstring vaeFolder;                 // where the VAE was found or chosen; empty = not settled yet (searched)
         bool vaeFolderManual = false;           // chosen by hand: never searched again
-        // No control of its own, only in the file, for comparing: the id of the adapter for the tiles of painted photos, a signal
-        // or a LoRA; empty: the latest signal.
+        // No control of its own, only in the file and in a build with the earlier colour methods (OldColor.h), for comparing: the id
+        // of the adapter for the tiles of painted photos, a signal or a LoRA; empty: the latest signal.
         std::string upscaleAdapter;
 
         // Settings dialog: output

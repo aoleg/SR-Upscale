@@ -1,4 +1,4 @@
-// Colours before the upscale: the signals of res\signals\ (Adapters.h). A painting adapter (SRUP_ADAPTER_PAINT) sees the whole photo
+// Colours before the upscale: the signals of res\signals\ and the styles of res\styles\ (Adapters.h). A painting adapter (SRUP_ADAPTER_PAINT) sees the whole photo
 // once, small, after Recover tones when that is on. Its colours are laid on the photo's black-and-white copy, the job is made of that,
 // and the tiles run with an adapter of their own (SRUP_ADAPTER_UPSCALE) that fits the colours to the borders of things. The
 // job holds the broad colours at the painted ones. So the colours are there with the upscale, and nothing follows it but the
@@ -6,8 +6,8 @@
 //
 // The viewer lays the painted colours over the source as soon as the pass is done (SyncAfterSource), and the tiles over that.
 //
-// What came before stays as it was, for comparison: a colorizer, an adapter that colours the finished upscale in tiles, a guided
-// colorizer (MainWindow.Color.cpp). The two ways share the passes (StartPasses) and the job made anew of what they gave
+// What came before is in a build for comparison only (OldColor.h): a colorizer, an adapter that colours the finished upscale in
+// tiles, a guided colorizer (MainWindow.Color.cpp). The two ways share the passes (StartPasses) and the job made anew of what they gave
 // (HealJob), and nothing else.
 #include "pch.h"
 #include "MainWindow.xaml.h"
@@ -27,9 +27,9 @@ namespace winrt::SRUpscale::implementation
     Adapters::Entry const* MainWindow::TileAdapter() const
     {
         if (!m_adapters) return nullptr;
-        std::string const& named = Ctx().settings.upscaleAdapter;
-        Adapters::Entry const* const chosen = named.empty() ? nullptr : m_adapters->Find(named);
-        return chosen && chosen->info.kind == SRUP_ADAPTER_UPSCALE ? chosen : m_adapters->LatestUpscale();
+        if constexpr (kOldColor)
+            if (Adapters::Entry const* const named = m_adapters->Find(Ctx().settings.upscaleAdapter); named && named->info.kind == SRUP_ADAPTER_UPSCALE) return named;
+        return m_adapters->LatestUpscale();
     }
 
     std::wstring MainWindow::TileAdapterFile(EngineJob const& job) const
@@ -66,11 +66,18 @@ namespace winrt::SRUpscale::implementation
         return w.colourless.value_or(false);
     }
 
+    // What a painting adapter sees of a photo: such a one without its colours. A style that was taught with black-and-white photos only
+    // sees none in their colours.
+    bool MainWindow::PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter)
+    {
+        return painter.pass_input == SRUP_PASS_INPUT_GREY || PaintedFromGrey(w);
+    }
+
     // What a painting adapter gave, put into the colour step of what is shown or saved. `overlay`: its colours, for the source; nullptr
     // for the upscale, which has them.
     void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, double contrast)
     {
-        if (contrast > 0 && !PaintedFromGrey(w)) color.curve = paint, color.contrast = contrast;
+        if (contrast > 0 && !PaintSeesGrey(w, paint->info)) color.curve = paint, color.contrast = contrast;
         if (!overlay)
         {
             if (color.curve) color.contrasted = Ctx().engine.srup_contrast_apply;

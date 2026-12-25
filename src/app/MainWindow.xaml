@@ -461,8 +461,6 @@
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
-                                <TextBlock x:Name="ColorRestoreNoModel" x:Uid="ColorRestoreNoModel" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                                 <Grid x:Uid="SharpenRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>

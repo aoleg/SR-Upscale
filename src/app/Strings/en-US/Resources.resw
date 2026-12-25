@@ -22,6 +22,7 @@
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
   <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model.</value></data>
   <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
+  <data name="StyleNoteGrey" xml:space="preserve"><value>For black-and-white photos.</value></data>
   <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
   <data name="RestorerTip" xml:space="preserve"><value>{0} Can neutralize sunsets and warm lighting; raise Keep tone to preserve them.</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
@@ -91,7 +92,6 @@
   <data name="ColorRestoreNever.Content" xml:space="preserve"><value>Never</value></data>
   <data name="ColorRestoreNever.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Leaves the colors as they are.</value></data>
   <data name="ColorRestoreRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Restores faded colors or colorizes black-and-white pictures. Auto: only where needed. Always: every picture.</value></data>
-  <data name="ColorRestoreNoModel.Text" xml:space="preserve"><value>No color model in the res\color folder.</value></data>
   <data name="GroupRestore" xml:space="preserve"><value>Restore (Kandinsky)</value></data>
   <data name="GroupRestoreNot4B" xml:space="preserve"><value>Restore (needs 4B)</value></data>
   <data name="GroupRestoreNoGpu" xml:space="preserve"><value>Restore (no graphics card)</value></data>
@@ -101,14 +101,8 @@
   <data name="GroupColorizeNoGpu" xml:space="preserve"><value>Colorize (no graphics card)</value></data>
   <data name="GroupColorizeFast" xml:space="preserve"><value>Colorize (fast)</value></data>
   <data name="GroupTones" xml:space="preserve"><value>Recover tones</value></data>
+  <data name="GroupStyles" xml:space="preserve"><value>Styles</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
-  <data name="ColorDownloadDDColor" xml:space="preserve"><value>Download models...</value></data>
-  <data name="GroupSignals" xml:space="preserve"><value>Signals (Kandinsky)</value></data>
-  <data name="GroupSignalsNot4B" xml:space="preserve"><value>Signals (needs 4B)</value></data>
-  <data name="GroupSignalsNoGpu" xml:space="preserve"><value>Signals (no graphics card)</value></data>
-  <data name="SignalEntry" xml:space="preserve"><value>{0} (signal)</value></data>
-  <data name="SignalTip" xml:space="preserve"><value>{0} The photo is colored first and upscaled in color, with no coloring step afterwards.</value></data>
-  <data name="SignalNote" xml:space="preserve"><value>Colored before the upscale. Needs the 4B model.</value></data>
   <data name="GuidedTip" xml:space="preserve"><value>For faded or tinted color photos: uses the colors that are left. Also colorizes black-and-white photos.</value></data>
   <data name="ContrastLabel.Text" xml:space="preserve"><value>Contrast</value></data>
   <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>
@@ -326,6 +320,7 @@
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
   <data name="MsgColorModelDownload" xml:space="preserve"><value>Download {0}</value></data>
   <data name="MsgColorModelMissing" xml:space="preserve"><value> {0} is not installed: the colors are left as they are.</value></data>
+  <data name="MsgColorMethodGone" xml:space="preserve"><value> Its colors were made with {0}, a method this version no longer has.</value></data>
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgPassFailed" xml:space="preserve"><value>The tones or colors could not be restored: {0}</value></data>

@@ -17,9 +17,15 @@
        repository's own folders after build.cmd. Engine.local.props beside this file (not tracked) may set either property to
        use an engine built elsewhere. -->
   <Import Project="$(MSBuildThisFileDirectory)Engine.local.props" Condition="Exists('$(MSBuildThisFileDirectory)Engine.local.props')" />
+  <!-- Whether the earlier colour methods are built too (OldColor.h): 0, or 1 for the build that compares (build-app.cmd <configuration>
+       old-color), which has folders of its own and takes the engine of build.cmd release-old-color. -->
+  <PropertyGroup>
+    <SRUP_OLD_COLOR Condition="'$(SRUP_OLD_COLOR)' != '1'">0</SRUP_OLD_COLOR>
+    <SrupOldSuffix Condition="'$(SRUP_OLD_COLOR)' == '1'">-old-color</SrupOldSuffix>
+  </PropertyGroup>
   <PropertyGroup>
     <SrupIncludeDir Condition="'$(SrupIncludeDir)' == ''">$(MSBuildThisFileDirectory)..\..\include\</SrupIncludeDir>
-    <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release\bin\</SrupBinDir>
+    <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release$(SrupOldSuffix)\bin\</SrupBinDir>
   </PropertyGroup>
   <!-- The video module (src/video), linked statically when build.cmd has built it: srup_video.lib and the import
        libraries it makes for FFmpeg, in the engine's build folder; FFmpeg's DLLs from the package build.cmd fetched.
@@ -28,7 +34,7 @@
        SrupVideoBuildDir and SrupFFmpegBinDir. -->
   <PropertyGroup>
     <SrupVideoBuildDir Condition="'$(SrupVideoBuildDir)' == '' And '$(Configuration)' == 'Debug'">$(MSBuildThisFileDirectory)..\..\build\debug\</SrupVideoBuildDir>
-    <SrupVideoBuildDir Condition="'$(SrupVideoBuildDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release\</SrupVideoBuildDir>
+    <SrupVideoBuildDir Condition="'$(SrupVideoBuildDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release$(SrupOldSuffix)\</SrupVideoBuildDir>
     <SrupFFmpegBinDir Condition="'$(SrupFFmpegBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\ffmpeg\bin\</SrupFFmpegBinDir>
     <SrupFFmpegDlls>avutil-60.dll;swresample-6.dll;swscale-9.dll;avcodec-62.dll;avformat-62.dll;avfilter-11.dll</SrupFFmpegDlls>
     <SrupHaveVideoModule Condition="Exists('$(SrupVideoBuildDir)src\video\srup_video.lib') And Exists('$(SrupFFmpegBinDir)avcodec-62.dll')">true</SrupHaveVideoModule>
@@ -85,8 +91,8 @@
   <PropertyGroup>
     <!-- In the release folder this file sits in res\ under the launcher SRUpscale.exe (Layout.h). -->
     <TargetName>SRUpscale.App</TargetName>
-    <OutDir>$(MSBuildThisFileDirectory)..\..\build\app\$(Configuration)\</OutDir>
-    <IntDir>$(MSBuildThisFileDirectory)..\..\build\app\obj\$(Configuration)\</IntDir>
+    <OutDir>$(MSBuildThisFileDirectory)..\..\build\app\$(Configuration)$(SrupOldSuffix)\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)..\..\build\app\obj\$(Configuration)$(SrupOldSuffix)\</IntDir>
     <GeneratedFilesDir>$(IntDir)Generated Files\</GeneratedFilesDir>
     <XamlGeneratedOutputPath>$(GeneratedFilesDir)</XamlGeneratedOutputPath>
   </PropertyGroup>
@@ -102,7 +108,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ProcessorNumber Condition="'$(CL_MPCount)' == ''">6</ProcessorNumber>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /permissive-</AdditionalOptions>
-      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
@@ -172,6 +178,7 @@
     <ClInclude Include="Report.h" />
     <ClInclude Include="ColorRestore.h" />
     <ClInclude Include="Adapters.h" />
+    <ClInclude Include="OldColor.h" />
     <ClInclude Include="Colorize.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />

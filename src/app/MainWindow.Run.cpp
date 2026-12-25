@@ -349,11 +349,12 @@ namespace winrt::SRUpscale::implementation
         // Or its colours painted before the upscale, whose tiles then run with an adapter of their own (MainWindow.Paint.cpp).
         Adapters::Entry const* const painter = item->kind == ItemKind::Picture ? PainterIn(options) : nullptr;
         std::string const paintId = painter ? painter->info.id : std::string();
+        bool const paintsGreyOnly = painter && painter->GreyOnly();
         std::optional<srup_adapter_info> const tiles = painter && TileAdapter() ? std::optional(TileAdapter()->info) : std::nullopt;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
            int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice, std::string toneId,
-           bool guided, std::string paintId, std::optional<srup_adapter_info> tiles, std::shared_ptr<StillRequest> still,
+           bool guided, std::string paintId, bool paintsGreyOnly, std::optional<srup_adapter_info> tiles, std::shared_ptr<StillRequest> still,
            std::wstring videoStillFailed, std::shared_ptr<TileChooser const> chooser) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
@@ -382,8 +383,8 @@ namespace winrt::SRUpscale::implementation
                     colors = std::make_shared<ColorEstimates>();
                     colorModels->PredictAll(input.get(), colorThreads, *colors);
                 }
-                ColorModels::Entry const* const first = colors ? colorModels->Find(std::string()) : nullptr;
-                bool const wanted = GuidedWeight(options.colorRestore, residue, first ? FindEstimate(*colors, first->id) : nullptr) > 0;
+                ColorModels::Entry const* const detector = colors ? colorModels->Detector() : nullptr;
+                bool const wanted = PaintWeight(options.colorRestore, residue, detector ? FindEstimate(*colors, detector->id) : nullptr, paintsGreyOnly) > 0;
                 greyed = guided && wanted;
                 if (!wanted) paintId.clear();
                 else if (!paintId.empty() && tiles && (tiles->scales & (js.scale == 1 ? SRUP_SCALE_X1 : js.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4)))
@@ -485,7 +486,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize);
             });
         }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
-          toneId, guided, paintId, tiles, still, videoStillFailed, chooser);
+          toneId, guided, paintId, paintsGreyOnly, tiles, still, videoStillFailed, chooser);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
@@ -1829,7 +1830,7 @@ namespace winrt::SRUpscale::implementation
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
-                                         : Painted(w) ? PaintRecordJson(*w.painted, PaintedFromGrey(w) ? nullptr : &o.contrast, w.toned != nullptr)
+                                         : Painted(w) ? PaintRecordJson(*w.painted, PaintSeesGrey(w, w.painted->info) ? nullptr : &o.contrast, w.toned != nullptr)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
@@ -2295,7 +2296,7 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.input || it->second.colorPredicting) return;
         ItemWork& w = it->second;
-        ColorModels::Entry const* model = m_colorModels->Find(SelectedColorKind() == ColorKind::Restorer ? std::string() : Ctx().settings.options.colorModel);
+        ColorModels::Entry const* model = SelectedColorKind() == ColorKind::Restorer ? m_colorModels->Detector() : m_colorModels->Find(Ctx().settings.options.colorModel);
         if (!model || FindEstimate(w.colors, model->id)) return;
         w.colorPredicting = true;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id,

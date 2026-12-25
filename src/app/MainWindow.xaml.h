@@ -15,6 +15,7 @@
 #include "ModelCatalog.h"
 #include "ModelPage.h"
 #include "ModelsHost.h"
+#include "OldColor.h"
 #include "Restore.h"
 #include "RunPipeline.h"
 #include "Queue.h"
@@ -421,8 +422,12 @@ namespace winrt::SRUpscale::implementation
         std::wstring TileAdapterFile(srup_app::EngineJob const& job) const;
         static bool Painted(Version const& v) { return v.job && !v.paintId.empty(); }
         bool PaintedFromGrey(ItemWork& w);
+        bool PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter);
         void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, double contrast);
         std::wstring SignalFolder() const;
+        std::wstring StyleFolder() const;
+        void RenewColorChoice(); // once: a choice of an earlier version
+        static std::wstring EarlierMethodName(std::string id);
         void OnToneChanged();
         // The colour adapter of a file: the one selected. A file whose job is greyed keeps one of that kind when something else
         // is chosen during its run (OptionsFor). And the guided colorizer that `o` mean, when it can run.

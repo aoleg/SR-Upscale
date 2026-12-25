@@ -31,14 +31,14 @@ namespace winrt::SRUpscale::implementation
     MainWindow::ColorKind MainWindow::ColorKindOf(std::string const& id) const
     {
         if (!m_colorModels) return ColorKind::None; // the engine is not there yet
-        if (id.empty()) return m_colorModels->Entries().empty() ? ColorKind::None : ColorKind::Model; // the first one
+        if (id.empty()) return !kOldColor || m_colorModels->Entries().empty() ? ColorKind::None : ColorKind::Model; // the first one
         if (m_colorizers && m_colorizers->Find(id)) return ColorKind::Colorizer;
         if (Adapters::Entry const* a = m_adapters ? m_adapters->Find(id) : nullptr)
             return a->info.kind == SRUP_ADAPTER_COLORIZE || a->info.kind == SRUP_ADAPTER_GUIDED ? ColorKind::Adapter
                    : a->info.kind == SRUP_ADAPTER_RESTORE                                       ? ColorKind::Restorer
                    : a->info.kind == SRUP_ADAPTER_PAINT                                         ? ColorKind::Painter
                                                                                                 : ColorKind::Missing; // one for tones or tiles is no colour model
-        ColorModels::Entry const* model = m_colorModels->Find(id);
+        ColorModels::Entry const* model = kOldColor ? m_colorModels->Find(id) : nullptr; // without the earlier methods there is only the detector
         return model && model->id == id ? ColorKind::Model : ColorKind::Missing;
     }
 
@@ -74,22 +74,25 @@ namespace winrt::SRUpscale::implementation
     {
         if (adapter.info.kind != SRUP_ADAPTER_GUIDED) return ColorizeWeight(o.colorRestore, BwResidue(w));
         if (w.job && w.greyed) return 1;
-        ColorModels::Entry const* const model = m_colorModels->Find(std::string());
+        ColorModels::Entry const* const model = m_colorModels->Detector();
         return GuidedWeight(o.colorRestore, BwResidue(w), model ? FindEstimate(w.colors, model->id) : nullptr);
     }
 
-    // Always the latest version here, also for a result that another one made (ApplyDroppedSettings says so).
-    // With a signal chosen in the Color model list it is a signal too, so that a picture is made in one way throughout.
+    // Always the latest version here, also for a result that another one made (ApplyDroppedSettings says so). A signal; with the
+    // earlier methods the LoRA adapter, unless a signal or a style is chosen in the Color model list: a picture is made in one
+    // way throughout.
     Adapters::Entry const* MainWindow::InstalledTone() const
     {
         if (!m_adapters) return nullptr;
-        Adapters::Entry const* const signal = SelectedColorKind() == ColorKind::Painter ? m_adapters->LatestTone(true) : nullptr;
-        return signal ? signal : m_adapters->LatestTone(false);
+        Adapters::Entry const* const signal = m_adapters->LatestTone(true);
+        if constexpr (kOldColor)
+            if (!signal || SelectedColorKind() != ColorKind::Painter) return m_adapters->LatestTone(false);
+        return signal;
     }
 
     DownloadFile const* MainWindow::LaterTone() const
     {
-        Adapters::Entry const* const here = m_adapters ? m_adapters->LatestTone(false) : nullptr;
+        Adapters::Entry const* const here = m_adapters ? m_adapters->LatestTone(true) : nullptr;
         DownloadFile const* latest = nullptr;
         for (DownloadFile const* f : m_page.files)
             if (f->group == PageGroup::Tones && LaterVersion(f->id, latest ? latest->id : here ? here->info.id : "")) latest = f;
@@ -99,7 +102,7 @@ namespace winrt::SRUpscale::implementation
     bool MainWindow::Superseded(DownloadFile const& f) const
     {
         if (f.group != PageGroup::Tones) return false;
-        Adapters::Entry const* const here = m_adapters ? m_adapters->LatestTone(false) : nullptr;
+        Adapters::Entry const* const here = m_adapters ? m_adapters->LatestTone(true) : nullptr;
         return (here && LaterVersion(here->info.id, f.id)) ||
                std::any_of(m_page.files.begin(), m_page.files.end(), [&](DownloadFile const* o) { return o->group == f.group && LaterVersion(o->id, f.id); });
     }
@@ -121,6 +124,15 @@ namespace winrt::SRUpscale::implementation
     {
         DownloadFile const* f = FindDownload(id);
         return f ? PageRowName(*f) : std::wstring(to_hstring(id));
+    }
+
+    // A method of an earlier version, by the id of its file: "vintage-film-2" is "Vintage film 2".
+    std::wstring MainWindow::EarlierMethodName(std::string id)
+    {
+        if (id.starts_with("ddcolor-")) id.replace(0, 8, "DDColor ");
+        else if (!id.empty() && id[0] >= 'a' && id[0] <= 'z') id[0] = char(id[0] - 32);
+        std::replace(id.begin(), id.end(), '-', ' ');
+        return std::wstring(to_hstring(id));
     }
 
     // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
@@ -146,7 +158,7 @@ namespace winrt::SRUpscale::implementation
     }
 
     // How much of a restoration of faded colours a picture gets, from a small model or an adapter. An adapter in Auto goes
-    // by the first small model, whose rule looks at the photo and not at the model that corrects it.
+    // by the detector (ColorModels), whose rule looks at the photo and not at the model that corrects it.
     double MainWindow::RestoredWeight(UpscaleOptions const& o, ItemWork& w, bool now)
     {
         ColorKind const kind = ColorKindOf(o.colorModel);
@@ -154,7 +166,7 @@ namespace winrt::SRUpscale::implementation
         if (o.colorRestore == ColorRestoreMode::Never || (kind != ColorKind::Model && !adapter)) return 0;
         if (adapter && !SelectedRestorer()) return 0;
         if (adapter && o.colorRestore == ColorRestoreMode::Always) return 1;
-        ColorModels::Entry const* const model = m_colorModels->Find(adapter ? std::string() : o.colorModel);
+        ColorModels::Entry const* const model = adapter ? m_colorModels->Detector() : m_colorModels->Find(o.colorModel);
         if (!model && !adapter) return 0;
         ColorEstimate const* estimate = model ? FindEstimate(w.colors, model->id) : nullptr;
         if (model && !estimate)
@@ -561,7 +573,10 @@ namespace winrt::SRUpscale::implementation
             request.adapter = pass.adapter->path;
             request.officialVae = m_catalog.vae.path; // used only when the model runs with Fast VAE
             request.info = pass.adapter->info;
-            request.grey = pass.adapter->Signal() ? PaintedFromGrey(w) : pass.adapter->info.kind == SRUP_ADAPTER_TONE && BwResidue(w) <= kBwResidueMax;
+            request.grey = pass.adapter->Paints()                             ? PaintSeesGrey(w, pass.adapter->info)
+                           : pass.adapter->Signal()                           ? PaintedFromGrey(w)
+                           : pass.adapter->info.kind == SRUP_ADAPTER_TONE     ? BwResidue(w) <= kBwResidueMax
+                                                                              : false;
             if (Adapters::Entry const* const tone = TonePass(id); tone && tone != pass.adapter) request.tone = FieldsToCome(id, tone->info.id);
             request.sha256 = [adapters = m_adapters, path = pass.adapter->path] { return adapters->Sha256(path); };
             m_colorings.push_back(run);

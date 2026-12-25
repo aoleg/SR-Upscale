@@ -192,6 +192,16 @@ namespace winrt::SRUpscale::implementation
         }
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
+        // Colours by a method of an earlier version, which this one does not have: said, with nothing to download. The step is off
+        // then, and the entry chosen before stays, as it does for a result without colours.
+        std::wstring methodNote;
+        if (!kOldColor && !IsSignalOrStyle(s.options.colorModel))
+        {
+            if (s.options.colorRestore != ColorRestoreMode::Never && r.colorWeight != 0 && !s.options.colorModel.empty())
+                methodNote = std::wstring(StrF(L"MsgColorMethodGone", {EarlierMethodName(s.options.colorModel)}));
+            s.options.colorRestore = ColorRestoreMode::Never;
+            s.options.colorModel = before.colorModel;
+        }
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         // The tile plan the picture was made with, so that the same settings make the same tiles; said when it changes the
@@ -287,7 +297,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + colorNote + toneNote + toneOther + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + methodNote + colorNote + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
@@ -307,7 +317,7 @@ namespace winrt::SRUpscale::implementation
                                                  MessageBar().IsOpen(false);
                                              }});
         }
-        ShowMessageActions(hstring(text), modelNote.empty() && colorNote.empty() && toneNote.empty() && !noFidelity ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
+        ShowMessageActions(hstring(text), modelNote.empty() && methodNote.empty() && colorNote.empty() && toneNote.empty() && !noFidelity ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()

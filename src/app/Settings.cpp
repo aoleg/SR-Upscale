@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include "Gpus.h"
+#include "OldColor.h"
 #include "ResultNames.h"
 
 #include <windows.h>
@@ -268,7 +269,7 @@ namespace srup_app
         kw("models_folder", s.modelsFolder);
         kw("vae_folder", s.vaeFolder);
         kb("vae_folder_manual", s.vaeFolderManual);
-        if (!s.upscaleAdapter.empty()) kv("upscale_adapter", s.upscaleAdapter);
+        if (kOldColor && !s.upscaleAdapter.empty()) kv("upscale_adapter", s.upscaleAdapter);
         kv("output_location", s.outputLocation == OutputLocation::Folder     ? "folder"
                               : s.outputLocation == OutputLocation::TreeCopy ? "tree_copy"
                                                                              : "beside_image");
@@ -377,7 +378,7 @@ namespace srup_app
             else if (key == "models_folder") s.modelsFolder = FromUtf8(v);
             else if (key == "vae_folder") s.vaeFolder = FromUtf8(v);
             else if (key == "vae_folder_manual") b(s.vaeFolderManual);
-            else if (key == "upscale_adapter") s.upscaleAdapter = value;
+            else if (kOldColor && key == "upscale_adapter") s.upscaleAdapter = value;
             else if (key == "output_location")
                 s.outputLocation = v == "folder"      ? OutputLocation::Folder
                                    : v == "tree_copy" ? OutputLocation::TreeCopy

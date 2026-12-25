@@ -1,6 +1,8 @@
 @echo off
 rem Builds the SR Upscale desktop application (WinUI 3, C++/WinRT, unpackaged and self-contained) and its launcher.
-rem Usage: build-app.cmd [Release|Debug]   (default Release)
+rem Usage: build-app.cmd [Release|Debug] [old-color]   (default Release)
+rem old-color: with the earlier color methods as well (SRUP_OLD_COLOR), for comparison. It takes the engine of
+rem build.cmd release-old-color and has folders of its own: build\app\<Configuration>-old-color, RELEASE-old-color.
 rem Output: build\app\<Configuration>\SRUpscale.App.exe and build\launcher\<Configuration>\SRUpscale.exe under the
 rem repository root. A Release build is then laid out in RELEASE\ at the repository root, the portable folder that
 rem becomes the release: the launcher SRUpscale.exe and licenses\ at the top, the application and everything it loads
@@ -9,6 +11,15 @@ rem user's SRUpscale.ini, the models folder) are left alone; what the earlier fl
 setlocal
 set "CONFIG=%~1"
 if "%CONFIG%"=="" set "CONFIG=Release"
+set "OLD="
+set "OLDCOLOR=0"
+if /i "%~2"=="old-color" (
+    set "OLD=-old-color"
+    set "OLDCOLOR=1"
+) else if not "%~2"=="" (
+    echo Unknown option: %~2
+    exit /b 1
+)
 set "APPDIR=%~dp0"
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -29,13 +40,13 @@ echo Restoring NuGet packages...
 "%MSBUILD%" "%APPDIR%SRUpscale.vcxproj" -t:restore -p:RestorePackagesConfig=true -p:Configuration=%CONFIG% -p:Platform=x64 -nologo -v:m
 if errorlevel 1 exit /b 1
 
-set "OUT=%APPDIR%..\..\build\app\%CONFIG%"
+set "OUT=%APPDIR%..\..\build\app\%CONFIG%%OLD%"
 rem Earlier builds named the application SRUpscale.exe (now the launcher's name) and copied cuBLASLt; those files
 rem would otherwise go into res\.
 for %%f in (SRUpscale.exe SRUpscale.pdb SRUpscale.exp SRUpscale.lib SRUpscale.pri cublasLt64_13.dll) do if exist "%OUT%\%%f" del /q "%OUT%\%%f"
 
-echo Building %CONFIG%...
-"%MSBUILD%" "%APPDIR%SRUpscale.vcxproj" -t:Build -p:Configuration=%CONFIG% -p:Platform=x64 -m -nologo -v:m
+echo Building %CONFIG%%OLD%...
+"%MSBUILD%" "%APPDIR%SRUpscale.vcxproj" -t:Build -p:Configuration=%CONFIG% -p:Platform=x64 -p:SRUP_OLD_COLOR=%OLDCOLOR% -m -nologo -v:m
 if errorlevel 1 exit /b 1
 
 echo Building the launcher...
@@ -44,13 +55,13 @@ if errorlevel 1 exit /b 1
 
 if /i not "%CONFIG%"=="Release" (
     echo.
-    echo Done: build\app\%CONFIG%\SRUpscale.App.exe, build\launcher\%CONFIG%\SRUpscale.exe
+    echo Done: build\app\%CONFIG%%OLD%\SRUpscale.App.exe, build\launcher\%CONFIG%\SRUpscale.exe
     exit /b 0
 )
 
-set "REL=%APPDIR%..\..\RELEASE"
+set "REL=%APPDIR%..\..\RELEASE%OLD%"
 if not exist "%REL%" mkdir "%REL%"
-echo Laying out RELEASE...
+echo Laying out RELEASE%OLD%...
 rem res\ mirrors the build output, without debug symbols, link by-products, settings files, logs, the licence files
 rem (the root ones are copied by build.cmd, the Windows App SDK ones go to licenses\) and empty folders. srupengine.dll
 rem is copied by the engine build as well and is left in place when this build has none.
@@ -66,6 +77,6 @@ if exist "%REL%\Microsoft.UI.Xaml\" rd /s /q "%REL%\Microsoft.UI.Xaml"
 for /d %%d in ("%REL%\*") do if exist "%%d\Microsoft.ui.xaml.dll.mui" rd /s /q "%%d"
 
 echo.
-echo Done: RELEASE\SRUpscale.exe (launcher), RELEASE\res\SRUpscale.App.exe
+echo Done: RELEASE%OLD%\SRUpscale.exe (launcher), RELEASE%OLD%\res\SRUpscale.App.exe
 exit /b 0
 endlocal
