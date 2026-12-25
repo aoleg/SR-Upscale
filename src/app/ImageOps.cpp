@@ -459,11 +459,25 @@ namespace srup_app
         tone.apply(f.planes.data(), f.width, f.height, &to, rgb, width, height);
     }
 
+    std::wstring SkinStep::Key() const
+    {
+        return std::to_wstring(mapId) + L"," + std::to_wstring(correction.level) + L"," + std::to_wstring(correction.factor) + L"," + std::to_wstring(correction.hue);
+    }
+
+    static void ApplyColors(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
+
     void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
     {
         if (!rgb || width < 1 || height < 1) return;
         ApplyToneStep(color.tone, rgb, width, height, place);
-        if (!color.Colors()) return;
+        if (color.Colors()) ApplyColors(color, rgb, width, height, place);
+        if (color.skin.Active())
+            color.skin.apply(color.skin.map.get(), &color.skin.correction, rgb, width, height, place.x, place.y, place.fullWidth, place.fullHeight);
+    }
+
+    // Restore colors alone.
+    static void ApplyColors(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
+    {
         if (color.contrasted)
         {
             color.contrasted(&color.curve->curve, float(std::clamp(color.contrast, 0.0, 1.0)), 1.0f, rgb, width, height);

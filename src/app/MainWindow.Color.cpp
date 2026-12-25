@@ -979,7 +979,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<ImagePyramid const> const second = it != m_work.end() && it->second.key == JobKey() ? it->second.firstView : nullptr;
         std::shared_ptr<ImagePyramid const> const source = second ? second : m_image;
         if (m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly && it != m_work.end() &&
-            (o.colorRestore != ColorRestoreMode::Never || o.tone || second))
+            (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))
         {
             ItemWork& w = it->second;
             std::wstring fields;
@@ -1006,6 +1006,7 @@ namespace winrt::SRUpscale::implementation
                 color.weight = adapter ? AdapterWeight(o, *adapter, w) : ColorizeWeight(o.colorRestore, BwResidue(w));
                 color.keepTint = color.grey ? 0 : o.keepTint;
             }
+            if (w.job && w.job->TilesDone() < w.job->Grid().tile_count) color.skin = w.skinStep;
             region = second ? SourceRect{0, 0, double(second->Width()), double(second->Height())} : PlanInput({m_image->Width(), m_image->Height()}, o).region;
             place = std::to_wstring(m_current) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(source.get())) + L"|" + std::to_wstring(region.x) + L"," +
                     std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);
@@ -1014,7 +1015,7 @@ namespace winrt::SRUpscale::implementation
             if (color.Active())
                 key = place + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get())) + L"|" + std::to_wstring(color.weight) + L"|" +
                       std::to_wstring(color.keepTint) + L"|" + fields + L"|" + std::to_wstring(color.contrast) + L"|" +
-                      std::to_wstring(color.tone.highlights) + L"|" + std::to_wstring(color.tone.shadows);
+                      std::to_wstring(color.tone.highlights) + L"|" + std::to_wstring(color.tone.shadows) + (color.skin.Active() ? L"|" + color.skin.Key() : L"");
             else if (second) key = place;
         }
         if (key == m_afterSourceKey || ((passing || (key.empty() && pending)) && place == m_afterSourcePlace)) return;

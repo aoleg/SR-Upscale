@@ -1,6 +1,6 @@
 # The release archive: every file of the release folder except what is local to one machine (settings files,
 # logs, the models folder) and what was put there by an earlier build or a download: of res\signals the signals this
-# version ships (those of SIGNALS), of res\color the one small model it uses, no styles, adapters or colorizers. With
+# version ships (those of SIGNALS), of res\color and res\skin the one small model it uses, no styles, adapters or colorizers. With
 # OLD_COLOR, the build that compares, everything in those folders. All under a top folder named like the archive.
 # Run by the package_release target:
 #   cmake -DSRC=<release folder> -DOUT_DIR=<folder> -DNAME=<name> -DSIGNALS=<assets\signals> [-DOLD_COLOR=ON] -P package.cmake
@@ -23,6 +23,8 @@ foreach(f IN LISTS files)
             set(local TRUE)
         elseif(lf MATCHES "^res/color/" AND NOT lf STREQUAL "res/color/faded-prints-1.safetensors")
             set(local TRUE)
+        elseif(lf MATCHES "^res/skin/" AND NOT lf STREQUAL "res/skin/skin-1.safetensors")
+            set(local TRUE)
         elseif(lf MATCHES "^res/signals/" AND NOT EXISTS "${SIGNALS}/${name}")
             set(local TRUE)
         endif()
@@ -44,6 +46,9 @@ if(NOT OLD_COLOR)
             message(FATAL_ERROR "res/signals/${f} is not in ${SRC}: run src\\app\\build-app.cmd first")
         endif()
     endforeach()
+endif()
+if(NOT EXISTS "${stage}/${NAME}/res/skin/skin-1.safetensors")
+    message(FATAL_ERROR "res/skin/skin-1.safetensors is not in ${SRC}: build the release preset first")
 endif()
 # An empty models folder, so that the application's default models folder exists in a fresh copy (its contents are
 # never packed).

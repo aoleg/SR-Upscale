@@ -590,6 +590,20 @@
   <data name="SettingsSections.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings sections</value></data>
   <data name="SettingsTitle" xml:space="preserve"><value>Settings</value></data>
   <data name="ShowLogButton" xml:space="preserve"><value>Show the log</value></data>
+  <data name="SkinTonesLabel.Text" xml:space="preserve"><value>Skin tones</value></data>
+  <data name="SkinTonesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reduces oversaturated skin colors. Auto: only where needed.</value></data>
+  <data name="SkinTonesCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Reduces oversaturated skin colors. Auto: only where needed.</value></data>
+  <data name="SkinTonesCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Skin tones</value></data>
+  <data name="SkinTonesOff.Content" xml:space="preserve"><value>Off</value></data>
+  <data name="SkinTonesAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="SkinTonesLow.Content" xml:space="preserve"><value>Low</value></data>
+  <data name="SkinTonesMedium.Content" xml:space="preserve"><value>Medium</value></data>
+  <data name="SkinTonesHigh.Content" xml:space="preserve"><value>High</value></data>
+  <data name="SkinCorrected" xml:space="preserve"><value>Corrected</value></data>
+  <data name="SkinNotNeeded" xml:space="preserve"><value>Not needed</value></data>
+  <data name="SkinNone" xml:space="preserve"><value>No skin found</value></data>
+  <data name="SkinNoFace" xml:space="preserve"><value>No clear face found</value></data>
+  <data name="SkinFailed" xml:space="preserve"><value>Not corrected: skin detection could not run</value></data>
   <data name="SharpenAutoNote.Text" xml:space="preserve"><value>Off in Auto (training buckets): not for training sets.</value></data>
   <data name="SharpenBilateral.Content" xml:space="preserve"><value>Edge-aware (bilateral)</value></data>
   <data name="SharpenDeconvolution.Content" xml:space="preserve"><value>Deconvolution</value></data>
@@ -602,6 +616,7 @@
   <data name="SharpenUnsharp.Content" xml:space="preserve"><value>Unsharp mask</value></data>
   <data name="SharpenValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sharpen value</value></data>
   <data name="SharpenWavelet.Content" xml:space="preserve"><value>Wavelet / multiscale</value></data>
+  <data name="NotSkinTones" xml:space="preserve"><value>skin tones not corrected</value></data>
   <data name="NotColorized" xml:space="preserve"><value>not colorized</value></data>
   <data name="SidecarFailed" xml:space="preserve"><value>{0} not copied (Windows error {1})</value></data>
   <data name="SidecarVanished" xml:space="preserve"><value>{0} no longer found, not copied</value></data>

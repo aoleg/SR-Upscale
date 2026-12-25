@@ -71,6 +71,12 @@ namespace srup_app
         bool operator==(BucketSettings const&) const = default;
     };
 
+    // Skin tones (SkinTones.h): skin whose colour is too strong made calmer; Auto only where it is needed. As srup_skin_level.
+    enum class SkinTones { Off = 0, Auto = 1, Low = 2, Medium = 3, High = 4 };
+    // "off", "auto", "low", "medium", "high": in the settings file and in the record.
+    char const* SkinTonesKey(SkinTones level);
+    SkinTones SkinTonesFromKey(std::string_view key, SkinTones otherwise);
+
     // Options that change pixels and travel in the parameter record (with the engine choices).
     struct UpscaleOptions
     {
@@ -86,6 +92,7 @@ namespace srup_app
         std::string colorModel;  // the id of the Color model list's entry ("signal-vintage-2"); empty = the first one found
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         double contrast = 0.5;   // 0..1, step 0.05: of a guided colorizer (Adapters.h): from the photo's own tones to those it proposes
+        SkinTones skinTones = SkinTones::Auto;
         bool tone = false;       // Recover tones
         std::string toneModel;   // the tone adapter a result was made with, from its record; not a setting: the latest version here is used
         double toneHighlights = 1.0, toneShadows = 1.0; // 0..1.5, step 0.05

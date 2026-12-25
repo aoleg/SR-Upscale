@@ -180,6 +180,7 @@
     <ClInclude Include="Adapters.h" />
     <ClInclude Include="OldColor.h" />
     <ClInclude Include="Colorize.h" />
+    <ClInclude Include="SkinTones.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ImageInfo.h" />
@@ -221,6 +222,7 @@
     <ClCompile Include="MainWindow.Run.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Color.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Paint.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Skin.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Versions.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Restore.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Clipboard.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -266,6 +268,7 @@
     <ClCompile Include="ColorRestore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Adapters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SkinTones.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageInfo.cpp" />
@@ -388,6 +391,10 @@
       <SrupSignal Include="$(MSBuildThisFileDirectory)..\..\assets\signals\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupSignal)" DestinationFolder="$(OutDir)signals\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The network that finds skin (SkinTones.h), 7 MB. -->
+  <Target Name="SrupCopySkinFinder" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\skin\skin-1.safetensors" DestinationFolder="$(OutDir)skin\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

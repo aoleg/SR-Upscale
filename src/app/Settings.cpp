@@ -49,6 +49,17 @@ namespace srup_app
         return std::clamp(r, lo, hi);
     }
 
+    static constexpr char const* kSkinTones[] = {"off", "auto", "low", "medium", "high"};
+
+    char const* SkinTonesKey(SkinTones level) { return kSkinTones[std::clamp(static_cast<int>(level), 0, 4)]; }
+
+    SkinTones SkinTonesFromKey(std::string_view key, SkinTones otherwise)
+    {
+        for (int i = 0; i < 5; ++i)
+            if (key == kSkinTones[i]) return static_cast<SkinTones>(i);
+        return otherwise;
+    }
+
     void Settings::Normalize()
     {
         if (theme != Theme::System && theme != Theme::Dark && theme != Theme::Light) theme = Theme::System;
@@ -62,6 +73,7 @@ namespace srup_app
         if (static_cast<int>(options.colorFix) < 0 || static_cast<int>(options.colorFix) > 2) options.colorFix = ColorFix::None;
         if (static_cast<int>(options.colorRestore) < 0 || static_cast<int>(options.colorRestore) > 2)
             options.colorRestore = ColorRestoreMode::Never;
+        if (static_cast<int>(options.skinTones) < 0 || static_cast<int>(options.skinTones) > 4) options.skinTones = SkinTones::Auto;
         options.keepTint = SnapToStep(options.keepTint, 0.0, 1.0, 0.05);
         options.contrast = SnapToStep(options.contrast, 0.0, 1.0, 0.05);
         options.toneHighlights = SnapToStep(options.toneHighlights, 0.0, 1.5, 0.05);
@@ -246,6 +258,7 @@ namespace srup_app
         kv("color_model", s.options.colorModel);
         kd("keep_tint", s.options.keepTint);
         kd("contrast", s.options.contrast);
+        kv("skin_tones", SkinTonesKey(s.options.skinTones));
         kb("tone", s.options.tone);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
@@ -355,6 +368,7 @@ namespace srup_app
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "contrast" && ParseDouble(v, d)) s.options.contrast = d;
+            else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;

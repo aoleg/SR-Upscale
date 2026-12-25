@@ -1849,7 +1849,7 @@ namespace winrt::SRUpscale::implementation
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, int8_t knownBw) -> fire_and_forget {
+           PixelSize bucket, int8_t knownBw, SkinWork skin) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             // Out of memory here (a large result while other files are prepared) fails this file only: the window
@@ -1857,10 +1857,13 @@ namespace winrt::SRUpscale::implementation
             EngineError e;
             srup_record* record = nullptr;
             SidecarCopy copied;
+            bool skinFailed = false; // the result is written without it
             try
             {
                 std::vector<uint8_t> rgb;
                 if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+                skinFailed = !skin.Make(post).Ok();
+                if (skin.Wanted() && !skinFailed) options = WithSkinRecord(options, skin.level, post.color.skin);
                 e = ComposeResult(*job, post, rgb);
                 int32_t width = job->Grid().output_width, height = job->Grid().output_height;
                 if (e.Ok() && bucket.w > 0)
@@ -1951,10 +1954,13 @@ namespace winrt::SRUpscale::implementation
             }
             if (record) api.srup_record_destroy(record);
             dispatcher.TryEnqueue([=] {
-                if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
+                auto self = weak.get();
+                if (!self) return;
+                if (auto it = self->m_work.find(id); it != self->m_work.end()) it->second.skinFailed = skinFailed;
+                self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw);
+          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw, SkinFor(id));
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
@@ -2009,6 +2015,7 @@ namespace winrt::SRUpscale::implementation
                 item->error = std::wstring(Str(L"NotColorized")) + (item->error.empty() ? L"" : L"; ") + item->error;
                 ShowMessage(Str(L"MsgColorizeFailed"), InfoBarSeverity::Warning);
             }
+            if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
             if (ofRun) AppendReport(id, "saved", item->error);
         }
         else
@@ -2108,6 +2115,13 @@ namespace winrt::SRUpscale::implementation
     }
 
     PostOptions MainWindow::PostFor(uint64_t id, bool wait)
+    {
+        PostOptions post = PostBeforeSkin(id, wait);
+        if (!wait) post.color.skin = SkinShown(id, post);
+        return post;
+    }
+
+    PostOptions MainWindow::PostBeforeSkin(uint64_t id, bool wait)
     {
         UpscaleOptions o = OptionsFor(id);
         if (auto made = m_work.find(id); made != m_work.end() && made->second.job) o.resize = made->second.options.resize; // Auto leaves Sharpen off
@@ -2325,6 +2339,8 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SyncAfter()
     {
         if (!m_renderer || m_closing) return;
+        SkinStep const skin = SkinShown(m_current, PostBeforeSkin(m_current, false));
+        UpdateSkinNote();
         SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
         std::wstring signature, place, base, colors;
@@ -2348,6 +2364,7 @@ namespace winrt::SRUpscale::implementation
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
                          std::to_wstring(o.contrast);
             if (work) signature += colors = ColorState(m_current, *work);
+            if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
             {
                 if (pass.adapter->info.kind == SRUP_ADAPTER_TONE || pass.adapter->info.kind == SRUP_ADAPTER_PAINT) continue; // the job's
@@ -2356,7 +2373,7 @@ namespace winrt::SRUpscale::implementation
             }
         }
         // All tiles, and no colours to come but an adapter's, which are brought up to date when their step goes on.
-        bool const all = work && work->job->TilesDone() == work->job->Grid().tile_count && !work->overlayPending && !PassOf(m_current) &&
+        bool const all = work && work->job->TilesDone() == work->job->Grid().tile_count && !work->overlayPending && !work->skinMaking && !PassOf(m_current) &&
                          (colors.empty() || colors == L",c" || colors.starts_with(L",l"));
         auto canKeep = [&] { return all && (!ComposedTogether(m_current) || m_afterStatsTiles == work->job->Grid().tile_count); };
         if (signature == m_afterSignature)
@@ -2374,11 +2391,12 @@ namespace winrt::SRUpscale::implementation
         KeepSide();
         if (work && TakeSide(signature, place, base, *work)) return;
         m_afterWhole = false; // until it is made
-        // Only Restore colors or Sharpen changed: the side before them is still good, and recoloured at once.
+        // Only Restore colors, Skin tones or Sharpen changed: the side before them is still good, and recoloured at once.
         std::wstring const plainKey = base.empty() ? std::wstring() : base + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
         if (plainKey != m_plainKey && m_afterPlain.use_count() > 1) m_afterPlain = nullptr; // a kept side's: not written over
-        m_plainKey = o.colorRestore != ColorRestoreMode::Never ? plainKey : std::wstring(); // what the patches from now on keep
+        bool const recolors = o.colorRestore != ColorRestoreMode::Never || (skin.map && skin.correction.state != SRUP_SKIN_NONE);
+        m_plainKey = recolors ? plainKey : std::wstring(); // what the patches from now on keep
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
         bool const colorsOnly = recolor && sharpKey == m_sharpKey;
         m_sharpKey = sharpKey;
@@ -2582,7 +2600,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t const generation = m_afterGeneration->load();
         double const reduction = m_shownReduction;
         int32_t const threads = Ctx().settings.threadCount;
-        bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while Restore colors is on
+        bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while there are colours to change
         m_patchesDue += int64_t(changed.size());
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
                           generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain]() mutable {

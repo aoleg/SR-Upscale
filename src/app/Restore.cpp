@@ -321,6 +321,8 @@ namespace srup_app
             o.toneHighlights = std::clamp(NumberOr(t->Find("highlights"), 1.0), 0.0, 1.5);
             o.toneShadows = std::clamp(NumberOr(t->Find("shadows"), 1.0), 0.0, 1.5);
         }
+        // Skin tones (SkinTones.h). A record made before it, or with it off, has none.
+        o.skinTones = SkinTonesFromKey(StringOr(root.Path({"options", "skin_tones", "mode"})), SkinTones::Off);
         // Colorize as the command line records it, with no Restore colors of its own: the colorizer, always applied.
         if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->type == JsonValue::Type::Object && o.colorRestore == ColorRestoreMode::Never)
         {

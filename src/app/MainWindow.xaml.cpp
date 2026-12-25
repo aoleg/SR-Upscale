@@ -215,6 +215,7 @@ namespace winrt::SRUpscale::implementation
         ColorFixCombo().SelectedIndex(static_cast<int32_t>(o.colorFix));
         // Restore colors: the drop-down lists Auto, Always, Never.
         ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
+        SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);
@@ -258,7 +259,11 @@ namespace winrt::SRUpscale::implementation
             // The colour adapters of res\adapters\: the upscaler runs them (MainWindow.Color.cpp).
             adapters->Scan(Ctx().engine, AdapterFolder() + L"\\", Adapters::Folder::Earlier);
         }
-        if (m_engine) m_engine->SetReleaseGuard([colorizers](std::function<void()> const& release) { colorizers->ReleaseAround(release); });
+        LoadSkinFinder();
+        if (m_engine)
+            m_engine->SetReleaseGuard([colorizers, finder = m_skinFinder](std::function<void()> const& release) {
+                colorizers->ReleaseAround([&] { finder->ReleaseAround(release); });
+            });
         RenewColorChoice();
         UpdateColorUi();
     }
@@ -785,6 +790,11 @@ namespace winrt::SRUpscale::implementation
         auto& o = Ctx().settings.options;
         if (combo == SharpenMethodCombo()) o.sharpenMethod = static_cast<SharpenMethod>(i);
         else if (combo == ColorFixCombo()) o.colorFix = static_cast<ColorFix>(i);
+        else if (combo == SkinTonesCombo())
+        {
+            o.skinTones = static_cast<SkinTones>(i);
+            ReleaseSkinFinder();
+        }
         else if (combo == ColorRestoreCombo() || combo == ColorModelCombo())
         {
             std::wstring const jobs = JobKey(0); // of the pictures
@@ -814,7 +824,7 @@ namespace winrt::SRUpscale::implementation
         else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
         else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
         UpdateResizeUi();
-        if (combo == SharpenMethodCombo() || combo == ColorFixCombo()) OnPostOptionsChanged(true);
+        if (combo == SharpenMethodCombo() || combo == ColorFixCombo() || combo == SkinTonesCombo()) OnPostOptionsChanged(true);
         else OnJobOptionsChanged();
     }
 

@@ -21,6 +21,7 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "SkinTones.h"
 #include "TestSources.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
@@ -323,6 +324,9 @@ namespace winrt::SRUpscale::implementation
             // and kept, with `overlayInput`, through every change that leaves the input as it is.
             std::map<std::string, srup_app::Engine::Fields> fields;
             std::set<std::string> passDeclined; // the passes that were cancelled or failed: not started by themselves again
+            // Skin tones: what is known of the skin in the job's picture, and the step on screen (MainWindow.Skin.cpp).
+            std::shared_ptr<srup_app::SkinOfPicture> skin;
+            srup_app::SkinStep skinStep;
         };
         struct ItemWork : Version // the version of the settings as they are, or were when it was made (`key`)
         {
@@ -341,6 +345,8 @@ namespace winrt::SRUpscale::implementation
             bool overlayPending = false; // not there yet: until then the viewer keeps the colours it shows
             srup_app::EngineError passFailed; // in a run: why this file gets no result
             bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
+            bool skinMaking = false;     // a step is being made
+            bool skinFailed = false;     // of the last result written: its skin could not be looked for
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
         // tones the job is made for, and whether a guided colorizer is to colour it.
@@ -436,6 +442,12 @@ namespace winrt::SRUpscale::implementation
         double AdapterWeight(srup_app::UpscaleOptions const& o, srup_app::Adapters::Entry const& adapter, ItemWork& w);
         srup_app::Adapters::Entry const* GuidedPass(uint64_t id);
         void ReleaseColorizer();
+        // Skin tones (MainWindow.Skin.cpp)
+        void LoadSkinFinder();
+        void ReleaseSkinFinder();
+        srup_app::SkinWork SkinFor(uint64_t id);
+        srup_app::SkinStep SkinShown(uint64_t id, srup_app::PostOptions const& post);
+        void UpdateSkinNote();
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
         // its tones, then its faded colours, those of the photo with its tones recovered; or a guided colorizer's first pass.
@@ -516,7 +528,8 @@ namespace winrt::SRUpscale::implementation
         winrt::hstring ColoringText(ColorRun const& c, std::wstring const& name, std::wstring const& left = {}) const;
         winrt::hstring ColoringErrorText(srup_app::EngineError const& e) const;
         bool ColorReady(uint64_t id, ItemWork const& w);
-        srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now
+        srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now, but for Skin tones (SkinFor)
+        srup_app::PostOptions PostBeforeSkin(uint64_t id, bool wait);
         // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions). A file whose job
         // is greyed keeps its colorizer (AdapterFor).
         srup_app::UpscaleOptions OptionsFor(uint64_t id);
@@ -712,6 +725,7 @@ namespace winrt::SRUpscale::implementation
         std::unique_ptr<srup_app::SerialWorker> m_composer; // the viewer's "after" patches, in order
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
+        std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for a heading, "?..." for a download)
         std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)

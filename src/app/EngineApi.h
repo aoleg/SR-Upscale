@@ -117,7 +117,13 @@
     X(srup_engine_set_upscale_adapter)                                                                                 \
     X(srup_color_hold_init)                                                                                            \
     X(srup_job_hold_colors)                                                                                            \
-    X(srup_contrast_apply)
+    X(srup_contrast_apply)                                                                                             \
+    X(srup_skin_model_load)                                                                                            \
+    X(srup_skin_model_destroy)                                                                                         \
+    X(srup_skin_find)                                                                                                  \
+    X(srup_skin_map_destroy)                                                                                           \
+    X(srup_skin_measure)                                                                                               \
+    X(srup_skin_apply)
 
 namespace srup_app
 {
