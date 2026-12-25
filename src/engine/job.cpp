@@ -1,6 +1,7 @@
 #include "job.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -54,12 +55,32 @@ std::vector<float> window_values(int T) {
     return v;
 }
 
-// hann(i, T, first_half_one, second_half_one) of the blend kernel, from a table of hann(i, T)
-inline float window(const std::vector<float>& t, int i, bool first_one, bool second_one) {
-    const int T = static_cast<int>(t.size());
-    if (i < T / 2 && first_one) return 1.0f;
-    if (i >= T / 2 && second_one) return 1.0f;
-    return t[i];
+// The grids' weights along one axis, as earlier versions and the reference blend: hann(i, T), and 1 on a half that lies
+// towards the picture's edge.
+std::vector<float> window_weights(int T, bool first_one, bool second_one) {
+    std::vector<float> v = window_values(T);
+    if (first_one) std::fill(v.begin(), v.begin() + T / 2, 1.0f);
+    if (second_one) std::fill(v.begin() + T / 2, v.end(), 1.0f);
+    return v;
+}
+
+// Tiling::Area's: 1, with a step from 0 to 1 in the middle of the overlap with the neighbour before, and one back in the
+// overlap with the neighbour after (0: there is none). The step is kBlendBand pixels wide, or as wide as the overlap
+// where that is narrower; the rest of the overlap only gives the model a wider view. A tile's pixels near its edge are the
+// worst it has, and the mean of two tiles is softer than either, so a narrow step far from the edges keeps the most
+// texture. The steps of two neighbours add up to 1.
+constexpr int kBlendBand = 64;
+std::vector<float> band_weights(int T, int before, int after) {
+    // the step over an overlap of n pixels, at the centre of its pixel i
+    auto step = [](int i, int n) {
+        const int band = std::min(kBlendBand, n);
+        const double u = std::clamp((i + 0.5 - (n - band) * 0.5) / band, 0.0, 1.0);
+        return static_cast<float>(u * u * (3.0 - 2.0 * u));
+    };
+    std::vector<float> v(T, 1.0f);
+    for (int i = 0; i < before; ++i) v[i] = step(i, before);
+    for (int i = 0; i < after; ++i) v[T - after + i] = v[T - after + i] * (1.0f - step(i, after));
+    return v;
 }
 
 // the pipeline's pixel value of a stored tile element: (clamp(v) + 1) * 0.5 in float32 (v already clamped), v held in
@@ -139,9 +160,25 @@ Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s)
     grid_ = make_grid(W, H, s.scale, s.overlap,
                       s.tiling == SRUP_TILING_GRID1024 ? Tiling::Grid1024
                       : s.tiling == SRUP_TILING_WHOLE  ? Tiling::Whole
+                      : s.tiling == SRUP_TILING_AREA   ? Tiling::Area
                                                        : Tiling::Fitted);
-    win_x_ = window_values(grid_.tile_w);
-    win_y_ = grid_.tile_h == grid_.tile_w ? win_x_ : window_values(grid_.tile_h);
+    // (the grids' weights depend on which sides have a neighbour, not on how far it overlaps)
+    const bool area = grid_.tiling == Tiling::Area;
+    std::map<std::array<int, 3>, int> made;
+    auto profile = [&](int T, int before, int after) {
+        if (!area) before = before != 0, after = after != 0;
+        const auto [it, fresh] = made.try_emplace({T, before, after}, static_cast<int>(profiles_.size()));
+        if (fresh) {
+            Profile p;
+            p.w = area ? band_weights(T, before, after) : window_weights(T, !before, !after);
+            p.hi = T;
+            while (p.lo < p.hi && p.w[p.lo] == 0.0f) ++p.lo;
+            while (p.hi > p.lo && p.w[p.hi - 1] == 0.0f) --p.hi;
+            profiles_.push_back(std::move(p));
+        }
+        return it->second;
+    };
+    for (const Tile& t : grid_.tiles) weights_.push_back({profile(t.out.w, t.left, t.right), profile(t.out.h, t.top, t.bottom)});
     // planar float32 v / 255 (as the reference's NumPy conversion), replicate-padded to at least one tile
     std::vector<float> planar(static_cast<size_t>(3) * W * H);
     const size_t n = static_cast<size_t>(W) * H;
@@ -176,11 +213,11 @@ bool Job::tiles_f16() const {
 void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const {
     if (i < 0 || i >= grid_.count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index out of range");
     const size_t px = format_bytes(fmt);
-    const int tw = grid_.tile_w, th = grid_.tile_h;
+    const int tw = grid_.output_rect(i).w, th = grid_.output_rect(i).h;
     if (!dst || stride < px * tw) throw ApiError(SRUP_E_INVALID_ARGUMENT, "destination or stride too small");
     const uint16_t* t = tile(i);
     if (!t) throw ApiError(SRUP_E_TILES_MISSING, "tile " + std::to_string(i) + " is not computed");
-    const size_t n = grid_.tile_pixels();
+    const size_t n = grid_.pixels(i);
     const bool f16 = tiles_f16();
     parallel_for(th, [&](int y) {
         uint8_t* row = static_cast<uint8_t*>(dst) + static_cast<size_t>(y) * stride;
@@ -211,10 +248,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
     if (hold_ && !bicubic) {
         std::vector<Rect> tiles(g.count());
-        for (int i = 0; i < g.count(); ++i) {
-            const int x = g.lefts[i % g.cols()] * g.scale, y = g.tops[i / g.cols()] * g.scale;
-            tiles[i] = Rect{x, y, std::min(g.tile_w, g.outW - x), std::min(g.tile_h, g.outH - y)};
-        }
+        for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);
         hold_->measure(tiles, [this](int i) { return has(i); },
                        [&](const Rect& part, const RowSink& sink) { blend_rows(part, true, false, cancel, sink); });
         const std::shared_ptr<const ColorHold::Now> now = hold_->now();
@@ -231,9 +265,9 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         // partial: only where every tile the step reads is present
         bool complete = true;
         for (int i = 0; partial && i < g.count(); ++i) {
-            const int x = g.lefts[i % g.cols()] * g.scale, y = g.tops[i / g.cols()] * g.scale;
-            if (x < r.x + r.w + kWaveletReach && x + g.tile_w > r.x - kWaveletReach && y < r.y + r.h + kWaveletReach &&
-                y + g.tile_h > r.y - kWaveletReach && !has(i))
+            const Rect& t = g.output_rect(i);
+            if (t.x < r.x + r.w + kWaveletReach && t.x + t.w > r.x - kWaveletReach && t.y < r.y + r.h + kWaveletReach &&
+                t.y + t.h > r.y - kWaveletReach && !has(i))
                 complete = false;
         }
         if (complete) {
@@ -306,68 +340,60 @@ void Job::blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag c
 
 void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const {
     const Grid& g = grid_;
-    const int TW = g.tile_w, TH = g.tile_h;
-    // tiles covering the region along each axis (output coordinates)
-    auto covering = [](const std::vector<int>& pos, int scale, int T, int a, int b) {
-        std::vector<int> v;
-        for (int i = 0; i < static_cast<int>(pos.size()); ++i)
-            if (pos[i] * scale < b && pos[i] * scale + T > a) v.push_back(i);
-        return v;
-    };
-    const std::vector<int> rows = covering(g.tops, g.scale, TH, r.y, r.y + r.h);
-    const std::vector<int> cols = covering(g.lefts, g.scale, TW, r.x, r.x + r.w);
+    // Area's weights add up to 1 where every tile is there, and are 0 over much of an overlap; the grids' are divided by
+    // their sum, and every tile takes part in it with whatever weight it has.
+    const bool area = g.tiling == Tiling::Area;
+    std::vector<int> covering;  // the tiles that cover the region, by index
+    for (int i = 0; i < g.count(); ++i) {
+        const Rect& t = g.output_rect(i);
+        if (t.x < r.x + r.w && t.x + t.w > r.x && t.y < r.y + r.h && t.y + t.h > r.y) covering.push_back(i);
+    }
 
-    // which covering tiles are present; the final blend needs all of them
+    // which of them are present; the final blend needs all
     const bool f16 = tiles_f16();
     std::vector<const uint16_t*> stored(g.count(), nullptr);
     {
         std::shared_lock lk(m_);
-        for (int ri : rows)
-            for (int ci : cols) stored[ri * g.cols() + ci] = tiles_[ri * g.cols() + ci].get();
+        for (const int i : covering) stored[i] = tiles_[i].get();
     }
     auto present = [&](int idx) { return bicubic ? (!partial || stored[idx] != nullptr) : stored[idx] != nullptr; };
     if (!partial) {
-        int missing = 0;
-        for (int ri : rows)
-            for (int ci : cols)
-                if (!present(ri * g.cols() + ci)) ++missing;
+        const auto missing = std::count_if(covering.begin(), covering.end(), [&](int i) { return !present(i); });
         if (missing)
             throw ApiError(SRUP_E_TILES_MISSING, std::to_string(missing) + " tile(s) covering the region are not computed");
     }
 
-    // Bands of output rows over which the set of covering tile rows does not change; bicubic tiles are computed for
-    // one band's tile rows at a time.
+    // Bands of output rows over which the set of covering tiles does not change; bicubic tiles are computed for one
+    // band's tiles at a time.
     std::vector<int> cuts{r.y, r.y + r.h};
-    for (int ri : rows)
-        for (int e : {g.tops[ri] * g.scale, g.tops[ri] * g.scale + TH})
+    for (const int i : covering)
+        for (int e : {g.output_rect(i).y, g.output_rect(i).y + g.output_rect(i).h})
             if (e > r.y && e < r.y + r.h) cuts.push_back(e);
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
 
-    std::map<int, std::vector<float>> bic;  // bicubic tiles of the current band (planar float32 [3, TH, TW])
-    const size_t n = g.tile_pixels();
+    std::map<int, std::vector<float>> bic;  // bicubic tiles of the current band (planar float32 [3, h, w])
     for (size_t b = 0; b + 1 < cuts.size(); ++b) {
         check_cancel(cancel);
         const int y0 = cuts[b], y1 = cuts[b + 1];
-        std::vector<int> brows;
-        for (int ri : rows)
-            if (g.tops[ri] * g.scale < y1 && g.tops[ri] * g.scale + TH > y0) brows.push_back(ri);
+        std::vector<int> here;
+        for (const int i : covering)
+            if (g.output_rect(i).y < y1 && g.output_rect(i).y + g.output_rect(i).h > y0) here.push_back(i);
         if (bicubic) {
             std::map<int, std::vector<float>> next;
-            for (int ri : brows)
-                for (int ci : cols) {
-                    const int idx = ri * g.cols() + ci;
-                    if (!present(idx)) continue;
-                    auto it = bic.find(idx);
-                    if (it != bic.end()) {
-                        next[idx] = std::move(it->second);
-                        continue;
-                    }
-                    std::vector<float> t(3 * n);
-                    bicubic_tile(padded_.data(), g.Hp, g.Wp, g.tops[ri], g.lefts[ci], g.lq_w, g.lq_h, TW, TH, t.data());
-                    next[idx] = std::move(t);
-                    check_cancel(cancel);
+            for (const int idx : here) {
+                if (!present(idx)) continue;
+                auto it = bic.find(idx);
+                if (it != bic.end()) {
+                    next[idx] = std::move(it->second);
+                    continue;
                 }
+                const Rect in = g.input_rect(idx), &out = g.output_rect(idx);
+                std::vector<float> t(3 * g.pixels(idx));
+                bicubic_tile(padded_.data(), g.Hp, g.Wp, in.y, in.x, in.w, in.h, out.w, out.h, t.data());
+                next[idx] = std::move(t);
+                check_cancel(cancel);
+            }
             bic = std::move(next);
         }
         parallel_for(y1 - y0, [&](int k) {
@@ -376,47 +402,50 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
             const int w = r.w;
             std::vector<float> acc(3 * static_cast<size_t>(w), 0.0f), ws(w, 0.0f), first(3 * static_cast<size_t>(w));
             std::vector<uint8_t> any(w, 0), complete(w, 1);
-            for (int ri : brows) {
-                const int ty = y - g.tops[ri] * g.scale;
-                const float hy = window(win_y_, ty, ri == 0, ri + 1 == g.rows());
-                for (int ci : cols) {
-                    const int idx = ri * g.cols() + ci;
-                    const int left = g.lefts[ci] * g.scale;
-                    const int xa = std::max(r.x, left), xb = std::min(r.x + r.w, left + TW);
-                    if (!present(idx)) {
-                        for (int x = xa; x < xb; ++x) complete[x - r.x] = 0;
-                        continue;
+            for (const int idx : here) {
+                const Rect& t = g.output_rect(idx);
+                const Profile &px = profiles_[weights_[idx].x], &py = profiles_[weights_[idx].y];
+                const int ty = y - t.y;
+                const float hy = py.w[ty];
+                int xa = std::max(r.x, t.x), xb = std::min(r.x + r.w, t.x + t.w);
+                const bool there = present(idx);
+                if (area && (!partial || !there)) {  // only where it weighs something
+                    if (hy == 0.0f) continue;
+                    xa = std::max(xa, t.x + px.lo), xb = std::min(xb, t.x + px.hi);
+                }
+                if (!there) {
+                    for (int x = xa; x < xb; ++x) complete[x - r.x] = 0;
+                    continue;
+                }
+                const size_t n = g.pixels(idx), row_off = static_cast<size_t>(ty) * t.w;
+                const uint16_t* st = bicubic ? nullptr : stored[idx];
+                const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
+                for (int x = xa; x < xb; ++x) {
+                    const int tx = x - t.x;
+                    const float hx = px.w[tx];
+                    const float wgt = hy * hx;
+                    const size_t e = row_off + tx;
+                    float v[3];
+                    for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
+                    const int j = x - r.x;
+                    if (!any[j]) {
+                        any[j] = 1;
+                        first[3 * j] = v[0], first[3 * j + 1] = v[1], first[3 * j + 2] = v[2];
                     }
-                    const size_t row_off = static_cast<size_t>(ty) * TW;
-                    const uint16_t* st = bicubic ? nullptr : stored[idx];
-                    const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
-                    for (int x = xa; x < xb; ++x) {
-                        const int tx = x - left;
-                        const float hx = window(win_x_, tx, ci == 0, ci + 1 == g.cols());
-                        const float wgt = hy * hx;
-                        const size_t e = row_off + tx;
-                        float v[3];
-                        for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
-                        const int j = x - r.x;
-                        if (!any[j]) {
-                            any[j] = 1;
-                            first[3 * j] = v[0], first[3 * j + 1] = v[1], first[3 * j + 2] = v[2];
-                        }
-                        for (int c = 0; c < 3; ++c) {
-                            const float prod = v[c] * wgt;
-                            acc[3 * j + c] = acc[3 * j + c] + prod;
-                        }
-                        ws[j] = ws[j] + wgt;
+                    for (int c = 0; c < 3; ++c) {
+                        const float prod = v[c] * wgt;
+                        acc[3 * j + c] = acc[3 * j + c] + prod;
                     }
+                    ws[j] = ws[j] + wgt;
                 }
             }
             // the blended row, in place of the sums (interleaved RGB; `any` marks the pixels a present tile covers)
             for (int j = 0; j < w; ++j) {
                 if (!any[j]) continue;
                 if (partial && ws[j] == 0.0f && !complete[j]) {
-                    // a tile's first row or column next to a missing neighbour: the tile's own value
+                    // next to a missing neighbour, where a tile weighs nothing: the tile's own value
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = first[3 * j + c];
-                } else {
+                } else if (!area || !complete[j]) {
                     // (the GPU blend and the reference divide by at least 1e-6, which darkens the pixels that weigh less)
                     const float d = ws[j] > 0.0f ? ws[j] : 1e-6f;
                     for (int c = 0; c < 3; ++c) acc[3 * j + c] = acc[3 * j + c] / d;

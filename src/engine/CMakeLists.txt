@@ -42,6 +42,7 @@ add_library(srup_engine STATIC
     int8_attention.cpp
     hash.cpp
     tiling.cpp
+    area_plan.cpp
     wavelet.cpp
     api_memory.cpp
     api_query.cpp

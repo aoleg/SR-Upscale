@@ -236,8 +236,8 @@ double real_opt(const Opts& o, const char* name, double def, double lo, double h
 }
 
 // --overlap: the share of a tile shared with its neighbour, more than 0 and less than 1
-double overlap_opt(const Opts& o) {
-    const double v = real_opt(o, "overlap", 0.25, 0.0, 1.0);
+double overlap_opt(const Opts& o, double usual = 0.10) {
+    const double v = real_opt(o, "overlap", usual, 0.0, 1.0);
     if (!(v > 0.0 && v < 1.0)) throw UsageError("--overlap takes a number more than 0 and less than 1", false);
     return v;
 }
@@ -449,11 +449,10 @@ int cmd_predict(const std::vector<std::string>& args) {
     const std::string in = o.need("in");
     std::vector<int64_t> shape;
     DeviceBuffer lq = load_f32(in, o.get("key", "lq"), &shape);
-    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] > 0 && shape[3] > 0 &&
-                     shape[2] % 2 == 0 && shape[3] % 2 == 0 && shape[2] <= Transformer::kMaxLatent &&
-                     shape[3] <= Transformer::kMaxLatent,
+    SRUP_REQUIRE(shape.size() == 4 && shape[0] == 1 && shape[1] == 16 && shape[2] <= Transformer::kMaxLatent &&
+                     shape[3] <= Transformer::kMaxLatent && Transformer::fits(static_cast<int>(shape[2]), static_cast<int>(shape[3])),
                  "predict: input latent must be [1, 16, h, w], h and w even and at most " +
-                     std::to_string(Transformer::kMaxLatent));
+                     std::to_string(Transformer::kMaxLatent) + ", " + std::to_string(4 * Transformer::kMaxTokens) + " values each");
     const int lh = static_cast<int>(shape[2]), lw = static_cast<int>(shape[3]);
     float t = 0.f;
     if (o.has("t")) {
@@ -1138,10 +1137,11 @@ UpscaleSetup upscale_setup(const Opts& o) {
     {
         const std::string tl = o.get("tiling", "auto");
         s.auto_tiling = tl == "auto";
-        if (tl == "auto" || tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
+        if (tl == "auto" || tl == "area") s.js.tiling = SRUP_TILING_AREA;
+        else if (tl == "fitted") s.js.tiling = SRUP_TILING_FITTED;
         else if (tl == "grid1024") s.js.tiling = SRUP_TILING_GRID1024;
         else if (tl == "whole") s.js.tiling = SRUP_TILING_WHOLE;
-        else throw UsageError("--tiling takes auto, fitted, grid1024 or whole", false);
+        else throw UsageError("--tiling takes auto, area, fitted, grid1024 or whole", false);
     }
     s.int8 = o.get("int8", have_w8a8() ? "fused" : "dequant");
     if (s.int8 != "fused" && s.int8 != "dequant") throw UsageError("unknown INT8 path " + s.int8 + " (fused|dequant)", false);
@@ -2165,7 +2165,7 @@ int cmd_bicubic_tile(const std::vector<std::string>& args) {
     const int scale = static_cast<int>(int_opt(o, "scale", 4, 1, 4));
     if (scale == 3) throw UsageError("--scale is 1, 2 or 4", false);
     const int lq = 1024 / scale;
-    const int stride = std::max(1, static_cast<int>(lq * (1.0 - overlap_opt(o))));
+    const int stride = std::max(1, static_cast<int>(lq * (1.0 - overlap_opt(o, 0.25))));
     int Hp = 0, Wp = 0;
     auto padded = pad_to_min_tile(to_planar_f32(in), in.height, in.width, lq, Hp, Wp);
     auto tops = tile_positions(Hp, lq, stride), lefts = tile_positions(Wp, lq, stride);
@@ -2845,7 +2845,7 @@ void usage() {
         "  srupscale-cli upscale <file or folder> [...] --out-dir <folder> --transformer <file> --vae <file> [--suffix upscaled]\n"
         "                    [--type png|jpg|webp] [--recursive] [--overwrite] [the options below, except those of --colorize,\n"
         "                    --tone and --restore, --identity and --out-tensor]\n"
-        "                    [--t <t>] [--seed N] [--overlap 0.25] [--tiling auto|fitted|grid1024|whole]\n"
+        "                    [--t <t>] [--seed N] [--overlap 0.1] [--tiling auto|area|fitted|grid1024|whole]\n"
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
@@ -2866,10 +2866,11 @@ void usage() {
         "      --tile-pipeline: on (the default) runs the transformer on one tile while the VAE decodes the tile before\n"
         "      and encodes the tile after it: the same result, faster, for about 0.3 GiB more GPU memory (one stage at a\n"
         "      time where that memory is not free); off runs one stage at a time.\n"
-        "      --tiling: fitted cuts the picture into tiles of 896-1152 pixels; auto (the default) does too, but with\n"
-        "      the Flash model takes the whole picture at once when the card is large enough (by its total memory) and\n"
-        "      the picture within Flash's limits (input sides up to 2048, result sides up to 8192). whole asks for\n"
-        "      that (Flash only); grid1024 is the reference's grid of 1024-pixel tiles.\n"
+        "      --tiling: area cuts the picture into the tiles that suit its shape best; auto (the default) does too, but\n"
+        "      with the Flash model takes the whole picture at once when the card is large enough (by its total memory)\n"
+        "      and the picture within Flash's limits (input sides up to 2048, result sides up to 8192). whole asks for\n"
+        "      that (Flash only); fitted is the tile plan of versions up to 0.4.0, whose default overlap was 0.25 (name\n"
+        "      both to repeat an old result); grid1024 is the reference's grid of 1024-pixel tiles.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"

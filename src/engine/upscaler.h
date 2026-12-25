@@ -14,7 +14,7 @@ struct UpscaleOptions {
     int scale = 4;
     int creativity = 4;
     float t = -1.0f;  // explicit timestep; < 0: from the creativity preset
-    double overlap = 0.25;  // in (0, 1)
+    double overlap = 0.10;  // in (0, 1)
     bool identity = false;  // test switch: skip encode/predict/decode (a tile's output is its bicubic input)
 };
 

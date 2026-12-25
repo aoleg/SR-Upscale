@@ -241,7 +241,6 @@ void Transformer::load(const SafeTensors& st, Int8Path int8) {
     }
     SRUP_CUDA(cudaDeviceSynchronize());
 
-    rope_.alloc(static_cast<size_t>(kMaxTokens) * 64 * sizeof(float2));
     rope_for(kLatent / 2, kLatent / 2, s);
     SRUP_CUDA(cudaDeviceSynchronize());
 }
@@ -270,17 +269,33 @@ std::vector<float> rope_angles(int th, int tw) {
 }  // namespace
 
 void Transformer::rope_for(int th, int tw, cudaStream_t s) {
-    if (th == rope_h_ && tw == rope_w_) return;
+    const auto kept = std::find_if(ropes_.begin(), ropes_.end(), [&](const RopeTable& r) { return r.h == th && r.w == tw; });
+    if (kept != ropes_.end()) {
+        std::rotate(ropes_.begin(), kept, kept + 1);
+        rope_ = ropes_.front().table.as<float2>();
+        return;
+    }
     SRUP_REQUIRE(th > 0 && tw > 0 && static_cast<size_t>(th) * tw <= static_cast<size_t>(kMaxTokens),
                  "transformer: token grid too large");
+    if (ropes_.size() == kRopeTables) {
+        SRUP_CUDA(cudaDeviceSynchronize());  // no queued pass still reads it
+        graphs_.drop_size(2 * ropes_.back().h, 2 * ropes_.back().w);
+        ropes_.pop_back();
+    }
+    RopeTable made{th, tw, DeviceBuffer(static_cast<size_t>(th) * tw * 64 * sizeof(float2))};
     const std::vector<float> args = rope_angles(th, tw);
     // uploaded on the caller's stream: a copy on the legacy stream is not ordered before the table's kernel when
     // the caller's stream does not synchronize with it (cudaStreamNonBlocking)
     DeviceBuffer dargs(args.size() * sizeof(float));
     SRUP_CUDA(cudaMemcpyAsync(dargs.get(), args.data(), args.size() * sizeof(float), cudaMemcpyHostToDevice, s));
-    dit_rope_table(dargs.as<float>(), rope_.as<float2>(), args.size(), s);
+    dit_rope_table(dargs.as<float>(), made.table.as<float2>(), args.size(), s);
     SRUP_CUDA(cudaStreamSynchronize(s));  // dargs is freed on return
-    rope_h_ = th, rope_w_ = tw;
+    ropes_.insert(ropes_.begin(), std::move(made));
+    rope_ = ropes_.front().table.as<float2>();
+}
+
+void Transformer::prepare_shapes(const std::vector<std::pair<int, int>>& latents) {
+    for (size_t i = 0; i < std::min(latents.size(), kRopeTables); ++i) rope_for(latents[i].first / 2, latents[i].second / 2, nullptr);
 }
 
 // ---- adapters ----------------------------------------------------------------------------------------------------
@@ -573,8 +588,8 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
     active_ = with && !with->signal ? with : nullptr;
     signal_ = with ? with->signal.get() : nullptr;
     if (signal_) signal_rows(*with->signal, idx);
-    SRUP_REQUIRE(lh > 0 && lw > 0 && lh % 2 == 0 && lw % 2 == 0 && lh <= kMaxLatent && lw <= kMaxLatent,
-                 "transformer: latent sides must be even and at most " + std::to_string(kMaxLatent));
+    SRUP_REQUIRE(fits(lh, lw), "transformer: latent sides must be even and at most " + std::to_string(kMaxLatent) + ", and their product at most " +
+                                   std::to_string(4 * kMaxTokens));
     rope_for(lh / 2, lw / 2, stream);
     const int L = (lh / 2) * (lw / 2), D = D_, F = F_;
     const size_t LD = static_cast<size_t>(L) * D;
@@ -716,7 +731,7 @@ void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* 
         if (bi == 0) dit_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
         if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, L, 3 * D, D, stream, ad ? &ad->qkv : nullptr);
-        dit_qk_norm_rope(qkv, L, heads_, 3 * D, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
+        dit_qk_norm_rope(qkv, L, heads_, 3 * D, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_,
                          FLT_EPSILON, stream);
         if (tp) tap("b0_qkv", qkv, DType::BF16, {1, L, 3 * D}, 3 * LD * 2, stream);
         attention(qkv, att, L, stream);
@@ -784,6 +799,14 @@ void Transformer::GraphCache::drop_adapted(uint64_t serial) {
     });
 }
 
+void Transformer::GraphCache::drop_size(int lh, int lw) {
+    std::erase_if(entries_, [&](const auto& e) {
+        const bool gone = e.first.lh == lh && e.first.lw == lw;
+        if (gone) cudaGraphExecDestroy(e.second);
+        return gone;
+    });
+}
+
 cudaStream_t Transformer::GraphCache::capture_stream() {
     if (!stream_) SRUP_CUDA(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
     return stream_;
@@ -823,7 +846,7 @@ void Transformer::flash_blocks(int th, int tw, int idx, const bf16* final_mod, c
         h_ready = false;
         if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(h, B.qkv_w, B.qkv_q, B.qkv_s, B.qkv_b.as<bf16>(), qkv, L, 3 * I, D, stream);
-        dit_qk_norm_rope(qkv, L, B.heads, 3 * I, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_.as<float2>(),
+        dit_qk_norm_rope(qkv, L, B.heads, 3 * I, B.q_norm.as<bf16>(), B.k_norm.as<bf16>(), rope_,
                          FLT_EPSILON, stream);
         if (tp) tap("b0_qkv", qkv, DType::BF16, {1, L, 3 * I}, 3 * LI * 2, stream);
         // the tensor-core kernel, or with --attention naive the float32 baseline

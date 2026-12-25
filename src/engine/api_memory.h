@@ -22,6 +22,8 @@ uint64_t vae_device_bytes(bool tiny);
 // arenas side by side, and two tiles' buffers. lora: the tiles run with a LoRA adapter beside the 4B model's weights.
 uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, int tile_w = kMaxTileOut,
                               int tile_h = kMaxTileOut, bool pipeline = false, bool lora = false);
+// What a plan whose tiles differ in shape takes beyond that: a position table of the transformer for each further shape.
+uint64_t shape_device_bytes(const Grid& g);
 // The same for a colour run with an adapter (adapter_colorize.h), whose largest pass is w x h pixels: the official VAE
 // and the transformer with the adapter beside its weights, the run's own buffers, and an upscale's per-tile buffers,
 // which stay. pipeline: the two arenas are apart already (a pipelined upscale left them so).

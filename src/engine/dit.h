@@ -38,8 +38,11 @@ class Transformer {
 public:
     static constexpr int kLatent = 128;  // latent edge of a 1024 px tile
     static constexpr int kTokens = (kLatent / 2) * (kLatent / 2);
-    static constexpr int kMaxLatent = 144;  // the largest latent edge (1152 px tiles)
-    static constexpr int kMaxTokens = (kMaxLatent / 2) * (kMaxLatent / 2);
+    static constexpr int kMaxTokens = 72 * 72;  // the largest tile: 1152 x 1152 px, or any shape of that area
+    static constexpr int kMaxLatent = 182;      // the longest latent edge (1456 px)
+    static constexpr bool fits(int lh, int lw) {  // even sides, each in [2, kMaxLatent], and at most kMaxTokens
+        return lh > 0 && lw > 0 && lh % 2 == 0 && lw % 2 == 0 && lh <= kMaxLatent && lw <= kMaxLatent && lh / 2 * (lw / 2) <= kMaxTokens;
+    }
 
     explicit Transformer(const std::filesystem::path& file, Int8Path int8 = Int8Path::Fused);
     // Two-phase form: open() loads into an empty transformer; if it throws, the object keeps what was loaded so far,
@@ -53,14 +56,16 @@ public:
     // Index of t in the file's baked timesteps; throws if t is not baked.
     int timestep_index(float t) const;
 
-    // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w even, at most
-    // kMaxLatent. use: the adapter beside the weights (Photo: set_adapter, Tiles: set_tile_adapter); one that is loaded
+    // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w as fits() has them. use: the adapter beside the weights (Photo: set_adapter, Tiles: set_tile_adapter); one that is loaded
     // and not named changes nothing.
     void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream,
                  AdapterUse use = AdapterUse::None);
     void predict(const float* lq, float t, float* pred, cudaStream_t stream) {
         predict(lq, kLatent, kLatent, t, pred, stream);
     }
+    // Makes the position tables of these latent sizes (h, w) ready: predict() makes a missing one itself, but waits for
+    // its stream then, which holds up tiles in progress.
+    void prepare_shapes(const std::vector<std::pair<int, int>>& latents);
 
     // Puts an adapter's weights on the device beside the model's, in place of the one there; the model's own are never
     // touched. A LoRA must have exactly the 302 linear layers of the 4B model (six in every block, the patch embedding
@@ -120,10 +125,12 @@ private:
         cudaGraphExec_t find(const GraphKey& k);
         void add(const GraphKey& k, cudaGraphExec_t exec);
         void drop_adapted(uint64_t serial);  // the passes with this adapter (its memory goes away)
+        void drop_size(int lh, int lw);      // those of this size (its position table goes away)
         cudaStream_t capture_stream();
 
     private:
-        static constexpr size_t kEntries = 6;  // an upscale's two sets of tile buffers and the adapters' passes
+        // an upscale's two sets of tile buffers for every shape of its plan (five at most, seen), and the adapters' passes
+        static constexpr size_t kEntries = 14;
         std::vector<std::pair<GraphKey, cudaGraphExec_t>> entries_;
         cudaStream_t stream_ = nullptr;
     };
@@ -194,7 +201,7 @@ private:
     // Flash's blocks on the float32 residual x32_ (tokens th x tw, timestep row idx), ending with the output
     // LayerNorm (modulation final_mod) of the last block's result in h_.
     void flash_blocks(int th, int tw, int idx, const bf16* final_mod, cudaStream_t stream);
-    // The RoPE table for an h x w token grid (rebuilt when the grid changes).
+    // Makes rope_ the RoPE table for a th x tw token grid: one that is kept, or a new one.
     void rope_for(int th, int tw, cudaStream_t stream);
     void tap(const std::string& name, const void* p, DType dt, std::vector<int64_t> shape, size_t bytes,
              cudaStream_t stream);
@@ -209,8 +216,13 @@ private:
     DeviceBuffer out_w_, out_b_;   // [64, D], [64]
     DeviceBuffer out_mod_;         // BF16 [T, 2D]: shift, scale
     DeviceBuffer bridge_w_, bridge_b_;  // Flash: BF16 [D, D] and [D], added before block kFlashBridgeBlock
-    DeviceBuffer rope_;            // float2 [tokens, 64] of the last grid, room for kMaxTokens
-    int rope_h_ = 0, rope_w_ = 0;
+    struct RopeTable {
+        int h = 0, w = 0;    // tokens
+        DeviceBuffer table;  // float2 [h * w, 64]
+    };
+    static constexpr size_t kRopeTables = 8;  // 2.7 MB at most each
+    std::vector<RopeTable> ropes_;            // the latest first
+    const float2* rope_ = nullptr;            // the one of the pass being laid out
     std::vector<Block> blocks_;
     std::unique_ptr<AdapterWeights> adapter_, spare_, tiles_;  // set_adapter, the one that waits, set_tile_adapter
     std::unique_ptr<AdapterWeights> read_adapter(const SafeTensors& st, const AdapterInfo& info);

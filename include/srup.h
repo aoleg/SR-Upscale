@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 9 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 10 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
@@ -38,7 +38,9 @@ extern "C" {
                               7: a colour run that goes on (srup_adapter_progress);
                               8: guided colourisers (SRUP_ADAPTER_GUIDED);
                               9: signals; photos painted before their upscale (SRUP_ADAPTER_PAINT, SRUP_ADAPTER_UPSCALE,
-                                 srup_engine_set_upscale_adapter, srup_job_hold_colors, srup_contrast_apply) */
+                                 srup_engine_set_upscale_adapter, srup_job_hold_colors, srup_contrast_apply);
+                              10: tiles fitted by area (SRUP_TILING_AREA), the default of srup_job_settings_init together with
+                                 an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -174,10 +176,11 @@ SRUP_API srup_status srup_get_timesteps(const wchar_t* path, int32_t list, float
 
 /* How a picture is cut into tiles. */
 typedef enum srup_tiling {
-    /* The default: tiles fitted to the picture. One tile size per job, width and height chosen separately from 896
-       to 1152 output pixels in steps of 32; the fewest tiles that cover the picture with neighbours overlapping by at
-       least overlap * 1024 output pixels (256 at the default 0.25); the last tile of a row or column flush with the
-       picture's edge; a picture smaller than 896 pixels on a side padded (replicate) up to 896 on that side. */
+    /* The fitted tiles of version 0.4.0 and earlier, to make their results again byte for byte (with their overlap, 0.25
+       unless it was changed). One tile size per job, width and height chosen separately from 896 to 1152 output pixels in
+       steps of 32; the fewest tiles that cover the picture with neighbours overlapping by at least overlap * 1024 output
+       pixels; the last tile of a row or column flush with the picture's edge; a picture smaller than 896 pixels on a side
+       padded (replicate) up to 896 on that side. */
     SRUP_TILING_FITTED = 0,
     /* The reference's grid of 1024 x 1024 tiles with the overlap a fraction of the tile, as earlier versions (to
        reproduce their results bit for bit). */
@@ -186,11 +189,18 @@ typedef enum srup_tiling {
        at most 1024 pixels blended in latent and pixel space, one transformer pass over the whole latent, the colour
        fix on the whole picture). Flash only, within its published limits: input sides up to 2048 pixels, result
        sides up to 8192. Faster than tiles and closer to the reference, but its working memory grows with the
-       picture (about 15 GiB for an 8192 x 8192 result). srup_engine_choose_tiling picks it for SRUP_TILING_FITTED
+       picture (about 15 GiB for an 8192 x 8192 result). srup_engine_choose_tiling picks it for fitted tiles
        when the card is large enough; asked for directly, srup_engine_run refuses it for the 4B model
        (SRUP_E_UNSUPPORTED_SETTING) and for a picture beyond the limits. The grid has one tile: input the picture,
        output the result, no padding. The record names the plan ("whole"). */
-    SRUP_TILING_WHOLE = 2
+    SRUP_TILING_WHOLE = 2,
+    /* The default: tiles fitted to the picture by their area, 896 x 896 to 1152 x 1152 output pixels in any shape with
+       sides that are multiples of 16 and at most 1456. The picture is cut into strips, rows or columns; the tiles of a
+       strip are equal, and strips may differ in thickness, tile length and number of tiles. The cheapest such plan whose
+       neighbours overlap by at least overlap * 1024 output pixels, to the nearest 16 (96 at the default 0.10); spare
+       length goes into wider overlaps. Only a picture too small for the smallest tile is padded. Two neighbours are
+       blended over 64 pixels in the middle of their overlap. */
+    SRUP_TILING_AREA = 3
 } srup_tiling;
 
 typedef struct srup_grid {
@@ -198,16 +208,20 @@ typedef struct srup_grid {
     int32_t width, height;               /* input size (after any pre-resize) */
     int32_t scale;                       /* 1, 2 or 4 */
     double overlap;                      /* (0, 1) */
-    int32_t tile;                        /* output tile edge: the larger of tile_width and tile_height */
+    int32_t tile;                        /* the larger of tile_width and tile_height */
     int32_t input_tile;                  /* tile / scale */
-    int32_t stride;                      /* input pixels between tile origins (grid1024; fitted: the larger of the
-                                            column and row strides) */
-    int32_t padded_width, padded_height; /* input after replicate padding to at least one tile */
+    int32_t stride;                      /* input pixels between tile origins (grid1024; fitted: the largest step
+                                            across or down) */
+    int32_t padded_width, padded_height; /* input after replicate padding to hold every tile */
     int32_t output_width, output_height; /* width * scale, height * scale: the result */
-    int32_t rows, cols, tile_count;      /* tile index = row * cols + col */
+    /* Tile index = row * cols + col, except with SRUP_TILING_AREA: there rows is the number of strips and cols the
+       most tiles of one, tiles are numbered strip by strip, and tile_count is less than rows * cols when strips differ. */
+    int32_t rows, cols, tile_count;
     /* Added with fitted tiles (a caller with an older, shorter struct gets them cut off and fitted tiling): */
-    int32_t tile_width, tile_height; /* output tile size; 1024 x 1024 with grid1024 */
+    int32_t tile_width, tile_height; /* output size of the tile with the largest area (every tile's, but for
+                                        SRUP_TILING_AREA: srup_grid_tile); 1024 x 1024 with grid1024 */
     srup_tiling tiling;              /* the plan; srup_grid_tile and srup_grid_order_nearest recompute it from here */
+    int64_t tile_pixels;             /* output pixels of all tiles together: the work (API version 10) */
 } srup_grid;
 
 #define SRUP_BORDER_TOP 0x1u
@@ -217,11 +231,11 @@ typedef struct srup_grid {
 
 typedef struct srup_tile_info {
     uint32_t size;
-    int32_t index, row, col;
-    srup_rect input;   /* crop of the padded input (tile_width / scale x tile_height / scale) */
-    srup_rect output;  /* the tile in output pixels (tile_width x tile_height; may reach into the padding) */
+    int32_t index, row, col; /* SRUP_TILING_AREA: row is the strip, which may stand, and col the place in it */
+    srup_rect input;   /* crop of the padded input */
+    srup_rect output;  /* the tile in output pixels (may reach into the padding) */
     srup_rect visible; /* output clipped to the result */
-    uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the window is flat */
+    uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the blend weight is flat */
     uint64_t seed;     /* derived from the job seed and (row, col); reserved for per-tile noise */
 } srup_tile_info;
 
@@ -238,8 +252,8 @@ SRUP_API srup_status srup_grid_order_nearest(const srup_grid* grid, int32_t x, i
 typedef struct srup_memory_estimate {
     uint32_t size;
     uint64_t device_weights; /* transformer + VAE as held on the GPU */
-    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces: for the grid's tile size, or for the
-                                largest fitted tile (1152 x 1152) without a grid; one stage at a time (the tile
+    uint64_t device_scratch; /* shared arena, per-tile buffers, workspaces: for the grid's largest tile, or for the
+                                largest of any plan (1152 x 1152) without a grid; one stage at a time (the tile
                                 pipeline, srup_run_options.tile_pipeline, takes more where it is free) */
     uint64_t device_runtime; /* CUDA context and kernels (measured constant, approximate) */
     uint64_t device_total;   /* the three above plus the 256 MiB margin the engine keeps free (see below) */
@@ -306,11 +320,11 @@ typedef struct srup_job_settings {
     int32_t scale;            /* 1, 2 or 4; default 2 */
     int32_t creativity;       /* 0..8, the reference's presets; default 4 */
     float timestep;           /* > 0: explicit timestep (must be baked in the file; test aid); default 0 */
-    double overlap;           /* (0, 1), above 0 so that tiles overlap; default 0.25 */
+    double overlap;           /* (0, 1), above 0 so that tiles overlap; default 0.10 */
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
-    srup_tiling tiling;       /* default SRUP_TILING_FITTED; a caller with an older, shorter struct gets fitted */
+    srup_tiling tiling;       /* default SRUP_TILING_AREA; a caller with an older, shorter struct gets SRUP_TILING_FITTED */
     /* The id of the adapter the tiles run with (API version 9): the engine must hold it then
        (srup_engine_set_upscale_adapter). Default "": without, whatever the engine holds. */
     char upscale_adapter[64];
@@ -325,7 +339,7 @@ SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
 SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
-/* One computed tile's pixels: the full tile (tile_width x tile_height of the grid), row 0 = tile top. SRUP_E_TILES_MISSING if the
+/* One computed tile's pixels: the full tile (srup_tile_info.output), row 0 = tile top. SRUP_E_TILES_MISSING if the
    tile is not computed. Any thread, also inside the tile callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);
@@ -453,7 +467,7 @@ SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t
                                                    srup_engine_memory* out);
 SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
 /* The plan this engine would use for a picture of width x height at this scale when asked for `requested`, to put
-   in srup_job_settings.tiling before srup_job_create. SRUP_TILING_FITTED becomes SRUP_TILING_WHOLE when the engine's
+   in srup_job_settings.tiling before srup_job_create. Fitted tiles (SRUP_TILING_AREA or SRUP_TILING_FITTED) become SRUP_TILING_WHOLE when the engine's
    transformer is Flash, the picture is within the model's published limits, and the whole picture's working memory
    fits on every device of the engine by its total memory: weights, runtime and that working memory, plus the
    memory checks' margin, 384 MiB and 5% of the card. The choice is by total memory, not the memory free at the

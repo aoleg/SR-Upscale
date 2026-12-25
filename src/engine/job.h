@@ -43,7 +43,7 @@ public:
 
     bool has(int i) const;
     int done() const { return done_.load(); }
-    // The tile's stored pixels (BF16 planar [3, tile_h, tile_w], clamp(v, -1, 1)), or null. Stable once stored.
+    // The tile's stored pixels (BF16 planar [3, h, w] of its own size, clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, std::unique_ptr<uint16_t[]> t);
 
@@ -79,7 +79,16 @@ private:
     Grid grid_;
     srup_job_settings set_{};
     std::vector<float> padded_;
-    std::vector<float> win_x_, win_y_;  // hann(i, tile_w), hann(i, tile_h) of the blend
+    // The blend weight of a tile is the product of two profiles, one along each axis; tiles share them.
+    struct Profile {
+        std::vector<float> w;
+        int lo = 0, hi = 0;  // it is 0 outside [lo, hi)
+    };
+    struct TileProfiles {
+        int x = 0, y = 0;  // indices into profiles_
+    };
+    std::vector<Profile> profiles_;
+    std::vector<TileProfiles> weights_;  // per tile
     std::unique_ptr<ColorHold> hold_;
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;

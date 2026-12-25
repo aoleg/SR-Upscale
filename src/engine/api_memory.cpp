@@ -124,6 +124,14 @@ uint64_t scratch_device_bytes(bool fused, srup_attention attention, bool tiny, i
     return arena + tile_buffer_bytes() * (pipeline ? 2 : 1) + (tiny ? 0 : kGnScratch);
 }
 
+uint64_t shape_device_bytes(const Grid& g) {
+    // (the weights' figure has room for one table of the largest size)
+    uint64_t b = 0;
+    if (const auto shapes = g.shapes(); shapes.size() > 1)
+        for (const auto& [w, h] : shapes) b += static_cast<uint64_t>(w / 16) * (h / 16) * 64 * 8;
+    return b;
+}
+
 uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline) {
     const uint64_t P = static_cast<uint64_t>(w) * h;
     const uint64_t tr = transformer_lease_bytes(fused, SRUP_ATTENTION_DEFAULT, w, h, true);
@@ -179,8 +187,7 @@ uint64_t device_margin_bytes() { return kDeviceMargin; }
 
 uint64_t job_host_bytes(const Grid& g) {
     const uint64_t input = 3ull * g.Wp * g.Hp * 4;
-    const uint64_t tiles = static_cast<uint64_t>(g.count()) * 3 * g.tile_pixels() * 2;
-    return input + tiles;
+    return input + g.total_pixels() * 3 * 2;
 }
 
 bool device_supported(int major, int minor) { return major > 8 || (major == 8 && minor >= 6); }
