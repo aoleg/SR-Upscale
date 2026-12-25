@@ -19,6 +19,7 @@
 #include "api_internal.h"
 #include "api_memory.h"
 #include "api_objects.h"
+#include "area_plan.h"
 #include "device.h"
 #include "dit.h"
 #include "dit_kernels.h"
@@ -1577,6 +1578,8 @@ srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32
         if ((requested != SRUP_TILING_FITTED && requested != SRUP_TILING_AREA) || e->tinfo.variant != SRUP_VARIANT_FLASH ||
             !whole_within_limits(width, height, scale))
             return SRUP_OK;
+        // a picture that is one tile has no seams either way, and the tile is up to twice as fast (whatever the overlap)
+        if (requested == SRUP_TILING_AREA && shared_grid(width, height, scale, kAreaMinOverlap, Tiling::Area)->count() < 2) return SRUP_OK;
         const bool fused = e->int8 == 1;
         const uint64_t work = whole_device_bytes(e->slots[0]->up->transformer()->info(), width, height, scale, fused,
                                                  e->vinfo.vae_layout == SRUP_VAE_TAEF1);

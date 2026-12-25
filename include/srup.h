@@ -473,7 +473,8 @@ SRUP_API srup_status srup_engine_get_device_memory(const srup_engine* e, int32_t
 SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
 /* The plan this engine would use for a picture of width x height at this scale when asked for `requested`, to put
    in srup_job_settings.tiling before srup_job_create. Fitted tiles (SRUP_TILING_AREA or SRUP_TILING_FITTED) become SRUP_TILING_WHOLE when the engine's
-   transformer is Flash, the picture is within the model's published limits, and the whole picture's working memory
+   transformer is Flash, the picture is within the model's published limits (and, for SRUP_TILING_AREA, needs two tiles
+   or more: one that fits in a single tile has no seams, and the tile is faster), and the whole picture's working memory
    fits on every device of the engine by its total memory: weights, runtime and that working memory, plus the
    memory checks' margin, 384 MiB and 5% of the card. The choice is by total memory, not the memory free at the
    moment, so that the same picture gets the same plan (and result) on the same card; another program holding
