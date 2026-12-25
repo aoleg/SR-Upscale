@@ -865,16 +865,18 @@ struct PhotoAdapter {
 };
 
 // --grey auto|yes|no: whether the photo is a black-and-white or toned one (auto: the application's own measure).
-bool grey_option(const Opts& o, const std::vector<uint8_t>& rgb, int W, int H) {
+// signals: they are shown a faded photo as it is, also one that is hardly told from a toned print.
+bool grey_option(const Opts& o, const std::vector<uint8_t>& rgb, int W, int H, bool signals = false) {
     const std::string g = o.get("grey", "auto");
     if (g == "yes" || g == "no") return g == "yes";
     if (g != "auto") throw UsageError("--grey is auto, yes or no", false);
-    return srup_app::IsBlackAndWhite(rgb.data(), W, H, static_cast<size_t>(W) * 3);
+    const srup_app::BwMeasure m = srup_app::MeasureBlackAndWhite(rgb.data(), W, H, static_cast<size_t>(W) * 3);
+    return signals ? m.colourless : m.blackAndWhite;
 }
-bool grey_option(const Opts& o, const srup_image* img) {
+bool grey_option(const Opts& o, const srup_image* img, bool signals = false) {
     const int W = srup_image_width(img), H = srup_image_height(img);
     const uint8_t* p = srup_image_rgb8(img);
-    return grey_option(o, std::vector<uint8_t>(p, p + static_cast<size_t>(3) * W * H), W, H);
+    return grey_option(o, std::vector<uint8_t>(p, p + static_cast<size_t>(3) * W * H), W, H, signals);
 }
 
 // Reads the adapter's header; it must be of this kind.
@@ -1871,7 +1873,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         read_photo_adapter(tone, SRUP_ADAPTER_TONE);
         tone.highlights = static_cast<float>(real_opt(o, "tone-highlights", 1.0, 0.0, 2.0));
         tone.shadows = static_cast<float>(real_opt(o, "tone-shadows", 1.0, 0.0, 2.0));
-        tone.grey = grey_option(o, p.img.get());
+        tone.grey = grey_option(o, p.img.get(), tone.info.form == SRUP_ADAPTER_SIGNAL);
         if (!tone.changes()) tone = PhotoAdapter();  // 0 and 0: as without --tone
     }
     if (o.has("restore")) {
@@ -1913,7 +1915,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
             remake_job(p, grey);
         }
         if (chroma.painted) {
-            const bool grey = grey_option(o, p.img.get());
+            const bool grey = grey_option(o, p.img.get(), chroma.info.form == SRUP_ADAPTER_SIGNAL);
             run_paint(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0, grey);
             if (grey && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
             paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr);
@@ -2251,7 +2253,7 @@ int heal_picture(const Opts& o, PhotoAdapter& a) {
     api_check(srup_image_load(upath(o.positional[0]).wstring().c_str(), &img), "load the picture");
     const std::unique_ptr<srup_image, void (*)(srup_image*)> img_owner(img, srup_image_destroy);
     const int W = srup_image_width(img), H = srup_image_height(img), reps = static_cast<int>(int_opt(o, "reps", 1, 1, 1000));
-    a.grey = a.tone() && grey_option(o, img);
+    a.grey = a.tone() && grey_option(o, img, a.info.form == SRUP_ADAPTER_SIGNAL);
     std::vector<float> f = float_rgb(img);
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
@@ -2616,7 +2618,7 @@ int cmd_adapter_fields(const std::vector<std::string>& args) {
     int W = 0, H = 0;
     if (o.has("photo") || o.has("apply")) {
         photo = read(o.get(o.has("photo") ? "photo" : "apply"), "photo", W, H);
-        a.grey = a.tone() && grey_option(o, to_bytes(photo), W, H);
+        a.grey = a.tone() && grey_option(o, to_bytes(photo), W, H, a.info.form == SRUP_ADAPTER_SIGNAL);
     }
     if (o.has("photo")) {
         size_adapter(a, W, H);
