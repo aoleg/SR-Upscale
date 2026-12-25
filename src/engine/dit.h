@@ -31,6 +31,9 @@ enum class Int8Path { Fused, Dequant };
 // "fused" or "dequant"; throws on anything else (or on fused in a build without the INT8 kernels).
 Int8Path parse_int8_path(const std::string& name);
 
+// Which adapter a pass runs with: none, the one for whole photos, or the one of the upscale's tiles.
+enum class AdapterUse { None, Photo, Tiles };
+
 class Transformer {
 public:
     static constexpr int kLatent = 128;  // latent edge of a 1024 px tile
@@ -51,17 +54,18 @@ public:
     int timestep_index(float t) const;
 
     // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w even, at most
-    // kMaxLatent. adapted: with the adapter (set_adapter) beside the weights; without it a loaded adapter changes
-    // nothing.
-    void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream, bool adapted = false);
+    // kMaxLatent. use: the adapter beside the weights (Photo: set_adapter, Tiles: set_tile_adapter); one that is loaded
+    // and not named changes nothing.
+    void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream,
+                 AdapterUse use = AdapterUse::None);
     void predict(const float* lq, float t, float* pred, cudaStream_t stream) {
         predict(lq, kLatent, kLatent, t, pred, stream);
     }
 
     // Puts an adapter's weights on the device beside the model's, in place of the one there; the model's own are never
-    // touched. The adapter must have exactly the 302 linear layers of the 4B model (six in every block, the patch
-    // embedding and the output layer) and timesteps the file has. If it throws, no adapter is loaded. Not during a
-    // predict().
+    // touched. A LoRA must have exactly the 302 linear layers of the 4B model (six in every block, the patch embedding
+    // and the output layer), a signal a row for every block; the file must have the recipe's timesteps. If it throws, no
+    // adapter is loaded. Not during a predict().
     void set_adapter(const SafeTensors& st, const AdapterInfo& info);
     void clear_adapter();
     // A second adapter can wait on the device: swap_adapters() makes it the one that runs, and the other the one that
@@ -69,6 +73,9 @@ public:
     void swap_adapters() { std::swap(adapter_, spare_); }
     void clear_spare_adapter();
     size_t adapter_bytes() const { return adapter_ ? adapter_->bytes : 0; }
+    // The same for the adapter of the upscale's tiles, which has a place of its own. Either form.
+    void set_tile_adapter(const SafeTensors& st, const AdapterInfo& info);
+    void clear_tile_adapter();
 
     // Flash over the whole picture (flash_pipeline.h): lq and pred as predict, h and w even and at most
     // kFlashMaxLatent (a result of 8192 x 8192, the largest the model card names). The scratch grows with h * w.
@@ -151,10 +158,19 @@ private:
         std::vector<Part> parts;
         int rank = 0;  // of all parts together
     };
+    // A signal: the numbers it adds to every block's modulation and bias, and those tables' rows for one timestep with
+    // the sum (added in float32 and rounded once). The rows are written anew when the timestep changes, always in the
+    // same memory, so recorded passes stay valid.
+    struct Signal {
+        std::vector<float> mod, bias;    // [blocks, 6D], [blocks, D], the strength multiplied in
+        DeviceBuffer mod_row, bias_row;  // BF16 and fp32, as Block::mod and Block::xbias
+        int idx = -1;                    // whose rows they are
+    };
     struct AdapterWeights {
         struct Layers {
             Lora qkv, o, ff_in, ff_out;
         };
+        std::unique_ptr<Signal> signal;  // with it, nothing of the LoRA below
         std::vector<Layers> blocks;
         Lora emb, out;
         DeviceBuffer ones;  // BF16 1.0, as many as the widest layer has outputs
@@ -196,9 +212,23 @@ private:
     DeviceBuffer rope_;            // float2 [tokens, 64] of the last grid, room for kMaxTokens
     int rope_h_ = 0, rope_w_ = 0;
     std::vector<Block> blocks_;
-    std::unique_ptr<AdapterWeights> adapter_, spare_;
+    std::unique_ptr<AdapterWeights> adapter_, spare_, tiles_;  // set_adapter, the one that waits, set_tile_adapter
+    std::unique_ptr<AdapterWeights> read_adapter(const SafeTensors& st, const AdapterInfo& info);
+    std::unique_ptr<Signal> read_signal(const SafeTensors& st, const AdapterInfo& info);
     void free_adapter(std::unique_ptr<AdapterWeights>& a);
-    const AdapterWeights* active_ = nullptr;  // the adapter of the pass being laid out, or nullptr
+    void signal_rows(Signal& s, int idx);  // the tables' rows for this timestep
+    // of the pass being laid out: the LoRA, or the signal, or neither
+    const AdapterWeights* active_ = nullptr;
+    const Signal* signal_ = nullptr;
+    // block bi's modulation and cross-attention bias in this pass
+    const bf16* mod_of(int bi, int idx) const {
+        return signal_ ? signal_->mod_row.as<bf16>() + static_cast<size_t>(bi) * 6 * D_
+                       : blocks_[bi].mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D_;
+    }
+    const float* bias_of(int bi, int idx) const {
+        return signal_ ? signal_->bias_row.as<float>() + static_cast<size_t>(bi) * D_
+                       : blocks_[bi].xbias.as<float>() + static_cast<size_t>(idx) * D_;
+    }
 
     // scratch: one lease of the arena per predict(), laid out in a fixed order
     std::shared_ptr<SharedArena> arena_ = std::make_shared<SharedArena>();

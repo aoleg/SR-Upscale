@@ -39,6 +39,8 @@ EXPORTS
     srup_job_tile_pixels
     srup_blend_options_init
     srup_job_blend
+    srup_color_hold_init
+    srup_job_hold_colors
     srup_engine_options_init
     srup_engine_load
     srup_engine_destroy
@@ -78,6 +80,7 @@ EXPORTS
     srup_adapter_first_size
     srup_estimate_adapter_memory
     srup_engine_set_adapter
+    srup_engine_set_upscale_adapter
     srup_adapter_run_options_init
     srup_adapter_progress_create
     srup_adapter_progress_destroy
@@ -94,6 +97,7 @@ EXPORTS
     srup_tone_apply
     srup_restore_apply_options_init
     srup_restore_apply
+    srup_contrast_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json

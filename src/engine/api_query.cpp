@@ -439,7 +439,10 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
             numbers = {t.from, t.to, double(t.radius), double(t.lay_radius), t.color_from, t.color_to};
         if (a.recipe.kind == AdapterKind::Restore)
             numbers = {double(g.steps), double(g.radius), g.eps, double(g.remainder), g.saturation};
-        if (a.recipe.kind == AdapterKind::Guided) numbers = {double(a.recipe.curve_steps)};
+        if (a.recipe.kind == AdapterKind::Guided || a.recipe.kind == AdapterKind::Paint) numbers = {double(a.recipe.curve_steps)};
+        if (a.recipe.kind == AdapterKind::Upscale) numbers = {a.recipe.keep_sigma, a.recipe.keep_gain};
+        r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
+        for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
         std::transform(numbers.begin(), numbers.end(), r.numbers, [](double v) { return static_cast<float>(v); });
         write_struct(out, r);
         return SRUP_OK;
@@ -473,7 +476,8 @@ srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width
         srup_adapter_info d;
         srup_adapter_info_init(&d);
         const srup_adapter_info i = read_struct(info, d);
-        if ((i.kind == SRUP_ADAPTER_TONE || i.kind == SRUP_ADAPTER_RESTORE) && i.first_long_side >= 16) {  // one pass, and no tiles
+        const bool one_pass = i.kind == SRUP_ADAPTER_TONE || i.kind == SRUP_ADAPTER_RESTORE || i.kind == SRUP_ADAPTER_PAINT;
+        if (one_pass && i.first_long_side >= 16) {  // and no tiles
             *count = 1;
             return SRUP_OK;
         }
@@ -501,6 +505,11 @@ srup_status srup_estimate_adapter_memory(const srup_adapter_info* info, const sr
         const srup_file_info t = read_struct(transformer, srup_file_info{}), v = read_struct(vae, srup_file_info{});
         const srup_adapter_info i = read_struct(info, d);
         r.device_weights += i.weight_bytes;
+        if (i.kind == SRUP_ADAPTER_UPSCALE) {  // no pass of its own: it runs in the tiles
+            r.device_total += i.weight_bytes;
+            write_struct(out, r);
+            return SRUP_OK;
+        }
         if (v.vae_layout == SRUP_VAE_TAEF1) r.device_weights += vae_device_bytes(false);  // the official one beside it
         const bool fused = t.precision == SRUP_PRECISION_INT8_CONVROT && int8 != SRUP_INT8_DEQUANT;
         const bool tiles = i.kind == SRUP_ADAPTER_COLORIZE || i.kind == SRUP_ADAPTER_GUIDED;

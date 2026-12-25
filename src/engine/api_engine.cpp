@@ -93,6 +93,8 @@ struct HeldAdapter {
     uintmax_t file_size = 0;                      // with the time: the same file still, or one written over it
     std::filesystem::file_time_type file_time{};
     size_t bytes = 0;
+    std::string sha256;  // of the file; the upscale's only, for the jobs' records
+    bool is(const HeldAdapter& o) const { return path == o.path && file_size == o.file_size && file_time == o.file_time; }
 };
 
 }  // namespace srup
@@ -110,6 +112,8 @@ struct srup_engine {
     // On slots[0]: the adapter that runs, and one of another kind that ran before it, which waits there to run again (a
     // batch may use two for every picture). The transformer has the same two (Transformer::swap_adapters).
     std::optional<srup::HeldAdapter> adapter, spare;
+    // On every slot: the one of the upscale's tiles (Transformer::set_tile_adapter).
+    std::optional<srup::HeldAdapter> upscale;
 };
 
 namespace srup {
@@ -297,7 +301,7 @@ srup_job_settings default_settings() {
     s.exact_input = 0;
     s.seed = 0;
     s.tiling = SRUP_TILING_FITTED;
-    return s;
+    return s;  // (and no upscale adapter)
 }
 
 // With the system's commit nearly used up (memory committed but not used, by this or other programs, counts
@@ -376,6 +380,8 @@ void validate_settings(const srup_job_settings& s) {
     if (!(s.timestep >= 0.0f)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "timestep must be 0 or positive");
     if (s.tiling != SRUP_TILING_FITTED && s.tiling != SRUP_TILING_GRID1024 && s.tiling != SRUP_TILING_WHOLE)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown tiling");
+    if (!std::memchr(s.upscale_adapter, 0, sizeof s.upscale_adapter))
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "upscale_adapter is not a text");
 }
 
 // The device memory a run of this job's plan works in beyond the weights (see srup_engine_run's checks); pipeline:
@@ -500,6 +506,17 @@ void prepare_adapter_memory(srup_engine& e, EngineSlot& sl, int w, int h) {
     fits(false);
 }
 
+// The file's place in the engine: with its size and time, the same file still or not.
+HeldAdapter adapter_file(const std::filesystem::path& path) {
+    HeldAdapter h;
+    h.path = path;
+    std::error_code no_size, no_time;  // of a file that is not there: open_adapter tells
+    h.file_size = std::filesystem::file_size(path, no_size);
+    h.file_time = std::filesystem::last_write_time(path, no_time);
+    if (no_size || no_time) h.file_size = 0;
+    return h;
+}
+
 // Makes the adapter at `path` the one that runs: the one that waits, without moving anything, or a new one from the
 // file. The one before it waits then if it is of another kind. On any error the caller takes both away.
 void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& path, const wchar_t* vae_path, srup_cancel* cancel) {
@@ -512,14 +529,8 @@ void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& pa
     CancelScope cancel_scope(cf);
     check_cancel(cf);
     Transformer& tr = *sl.up->transformer();
-    HeldAdapter next;
-    next.path = path;
-    std::error_code no_size, no_time;  // of a file that is not there: open_adapter tells
-    next.file_size = std::filesystem::file_size(path, no_size);
-    next.file_time = std::filesystem::last_write_time(path, no_time);
-    auto same = [&](const std::optional<HeldAdapter>& h) {
-        return h && !no_size && !no_time && h->path == next.path && h->file_size == next.file_size && h->file_time == next.file_time;
-    };
+    HeldAdapter next = adapter_file(path);
+    auto same = [&](const std::optional<HeldAdapter>& h) { return h && next.file_size && h->is(next); };
     if (same(e.adapter)) return;
     if (same(e.spare)) {
         std::swap(e.adapter, e.spare);
@@ -529,6 +540,8 @@ void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& pa
 
     SafeTensors st;
     next.info = open_adapter(path.c_str(), st);
+    if (!next.info.recipe.whole_photo())
+        throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for the tiles of an upscale (srup_engine_set_upscale_adapter)");
     try {
         tr.timestep_index(next.info.recipe.first_t);
         if (next.info.recipe.two_passes()) tr.timestep_index(next.info.recipe.tile_t);
@@ -576,6 +589,62 @@ void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& pa
     }
 }
 
+void drop_upscale_adapter(srup_engine& e) {
+    for (auto& sp : e.slots) {
+        select_device(sp->device);
+        if (e.upscale) sp->weights -= e.upscale->bytes;
+        sp->up->transformer()->clear_tile_adapter();  // also one that failed half way
+    }
+    e.upscale.reset();
+}
+
+// Puts the adapter at `path` beside every device's model, for the tiles of the jobs that name it. On any error the caller
+// takes it away again.
+void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup_cancel* cancel) {
+    if (e.tinfo.variant != SRUP_VARIANT_4B)
+        throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e.tname);
+    HeldAdapter next = adapter_file(path);
+    if (e.upscale && next.file_size && e.upscale->is(next)) return;
+    SafeTensors st;
+    next.info = open_adapter(path.c_str(), st);
+    if (next.info.recipe.whole_photo())
+        throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for whole photos, not for the tiles of an upscale");
+    // Transformer::set_tile_adapter takes either form; what a LoRA still wants is its memory in the tiles' plans
+    // (transformer_lease_bytes, scratch_device_bytes), on every device.
+    if (next.info.form != AdapterForm::Signal)
+        throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this version runs signals in the tiles of an upscale, not LoRA adapters");
+    {
+        Sha256 h;
+        h.update(st.raw(), st.file_size());
+        next.sha256 = h.hex();
+    }
+    drop_upscale_adapter(e);
+    const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e.abort);
+    CancelScope cancel_scope(cf);
+    require_system_commit();
+    const uint64_t need = adapter_weight_bytes(st);
+    for (size_t k = 0; k < e.slots.size(); ++k) {
+        EngineSlot& sl = *e.slots[k];
+        check_cancel(cf);
+        select_device(sl.device);
+        GrowthGate gate(sl.device);
+        require_or_drop_spare(e, sl, need);
+        const size_t before = mem_stats(sl.device).current;
+        try {
+            sl.up->transformer()->set_tile_adapter(st, next.info);
+        } catch (const std::exception& ex) {
+            if (dynamic_cast<const CudaError*>(&ex) || dynamic_cast<const std::bad_alloc*>(&ex)) throw;
+            throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
+        }
+        next.bytes = mem_stats(sl.device).current - before;
+    }
+    for (auto& sp : e.slots) sp->weights += next.bytes;
+    e.upscale = std::move(next);
+}
+
+// Whether the tiles of the job run with the engine's upscale adapter.
+AdapterUse tile_use(const Job& job) { return job.settings().upscale_adapter[0] ? AdapterUse::Tiles : AdapterUse::None; }
+
 // A tile's result before its timings.
 srup_tile_result tile_result(const Grid& g, int idx, int device) {
     srup_tile_result res{};
@@ -620,7 +689,7 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     res.encode_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s);
+    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job));
     dit_correct(e.buf.d_lq.as<float>(), e.buf.d_pred.as<float>(), t, e.buf.d_corr.as<float>(), lat_elems, s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.predict_ms = 1e3 * sw.seconds();
@@ -680,7 +749,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         cudaEvent_t* ev = sl.ev[n % 3];
         SRUP_CUDA(cudaStreamWaitEvent(A, ev[1], 0));
         SRUP_CUDA(cudaEventRecord(ev[2], A));
-        tr.predict(b.d_lq.as<float>(), TH / 8, TW / 8, t, b.d_pred.as<float>(), A);
+        tr.predict(b.d_lq.as<float>(), TH / 8, TW / 8, t, b.d_pred.as<float>(), A, tile_use(job));
         dit_correct(b.d_lq.as<float>(), b.d_pred.as<float>(), t, b.d_corr.as<float>(), lat_elems, A);
         SRUP_CUDA(cudaEventRecord(ev[3], A));
     };
@@ -754,7 +823,29 @@ void bind_job(Job& J, const srup_engine& e, float t, const std::string& att_name
         b.timestep = t;
         b.attention = att_name;
         b.vae_precision = e.vae_precision;
+        if (tile_use(J) == AdapterUse::Tiles) {
+            const AdapterInfo& a = e.upscale->info;
+            b.upscale_adapter = a.id, b.upscale_adapter_name = a.name, b.upscale_adapter_sha256 = e.upscale->sha256;
+            b.upscale_recipe = a.recipe.name, b.upscale_recipe_version = a.recipe.version;
+        }
     }
+}
+
+// The job's upscale adapter must be the engine's, and made for the job's scale; and tiles there are already must be made
+// with the same file.
+void check_upscale_adapter(const Job& J, const srup_engine& e) {
+    const std::string want = J.settings().upscale_adapter;
+    if (!want.empty()) {
+        if (!e.upscale)
+            throw ApiError(SRUP_E_NOT_FOUND, "the job runs with the adapter \"" + want + "\", and the engine has none (srup_engine_set_upscale_adapter)");
+        const AdapterInfo& a = e.upscale->info;
+        if (a.id != want) throw ApiError(SRUP_E_MISMATCH, "the job runs with the adapter \"" + want + "\", and the engine has \"" + a.id + "\"");
+        if (std::find(a.recipe.scales.begin(), a.recipe.scales.end(), J.grid().scale) == a.recipe.scales.end())
+            throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the adapter \"" + want + "\" is not made for x" + std::to_string(J.grid().scale));
+    }
+    std::lock_guard lk(J.binding_mutex);
+    if (J.binding.bound && J.binding.upscale_adapter_sha256 != (want.empty() ? std::string() : e.upscale->sha256))
+        throw ApiError(SRUP_E_MISMATCH, "the job's tiles were computed with another upscale adapter");
 }
 
 struct MonitorScope {
@@ -1164,6 +1255,34 @@ srup_status srup_job_blend(const srup_job* job, const srup_blend_options* o, sru
     });
 }
 
+void srup_color_hold_init(srup_color_hold* h) {
+    if (!h) return;
+    std::memset(h, 0, sizeof *h);
+    h->size = sizeof *h;
+    h->sigma = 128.0f, h->gain = 1.1f;
+}
+
+srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold) {
+    return api_guard([&] {
+        if (!job) throw ApiError(SRUP_E_INVALID_ARGUMENT, "job is null");
+        Job& J = *job->job;
+        BusyFlag jb(J.running, "the job");
+        if (J.users.load() > 0) throw ApiError(SRUP_E_BUSY, "the job is in use by another call");
+        if (!hold) {
+            J.hold_colors(nullptr);
+            return SRUP_OK;
+        }
+        srup_color_hold d;
+        srup_color_hold_init(&d);
+        const srup_color_hold h = read_struct(hold, d);
+        if (!h.ab || h.width < 1 || h.height < 1 || !(h.sigma >= 8.0f && h.sigma <= 1024.0f) || !(h.gain >= 0.1f && h.gain <= 10.0f))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "the colours are missing, or sigma or gain is out of range");
+        const Grid& g = J.grid();
+        J.hold_colors(std::make_unique<ColorHold>(h.ab, h.width, h.height, g.outW, g.outH, h.sigma, h.gain));
+        return SRUP_OK;
+    });
+}
+
 /* ---- engine ---- */
 
 void srup_engine_options_init(srup_engine_options* o) {
@@ -1478,8 +1597,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                     throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index " + std::to_string(o.tiles[i]) + " out of range");
 
         // settings against this model
-        const uint32_t bit = s.scale == 1 ? SRUP_SCALE_X1 : s.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4;
-        if (!(e->tinfo.scales & bit))
+        if (!(e->tinfo.scales & scale_bit(s.scale)))
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this transformer file does not support x" + std::to_string(s.scale));
         if (g.tiling == Tiling::Whole) {
             if (e->tinfo.variant != SRUP_VARIANT_FLASH)
@@ -1497,6 +1615,9 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         }
         std::string att_name;
         const AttentionKind att = resolve_attention(s.attention, &att_name);
+        check_upscale_adapter(J, *e);
+        if (J.holds_colors() && e->tinfo.variant == SRUP_VARIANT_FLASH)
+            throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the colours of an upscale with Flash are not held (srup_job_hold_colors)");
         {
             std::lock_guard lk(J.binding_mutex);
             if (J.binding.bound && (J.binding.transformer_fp != e->tinfo.fingerprint ||
@@ -1598,6 +1719,32 @@ srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const w
             if (const auto* ce = dynamic_cast<const CudaError*>(&ex); ce && is_sticky_cuda_error(ce->code())) sl.lost = true, e->lost = true;
             try {
                 drop_adapters(*e, sl);
+            } catch (...) {  // the first error is the one that counts
+            }
+            std::rethrow_exception(ep);
+        }
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_engine_set_upscale_adapter(srup_engine* e, const wchar_t* path, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine is null");
+        BusyFlag eb(e->busy, "the engine");
+        e->busy_thread.store(GetCurrentThreadId());
+        if (e->abort.load()) throw Cancelled();
+        if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
+        if (!path) {
+            drop_upscale_adapter(*e);
+            return SRUP_OK;
+        }
+        try {
+            put_upscale_adapter(*e, path, cancel);
+        } catch (const std::exception& ex) {
+            const std::exception_ptr ep = std::current_exception();
+            if (const auto* ce = dynamic_cast<const CudaError*>(&ex); ce && is_sticky_cuda_error(ce->code())) e->lost = true;
+            try {
+                drop_upscale_adapter(*e);
             } catch (...) {  // the first error is the one that counts
             }
             std::rethrow_exception(ep);
@@ -1716,8 +1863,8 @@ srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t w
         if (!e || !rgb || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, seen or made is null");
         if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
         auto size = [&](const AdapterRecipe& r) {
-            if (grey && r.kind != AdapterKind::Tone)
-                throw ApiError(SRUP_E_MISMATCH, "only a tone adapter may be shown a greyed photo");
+            if (grey && !adapter_takes_grey(r.kind))
+                throw ApiError(SRUP_E_MISMATCH, "only an adapter for tones, or one that paints, may be shown a greyed photo");
             int w = 0, h = 0;
             adapter_first_size(r, width, height, w, h);
             if (count < static_cast<size_t>(3) * w * h)

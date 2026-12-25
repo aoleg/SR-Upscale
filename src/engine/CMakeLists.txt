@@ -26,6 +26,7 @@ add_library(srup_engine STATIC
     dit.cpp
     adapter.cpp
     adapter_colorize.cpp
+    color_hold.cpp
     adapter_pass.cpp
     adapter_fields.cpp
     dit_kernels.cu

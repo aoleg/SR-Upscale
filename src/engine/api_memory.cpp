@@ -134,6 +134,8 @@ uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline) {
 }
 
 uint64_t adapter_weight_bytes(const SafeTensors& st) {
+    if (st.has(kSignalModulation))  // the tables' rows for one timestep, in BF16 and float32
+        return align256(st.info(kSignalModulation).numel() * 2) + align256(st.info(kSignalBias).numel() * 4);
     uint64_t b = 0;
     for (const auto& [name, t] : st.tensors())  // BF16, the rank (the smaller side) a multiple of 8
         if (t.shape.size() == 2) {

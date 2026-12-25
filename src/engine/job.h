@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "color_hold.h"
 #include "common.h"
 #include "srup.h"
 #include "tiling.h"
@@ -27,6 +28,9 @@ struct ModelBinding {
     float timestep = 0;
     std::string attention;                   // resolved backend name
     srup_vae_precision vae_precision = SRUP_VAE_FP16;  // the VAE's: the stored tiles hold BF16 or FP16 values
+    // the adapter the tiles ran with; empty: none
+    std::string upscale_adapter, upscale_adapter_name, upscale_adapter_sha256, upscale_recipe;
+    int upscale_recipe_version = 0;
 };
 
 class Job {
@@ -47,6 +51,11 @@ public:
     void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
     // The CPU blend (see srup_job_blend).
     void blend(const srup_blend_options& o, CancelFlag cancel) const;
+    // Holds the broad colour of the blend at the paint's (color_hold.h); nullptr: as the tiles have it. Not during a
+    // blend.
+    void hold_colors(std::unique_ptr<ColorHold> h) { hold_ = std::move(h); }
+    bool holds_colors() const { return hold_ != nullptr; }
+    const ColorHold* held() const { return hold_.get(); }
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};
@@ -63,11 +72,15 @@ private:
     // The final blend of a Flash job's model layer (also a partial one with every tile present): the blend, then the
     // wavelet step (wavelet.h).
     void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
+    // Rows of the blend, as `o` wants them. alter(y, rgb, any): applied to each row first, or empty.
+    void blend_out(const srup_blend_options& o, const Rect& r, CancelFlag cancel,
+                   const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const;
 
     Grid grid_;
     srup_job_settings set_{};
     std::vector<float> padded_;
     std::vector<float> win_x_, win_y_;  // hann(i, tile_w), hann(i, tile_h) of the blend
+    std::unique_ptr<ColorHold> hold_;
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;
     std::atomic<int> done_{0};

@@ -209,6 +209,18 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown layer");
     const bool partial = o.mode == SRUP_BLEND_PARTIAL;
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
+    if (hold_ && !bicubic) {
+        std::vector<Rect> tiles(g.count());
+        for (int i = 0; i < g.count(); ++i) {
+            const int x = g.lefts[i % g.cols()] * g.scale, y = g.tops[i / g.cols()] * g.scale;
+            tiles[i] = Rect{x, y, std::min(g.tile_w, g.outW - x), std::min(g.tile_h, g.outH - y)};
+        }
+        hold_->measure(tiles, [this](int i) { return has(i); },
+                       [&](const Rect& part, const RowSink& sink) { blend_rows(part, true, false, cancel, sink); });
+        const std::shared_ptr<const ColorHold::Now> now = hold_->now();
+        blend_out(o, r, cancel, [&](int y, float* rgb, const uint8_t* any) { hold_->row(*now, y, r.x, r.w, any, rgb); });
+        return;
+    }
     bool flash = false;
     {
         std::lock_guard lk(binding_mutex);
@@ -229,7 +241,18 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
             return;
         }
     }
-    blend_rows(r, partial, bicubic, cancel, [&](int y, const float* v, const uint8_t* any) {
+    blend_out(o, r, cancel, {});
+}
+
+void Job::blend_out(const srup_blend_options& o, const Rect& r, CancelFlag cancel,
+                    const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const {
+    blend_rows(r, o.mode == SRUP_BLEND_PARTIAL, o.layer == SRUP_LAYER_BICUBIC, cancel, [&](int y, const float* v, const uint8_t* any) {
+        std::vector<float> altered;
+        if (alter) {
+            altered.assign(v, v + static_cast<size_t>(3) * r.w);
+            alter(y, altered.data(), any);
+            v = altered.data();
+        }
         uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
         uint8_t* cov = o.coverage ? o.coverage + static_cast<size_t>(y - r.y) * o.coverage_stride : nullptr;
         for (int j = 0; j < r.w; ++j) {

@@ -244,12 +244,7 @@ srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_he
             return api_fail(SRUP_E_INVALID_ARGUMENT, "srup_colorize_apply: contrast must be 0..1");
         const bool curved = opt.curve && opt.contrast > 0.0f;
         RestoreCurve curve;
-        if (curved) {
-            curve = read_curve(opt.curve, "srup_colorize_apply");
-            // between the knots both are straight, so this is the same share everywhere
-            if (opt.contrast < 1.0f)
-                for (int i = 0; i < curve.points; ++i) curve.y[i] = curve.x[i] + opt.contrast * (curve.y[i] - curve.x[i]);
-        }
+        if (curved) curve = read_curve(opt.curve, "srup_colorize_apply").share(opt.contrast);
         colorize_apply(ab, ab_width, ab_height, opt.strength, rgb, width, height, opt.x, opt.y, fw, fh, curved ? &curve : nullptr);
         return SRUP_OK;
     });

@@ -290,18 +290,76 @@ void Transformer::free_adapter(std::unique_ptr<AdapterWeights>& a) {
     SRUP_CUDA(cudaDeviceSynchronize());  // no queued pass still reads its weights
     graphs_.drop_adapted(a->serial);
     active_ = nullptr;
+    signal_ = nullptr;
     a.reset();
 }
 
 void Transformer::clear_adapter() { free_adapter(adapter_); }
 void Transformer::clear_spare_adapter() { free_adapter(spare_); }
+void Transformer::clear_tile_adapter() { free_adapter(tiles_); }
 
 void Transformer::set_adapter(const SafeTensors& st, const AdapterInfo& info) {
     clear_adapter();
+    if (!info.recipe.whole_photo()) throw AdapterUnsupported("adapter: it is for the tiles of an upscale");
+    adapter_ = read_adapter(st, info);
+}
+
+void Transformer::set_tile_adapter(const SafeTensors& st, const AdapterInfo& info) {
+    clear_tile_adapter();
+    if (info.recipe.whole_photo()) throw AdapterUnsupported("adapter: it is for whole photos, not for the tiles of an upscale");
+    tiles_ = read_adapter(st, info);
+}
+
+std::unique_ptr<Transformer::Signal> Transformer::read_signal(const SafeTensors& st, const AdapterInfo& info) {
+    auto s = std::make_unique<Signal>();
+    const int64_t n = static_cast<int64_t>(blocks_.size()), D = D_;
+    auto read = [&](const char* name, int64_t width) {
+        const std::vector<int64_t>& shape = st.info(name).shape;
+        if (shape != std::vector<int64_t>{n, width})
+            throw std::runtime_error("adapter: " + std::string(name) + " has the shape " + st.info(name).shape_str() + ", not " +
+                                     std::to_string(n) + " x " + std::to_string(width));
+        std::vector<float> v = st.read_f32(name);
+        for (float& x : v) {
+            x *= info.recipe.strength;
+            if (!std::isfinite(x)) throw std::runtime_error("adapter: " + std::string(name) + " is damaged");
+        }
+        return v;
+    };
+    s->mod = read(kSignalModulation, 6 * D), s->bias = read(kSignalBias, D);
+    s->mod_row.alloc(s->mod.size() * 2), s->bias_row.alloc(s->bias.size() * 4);
+    return s;
+}
+
+void Transformer::signal_rows(Signal& s, int idx) {
+    if (s.idx == idx) return;
+    SRUP_CUDA(cudaDeviceSynchronize());  // no queued pass still reads the rows
+    s.idx = -1;
+    const size_t M = static_cast<size_t>(6) * D_, D = static_cast<size_t>(D_);
+    std::vector<uint16_t> mod(s.mod.size());
+    std::vector<float> bias(s.bias.size());
+    for (size_t bi = 0; bi < blocks_.size(); ++bi) {  // the model's own, then the sums
+        SRUP_CUDA(cudaMemcpy(mod.data() + bi * M, blocks_[bi].mod.as<bf16>() + idx * M, M * 2, cudaMemcpyDeviceToHost));
+        SRUP_CUDA(cudaMemcpy(bias.data() + bi * D, blocks_[bi].xbias.as<float>() + idx * D, D * 4, cudaMemcpyDeviceToHost));
+    }
+    for (size_t i = 0; i < mod.size(); ++i) mod[i] = f32_to_bf16(bf16_to_f32(mod[i]) + s.mod[i]);
+    for (size_t i = 0; i < bias.size(); ++i) bias[i] += s.bias[i];
+    SRUP_CUDA(cudaMemcpy(s.mod_row.get(), mod.data(), mod.size() * 2, cudaMemcpyHostToDevice));
+    SRUP_CUDA(cudaMemcpy(s.bias_row.get(), bias.data(), bias.size() * 4, cudaMemcpyHostToDevice));
+    s.idx = idx;
+}
+
+std::unique_ptr<Transformer::AdapterWeights> Transformer::read_adapter(const SafeTensors& st, const AdapterInfo& info) {
     if (info_.flash) throw AdapterUnsupported("adapter: made for the 4B model, not for Flash");
-    timestep_index(info.recipe.first_t);
+    if (info.recipe.whole_photo()) timestep_index(info.recipe.first_t);
     if (info.recipe.two_passes()) timestep_index(info.recipe.tile_t);
+    static std::atomic<uint64_t> serial{0};
     auto ad = std::make_unique<AdapterWeights>();
+    if (info.form == AdapterForm::Signal) {
+        ad->signal = read_signal(st, info);
+        ad->bytes = ad->signal->mod_row.bytes() + ad->signal->bias_row.bytes();
+        ad->serial = ++serial;
+        return ad;
+    }
     size_t used = 0;
     // layers: the names of the layers this matrix is made of (one below the other), N outputs each, K inputs
     auto put = [&](Lora& lo, const std::vector<std::string>& layers, int N, int K) {
@@ -351,9 +409,8 @@ void Transformer::set_adapter(const SafeTensors& st, const AdapterInfo& info) {
                                  std::to_string(used) + " that an adapter can change");
     ad->ones = upload_vec(to_bf16_host(std::vector<float>(std::max(3 * D_, F_), 1.0f)));
     ad->bytes += ad->ones.bytes();
-    static std::atomic<uint64_t> serial{0};
     ad->serial = ++serial;
-    adapter_ = std::move(ad);
+    return ad;
 }
 
 void Transformer::run_lora(const Lora& lora, const bf16* X, int L, int N, int K, cudaStream_t stream) {
@@ -509,10 +566,13 @@ void Transformer::tile_linear(const bf16* X, const bf16* W, const bf16* bias, bf
     gemm_.linear(X, W, bias, Y, L, N, K, stream);
 }
 
-void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred, cudaStream_t stream, bool adapted) {
+void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred, cudaStream_t stream, AdapterUse use) {
     const int idx = timestep_index(t);
-    SRUP_REQUIRE(!adapted || adapter_, "transformer: no adapter is loaded");
-    active_ = adapted ? adapter_.get() : nullptr;
+    AdapterWeights* const with = use == AdapterUse::Photo ? adapter_.get() : use == AdapterUse::Tiles ? tiles_.get() : nullptr;
+    SRUP_REQUIRE(use == AdapterUse::None || with, "transformer: no adapter is loaded");
+    active_ = with && !with->signal ? with : nullptr;
+    signal_ = with ? with->signal.get() : nullptr;
+    if (signal_) signal_rows(*with->signal, idx);
     SRUP_REQUIRE(lh > 0 && lw > 0 && lh % 2 == 0 && lw % 2 == 0 && lh <= kMaxLatent && lw <= kMaxLatent,
                  "transformer: latent sides must be even and at most " + std::to_string(kMaxLatent));
     rope_for(lh / 2, lw / 2, stream);
@@ -576,7 +636,7 @@ void Transformer::predict(const float* lq, int lh, int lw, float t, float* pred,
 
     cancel_points_.reset();
     if (graphs_on_ && !dbg_) {
-        const GraphKey key{lh, lw, idx, lq, pred, base, attention_, active_ ? active_->serial : 0};
+        const GraphKey key{lh, lw, idx, lq, pred, base, attention_, with ? with->serial : 0};
         cancel_points_.point(stream);
         cudaGraphExec_t exec = graphs_.find(key);
         if (!exec) {
@@ -651,7 +711,7 @@ void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* 
         cancel_point(stream);
         const Block& B = blocks_[bi];
         const AdapterWeights::Layers* ad = active_ ? &active_->blocks[bi] : nullptr;
-        const bf16* m = B.mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        const bf16* m = mod_of(bi, idx);
         const bool tp = bi == 0 && dbg_;
         if (bi == 0) dit_ln_modulate(x, h, L, D, m, m + D, kLnEps, stream);
         if (tp) tap("b0_attn_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
@@ -663,7 +723,7 @@ void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* 
         if (tp) tap("b0_attn_core", att, DType::BF16, {1, L, D}, LD * 2, stream);
         linear(att, B.o_w, B.o_q, B.o_s, B.o_b.as<bf16>(), h, L, D, D, stream, ad ? &ad->o : nullptr);
         if (tp) tap("b0_attn_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        dit_gated_residual_ln_modulate(x, h, m + 2 * D, B.xbias.as<float>() + static_cast<size_t>(idx) * D, h, L, D,
+        dit_gated_residual_ln_modulate(x, h, m + 2 * D, bias_of(bi, idx), h, L, D,
                                        m + 3 * D, m + 4 * D, kLnEps, stream);
         if (tp) tap("b0_ff_in", h, DType::BF16, {1, L, D}, LD * 2, stream);
         if (tp) {  // the dump has the activation before the GELU
@@ -676,8 +736,7 @@ void Transformer::predict_pass(const float* lq, int lh, int lw, int idx, float* 
         if (tp) tap("b0_ff_act", ff, DType::BF16, {1, L, F}, static_cast<size_t>(L) * F * 2, stream);
         linear(ff, B.ff_out, B.ffo_q, B.ffo_s, nullptr, h, L, D, F, stream, ad ? &ad->ff_out : nullptr);
         if (tp) tap("b0_ff_out", h, DType::BF16, {1, L, D}, LD * 2, stream);
-        const bf16* next_mod =
-            bi + 1 == nblocks ? om : blocks_[bi + 1].mod.as<bf16>() + static_cast<size_t>(idx) * 6 * D;
+        const bf16* next_mod = bi + 1 == nblocks ? om : mod_of(bi + 1, idx);
         dit_gated_residual_ln_modulate(x, h, m + 5 * D, nullptr, h, L, D, next_mod, next_mod + D, kLnEps, stream);
         if (tap_block(bi)) {
             char name[32];

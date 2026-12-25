@@ -427,10 +427,15 @@ AdapterInfo load_adapter(Transformer& tr, const std::string& path) {
     const AdapterInfo info = read_adapter_info(st);
     require_dedicated(st.file_size() + (size_t(110) << 20), size_t(256) << 20);  // its weights and a pass's extra scratch
     SpillGuard guard;
-    tr.set_adapter(st, info);
-    std::printf("adapter: %s (%s), recipe %s version %d, %zu layers, weights %.0f MiB, load %.1f s\n", info.name.c_str(),
-                info.id.c_str(), info.recipe.name.c_str(), info.recipe.version, info.alphas.size(),
-                tr.adapter_bytes() / 1048576.0, sw.seconds());
+    if (info.recipe.whole_photo()) tr.set_adapter(st, info);
+    else tr.set_tile_adapter(st, info);
+    if (info.form == AdapterForm::Signal)
+        std::printf("adapter: %s (%s), recipe %s version %d, a signal, load %.2f s\n", info.name.c_str(), info.id.c_str(),
+                    info.recipe.name.c_str(), info.recipe.version, sw.seconds());
+    else
+        std::printf("adapter: %s (%s), recipe %s version %d, %zu layers, weights %.0f MiB, load %.1f s\n", info.name.c_str(),
+                    info.id.c_str(), info.recipe.name.c_str(), info.recipe.version, info.alphas.size(),
+                    tr.adapter_bytes() / 1048576.0, sw.seconds());
     return info;
 }
 
@@ -467,8 +472,9 @@ int cmd_predict(const std::vector<std::string>& args) {
     tr.set_attention(parse_attention(o.get("attention", default_attention())));
     // --no-graphs: every pass launched kernel by kernel; the --graph trial compares against exactly that
     tr.set_graphs(!o.has("no-graphs") && !o.has("graph"));
-    const bool adapted = o.has("adapter");
-    if (adapted) load_adapter(tr, o.get("adapter"));
+    AdapterUse adapted = AdapterUse::None;
+    if (o.has("adapter"))
+        adapted = load_adapter(tr, o.get("adapter")).recipe.whole_photo() ? AdapterUse::Photo : AdapterUse::Tiles;
     SafeTensorsWriter dbg;
     if (o.has("dump")) tr.set_debug_dump(&dbg, parse_int_list(o.get("dump-blocks", "0,1,24,49")));
     const size_t n = static_cast<size_t>(16) * lh * lw;
@@ -556,7 +562,7 @@ const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
                                                  "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
                                                  "vae-precision", "tile-pipeline", "colorize-vae", "tone", "tone-highlights", "tone-shadows",
-                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast"};
+                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "upscale-adapter"};
 
 // The output file type, from the output path's extension.
 struct OutputType {
@@ -746,11 +752,15 @@ struct SourceChroma {
     int first_w = 0, first_h = 0;
     srup_restore_curve curve{};
     float contrast = 0;  // how much of the curve
-    bool guided() const { return adapter && info.kind == SRUP_ADAPTER_GUIDED; }
+    bool guided() const { return adapter && !painted && info.kind == SRUP_ADAPTER_GUIDED; }
+    // Or the photo is painted before its upscale, and no step comes after it: an adapter that only paints, or any colouring
+    // adapter with --upscale-adapter, of which only the first pass runs then (paint_prepared).
+    bool painted = false;
 };
 
 // Whether the file given as a colour model is an adapter of the upscaler (another file is left to the colour model's
-// own loader to judge); an adapter this version cannot run, or one of another kind, is an error. A guided colouriser colours too.
+// own loader to judge); an adapter this version cannot run, or one of another kind, is an error. A guided colouriser colours too,
+// and so does an adapter that paints a photo before its upscale.
 bool is_adapter(const std::string& file, srup_adapter_info& info, srup_adapter_kind kind = SRUP_ADAPTER_COLORIZE) {
     srup_adapter_info_init(&info);
     const srup_status s = srup_adapter_identify(upath(file).wstring().c_str(), &info);
@@ -758,8 +768,11 @@ bool is_adapter(const std::string& file, srup_adapter_info& info, srup_adapter_k
     api_check(s, "read the adapter");
     static const char* const use[] = {"colours black-and-white photos (colorize, upscale --colorize)",
                                       "recovers tones (tone, upscale --tone)", "restores faded photos (color, upscale --restore)",
-                                      "colours photos by what is left of their colours (colorize, upscale --colorize)"};
-    if (info.kind != kind && !(kind == SRUP_ADAPTER_COLORIZE && info.kind == SRUP_ADAPTER_GUIDED)) throw UsageError(file + " is an adapter that " + use[info.kind], false);
+                                      "colours photos by what is left of their colours (colorize, upscale --colorize)",
+                                      "paints photos before their upscale (upscale --colorize)",
+                                      "runs in the tiles of the upscale of a painted photo (upscale --upscale-adapter)"};
+    const bool colours = info.kind == SRUP_ADAPTER_GUIDED || info.kind == SRUP_ADAPTER_PAINT;
+    if (info.kind != kind && !(kind == SRUP_ADAPTER_COLORIZE && colours)) throw UsageError(file + " is an adapter that " + use[info.kind], false);
     return true;
 }
 
@@ -835,7 +848,7 @@ std::vector<float> float_rgb(const srup_image* img) {
 struct PhotoAdapter {
     std::string file;
     srup_adapter_info info{};
-    bool grey = false;  // tone: a black-and-white or toned photo, which keeps its own tint
+    bool grey = false;  // tone, paint: a black-and-white or toned photo, which is shown without its colours
     int w = 0, h = 0, fw = 0, fh = 0, planes = 0;
     std::vector<float> seen, made, fields;
     srup_restore_curve curve{};
@@ -846,7 +859,7 @@ struct PhotoAdapter {
     double load_s = 0, pass_s = 0, fields_s = 0;
     bool given() const { return !file.empty(); }
     bool tone() const { return info.kind == SRUP_ADAPTER_TONE; }
-    bool guided() const { return info.kind == SRUP_ADAPTER_GUIDED; }
+    bool guided() const { return info.kind == SRUP_ADAPTER_GUIDED || info.kind == SRUP_ADAPTER_PAINT; }
     const char* use() const { return tone() ? "tone" : guided() ? "colorize, first pass" : "restore"; }
     bool changes() const { return given() && (tone() ? highlights != 0 || shadows != 0 : weight != 0); }
 };
@@ -900,7 +913,7 @@ void make_adapter_fields(PhotoAdapter& a, const std::vector<float>& rgb, int W, 
     api_check(srup_adapter_make_fields(&a.info, a.seen.data(), a.made.data(), a.w, a.h, a.fields.data(), a.fields.size(),
                                        a.tone() ? nullptr : &a.curve),
               "fields");
-    if (a.grey) api_check(srup_tone_measure_tint(&a.info, rgb.data(), W, H, &a.tint), "tint");
+    if (a.grey && a.tone()) api_check(srup_tone_measure_tint(&a.info, rgb.data(), W, H, &a.tint), "tint");
     a.fields_s = sw.seconds();
 }
 
@@ -964,6 +977,36 @@ void run_guided_first(SourceChroma& c, srup_engine* eng, const std::string& file
     run_photo_adapter(a, eng, official_vae, rgb, W, H);
     c.load_s = a.load_s;
     c.first_ab = std::move(a.fields), c.first_w = a.fw, c.first_h = a.fh, c.curve = a.curve;
+}
+
+// The colours a photo gets before its upscale, from the photo `rgb` (W x H): c.first_ab, and the curve of the contrast that
+// goes with them where the adapter gives one. grey: a black-and-white or toned photo.
+void run_paint(SourceChroma& c, srup_engine* eng, const std::string& file, const std::string& official_vae,
+               const std::vector<float>& rgb, int W, int H, bool grey) {
+    if (c.info.kind != SRUP_ADAPTER_COLORIZE) {
+        PhotoAdapter a;
+        a.file = file, a.info = c.info;
+        a.grey = grey && c.info.kind == SRUP_ADAPTER_PAINT;
+        run_photo_adapter(a, eng, official_vae, rgb, W, H);
+        c.load_s = a.load_s, c.predict_s = a.pass_s;
+        c.first_ab = std::move(a.fields), c.first_w = a.fw, c.first_h = a.fh, c.curve = a.curve;
+        return;
+    }
+    Stopwatch sw;
+    const std::wstring vae = upath(official_vae).wstring();
+    api_check(srup_engine_set_adapter(eng, upath(file).wstring().c_str(), official_vae.empty() ? nullptr : vae.c_str(), g_ctrl_c),
+              "load the adapter");
+    c.load_s = sw.seconds();
+    int32_t w = 0, h = 0;
+    api_check(srup_adapter_first_size(&c.info, W, H, &w, &h), "size of the pass");
+    c.first_w = w, c.first_h = h;
+    c.first_ab.resize(static_cast<size_t>(2) * w * h);
+    sw = Stopwatch();
+    api_check(srup_engine_colorize_first(eng, rgb.data(), W, H, c.first_ab.data(), c.first_ab.size(), g_ctrl_c), "the adapter's pass");
+    c.predict_s = sw.seconds();
+    std::printf("colorize, first pass: adapter %s (%s), %d x %d seen at %d x %d; load %.2f s, pass %.3f s\n", c.info.name, c.info.id, W, H,
+                w, h, c.load_s, c.predict_s);
+    std::fflush(stdout);
 }
 
 // The adapter's entry in the parameter record: "tone": {...} or "color_restore": {...}. after_tone: made of the photo with
@@ -1170,6 +1213,24 @@ void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb
     std::printf("tone: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }
 
+// The photo with the colours of run_paint on it, and nothing left of its own; its job made anew of that. The colours of the
+// upscale are held at them (`tiles`: the upscale adapter, whose numbers these are; without one, the usual).
+void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info* tiles) {
+    Stopwatch sw;
+    std::vector<float> rgb = float_rgb(p.healed ? p.healed.get() : p.img.get());
+    take_colours_away(rgb);
+    srup_colorize_apply_options ao;
+    srup_colorize_apply_options_init(&ao);
+    api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
+    remake_job(p, rgb);
+    srup_color_hold h;
+    srup_color_hold_init(&h);
+    h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
+    if (tiles) h.sigma = tiles->numbers[0], h.gain = tiles->numbers[1];
+    api_check(srup_job_hold_colors(p.job.get(), &h), "hold the colours");
+    std::printf("colorize: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
+}
+
 struct LoadedEngine {
     std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> eng{nullptr, srup_engine_destroy};
     double t_load = 0;
@@ -1322,13 +1383,18 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
-        if (chroma.adapter) predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, fres, W, H);
+        if (chroma.adapter && !chroma.painted) predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, fres, W, H);
         if (restore.given()) {
             Stopwatch sa;
             lay_photo_adapter(restore, fres, W, H);
             r.t_restore_apply = sa.seconds();
         }
-        if (o.has("colorize")) {
+        if (chroma.painted) {  // the colours are there: the contrast that goes with them, and how strong they are
+            Stopwatch sa;
+            const srup_restore_curve* curve = chroma.curve.points ? &chroma.curve : nullptr;
+            api_check(srup_contrast_apply(curve, chroma.contrast, chroma.strength, fres.data(), W, H), "contrast");
+            r.t_colorize_apply = sa.seconds();
+        } else if (o.has("colorize")) {
             Stopwatch sa;
             srup_colorize_apply_options ao;
             srup_colorize_apply_options_init(&ao);
@@ -1358,7 +1424,13 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             x.source_sha256 = srup_image_sha256(img);
             std::string options;  // these are not part of the upscale: the record names them as options
             const char* healed = tone.given() ? ", \"after_tone\": true" : "";
-            if (chroma.adapter) {
+            if (chroma.painted) {
+                char buf[256];
+                std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"recipe\": \"%s\", \"recipe_version\": %d, \"before_upscale\": true, \"contrast\": %.3g",
+                              chroma.strength, chroma.info.recipe, chroma.info.recipe_version, chroma.curve.points ? chroma.contrast : 0.0f);
+                options = "\"colorize\": {\"model\": \"" + json_escape(chroma.info.id) + "\", " + buf + healed + ", \"sha256\": \"" +
+                          file_sha256(o.get("colorize")) + "\"}";
+            } else if (chroma.adapter) {
                 char buf[192];
                 std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"recipe\": \"%s\", \"recipe_version\": %d, \"tiles\": %d",
                               chroma.strength, chroma.info.recipe, chroma.info.recipe_version, chroma.tiles);
@@ -1623,7 +1695,7 @@ std::string duration_text(double s) {
 // An existing result is left alone (so a stopped batch continues where it ended) unless --overwrite; a picture that
 // fails is reported and the batch goes on; Ctrl+C or a lost GPU stops it.
 int cmd_upscale_batch(const Opts& o) {
-    for (const char* k : {"colorize", "tone", "restore", "out-tensor", "colorize-after-run", "colorize-keep-loaded"})
+    for (const char* k : {"colorize", "tone", "restore", "out-tensor", "colorize-after-run", "colorize-keep-loaded", "upscale-adapter"})
         if (o.has(k)) throw UsageError(std::string("--") + k + " does not go with --out-dir (it is for one picture)", false);
     if (o.positional.empty()) throw UsageError("upscale --out-dir: give the pictures or folders to upscale");
     std::string type = o.get("type", "png");
@@ -1740,15 +1812,15 @@ int cmd_upscale_batch(const Opts& o) {
 int cmd_upscale(const std::vector<std::string>& args) {
     Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
     if (o.has("identity")) {
-        for (const char* k : {"colorize", "tone", "restore"})
+        for (const char* k : {"colorize", "tone", "restore", "upscale-adapter"})
             if (o.has(k)) throw UsageError(std::string("--") + k + " does not go with --identity");
         if (o.has("out-dir")) throw UsageError("--out-dir does not go with --identity");
         return cmd_upscale_identity(args);
     }
     if ((o.has("colorize-strength") || o.has("colorize-tone") || o.has("colorize-local")) && !o.has("colorize"))
         throw UsageError("--colorize-strength, --colorize-tone and --colorize-local need --colorize");
-    if ((o.has("tone-highlights") || o.has("tone-shadows") || o.has("grey")) && !o.has("tone"))
-        throw UsageError("--tone-highlights, --tone-shadows and --grey need --tone");
+    if ((o.has("tone-highlights") || o.has("tone-shadows")) && !o.has("tone"))
+        throw UsageError("--tone-highlights and --tone-shadows need --tone");
     if ((o.has("restore-weight") || o.has("keep-tint")) && !o.has("restore"))
         throw UsageError("--restore-weight and --keep-tint need --restore");
     if (o.has("restore") && o.has("colorize")) throw UsageError("--colorize does not go with --restore", false);
@@ -1766,19 +1838,33 @@ int cmd_upscale(const std::vector<std::string>& args) {
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     UpscaleSetup s = upscale_setup(o);
+    SourceChroma chroma;
+    srup_adapter_info tiles;  // --upscale-adapter
+    srup_adapter_info_init(&tiles);
+    if (o.has("upscale-adapter")) {
+        if (!is_adapter(o.get("upscale-adapter"), tiles, SRUP_ADAPTER_UPSCALE)) throw std::runtime_error(srup_last_error_message());
+        const uint32_t bit = s.js.scale == 1 ? SRUP_SCALE_X1 : s.js.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4;
+        if (tiles.scales & bit) std::memcpy(s.js.upscale_adapter, tiles.id, sizeof tiles.id);
+        else std::printf("note: %s is not made for x%d; the tiles run without it\n", tiles.id, s.js.scale);
+    }
     Stopwatch sw_all;
     Prepared p = prepare_picture(o.positional[0], s.js, out_type, "");
     // --gpu: one device as before (the single `device`), or several (a copy of the models on each)
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
-    SourceChroma chroma;
     if (o.has("colorize") && is_adapter(o.get("colorize"), chroma.info)) {
         for (const char* k : {"colorize-tone", "colorize-local", "colorize-local-batch", "colorize-after-run", "colorize-keep-loaded"})
             if (o.has(k)) throw UsageError(std::string("--") + k + " is not for an adapter of the upscaler", false);
         chroma.adapter = true;
+        chroma.painted = o.has("upscale-adapter") || chroma.info.kind == SRUP_ADAPTER_PAINT;
         chroma.strength = static_cast<float>(real_opt(o, "colorize-strength", 1.0, 0.0, 2.0));
         chroma.contrast = contrast_option(o);
     }
-    if (o.has("contrast") && !chroma.guided()) throw UsageError("--contrast needs a guided colouriser (--colorize)", false);
+    if (o.has("upscale-adapter") && !chroma.painted)
+        throw UsageError("--upscale-adapter needs an adapter that colours the photo (--colorize)", false);
+    if (o.has("contrast") && !(chroma.guided() || (chroma.painted && chroma.info.kind != SRUP_ADAPTER_COLORIZE)))
+        throw UsageError("--contrast needs a guided colouriser, or an adapter that paints (--colorize)", false);
+    if (o.has("grey") && !o.has("tone") && !(chroma.painted && chroma.info.kind == SRUP_ADAPTER_PAINT))
+        throw UsageError("--grey needs --tone, or an adapter that paints (--colorize)");
     PhotoAdapter tone, restore;
     if (o.has("tone")) {
         tone.file = o.get("tone");
@@ -1807,7 +1893,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
     const bool colorize_source = o.has("colorize") && !chroma.adapter && !o.has("colorize-after-run");
     if (colorize_source && !tone.given()) colorize_now();
     const LoadedEngine le = load_engine(o, s);
-    if (tone.given() || restore.given() || chroma.guided()) {
+    if (s.js.upscale_adapter[0]) {
+        Stopwatch sw;
+        api_check(srup_engine_set_upscale_adapter(le.eng.get(), upath(o.get("upscale-adapter")).wstring().c_str(), g_ctrl_c), "load the upscale adapter");
+        std::printf("upscale adapter: %s (%s), load %.3f s\n", tiles.name, tiles.id, sw.seconds());
+    }
+    if (tone.given() || restore.given() || chroma.guided() || chroma.painted) {
         std::vector<float> f = float_rgb(p.img.get());
         if (tone.given()) {  // what comes after it is made of the photo with its tones recovered in full
             run_photo_adapter(tone, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
@@ -1820,6 +1911,12 @@ int cmd_upscale(const std::vector<std::string>& args) {
             std::vector<float> grey = float_rgb(p.healed ? p.healed.get() : p.img.get());
             take_colours_away(grey);
             remake_job(p, grey);
+        }
+        if (chroma.painted) {
+            const bool grey = grey_option(o, p.img.get());
+            run_paint(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0, grey);
+            if (grey && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
+            paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr);
         }
         if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
         if (colorize_source) colorize_now();
@@ -2327,6 +2424,8 @@ int colorize_with_adapter(const Opts& o, SourceChroma& c, const srup_image* img)
     for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(src[i]) / 255.0f;
     c.adapter = true;
     c.contrast = contrast_option(o);
+    if (c.info.kind == SRUP_ADAPTER_PAINT)
+        throw UsageError("this adapter paints photos before their upscale (upscale --colorize)", false);
     if (o.has("contrast") && !c.guided()) throw UsageError("--contrast needs a guided colouriser", false);
     if (c.guided()) {
         run_guided_first(c, le.eng.get(), o.get("model"), o.get("official-vae"), f, W, H);
@@ -2595,7 +2694,7 @@ public:
                 for (float t : steps_)
                     for (bool on : {false, true, false}) {
                         if (on && !adapter) continue;
-                        up_.transformer()->predict(z_.as<float>(), lh, lw, t, v_.as<float>(), s_, on);
+                        up_.transformer()->predict(z_.as<float>(), lh, lw, t, v_.as<float>(), s_, on ? AdapterUse::Photo : AdapterUse::None);
                         SRUP_CUDA(cudaStreamSynchronize(s_));
                         const std::string key = std::to_string(lh) + "x" + std::to_string(lw) + " t" + std::to_string(t);
                         bad += differs(key + (on ? " adapter" : ""), download_f32(v_.as<float>(), static_cast<size_t>(16) * lh * lw));
@@ -2753,7 +2852,7 @@ void usage() {
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
         "                    [--colorize-keep-loaded]]\n"
         "                    [--colorize <adapter.safetensors> [--colorize-strength 0..2] [--contrast 0..1]\n"
-        "                    [--adapter-vae <official VAE>]]\n"
+        "                    [--adapter-vae <official VAE>]] [--upscale-adapter <adapter.safetensors>]\n"
         "                    [--tone <adapter.safetensors> [--tone-highlights 0..2] [--tone-shadows 0..2] [--grey auto|yes|no]\n"
         "                    [--adapter-vae <official VAE>]] [--restore <adapter.safetensors> [--restore-weight 0..1]\n"
         "                    [--keep-tint 0..1] [--adapter-vae <official VAE>]]\n"
@@ -2789,6 +2888,11 @@ void usage() {
         "      is needed when --vae is TAEF1. A guided colouriser is for photos in colour, faded or tinted: it looks at the\n"
         "      photo's own colours first, then the photo is upscaled without them and coloured. --contrast (default 0.5):\n"
         "      0 keeps the photo's tones, 1 gives it all of the contrast the first look proposes.\n"
+        "      --upscale-adapter: colours and upscales in one go, with no steps after the upscale. The adapter of --colorize\n"
+        "      paints the photo first, seen small and as a whole; the tiles of the upscale, which run with this adapter,\n"
+        "      fit the paint to the borders of things. An adapter that only paints does so without this option too. The\n"
+        "      files are LoRA adapters (--colorize only) or signals. --grey as below; --contrast as above, but 0 by default\n"
+        "      for a black-and-white or toned photo\n"
         "      --tone: generative recovery of blown-out highlights and clipped shadows with a tone adapter of the 4B model:\n"
         "      one step on the source, whose changes are laid on it before the upscale, so that the upscaler draws the\n"
         "      detail there; --tone-highlights and --tone-shadows set the strength (default 1; 0 is off). --grey: whether\n"
