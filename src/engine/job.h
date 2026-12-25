@@ -39,7 +39,7 @@ public:
 
     const Grid& grid() const { return grid_; }
     const srup_job_settings& settings() const { return set_; }
-    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255
+    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY)
 
     bool has(int i) const;
     int done() const { return done_.load(); }
@@ -66,8 +66,13 @@ public:
 private:
     // The blend of the present tiles over r, one output row at a time: sink(y, rgb, any) with rgb interleaved
     // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
+    // texture: at the seams of Tiling::Area it gets its strength back (seam_texture.h), where every tile that takes is there.
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
-    void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink) const;
+    void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink,
+                    bool texture = true) const;
+    // The seams' part of it: the pixels of r, interleaved, of the tiles in `tiles` that are stored.
+    void blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16, float* rgb) const;
+    Rect support(int i) const;  // where the tile weighs something, of the result
     bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
     // The final blend of a Flash job's model layer (also a partial one with every tile present): the blend, then the
     // wavelet step (wavelet.h).
@@ -89,6 +94,7 @@ private:
     };
     std::vector<Profile> profiles_;
     std::vector<TileProfiles> weights_;  // per tile
+    std::vector<Rect> seams_;  // Area: where two tiles or more weigh something, and kTextureReach around that; clipped to the result
     std::unique_ptr<ColorHold> hold_;
     mutable std::shared_mutex m_;
     std::vector<std::unique_ptr<uint16_t[]>> tiles_;

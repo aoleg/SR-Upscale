@@ -35,9 +35,9 @@ namespace srup_video
     void TilesOfIdentity(std::string const& identity, F0Settings& settings)
     {
         // Every version has written them; "fitted" and 0.25 are those from before there was a choice.
-        settings.tiling = identity.find(", area tiles") != std::string::npos       ? SRUP_TILING_AREA
-                          : identity.find(", grid1024 tiles") != std::string::npos ? SRUP_TILING_GRID1024
-                                                                                   : SRUP_TILING_FITTED;
+        settings.tiling = identity.find(", centred area tiles") != std::string::npos ? SRUP_TILING_AREA
+                          : identity.find(", grid1024 tiles") != std::string::npos   ? SRUP_TILING_GRID1024
+                                                                                     : SRUP_TILING_FITTED;
         settings.overlap = 0.25;
         if (size_t const at = identity.find("overlap "); at != std::string::npos)
             if (double const v = std::strtod(identity.c_str() + at + 8, nullptr); v > 0 && v < 1) settings.overlap = v;
@@ -79,7 +79,7 @@ namespace srup_video
         }
         char rest[64];
         std::snprintf(rest, sizeof rest, ", %s tiles, overlap %.3f",
-                      js_.tiling == SRUP_TILING_AREA     ? "area"
+                      js_.tiling == SRUP_TILING_AREA     ? "centred area"
                       : js_.tiling == SRUP_TILING_FITTED ? "fitted"
                                                          : "grid1024",
                       js_.overlap);

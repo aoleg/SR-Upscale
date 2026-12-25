@@ -127,7 +127,7 @@ std::optional<Equal> best_grid(int64_t W, int64_t H, int64_t seam) {
 
 }  // namespace
 
-int area_min_overlap(double overlap) { return std::max(1, static_cast<int>(overlap * 64.0 + 0.5)) * kAreaStep; }
+int area_min_overlap(double overlap) { return static_cast<int>(std::max(overlap, kAreaMinOverlap) * 64.0 + 0.5) * kAreaStep; }
 
 AreaPlan plan_area(int64_t W, int64_t H, double overlap) {
     if (W < 1 || H < 1 || W > kAreaMaxResult || H > kAreaMaxResult) throw std::invalid_argument("image too large for fitted tiles");
@@ -148,16 +148,19 @@ AreaPlan plan_area(int64_t W, int64_t H, double overlap) {
     return p;
 }
 
-std::vector<int> area_origins(int64_t length, const std::vector<int>& sizes, int scale) {
+std::vector<int> area_origins(int64_t length, const std::vector<int>& sizes, int scale, int seam) {
     const int64_t n = static_cast<int64_t>(sizes.size());
-    int64_t sum = 0;
+    int64_t sum = 0;  // input pixels from here on
     for (const int v : sizes) sum += v / scale;
-    const int64_t spare = sum - length / scale;
-    std::vector<int> pos{0};
-    int64_t before = 0;
+    const int64_t excess = sum - (n - 1) * (seam / scale) - length / scale, half = excess / 2;
+    if (n == 1) return {static_cast<int>(-half * scale)};
+    const int64_t over = kAreaOver / scale, before = std::min(half, over), after = std::min(excess - before, over);
+    const int64_t shared = sum - (length / scale + before + after);  // what the overlaps have together
+    std::vector<int> pos{static_cast<int>(-before * scale)};
+    int64_t end = 0;
     for (int64_t i = 1; i < n; ++i) {
-        before += sizes[static_cast<size_t>(i - 1)] / scale;
-        pos.push_back(static_cast<int>((before - (2 * spare * i + n - 1) / (2 * (n - 1))) * scale));
+        end += sizes[static_cast<size_t>(i - 1)] / scale;
+        pos.push_back(static_cast<int>((end - (2 * shared * i + n - 1) / (2 * (n - 1)) - before) * scale));
     }
     return pos;
 }

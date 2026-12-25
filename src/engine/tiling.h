@@ -27,7 +27,7 @@ struct Rect {
 enum class Tiling { Fitted = 0, Grid1024 = 1, Whole = 2, Area = 3 };  // srup_tiling
 
 struct Tile {
-    Rect out;                  // output pixels (may reach into the padding), on whole input pixels
+    Rect out;                  // output pixels, on whole input pixels; may reach past the picture (Area: on all sides)
     int strip = 0, place = 0;  // the grids' row and column; Area: the strip (a row or a column) and the place in it
     // the overlap with the neighbour on each side, in output pixels; 0: the picture's edge
     int top = 0, bottom = 0, left = 0, right = 0;
@@ -41,9 +41,10 @@ struct Grid {
     int tile_w = kTileOut, tile_h = kTileOut;  // the tile with the largest area (output pixels)
     int W = 0, H = 0;  // input size
     int scale = 0;
-    double overlap = 0;
+    double overlap = 0;    // Area: at least kAreaMinOverlap
     int stride = 0;  // input pixels between tile origins (fitted: the largest step of either axis)
-    int Wp = 0, Hp = 0;          // input padded (replicate) to hold every tile
+    int Wp = 0, Hp = 0;          // input padded to hold every tile
+    int padX = 0, padY = 0;      // of it, input pixels left of the picture and above it (Area only)
     int outW = 0, outH = 0;      // W * scale, H * scale (the result)
     int count() const { return static_cast<int>(tiles.size()); }
 
@@ -76,7 +77,7 @@ int fitted_min_overlap(double overlap);
 Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling);
 // The same, shared: the last few plans are kept, for callers that ask about one tile after the other. Thread-safe.
 std::shared_ptr<const Grid> shared_grid(int W, int H, int scale, double overlap, Tiling tiling);
-// The plan's name in the record: "fitted-area-1", "fitted-896-1152", "grid1024" or "whole". (Versions up to 0.4.0 read
+// The plan's name in the record: "fitted-area-2", "fitted-896-1152", "grid1024" or "whole". (Versions up to 0.4.0 read
 // every name that begins with "fitted" as their own fitted tiles.)
 const char* tiling_name(const Grid& g);
 

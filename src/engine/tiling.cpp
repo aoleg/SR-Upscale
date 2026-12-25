@@ -39,12 +39,13 @@ void fill_area(Grid& g) {
     g.rows = static_cast<int>(plan.strips.size());
     g.tiles.reserve(static_cast<size_t>(count));
     const int along = plan.columns ? g.outH : g.outW, across = plan.columns ? g.outW : g.outH;
-    const std::vector<int> begin = area_origins(across, thickness, g.scale);
+    const int seam = area_min_overlap(g.overlap);
+    const std::vector<int> begin = area_origins(across, thickness, g.scale, seam);
     int64_t largest = 0;
     int step = 0;  // the largest between two origins, output pixels
     for (int i = 0; i < g.rows; ++i) {
         const AreaStrip& s = plan.strips[i];
-        const std::vector<int> pos = area_origins(along, std::vector<int>(static_cast<size_t>(s.count), s.length), g.scale);
+        const std::vector<int> pos = area_origins(along, std::vector<int>(static_cast<size_t>(s.count), s.length), g.scale, seam);
         const int before = i > 0 ? begin[i - 1] + thickness[i - 1] - begin[i] : 0;
         const int after = i + 1 < g.rows ? begin[i] + s.thickness - begin[i + 1] : 0;
         if (i > 0) step = std::max(step, begin[i] - begin[i - 1]);
@@ -60,9 +61,12 @@ void fill_area(Grid& g) {
         }
     }
     g.stride = step / g.scale;
-    g.Wp = g.W, g.Hp = g.H;
-    for (const Tile& t : g.tiles)  // a single tile across may reach past the picture
-        g.Wp = std::max(g.Wp, (t.out.x + t.out.w) / g.scale), g.Hp = std::max(g.Hp, (t.out.y + t.out.h) / g.scale);
+    int right = g.W, bottom = g.H;
+    for (const Tile& t : g.tiles) {
+        g.padX = std::max(g.padX, -t.out.x / g.scale), g.padY = std::max(g.padY, -t.out.y / g.scale);
+        right = std::max(right, (t.out.x + t.out.w) / g.scale), bottom = std::max(bottom, (t.out.y + t.out.h) / g.scale);
+    }
+    g.Wp = g.padX + right, g.Hp = g.padY + bottom;
 }
 }  // namespace
 
@@ -70,7 +74,7 @@ const char* tiling_name(const Grid& g) {
     switch (g.tiling) {
         case Tiling::Fitted: return "fitted-896-1152";
         case Tiling::Whole: return "whole";
-        case Tiling::Area: return "fitted-area-1";
+        case Tiling::Area: return "fitted-area-2";
         case Tiling::Grid1024: break;
     }
     return "grid1024";
@@ -130,6 +134,7 @@ Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling) {
         return g;
     }
     if (tiling == Tiling::Area) {
+        g.overlap = std::max(overlap, kAreaMinOverlap);
         fill_area(g);
         return g;
     }
@@ -191,7 +196,7 @@ std::shared_ptr<const Grid> shared_grid(int W, int H, int scale, double overlap,
 
 Rect Grid::input_rect(int index) const {
     const Rect& o = output_rect(index);
-    return Rect{o.x / scale, o.y / scale, o.w / scale, o.h / scale};
+    return Rect{o.x / scale + padX, o.y / scale + padY, o.w / scale, o.h / scale};
 }
 
 size_t Grid::pixels(int index) const {
@@ -214,8 +219,8 @@ std::vector<std::pair<int, int>> Grid::shapes() const {
 
 Rect Grid::visible_rect(int index) const {
     const Rect& o = output_rect(index);
-    const int x1 = std::min(o.x + o.w, outW), y1 = std::min(o.y + o.h, outH);
-    return Rect{o.x, o.y, std::max(0, x1 - o.x), std::max(0, y1 - o.y)};
+    const int x0 = std::max(o.x, 0), y0 = std::max(o.y, 0), x1 = std::min(o.x + o.w, outW), y1 = std::min(o.y + o.h, outH);
+    return Rect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
 unsigned Grid::border(int index) const {

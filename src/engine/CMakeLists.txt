@@ -43,6 +43,7 @@ add_library(srup_engine STATIC
     hash.cpp
     tiling.cpp
     area_plan.cpp
+    seam_texture.cpp
     wavelet.cpp
     api_memory.cpp
     api_query.cpp

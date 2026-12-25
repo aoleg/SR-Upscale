@@ -197,9 +197,11 @@ typedef enum srup_tiling {
     /* The default: tiles fitted to the picture by their area, 896 x 896 to 1152 x 1152 output pixels in any shape with
        sides that are multiples of 16 and at most 1456. The picture is cut into strips, rows or columns; the tiles of a
        strip are equal, and strips may differ in thickness, tile length and number of tiles. The cheapest such plan whose
-       neighbours overlap by at least overlap * 1024 output pixels, to the nearest 16 (96 at the default 0.10); spare
-       length goes into wider overlaps. Only a picture too small for the smallest tile is padded. Two neighbours are
-       blended over 64 pixels in the middle of their overlap. */
+       neighbours overlap by at least overlap * 1024 output pixels, to the nearest 16 (96 at the default 0.10, and at any
+       smaller overlap). The plan is centred: two or more tiles in a row reach up to 16 output pixels past each edge of the
+       picture, and what they are longer still goes into wider overlaps; a single one reaches past both edges alike. What
+       lies there is the picture mirrored. Two neighbours are blended over 64 pixels in the middle of their overlap, and
+       the fine detail there is given the strength it has in the tiles, which a plain blend softens. */
     SRUP_TILING_AREA = 3
 } srup_tiling;
 
@@ -212,7 +214,7 @@ typedef struct srup_grid {
     int32_t input_tile;                  /* tile / scale */
     int32_t stride;                      /* input pixels between tile origins (grid1024; fitted: the largest step
                                             across or down) */
-    int32_t padded_width, padded_height; /* input after replicate padding to hold every tile */
+    int32_t padded_width, padded_height; /* input after padding to hold every tile (SRUP_TILING_AREA: on all sides) */
     int32_t output_width, output_height; /* width * scale, height * scale: the result */
     /* Tile index = row * cols + col, except with SRUP_TILING_AREA: there rows is the number of strips and cols the
        most tiles of one, tiles are numbered strip by strip, and tile_count is less than rows * cols when strips differ. */
@@ -233,7 +235,7 @@ typedef struct srup_tile_info {
     uint32_t size;
     int32_t index, row, col; /* SRUP_TILING_AREA: row is the strip, which may stand, and col the place in it */
     srup_rect input;   /* crop of the padded input */
-    srup_rect output;  /* the tile in output pixels (may reach into the padding) */
+    srup_rect output;  /* the tile in output pixels (may reach into the padding; SRUP_TILING_AREA: x and y may be negative) */
     srup_rect visible; /* output clipped to the result */
     uint32_t border;   /* SRUP_BORDER_*: sides on the image edge, where the blend weight is flat */
     uint64_t seed;     /* derived from the job seed and (row, col); reserved for per-tile noise */
@@ -320,7 +322,8 @@ typedef struct srup_job_settings {
     int32_t scale;            /* 1, 2 or 4; default 2 */
     int32_t creativity;       /* 0..8, the reference's presets; default 4 */
     float timestep;           /* > 0: explicit timestep (must be baked in the file; test aid); default 0 */
-    double overlap;           /* (0, 1), above 0 so that tiles overlap; default 0.10 */
+    double overlap;           /* (0, 1), above 0 so that tiles overlap; default 0.10, which is also the least that
+                                 SRUP_TILING_AREA takes (a smaller one counts as 0.10, in the grid and in the record too) */
     srup_attention attention; /* default SRUP_ATTENTION_DEFAULT */
     int32_t exact_input;      /* "exact input" encoder; default 0 */
     int64_t seed;             /* recorded; per-tile seeds derive from it; no effect on pixels today */
@@ -370,7 +373,9 @@ SRUP_API void srup_blend_options_init(srup_blend_options* o);
    the first present covering tile's own value is written; pixels covered by no present tile are left untouched
    (coverage 0). Where all covering tiles are present the result equals SRUP_BLEND_FINAL. The final blend of a
    tiled Flash job ends with a colour correction that reads up to 31 pixels around the region: partial mode applies
-   it when every tile covering those pixels is present, and leaves it out of the whole region otherwise. */
+   it when every tile covering those pixels is present, and leaves it out of the whole region otherwise. In the same way
+   the seams of SRUP_TILING_AREA have their fine detail strengthened only where every tile it takes is present: it reads
+   up to 20 pixels (20 more than the 31 of Flash), so a tile can change pixels up to 4 pixels outside its rectangle. */
 SRUP_API srup_status srup_job_blend(const srup_job* job, const srup_blend_options* o, srup_cancel* cancel);
 
 /* For the job of a photo that was painted (SRUP_ADAPTER_PAINT; API version 9): the model fits the paint to the borders of
