@@ -185,7 +185,8 @@ namespace srup_app
     {
         PostOptions const post = PostOf(job, given);
         srup_grid const& g = job.Grid();
-        srup_rect const affected = Clip(Grow(changed, post.IsIdentity() ? 0 : OperationsMargin(post)), g.output_width, g.output_height);
+        int32_t const seams = g.tiling == SRUP_TILING_AREA ? 4 : 0; // a tile changes so much around itself (srup_job_blend)
+        srup_rect const affected = Clip(Grow(changed, seams + (post.IsIdentity() ? 0 : OperationsMargin(post))), g.output_width, g.output_height);
         out = {};
         if (affected.width <= 0 || affected.height <= 0) return {};
         if (reduction >= 1)

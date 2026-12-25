@@ -72,8 +72,7 @@ namespace winrt::SRUpscale::implementation
         FastVaeSwitch().IsOn(s.fastVae);
         TilePipelineSwitch().IsOn(s.tilePipeline);
         OverlapValueBox().NumberFormatter(MakeValueFormatter(2));
-        OverlapSlider().Value(s.overlap);
-        OverlapValueBox().Value(s.overlap);
+        ShowOverlap();
         TileCapBox().Value(s.tileCap);
         for (uint32_t i = TilingCombo().Items().Size(); i-- > 0;)
         {
@@ -899,6 +898,20 @@ namespace winrt::SRUpscale::implementation
         if (m_loading) return;
         if (auto const item = TilingCombo().SelectedItem().try_as<ComboBoxItem>())
             ParseTiling(to_string(unbox_value<hstring>(item.Tag())), Ctx().settings.tiling);
+        Ctx().settings.overlap = std::max(Ctx().settings.overlap, MinOverlap(Ctx().settings.tiling));
+        m_loading = true;
+        ShowOverlap();
+        m_loading = false;
+    }
+
+    // The overlap and its range, which the tile plan sets.
+    void SettingsDialog::ShowOverlap()
+    {
+        double const least = MinOverlap(Ctx().settings.tiling);
+        OverlapSlider().Minimum(least);
+        OverlapValueBox().Minimum(least);
+        OverlapSlider().Value(Ctx().settings.overlap);
+        OverlapValueBox().Value(Ctx().settings.overlap);
     }
 
     // The main window loads the model again with it when the dialog closes (RefreshModelList, LoadSelectedModel).
@@ -992,7 +1005,7 @@ namespace winrt::SRUpscale::implementation
     void SettingsDialog::OnOverlapChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e)
     {
         if (m_loading) return;
-        Ctx().settings.overlap = SnapToStep(e.NewValue(), 0.05, 0.75, 0.05);
+        Ctx().settings.overlap = SnapToStep(e.NewValue(), MinOverlap(Ctx().settings.tiling), 0.75, 0.05);
         m_loading = true;
         OverlapValueBox().Value(Ctx().settings.overlap);
         m_loading = false;
@@ -1003,13 +1016,12 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         double const v = e.NewValue();
-        if (std::isfinite(v)) Ctx().settings.overlap = SnapToStep(v, 0.05, 0.75, 0.05);
+        if (std::isfinite(v)) Ctx().settings.overlap = SnapToStep(v, MinOverlap(Ctx().settings.tiling), 0.75, 0.05);
         DispatcherQueue().TryEnqueue([weak = get_weak()] {
             auto self = weak.get();
             if (!self) return;
             self->m_loading = true;
-            self->OverlapSlider().Value(Ctx().settings.overlap);
-            self->OverlapValueBox().Value(Ctx().settings.overlap);
+            self->ShowOverlap();
             self->m_loading = false;
         });
     }

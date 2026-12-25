@@ -45,7 +45,7 @@ namespace winrt::SRUpscale::implementation
 
         char const* TilingRecordName(srup_tiling t) // as the engine records it
         {
-            return t == SRUP_TILING_WHOLE ? "whole" : t == SRUP_TILING_GRID1024 ? "grid1024" : t == SRUP_TILING_FITTED ? "fitted-896-1152" : "fitted-area-1";
+            return t == SRUP_TILING_WHOLE ? "whole" : t == SRUP_TILING_GRID1024 ? "grid1024" : t == SRUP_TILING_FITTED ? "fitted-896-1152" : "fitted-area-2";
         }
 
         bool OnePass(EngineJob const& job) { return job.Grid().tiling == SRUP_TILING_WHOLE; }

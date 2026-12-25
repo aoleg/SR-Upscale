@@ -58,8 +58,9 @@ namespace srup_app
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);
 
     // The setting that makes the record's tiles again, when it is `now`. A record without a plan (before record 1.1) was made
-    // with the 1024 grid; "Fitted to the picture" and "Fitted tiles only" are the same but for Flash.
-    Tiling TilingOf(RecordSettings const& r, Tiling now);
+    // with the 1024 grid; "Fitted to the picture" and "Fitted tiles only" are the same but for Flash with a picture that needs
+    // more than one tile (`oneTile`: it does not).
+    Tiling TilingOf(RecordSettings const& r, Tiling now, bool oneTile);
 
     // Lower-case hex SHA-256 of a file's bytes (Windows CNG), or "" when it cannot be read.
     std::string Sha256OfFile(std::wstring const& path);

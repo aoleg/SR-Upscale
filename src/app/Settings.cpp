@@ -106,7 +106,7 @@ namespace srup_app
         // H.265 needs the NVIDIA encoder: the Windows encoder makes H.264 only. The codec, the more visible choice, wins
         // over a contradicting encoder (a file edited by hand).
         if (vd.codec == VideoCodec::H265 && vd.encoder == VideoEncoder::Windows) vd.encoder = VideoEncoder::Automatic;
-        overlap = SnapToStep(overlap, 0.05, 0.75, 0.05);
+        overlap = SnapToStep(overlap, MinOverlap(tiling), 0.75, 0.05);
         tileCap = std::clamp(tileCap, 1, 256);
         earlierVersions = std::clamp(earlierVersions, 0, 20);
         threadCount = std::clamp(threadCount, 1, 64);

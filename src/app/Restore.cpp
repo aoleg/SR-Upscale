@@ -377,6 +377,7 @@ namespace srup_app
         Settings limits;
         limits.options = o;
         limits.overlap = r.overlap;
+        limits.tiling = Tiling::Grid1024; // of the plans' ranges the widest: which plan it is, TilingOf says later
         limits.showFidelity = true; // as recorded; whether it is shown is the window's affair (ApplyDroppedSettings)
         limits.Normalize();
         o = limits.options;
@@ -384,11 +385,11 @@ namespace srup_app
         return true;
     }
 
-    Tiling TilingOf(RecordSettings const& r, Tiling now)
+    Tiling TilingOf(RecordSettings const& r, Tiling now, bool oneTile)
     {
         auto begins = [&](char const* name) { return r.tilingName.rfind(name, 0) == 0; };
         if (begins("whole")) return Tiling::Fitted;
-        if (begins("fitted-area")) return r.modelVariant == "Flash" || now == Tiling::FittedTiles ? Tiling::FittedTiles : Tiling::Fitted;
+        if (begins("fitted-area")) return (r.modelVariant == "Flash" && !oneTile) || now == Tiling::FittedTiles ? Tiling::FittedTiles : Tiling::Fitted;
         return begins("fitted") ? Tiling::Fitted896 : Tiling::Grid1024;
     }
 

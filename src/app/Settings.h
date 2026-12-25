@@ -27,6 +27,9 @@ namespace srup_app
     enum class Tiling { Fitted = 0, Grid1024 = 1, FittedTiles = 2, Fitted896 = 3 };
     char const* TilingName(Tiling t);
     bool ParseTiling(std::string_view name, Tiling& t); // false, and `t` as it was: not a name
+    // The least overlap: 96 pixels for the tiles fitted now, below which their seams show.
+    constexpr double kMinOverlap = 0.10;
+    constexpr double MinOverlap(Tiling t) { return t == Tiling::Grid1024 || t == Tiling::Fitted896 ? 0.05 : kMinOverlap; }
     // The arithmetic of the VAE (srup_vae_precision; the same numbers): FP16, the engine's default, or BF16, which gives
     // the results made before the FP16 VAE byte for byte. Chosen at load: a change loads the model again.
     enum class VaePrecision { Fp16 = 0, Bf16 = 1 };
@@ -166,7 +169,7 @@ namespace srup_app
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
-        double overlap = 0.10;      // 0.05..0.75, step 0.05; "tile_overlap" in the file (before 0.5.0 "overlap", 0.25 by default)
+        double overlap = 0.10;      // MinOverlap(tiling)..0.75, step 0.05; "tile_overlap" in the file (before 0.5.0 "overlap", 0.25 by default)
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the

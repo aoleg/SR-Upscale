@@ -653,7 +653,7 @@
   <data name="TilingFittedTiles.Content" xml:space="preserve"><value>Fitted tiles only</value></data>
   <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid</value></data>
   <data name="TilingFitted896.Content" xml:space="preserve"><value>Fitted, 0.4.0 and earlier</value></data>
-  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles follow the shape of each picture, so fewer are needed. With Flash, Fitted to the picture upscales the whole picture in one pass when the graphics card has enough memory.</value></data>
+  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles follow the shape of each picture, so fewer are needed. With Flash, Fitted to the picture upscales a picture that needs two or more tiles in one pass instead, when the graphics card has enough memory.</value></data>
   <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>

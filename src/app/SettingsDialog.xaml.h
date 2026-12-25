@@ -63,6 +63,7 @@ namespace winrt::SRUpscale::implementation
 
     private:
         void LoadFromSettings();
+        void ShowOverlap();
         void RefreshModels();
         void UpdateDownloadRows();
         void RefreshDownloadChoice();
