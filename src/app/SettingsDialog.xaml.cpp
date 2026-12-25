@@ -75,7 +75,12 @@ namespace winrt::SRUpscale::implementation
         OverlapSlider().Value(s.overlap);
         OverlapValueBox().Value(s.overlap);
         TileCapBox().Value(s.tileCap);
-        TilingCombo().SelectedIndex(static_cast<int32_t>(s.tiling)); // in the order of Tiling
+        for (uint32_t i = TilingCombo().Items().Size(); i-- > 0;)
+        {
+            hstring const name = unbox_value<hstring>(TilingCombo().Items().GetAt(i).as<ComboBoxItem>().Tag());
+            if (name == to_hstring(TilingName(s.tiling))) TilingCombo().SelectedIndex(int32_t(i));
+            else if (name == to_hstring(TilingName(Tiling::Fitted896))) TilingCombo().Items().RemoveAt(i);
+        }
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
         VersionsBox().Value(s.earlierVersions);
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
@@ -892,7 +897,8 @@ namespace winrt::SRUpscale::implementation
     void SettingsDialog::OnTilingChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (m_loading) return;
-        Ctx().settings.tiling = TilingCombo().SelectedIndex() == 1 ? Tiling::Grid1024 : Tiling::Fitted;
+        if (auto const item = TilingCombo().SelectedItem().try_as<ComboBoxItem>())
+            ParseTiling(to_string(unbox_value<hstring>(item.Tag())), Ctx().settings.tiling);
     }
 
     // The main window loads the model again with it when the dialog closes (RefreshModelList, LoadSelectedModel).

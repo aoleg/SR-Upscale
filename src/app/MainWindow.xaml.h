@@ -442,11 +442,13 @@ namespace winrt::SRUpscale::implementation
         };
         double RestoredWeight(srup_app::UpscaleOptions const& o, ItemWork& w, bool now); // negative: not known yet
         srup_app::Adapters::Entry const* TonePass(uint64_t id);
-        // For its tones, or its paint: no tiles before. And whether the passes for them have been made.
-        static bool JobWaits(ItemWork const& w) { return w.job && ((!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted)); }
+        // For its tones, or its paint, or to be made again with other tiles (EngineJob::PlanStands): no tiles before. And
+        // whether the passes for the first two have been made.
+        static bool InputWaits(ItemWork const& w) { return (!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted); }
+        static bool JobWaits(ItemWork const& w) { return w.job && (InputWaits(w) || !FirstJob(w)->PlanStands()); }
         bool InputsReady(uint64_t id, ItemWork const& w);
-        // Sees to it that the job of `id` is of the photo with its tones recovered: the pass, if it is still to be made, then
-        // HealJob, the job made anew on a worker thread. `then` runs on the UI thread.
+        // Sees to it that the job of `id` is of the photo with its tones recovered, and has the tiles it is to have: the pass, if
+        // it is still to be made, then HealJob, the job made anew on a worker thread. `then` runs on the UI thread.
         void WithTones(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
         void HealJob(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
         void OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<srup_app::EngineJob> const& job,
@@ -514,7 +516,11 @@ namespace winrt::SRUpscale::implementation
         // is greyed keeps its colorizer (AdapterFor).
         srup_app::UpscaleOptions OptionsFor(uint64_t id);
         // The tiles a file of this size will take with the current settings (0 when unknown or skipped).
+        bool IsVideo(uint64_t id) const; // a file of the list
         int32_t PlannedTiles(srup_app::PixelSize source) const;
+        srup_tiling TilingFor(srup_app::PixelSize input, int32_t scale, bool video) const;
+        bool TilesInstead(uint64_t id, srup_app::EngineError const& e); // true: it is to be run again
+        static void NoteTilesInstead(std::string const& text);
         // The grid of the shown file: its job's when there is one for the current settings, else the planned one.
         // `first`: that of 16x's first pass, without tiles for another scale.
         bool CurrentGrid(srup_grid& grid, srup_grid* first = nullptr) const;
@@ -770,7 +776,7 @@ namespace winrt::SRUpscale::implementation
         struct SettingsStep
         {
             srup_app::UpscaleOptions options;
-            double overlap = 0.25;
+            double overlap = 0.10;
             srup_app::Tiling tiling = srup_app::Tiling::Fitted;
             std::wstring model;
             srup_app::VaePrecision vaePrecision = srup_app::VaePrecision::Fp16;

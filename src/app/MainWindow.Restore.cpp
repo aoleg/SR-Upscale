@@ -185,12 +185,17 @@ namespace winrt::SRUpscale::implementation
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         if (r.hasOverlap) s.overlap = std::clamp(std::round(r.overlap * 20) / 20, 0.05, 0.75);
-        // The tile plan the picture was made with (a record without one: the 1024 grid), so that the same settings make
-        // the same tiles; said when it changes the setting of Settings, Advanced.
+        // The tile plan the picture was made with, so that the same settings make the same tiles; said when it changes the
+        // setting of Settings, Advanced.
         std::wstring tilingNote;
-        if (r.tiling != s.tiling)
-            tilingNote = std::wstring(Str(r.tiling == Tiling::Grid1024 ? L"MsgTilingGrid1024" : L"MsgTilingFitted"));
-        s.tiling = r.tiling;
+        if (Tiling const tiling = TilingOf(r, s.tiling); tiling != s.tiling)
+        {
+            tilingNote = std::wstring(Str(tiling == Tiling::Grid1024      ? L"MsgTilingGrid1024"
+                                          : tiling == Tiling::Fitted896   ? L"MsgTilingFitted896"
+                                          : tiling == Tiling::FittedTiles ? L"MsgTilingFittedTiles"
+                                                                          : L"MsgTilingFitted"));
+            s.tiling = tiling;
+        }
 
         // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
         VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;

@@ -661,12 +661,13 @@ namespace winrt::SRUpscale::implementation
         healing->job = FirstJob(w); // of 16x the first pass; the second is made of its result
         if (then) healing->waiters.push_back(std::move(then));
         w.healing = healing;
-        Engine::Fields const tones = w.toneId.empty() ? nullptr : w.fields[w.toneId];
-        Engine::Fields const paint = w.paintId.empty() ? nullptr : w.fields[ColorKey(id, w.paintId)];
+        bool const inputStands = !InputWaits(w); // the job's own picture: only its tiles are to be others
+        Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
+        Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
         Adapters::Entry const* const tiles = healing->job->UpscaleAdapter().empty() ? nullptr : m_adapters->Find(healing->job->UpscaleAdapter());
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
            EngineImage input, Engine::Fields fields, Engine::Fields paint, std::optional<srup_adapter_info> tiles, double highlights, double shadows,
-           bool grey) -> fire_and_forget {
+           bool grey, bool inputStands) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             EngineError e;
@@ -675,22 +676,23 @@ namespace winrt::SRUpscale::implementation
             {
                 srup_job_settings js{};
                 api.srup_job_settings_init(&js);
-                EngineImage healed = fields ? HealedImage(api, input, fields, highlights, shadows, e) : input;
-                if (e.Ok() && grey) healed = GreyImage(api, healed, e);
-                if (e.Ok() && paint) healed = PaintedImage(api, healed, *paint, e);
+                EngineImage healed = inputStands ? healing->job->Image() : fields ? HealedImage(api, input, fields, highlights, shadows, e) : input;
+                if (e.Ok() && grey && !inputStands) healed = GreyImage(api, healed, e);
+                if (e.Ok() && paint && !inputStands) healed = PaintedImage(api, healed, *paint, e);
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
-                if (e.Ok()) job = EngineJob::Create(api, healed, js, e);
+                if (e.Ok()) job = EngineJob::Create(api, healed, js, e, nullptr, healing->job->Chooser());
                 if (e.Ok() && paint) e = job->HoldColors(*paint, tiles ? &*tiles : nullptr);
             }
             catch (std::bad_alloc const&)
             {
                 e.status = SRUP_E_HOST_OUT_OF_MEMORY;
             }
-            e.pass = true;
+            e.pass = !inputStands;
             dispatcher.TryEnqueue([weak, id, healing, job, fields, paint, e] {
                 if (auto self = weak.get()) self->OnJobHealed(id, healing, job, fields, paint, e);
             });
-        }(get_weak(), DispatcherQueue(), id, healing, w.input, tones, paint, tiles ? std::optional(tiles->info) : std::nullopt, w.options.toneHighlights, w.options.toneShadows, w.greyed);
+        }(get_weak(), DispatcherQueue(), id, healing, w.input, tones, paint, tiles ? std::optional(tiles->info) : std::nullopt, w.options.toneHighlights, w.options.toneShadows, w.greyed,
+          inputStands);
     }
 
     void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job,
@@ -706,9 +708,17 @@ namespace winrt::SRUpscale::implementation
             w.healing = nullptr;
             if (result.Ok())
             {
+                if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
                 for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
                     if (c->job == FirstJob(w)) c->job = job;
                 (w.first ? w.first : w.job) = job;
+                if (EngineError none; w.first && w.job->IsPlanned())
+                    if (auto const planned = EngineJob::Planned(job, none)) w.job = planned; // its tiles go by the first pass's
+                if (QueueItem* item = m_queue.Find(id))
+                {
+                    item->tileCount = TileCount(w);
+                    item->tileDone = TilesHeld(w);
+                }
                 w.toned = fields;
                 w.painted = paint;
             }
@@ -720,6 +730,7 @@ namespace winrt::SRUpscale::implementation
         for (auto const& fn : waiters) fn(result);
         if (!result.Ok() || id != m_current) return;
         SyncAfter();
+        UpdateRunEstimate();
         UpdatePreview();
     }
 

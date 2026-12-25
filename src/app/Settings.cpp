@@ -209,7 +209,7 @@ namespace srup_app
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
-        const char* kTiling[] = {"fitted", "grid1024"};
+        const char* kTiling[] = {"fitted", "grid1024", "fitted_tiles", "fitted_896"};
         const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
@@ -296,8 +296,8 @@ namespace srup_app
         kb("show_fidelity", s.showFidelity);
         kb("after_on_left", s.afterOnLeft);
         kb("crash_log", s.crashLog);
-        kd("overlap", s.overlap);
-        kv("tiling", kTiling[std::clamp(static_cast<int>(s.tiling), 0, 1)]);
+        kd("tile_overlap", s.overlap);
+        kv("tiling", TilingName(s.tiling));
         ki("tile_cap", s.tileCap);
         kv("gpus", JoinGpuList(s.gpus));
         if (s.window.valid)
@@ -314,9 +314,14 @@ namespace srup_app
         return o.str();
     }
 
+    char const* TilingName(Tiling t) { return kTiling[std::clamp(static_cast<int>(t), 0, 3)]; }
+    bool ParseTiling(std::string_view name, Tiling& t) { return ParseEnum(name, t, kTiling); }
+
     Settings ParseSettings(std::string_view text)
     {
         Settings s;
+        bool overlapKnown = false;
+        double earlierOverlap = 0.25; // "overlap", written by every version before 0.5.0: 0.25 was its default, not a choice
         if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
             static_cast<unsigned char>(text[2]) == 0xBF)
             text.remove_prefix(3);
@@ -401,8 +406,9 @@ namespace srup_app
             else if (key == "earlier_versions" && ParseInt(v, i)) s.earlierVersions = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "after_on_left") b(s.afterOnLeft);
             else if (key == "crash_log") b(s.crashLog);
-            else if (key == "overlap" && ParseDouble(v, d)) s.overlap = d;
-            else if (key == "tiling") ParseEnum(v, s.tiling, kTiling);
+            else if (key == "tile_overlap" && ParseDouble(v, d)) s.overlap = d, overlapKnown = true;
+            else if (key == "overlap" && ParseDouble(v, d)) earlierOverlap = d;
+            else if (key == "tiling") ParseTiling(v, s.tiling);
             else if (key == "tile_cap" && ParseInt(v, i)) s.tileCap = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "gpus") s.gpus = SplitGpuList(v);
             else if (key == "window")
@@ -434,6 +440,7 @@ namespace srup_app
                     s.secondsPerTile[FromUtf8(v.substr(0, e))] = d;
             }
         }
+        if (!overlapKnown && std::abs(earlierOverlap - 0.25) > 1e-6) s.overlap = earlierOverlap;
         s.Normalize();
         return s;
     }

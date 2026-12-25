@@ -21,9 +21,12 @@ namespace srup_app
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
     // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
     enum class ColorRestoreMode { Never = 0, Auto = 1, Always = 2 };
-    // How a picture is cut into tiles (srup_tiling): fitted to the picture (896 to 1152 px a side, the default), or the
-    // 1024 grid of earlier versions, to reproduce their results.
-    enum class Tiling { Fitted = 0, Grid1024 = 1 };
+    // How a picture is cut into tiles (srup_tiling): fitted to the picture (the default; with Flash the whole picture in one
+    // pass, when the card has the memory), fitted and never in one pass, or as earlier versions did, to reproduce their
+    // results: the 1024 grid, and the fitted tiles of 0.4.0 and before. The files have the names (TilingName), not the numbers.
+    enum class Tiling { Fitted = 0, Grid1024 = 1, FittedTiles = 2, Fitted896 = 3 };
+    char const* TilingName(Tiling t);
+    bool ParseTiling(std::string_view name, Tiling& t); // false, and `t` as it was: not a name
     // The arithmetic of the VAE (srup_vae_precision; the same numbers): FP16, the engine's default, or BF16, which gives
     // the results made before the FP16 VAE byte for byte. Chosen at load: a change loads the model again.
     enum class VaePrecision { Fp16 = 0, Bf16 = 1 };
@@ -163,7 +166,7 @@ namespace srup_app
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
-        double overlap = 0.25;      // 0.05..0.75, step 0.05
+        double overlap = 0.10;      // 0.05..0.75, step 0.05; "tile_overlap" in the file (before 0.5.0 "overlap", 0.25 by default)
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
         int32_t tileCap = 64;       // on-demand preview tiles under the viewport, at most (the nearest when more show)
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the

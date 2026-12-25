@@ -246,8 +246,11 @@
         <ScrollViewer x:Name="AdvancedPanel" Grid.Row="1" Visibility="Collapsed">
             <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
                 <ComboBox x:Name="TilingCombo" x:Uid="TilingCombo" Width="300" HorizontalAlignment="Left" SelectionChanged="OnTilingChanged">
-                    <ComboBoxItem x:Uid="TilingFitted" />
-                    <ComboBoxItem x:Uid="TilingGrid1024" />
+                    <!-- Tag: the setting's name (TilingName). The last one is there only while it is in use. -->
+                    <ComboBoxItem x:Uid="TilingFitted" Tag="fitted" />
+                    <ComboBoxItem x:Uid="TilingFittedTiles" Tag="fitted_tiles" />
+                    <ComboBoxItem x:Uid="TilingGrid1024" Tag="grid1024" />
+                    <ComboBoxItem x:Uid="TilingFitted896" Tag="fitted_896" />
                 </ComboBox>
                 <TextBlock x:Uid="TilingNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

@@ -285,7 +285,8 @@ namespace srup_app
             r.overlap = ov->number;
         }
         r.tilingName = StringOr(root.Path({"upscale", "tiling"}));
-        r.tiling = r.tilingName.rfind("fitted", 0) == 0 ? Tiling::Fitted : Tiling::Grid1024;
+        if (JsonValue const* first = root.Path({"options", "first_pass", "tiling"}); first && first->type == JsonValue::Type::String)
+            r.tilingName = StringOr(first);
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
         o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);
@@ -366,6 +367,7 @@ namespace srup_app
         r.modelFingerprint = StringOr(root.Path({"model", "fingerprint"}));
         r.modelPrecision = StringOr(root.Path({"model", "precision"}));
         r.modelGeneration = StringOr(root.Path({"model", "generation"}));
+        r.modelVariant = StringOr(root.Path({"model", "variant"}));
         r.engineAttention = StringOr(root.Path({"engine", "attention"}));
         r.engineInt8 = StringOr(root.Path({"engine", "int8_path"}));
         r.vaePrecision = StringOr(root.Path({"vae", "precision"}), "bf16") == "fp16" ? "fp16" : "bf16";
@@ -380,6 +382,14 @@ namespace srup_app
         o = limits.options;
         if (r.hasOverlap) r.overlap = limits.overlap;
         return true;
+    }
+
+    Tiling TilingOf(RecordSettings const& r, Tiling now)
+    {
+        auto begins = [&](char const* name) { return r.tilingName.rfind(name, 0) == 0; };
+        if (begins("whole")) return Tiling::Fitted;
+        if (begins("fitted-area")) return r.modelVariant == "Flash" || now == Tiling::FittedTiles ? Tiling::FittedTiles : Tiling::Fitted;
+        return begins("fitted") ? Tiling::Fitted896 : Tiling::Grid1024;
     }
 
     std::string Sha256OfFile(std::wstring const& path)

@@ -1593,6 +1593,28 @@ srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32
     });
 }
 
+srup_status srup_engine_whole_fits_now(const srup_engine* e, int32_t width, int32_t height, int32_t scale, int32_t* fits) {
+    return api_guard([&] {
+        if (!e || !fits) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine or fits is null");
+        if (scale != 1 && scale != 2 && scale != 4) throw ApiError(SRUP_E_INVALID_ARGUMENT, "scale must be 1, 2 or 4");
+        *fits = 0;
+        if (e->tinfo.variant != SRUP_VARIANT_FLASH || !whole_within_limits(width, height, scale)) return SRUP_OK;
+        const bool fused = e->int8 == 1;
+        const uint64_t work = whole_device_bytes(e->slots[0]->up->transformer()->info(), width, height, scale, fused,
+                                                 e->vinfo.vae_layout == SRUP_VAE_TAEF1);
+        for (const auto& sl : e->slots) {
+            uint64_t free = 0;
+            if (!card_free_bytes(sl->device, &free)) continue;
+            // what the engine holds besides the models gives way to the run, or is used by it
+            const uint64_t current = mem_stats(sl->device).current, models = sl->weights + other_bytes(sl->device);
+            const uint64_t held = current > models ? current - models : 0;
+            if (work + (sl->ran ? 0 : run_extra_bytes(fused)) + device_margin_bytes() > free + held) return SRUP_OK;
+        }
+        *fits = 1;
+        return SRUP_OK;
+    });
+}
+
 void srup_run_options_init(srup_run_options* o) {
     if (!o) return;
     std::memset(o, 0, sizeof *o);

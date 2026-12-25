@@ -381,7 +381,9 @@
   <data name="MsgSaveCancelled" xml:space="preserve"><value>Cancelled: {0} was not saved.</value></data>
   <data name="MsgSaveFailed" xml:space="preserve"><value>{0} could not be saved: {1}</value></data>
   <data name="MsgSavedAs" xml:space="preserve"><value>Saved as {0}</value></data>
-  <data name="MsgTilingFitted" xml:space="preserve"><value> Tiles set to Fitted (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTilingFitted" xml:space="preserve"><value> Tiles set to Fitted to the picture (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTilingFittedTiles" xml:space="preserve"><value> Tiles set to Fitted tiles only (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTilingFitted896" xml:space="preserve"><value> Tiles set to Fitted, 0.4.0 and earlier (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
   <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
@@ -482,6 +484,7 @@
   <data name="QueueStateColoring" xml:space="preserve"><value>Coloring</value></data>
   <data name="QueueStateColoringTile" xml:space="preserve"><value>Coloring, tile {0} of {1}</value></data>
   <data name="QueueStateTile" xml:space="preserve"><value>Tile {0} of {1}</value></data>
+  <data name="QueueStateUpscaling" xml:space="preserve"><value>Upscaling</value></data>
   <data name="QueueStateVideo" xml:space="preserve"><value>{0}, {1} x {2}</value></data>
   <data name="QueueStateVideoTooLarge" xml:space="preserve"><value>{0}, {1} x {2}: too large to encode; choose another size</value></data>
   <data name="QueueStateVideoEstimate" xml:space="preserve"><value>{0}, {1} x {2}, about {3} at {4} frames/s</value></data>
@@ -553,6 +556,8 @@
   <data name="RunStatusSaving" xml:space="preserve"><value>Saving {0}…</value></data>
   <data name="RunStatusSkipped" xml:space="preserve"><value>{0}, {1} skipped as too small</value></data>
   <data name="RunStatusStopped" xml:space="preserve"><value>Stopped: {0} of {1} upscaled</value></data>
+  <data name="RunStatusUpscaling" xml:space="preserve"><value>{0}: upscaling</value></data>
+  <data name="RunStatusUpscalingLeft" xml:space="preserve"><value>{0}: upscaling, about {1} left</value></data>
   <data name="RunStatusTile" xml:space="preserve"><value>{0}: tile {1} of {2}</value></data>
   <data name="RunStatusTileLeft" xml:space="preserve"><value>{0}: tile {1} of {2}, about {3} left</value></data>
   <data name="RunStatusVideo" xml:space="preserve"><value>{0}: frame {1} of {2}, {3} frames/s, about {4} left</value></data>
@@ -632,6 +637,7 @@
   <data name="TileCapBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Maximum preview tiles</value></data>
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
+  <data name="TileCountOnePass" xml:space="preserve"><value>One pass</value></data>
   <data name="TilePipelineNote.Text" xml:space="preserve"><value>Encodes and decodes the neighbouring tiles while the model works on one. Same result, about 5-8% faster, 0.3 GB more graphics memory; skipped when that memory is not free.</value></data>
   <data name="TilePipelineSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Overlap tile stages</value></data>
   <data name="TilePipelineSwitch.Header" xml:space="preserve"><value>Overlap tile stages</value></data>
@@ -644,8 +650,10 @@
   <data name="VideoOtherVaePrecision" xml:space="preserve"><value>Started with VAE precision {0}. Set it in Settings &gt; Advanced to continue.</value></data>
   <data name="TilingCombo.Header" xml:space="preserve"><value>Tiles</value></data>
   <data name="TilingFitted.Content" xml:space="preserve"><value>Fitted to the picture (default)</value></data>
+  <data name="TilingFittedTiles.Content" xml:space="preserve"><value>Fitted tiles only</value></data>
   <data name="TilingGrid1024.Content" xml:space="preserve"><value>1024 grid</value></data>
-  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles are 896 to 1152 pixels a side. They speed up upscales by reducing the number of tiles per image.</value></data>
+  <data name="TilingFitted896.Content" xml:space="preserve"><value>Fitted, 0.4.0 and earlier</value></data>
+  <data name="TilingNote.Text" xml:space="preserve"><value>Fitted tiles follow the shape of each picture, so fewer are needed. With Flash, Fitted to the picture upscales the whole picture in one pass when the graphics card has enough memory.</value></data>
   <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>

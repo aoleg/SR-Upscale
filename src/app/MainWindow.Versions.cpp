@@ -38,7 +38,8 @@ namespace winrt::SRUpscale::implementation
             return bytes;
         }
 
-        uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return uint64_t(tiles) * uint64_t(g.tile_width) * uint64_t(g.tile_height) * 6; }
+        // So many tiles of a plan, each taken for as large as they are on average.
+        uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return g.tile_count > 0 ? uint64_t(g.tile_pixels) * 6 / uint64_t(g.tile_count) * uint64_t(tiles) : 0; }
     }
 
     // ---- the versions ------------------------------------------------------------------------------------------

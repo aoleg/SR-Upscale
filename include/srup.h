@@ -476,6 +476,12 @@ SRUP_API srup_status srup_engine_reset_peak(srup_engine* e);
    Other values are returned unchanged. */
 SRUP_API srup_status srup_engine_choose_tiling(const srup_engine* e, int32_t width, int32_t height, int32_t scale,
                                                srup_tiling requested, srup_tiling* out);
+/* Whether SRUP_TILING_WHOLE would find its working memory free at the moment, on every device of the engine: *fits is 0
+   when other programs hold too much of it. On Windows srup_engine_run seldom refuses then: Windows makes room by moving
+   their memory out, and all of them crawl. 1 also when the driver does not say (NVML). The figures are at most half a
+   second old, so this can be asked for every picture of a list. Added with API version 10. */
+SRUP_API srup_status srup_engine_whole_fits_now(const srup_engine* e, int32_t width, int32_t height, int32_t scale,
+                                                int32_t* fits);
 
 typedef struct srup_tile_result {
     uint32_t size;

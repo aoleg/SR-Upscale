@@ -62,6 +62,8 @@
     X(srup_engine_get_device_count)                                                                                    \
     X(srup_engine_get_device_memory)                                                                                   \
     X(srup_engine_reset_peak)                                                                                          \
+    X(srup_engine_choose_tiling)                                                                                       \
+    X(srup_engine_whole_fits_now)                                                                                      \
     X(srup_run_options_init)                                                                                           \
     X(srup_engine_run)                                                                                                 \
     X(srup_record_extra_init)                                                                                          \

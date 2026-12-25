@@ -913,6 +913,7 @@ namespace srup_app
                 sv::F0Settings fs;
                 fs.creativity = spec.creativity;
                 fs.overlap = spec.overlap;
+                fs.tiling = SRUP_TILING_AREA; // whatever Tiles says for pictures, and never a frame in one pass
                 std::unique_ptr<sv::FrameProcessor> processor = MakeProcessor(m_engine, std::move(fs));
                 sv::JobSpec js;
                 js.source = spec.source;

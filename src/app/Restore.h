@@ -34,14 +34,13 @@ namespace srup_app
         UpscaleOptions options;                  // every field the record holds; the rest keep their defaults
         bool hasOverlap = false;
         double overlap = 0.25;
-        // The tile plan: "upscale.tiling" ("fitted-896-1152", "grid1024"); a record without it (before record 1.1)
-        // was made with the 1024 grid. tilingName: as recorded, "" when absent.
-        Tiling tiling = Tiling::Grid1024;
+        // The tile plan as recorded, "upscale.tiling" or that of 16x's first pass, "" when absent (TilingOf).
         std::string tilingName;
         std::string sourceName, sourceSha256;    // the original
         std::string modelName, modelFingerprint; // the checkpoint that made it
         std::string modelPrecision;              // "bf16", "int8-convrot"
         std::string modelGeneration;             // "A", "B"
+        std::string modelVariant;                // "4B", "Flash"
         std::string engineAttention, engineInt8; // shown, not applied (they are about the machine)
         // The VAE's arithmetic, "fp16" or "bf16" ("vae.precision", record 1.2): it changes the pixels, so it is
         // restored like the tile plan. A record without it was made with the BF16 VAE, the only one before.
@@ -57,6 +56,10 @@ namespace srup_app
     };
     // False when a required field is missing (the engine's reader has checked the rest).
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);
+
+    // The setting that makes the record's tiles again, when it is `now`. A record without a plan (before record 1.1) was made
+    // with the 1024 grid; "Fitted to the picture" and "Fitted tiles only" are the same but for Flash.
+    Tiling TilingOf(RecordSettings const& r, Tiling now);
 
     // Lower-case hex SHA-256 of a file's bytes (Windows CNG), or "" when it cannot be read.
     std::string Sha256OfFile(std::wstring const& path);

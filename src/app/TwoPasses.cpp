@@ -129,7 +129,7 @@ namespace srup_app
             rgb = BlurRgb8(rgb, w, h, kBetweenBlur);
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
             rgb = {};
-            return input ? EngineJob::Create(api, input, js, error, first) : nullptr;
+            return input ? EngineJob::Create(api, input, js, error, first, first->Chooser()) : nullptr;
         }
         catch (std::bad_alloc const&)
         {
