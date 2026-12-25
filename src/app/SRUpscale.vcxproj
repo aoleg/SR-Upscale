@@ -359,29 +359,30 @@
   <Target Name="SrupReportVideoModule" BeforeTargets="ClCompile">
     <Message Importance="high" Condition="'$(SrupHaveVideoModule)' != 'true'" Text="SRUpscale: no video module in $(SrupVideoBuildDir) or no FFmpeg in $(SrupFFmpegBinDir); run build.cmd. Video items will use the test backend." />
   </Target>
-  <!-- The colour models for Restore colors (ColorRestore.h) go into color\ beside the application, which looks for them
-       there; build-app.cmd then mirrors them into RELEASE\res\color\ with the rest. -->
+  <!-- What the application looks for beside itself (build-app.cmd puts the same into RELEASE\res\). In color\ the small model
+       that tells Auto whether a photo is faded (ColorRestore.h); with the earlier colour methods all of them. -->
   <Target Name="SrupCopyColorModels" AfterTargets="Build">
     <ItemGroup>
-      <SrupColorModel Include="$(MSBuildThisFileDirectory)..\..\assets\color\*.safetensors" />
+      <SrupColorModel Condition="'$(SRUP_OLD_COLOR)' != '1'" Include="$(MSBuildThisFileDirectory)..\..\assets\color\faded-prints-1.safetensors" />
+      <SrupColorModel Condition="'$(SRUP_OLD_COLOR)' == '1'" Include="$(MSBuildThisFileDirectory)..\..\assets\color\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupColorModel)" DestinationFolder="$(OutDir)color\" SkipUnchangedFiles="true" />
   </Target>
-  <!-- The colorizers (Colorize.h, 435 MiB each, git-ignored like every large model) go into colorize\ the same way. -->
-  <Target Name="SrupCopyColorizers" AfterTargets="Build">
+  <!-- Of the earlier methods too: the colorizers (Colorize.h, 435 MiB each) go into colorize\ and the LoRA adapters (Adapters.h,
+       about 300 MB each) into adapters\, both git-ignored like every large model. -->
+  <Target Name="SrupCopyColorizers" AfterTargets="Build" Condition="'$(SRUP_OLD_COLOR)' == '1'">
     <ItemGroup>
       <SrupColorizer Include="$(MSBuildThisFileDirectory)..\..\assets\colorize\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupColorizer)" DestinationFolder="$(OutDir)colorize\" SkipUnchangedFiles="true" />
   </Target>
-  <!-- The colour adapters (Adapters.h, about 300 MB each, git-ignored too) go into adapters\ the same way. -->
-  <Target Name="SrupCopyAdapters" AfterTargets="Build">
+  <Target Name="SrupCopyAdapters" AfterTargets="Build" Condition="'$(SRUP_OLD_COLOR)' == '1'">
     <ItemGroup>
       <SrupAdapter Include="$(MSBuildThisFileDirectory)..\..\assets\adapters\*.safetensors" />
     </ItemGroup>
     <Copy SourceFiles="@(SrupAdapter)" DestinationFolder="$(OutDir)adapters\" SkipUnchangedFiles="true" />
   </Target>
-  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each, git-ignored for now) go into signals\ the same way. -->
+  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each). Styles are never shipped: they are downloads. -->
   <Target Name="SrupCopySignals" AfterTargets="Build">
     <ItemGroup>
       <SrupSignal Include="$(MSBuildThisFileDirectory)..\..\assets\signals\*.safetensors" />

@@ -48,9 +48,14 @@ add_subdirectory(src/cli)
 # and the models folder.
 set(SRUP_RELEASE_DIR "" CACHE PATH "Folder to fill with the release files; empty for none")
 if(SRUP_RELEASE_DIR)
-    # the colorizers (435 MiB each, git-ignored like every large model): copied when the checkout has them
+    # the built-in colour models: the one that tells Auto whether a photo is faded; for comparison also those that restore
+    # the colours themselves, and the colorizers (435 MiB each, git-ignored like every large model) when the checkout has them
+    set(SRUP_COLOR_COPY copy_if_different "${CMAKE_SOURCE_DIR}/assets/color/faded-prints-1.safetensors")
+    if(SRUP_OLD_COLOR)
+        set(SRUP_COLOR_COPY copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color")
+    endif()
     set(SRUP_COLORIZE_COPY "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/assets/colorize")
+    if(SRUP_OLD_COLOR AND EXISTS "${CMAKE_SOURCE_DIR}/assets/colorize")
         set(SRUP_COLORIZE_COPY COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/colorize" "${SRUP_RELEASE_DIR}/res/colorize")
     endif()
     add_custom_target(release_folder ALL
@@ -59,10 +64,9 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/cublasLt64_${CUDAToolkit_VERSION_MAJOR}.dll"
         # the engine DLL used to sit at the top level; now it is in res\ only
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/srupengine.dll"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res/color"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
-        # the built-in colour-restoration model(s), beside the engine
-        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/color" "${SRUP_RELEASE_DIR}/res/color"
+        COMMAND ${CMAKE_COMMAND} -E ${SRUP_COLOR_COPY} "${SRUP_RELEASE_DIR}/res/color"
         ${SRUP_COLORIZE_COPY}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"
@@ -73,6 +77,7 @@ if(SRUP_RELEASE_DIR)
         VERBATIM)
     add_custom_target(package_release
         COMMAND ${CMAKE_COMMAND} -DSRC=${SRUP_RELEASE_DIR} -DOUT_DIR=${CMAKE_BINARY_DIR}/package
+                -DOLD_COLOR=${SRUP_OLD_COLOR} -DSIGNALS=${CMAKE_SOURCE_DIR}/assets/signals
                 -DNAME=SR-Upscale-${PROJECT_VERSION}-win-x64 -P ${CMAKE_SOURCE_DIR}/cmake/package.cmake
         DEPENDS release_folder
         VERBATIM)

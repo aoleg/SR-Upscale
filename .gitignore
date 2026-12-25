@@ -21,8 +21,9 @@ models/
 *.safetensors
 *.sft
 *.gguf
-# except the built-in colour-restoration model (about 1 MiB, ours)
+# except the built-in colour-restoration models (about 1 MiB each, ours) and signals (1.8 MB each, ours)
 !assets/color/*.safetensors
+!assets/signals/*.safetensors
 
 # Python reference environment and caches
 .venv/
