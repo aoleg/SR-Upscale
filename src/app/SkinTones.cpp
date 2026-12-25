@@ -108,7 +108,7 @@ namespace srup_app
     bool SkinOfPicture::Same(Asked const& a, Asked const& b)
     {
         return a.level == b.level && SamePicture(a, b) && SameColors(a, b) && a.color.keepTint == b.color.keepTint && a.color.contrast == b.color.contrast &&
-               a.color.curve == b.color.curve && a.color.contrasted == b.color.contrasted;
+               a.color.curve == b.color.curve && a.color.contrasted == b.color.contrasted && a.color.strength == b.color.strength;
     }
 
     bool SkinOfPicture::Ready(PostOptions const& post, SkinTones level, bool whole, SkinStep& out)
@@ -213,11 +213,12 @@ namespace srup_app
         }
         if (((!m_map && !m_colorless) || !SameColors(m_seen, asked)))
         {
-            ColorStep color = asked.color; // the colours in full, their contrast left out
+            ColorStep color = asked.color; // the colours in full, whatever their strength, and their contrast left out
             color.keepTint = 0;
             color.contrast = 0;
             color.curve = nullptr;
             color.contrasted = nullptr;
+            color.strength = 1;
             FloatImage const image = Colored(color);
             std::vector<uint8_t> bytes(image.px.size());
             for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::lround(std::clamp(image.px[i], 0.0f, 1.0f) * 255.0f));
@@ -229,7 +230,7 @@ namespace srup_app
         }
         m_seen = asked;
         step.correction.size = sizeof(step.correction);
-        if (m_colorless) // black-and-white or toned: there is no colour of skin to correct
+        if (m_colorless || asked.color.strength <= 0) // black-and-white or toned, or made so: there is no colour of skin to correct
         {
             step.correction.state = SRUP_SKIN_NOT_NEEDED;
             return e;

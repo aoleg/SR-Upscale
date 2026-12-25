@@ -1864,10 +1864,11 @@ namespace winrt::SRUpscale::implementation
                                                       w.toned != nullptr);
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         bool const colorized = post.color.Colors() && post.color.colorize;
+        bool const recolored = Painted(w) && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
-                                         : Painted(w) ? PaintRecordJson(*w.painted, PaintSeesGrey(w, w.painted->info) ? nullptr : &o.contrast, w.toned != nullptr)
+                                         : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : 1.0, recolored ? &o.contrast : nullptr, w.toned != nullptr)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
@@ -2174,7 +2175,7 @@ namespace winrt::SRUpscale::implementation
         ColorKind const kind = ColorKindOf(o.colorModel);
         if (Painted(w))
         {
-            if (w.painted) AddPaint(post.color, w, w.painted, nullptr, o.contrast);
+            if (w.painted) AddPaint(post.color, w, w.painted, nullptr, o);
             post.waveletLightness = true;
         }
         if (kind == ColorKind::Missing || kind == ColorKind::Restorer || kind == ColorKind::Painter) return post; // not installed: no colour step, and no other model instead
@@ -2399,7 +2400,7 @@ namespace winrt::SRUpscale::implementation
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
-                         std::to_wstring(o.contrast);
+                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength);
             if (work) signature += colors = ColorState(m_current, *work);
             if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})

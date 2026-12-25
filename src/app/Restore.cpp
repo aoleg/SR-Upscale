@@ -313,6 +313,15 @@ namespace srup_app
         }
         // Of a guided colorizer's result: with the colours it made.
         o.contrast = std::clamp(NumberOr(root.Path({"options", "colorize", "contrast"}), UpscaleOptions{}.contrast), 0.0, 1.0);
+        // Recolor strength: of a photo painted from its own colours. The application writes a contrast for these alone; the command
+        // line writes 0 for a black-and-white photo, with the strength it always has.
+        if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->Find("before_upscale") && cz->Find("contrast"))
+        {
+            double const strength = NumberOr(cz->Find("strength"), 1.0);
+            if (o.colorRestore != ColorRestoreMode::Never || NumberOr(cz->Find("contrast"), 0.0) > 0 || strength != 1)
+                r.recolorStrength = int32_t(std::lround(std::clamp(strength, 0.0, 1.0) * 100));
+        }
+        if (r.recolorStrength >= 0) o.recolorStrength = r.recolorStrength;
         // Recover tones (Adapters.h). A record made before it, or with it off, has none.
         if (JsonValue const* t = root.Path({"options", "tone"}); t && t->type == JsonValue::Type::Object)
         {

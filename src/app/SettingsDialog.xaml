@@ -270,6 +270,11 @@
                 <ToggleSwitch x:Name="LoadOnDemandSwitch" x:Uid="LoadOnDemandSwitch" Toggled="OnLoadOnDemandToggled" />
                 <TextBlock x:Uid="LoadOnDemandNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The colours of photos painted from their own ones (Settings.h: recolorStrength) -->
+                <NumberBox x:Name="RecolorStrengthBox" x:Uid="RecolorStrengthBox" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" Width="220"
+                           HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValueChanged="OnRecolorStrengthChanged" />
+                <TextBlock x:Uid="RecolorStrengthNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <!-- The Fidelity slider of the options pane (Settings.h: showFidelity); hidden, Fidelity is 0 -->
                 <ToggleSwitch x:Name="ShowFidelitySwitch" x:Uid="ShowFidelitySwitch" Toggled="OnShowFidelityToggled" />
                 <TextBlock x:Uid="ShowFidelityNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"

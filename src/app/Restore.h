@@ -53,6 +53,9 @@ namespace srup_app
         // Restore colors: options.colorRestore, colorModel and keepTint hold the record's; the weight it applied to the
         // picture (information only, -1 when the record has none: off, or made before colour restoration).
         double colorWeight = -1;
+        // Recolor strength, 0..100; -1 when the record says nothing of it: not painted, or painted from a black-and-white copy, which
+        // is always at full strength.
+        int32_t recolorStrength = -1;
     };
     // False when a required field is missing (the engine's reader has checked the rest).
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);

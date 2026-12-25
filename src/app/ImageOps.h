@@ -107,14 +107,15 @@ namespace srup_app
         decltype(&srup_restore_apply) restore = nullptr; // set instead of both for a restoration adapter
         std::shared_ptr<AdapterFields const> restored;   // for a restoration adapter
         // Set instead of all of these for a photo painted before its upscale: the colours are there, and only the contrast that goes
-        // with them (`curve`, `contrast`) is to come.
+        // with them (`curve`, `contrast`) and their strength are to come.
         decltype(&srup_contrast_apply) contrasted = nullptr;
+        double strength = 1;          // 0..1, of the painted colours, here and laid over the source (Recolor strength)
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
         SkinStep skin;                // after all of these
         bool Colors() const
         {
-            if (contrasted) return curve && contrast > 0;
+            if (contrasted) return (curve && contrast > 0) || strength != 1;
             return weight > 0 && (restore ? restored != nullptr : colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
         }
         bool Active() const { return tone.Active() || Colors() || skin.Active(); }

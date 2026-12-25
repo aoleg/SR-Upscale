@@ -480,7 +480,8 @@ namespace srup_app
     {
         if (color.contrasted)
         {
-            color.contrasted(&color.curve->curve, float(std::clamp(color.contrast, 0.0, 1.0)), 1.0f, rgb, width, height);
+            color.contrasted(color.curve ? &color.curve->curve : nullptr, float(std::clamp(color.contrast, 0.0, 1.0)),
+                             float(std::clamp(color.strength, 0.0, 1.0)), rgb, width, height);
             return;
         }
         size_t const n = size_t(width) * height;
@@ -517,7 +518,7 @@ namespace srup_app
         if (share < 1) original.assign(rgb, rgb + n * 3);
         srup_colorize_apply_options co{};
         co.size = sizeof(co);
-        co.strength = 1.0f;
+        co.strength = float(std::clamp(color.strength, 0.0, 1.0));
         co.curve = color.curve ? &color.curve->curve : nullptr;
         co.contrast = float(std::clamp(color.contrast, 0.0, 1.0));
         co.x = place.x;

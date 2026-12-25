@@ -988,7 +988,7 @@ namespace winrt::SRUpscale::implementation
                 auto const made = w.fields.find(pass.key);
                 if (made == w.fields.end() || (second && pass.adapter->info.kind == SRUP_ADAPTER_TONE)) continue; // the first pass has the tones
                 fields += std::to_wstring(reinterpret_cast<uintptr_t>(made->second.get())) + L",";
-                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[pass.key], o.contrast);
+                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[pass.key], o);
                 else if (pass.adapter->info.kind == SRUP_ADAPTER_GUIDED)
                 {
                     color.grey = true; // its colours, as the overlay below, on the photo's tones alone
@@ -1014,7 +1014,7 @@ namespace winrt::SRUpscale::implementation
             pending = passing || (adapter && w.overlayPending);
             if (color.Active())
                 key = place + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get())) + L"|" + std::to_wstring(color.weight) + L"|" +
-                      std::to_wstring(color.keepTint) + L"|" + fields + L"|" + std::to_wstring(color.contrast) + L"|" +
+                      std::to_wstring(color.keepTint) + L"|" + fields + L"|" + std::to_wstring(color.contrast) + L"," + std::to_wstring(color.strength) + L"|" +
                       std::to_wstring(color.tone.highlights) + L"|" + std::to_wstring(color.tone.shadows) + (color.skin.Active() ? L"|" + color.skin.Key() : L"");
             else if (second) key = place;
         }

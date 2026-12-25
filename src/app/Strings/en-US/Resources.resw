@@ -291,6 +291,9 @@
   <data name="ModelScaleFallback" xml:space="preserve"><value>{0} is not available with this model; using 2x.</value></data>
   <data name="LoadOnDemandNote.Text" xml:space="preserve"><value>Loads the model with the first file instead of at startup. Until then, almost no graphics memory is used.</value></data>
   <data name="LoadOnDemandSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Load the model on demand</value></data>
+  <data name="RecolorStrengthBox.Header" xml:space="preserve"><value>Recolor strength</value></data>
+  <data name="RecolorStrengthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recolor strength</value></data>
+  <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones. 0: black-and-white, 100: full strength. Does not affect black-and-white photos.</value></data>
   <data name="ShowFidelityNote.Text" xml:space="preserve"><value>Adds the Fidelity slider, which blends the enlarged original into the result. While it is hidden, Fidelity is 0.</value></data>
   <data name="ShowFidelitySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show Fidelity</value></data>
   <data name="ShowFidelitySwitch.Header" xml:space="preserve"><value>Show Fidelity</value></data>
@@ -381,6 +384,7 @@
   <data name="MsgTilingFittedTiles" xml:space="preserve"><value> Tiles set to Fitted tiles only (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingFitted896" xml:space="preserve"><value> Tiles set to Fitted, 0.4.0 and earlier (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgRecolorStrength" xml:space="preserve"><value> Recolor strength set to {0} (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
   <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
   <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files skipped: another file in their folder has the same result name (see the queue).</value></data>

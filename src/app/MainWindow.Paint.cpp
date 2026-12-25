@@ -2,7 +2,7 @@
 // once, small, after Recover tones when that is on. Its colours are laid on the photo's black-and-white copy, the job is made of that,
 // and the tiles run with an adapter of their own (SRUP_ADAPTER_UPSCALE) that fits the colours to the borders of things. The
 // job holds the broad colours at the painted ones. So the colours are there with the upscale, and nothing follows it but the
-// contrast that goes with them, which is instant.
+// contrast that goes with them and, for a photo painted from its own colours, their strength (Recolor strength): both instant.
 //
 // The viewer lays the painted colours over the source as soon as the pass is done (SyncAfterSource), and the tiles over that.
 //
@@ -75,12 +75,17 @@ namespace winrt::SRUpscale::implementation
 
     // What a painting adapter gave, put into the colour step of what is shown or saved. `overlay`: its colours, for the source; nullptr
     // for the upscale, which has them.
-    void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, double contrast)
+    void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, UpscaleOptions const& o)
     {
-        if (contrast > 0 && !PaintSeesGrey(w, paint->info)) color.curve = paint, color.contrast = contrast;
+        // Shown a photo's own colours, a signal makes them stronger than they were; from a black-and-white copy it does not.
+        if (!PaintSeesGrey(w, paint->info))
+        {
+            if (o.contrast > 0) color.curve = paint, color.contrast = o.contrast;
+            color.strength = o.recolorStrength / 100.0;
+        }
         if (!overlay)
         {
-            if (color.curve) color.contrasted = Ctx().engine.srup_contrast_apply;
+            if (color.curve || color.strength != 1) color.contrasted = Ctx().engine.srup_contrast_apply;
             return;
         }
         color.grey = true;

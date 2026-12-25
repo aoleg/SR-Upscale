@@ -429,7 +429,7 @@ namespace winrt::SRUpscale::implementation
         static bool Painted(Version const& v) { return v.job && !v.paintId.empty(); }
         bool PaintedFromGrey(ItemWork& w);
         bool PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter);
-        void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, double contrast);
+        void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, srup_app::UpscaleOptions const& o);
         std::wstring SignalFolder() const;
         std::wstring StyleFolder() const;
         void RenewColorChoice(); // once: a choice of an earlier version

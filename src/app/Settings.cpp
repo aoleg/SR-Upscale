@@ -76,6 +76,7 @@ namespace srup_app
         if (static_cast<int>(options.skinTones) < 0 || static_cast<int>(options.skinTones) > 4) options.skinTones = SkinTones::Auto;
         options.keepTint = SnapToStep(options.keepTint, 0.0, 1.0, 0.05);
         options.contrast = SnapToStep(options.contrast, 0.0, 1.0, 0.05);
+        options.recolorStrength = std::clamp(options.recolorStrength, 0, 100);
         options.toneHighlights = SnapToStep(options.toneHighlights, 0.0, 1.5, 0.05);
         options.toneShadows = SnapToStep(options.toneShadows, 0.0, 1.5, 0.05);
         // A colour model's id is what the engine reads from its file (at most 63 characters): letters, digits, . _ -
@@ -257,6 +258,7 @@ namespace srup_app
         kv("color_model", s.options.colorModel);
         kd("keep_tint", s.options.keepTint);
         kd("contrast", s.options.contrast);
+        ki("recolor_strength", s.options.recolorStrength);
         kv("skin_tones", SkinTonesKey(s.options.skinTones));
         kb("tone", s.options.tone);
         kd("tone_highlights", s.options.toneHighlights);
@@ -366,6 +368,7 @@ namespace srup_app
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "contrast" && ParseDouble(v, d)) s.options.contrast = d;
+            else if (key == "recolor_strength" && ParseInt(v, i)) s.options.recolorStrength = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100));
             else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;

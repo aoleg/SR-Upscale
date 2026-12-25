@@ -223,6 +223,12 @@ namespace winrt::SRUpscale::implementation
         if (vaePrecision != s.vaePrecision) vaeNote = std::wstring(StrF(L"MsgVaePrecision", {VaePrecisionLabel(r.vaePrecision)}));
         s.vaePrecision = vaePrecision;
 
+        // The same for the strength of a recoloured photo's colours; a record that says nothing of it leaves the setting alone.
+        std::wstring strengthNote;
+        if (r.recolorStrength < 0) s.options.recolorStrength = before.recolorStrength;
+        else if (s.options.recolorStrength != before.recolorStrength)
+            strengthNote = std::wstring(StrF(L"MsgRecolorStrength", {std::to_wstring(s.options.recolorStrength)}));
+
         // The model: the same file by fingerprint, else one of the same name and precision.
         int32_t match = -1;
         for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
@@ -297,7 +303,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + modelNote + methodNote + colorNote + toneNote + toneOther + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))

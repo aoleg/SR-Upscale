@@ -82,6 +82,8 @@ namespace winrt::SRUpscale::implementation
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
         VersionsBox().Value(s.earlierVersions);
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
+        RecolorStrengthBox().NumberFormatter(MakeValueFormatter(0));
+        RecolorStrengthBox().Value(s.options.recolorStrength);
         ShowFidelitySwitch().IsOn(s.showFidelity);
         CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
@@ -1042,6 +1044,18 @@ namespace winrt::SRUpscale::implementation
             self->ShowOverlap();
             self->m_loading = false;
         });
+    }
+
+    void SettingsDialog::OnRecolorStrengthChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        double const v = e.NewValue();
+        if (!std::isfinite(v))
+        {
+            box.Value(Ctx().settings.options.recolorStrength);
+            return;
+        }
+        Ctx().settings.options.recolorStrength = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 100);
     }
 
     void SettingsDialog::OnVersionsChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
