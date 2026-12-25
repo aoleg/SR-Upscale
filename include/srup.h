@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 10 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 11 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
@@ -41,7 +41,8 @@ extern "C" {
                                  srup_engine_set_upscale_adapter, srup_job_hold_colors, srup_contrast_apply);
                               10: tiles fitted by area (SRUP_TILING_AREA), the default of srup_job_settings_init together with
                                  an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it;
-                                 LoRA adapters that paint (srup_adapter_info.variant, .pass_input) */
+                                 LoRA adapters that paint (srup_adapter_info.variant, .pass_input);
+                              11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -964,6 +965,77 @@ SRUP_API srup_status srup_restore_apply(const float* fields, int32_t field_w, in
    and 1 the values stay as they are. No GPU. (API version 9) */
 SRUP_API srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast, float strength, float* rgb,
                                          int32_t width, int32_t height);
+
+/* ---- skin tones -------------------------------------------------------------------------------------------------- */
+/* Skin that is too strong in colour, made calmer in a finished picture (API version 11). A small network finds the skin once
+   per picture (srup_skin_find; a CUDA device, a few hundredths of a second, about 14 MB of weights, and 0.25 GB of working memory
+   only during the call); its colour is measured (srup_skin_measure) and corrected (srup_skin_apply) on the CPU, whenever the
+   picture's colours or the level change. CIELAB a* and b* of skin are scaled down, lightness never changes, and pixels away from
+   skin stay as they are. */
+
+typedef struct srup_skin_model srup_skin_model;
+
+/* Loads the finder (safetensors with metadata srup.kind "skin-finder", 7 MB). device: a CUDA device index (the CPU is not
+   supported: SRUP_E_UNSUPPORTED_SETTING for -1). It must be destroyed before srup_device_release(device).
+   SRUP_E_UNSUPPORTED_FILE for another kind of file. */
+SRUP_API srup_status srup_skin_model_load(const wchar_t* path, int32_t device, srup_skin_model** out);
+SRUP_API void srup_skin_model_destroy(srup_skin_model* m);
+
+/* Where a picture has skin: a map of at most 1024 pixels on its long side. */
+typedef struct srup_skin_map srup_skin_map;
+typedef struct srup_skin_map_info {
+    uint32_t size;
+    int32_t width, height;
+    float surest_face; /* 0..1: how sure the finder is of the likeliest face */
+    float agreement;   /* 0..1: of its two looks at the picture, through larger and smaller windows, on the skin */
+    int32_t windows, batch; /* of the call that made it, and how many at a time */
+    uint64_t working_bytes; /* its memory on the device, beside the weights */
+    float milliseconds;
+} srup_skin_map_info;
+SRUP_API void srup_skin_map_info_init(srup_skin_map_info* info);
+
+/* rgb: interleaved float RGB (sRGB, 0..1; values outside are clamped), the whole finished picture at any size (a copy of 1024
+   pixels on the long side is enough). One call at a time per model. The map belongs to the caller (srup_skin_map_destroy) and
+   is good for the picture at every size, and after a change of its colours. */
+SRUP_API srup_status srup_skin_find(srup_skin_model* m, const float* rgb, int32_t width, int32_t height, srup_skin_map** out);
+SRUP_API void srup_skin_map_destroy(srup_skin_map* map);
+SRUP_API srup_status srup_skin_map_get_info(const srup_skin_map* map, srup_skin_map_info* out);
+/* How sure the finder is of skin, width x height bytes (0..255). */
+SRUP_API srup_status srup_skin_map_get_pixels(const srup_skin_map* map, uint8_t* pixels, size_t count);
+
+typedef enum srup_skin_level {
+    SRUP_SKIN_OFF = 0,
+    SRUP_SKIN_AUTO = 1, /* only what is above the natural strength of skin, and only where a face is seen clearly */
+    SRUP_SKIN_LOW = 2,  /* these take a share of the strength above that of calm skin, on any skin found */
+    SRUP_SKIN_MEDIUM = 3,
+    SRUP_SKIN_HIGH = 4
+} srup_skin_level;
+
+typedef enum srup_skin_state {
+    SRUP_SKIN_NONE = 0,       /* no skin found (or too little) */
+    SRUP_SKIN_NO_FACE = 1,    /* Auto: skin, but no clear face; nothing is corrected */
+    SRUP_SKIN_NOT_NEEDED = 2, /* its colour is not too strong */
+    SRUP_SKIN_CORRECTED = 3
+} srup_skin_state;
+
+typedef struct srup_skin_correction {
+    uint32_t size;
+    int32_t level;  /* srup_skin_level */
+    int32_t state;  /* srup_skin_state: srup_skin_apply changes the picture only with SRUP_SKIN_CORRECTED */
+    int32_t pixels; /* of skin, measured in the copy of 1024 pixels */
+    float lightness, hue, chroma; /* their medians: L*, degrees, C* */
+    float factor;   /* Auto: what the chroma of skin is multiplied with */
+} srup_skin_correction;
+SRUP_API void srup_skin_correction_init(srup_skin_correction* c); /* off */
+
+/* Measures the skin of the picture as it is before the correction, and says what is to be done. rgb: the whole picture as for
+   srup_skin_find, at any size. No GPU. */
+SRUP_API srup_status srup_skin_measure(const srup_skin_map* map, const float* rgb, int32_t width, int32_t height, int32_t level,
+                                       srup_skin_correction* out);
+/* Corrects interleaved float RGB in place: width x height pixels at (x, y) of a picture of full_width x full_height (0 and 0:
+   the whole picture). Pieces get the same pixels as the whole picture. No GPU. */
+SRUP_API srup_status srup_skin_apply(const srup_skin_map* map, const srup_skin_correction* c, float* rgb, int32_t width,
+                                     int32_t height, int32_t x, int32_t y, int32_t full_width, int32_t full_height);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

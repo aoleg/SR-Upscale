@@ -53,6 +53,10 @@ add_library(srup_engine STATIC
     api_adapter.cpp
     color_restore.cpp
     color_restore_kernels.cu
+    api_skin.cpp
+    skin_tones.cpp
+    skin_finder.cpp
+    skin_finder_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp

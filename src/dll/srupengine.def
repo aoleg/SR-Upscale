@@ -99,6 +99,16 @@ EXPORTS
     srup_restore_apply_options_init
     srup_restore_apply
     srup_contrast_apply
+    srup_skin_model_load
+    srup_skin_model_destroy
+    srup_skin_map_info_init
+    srup_skin_find
+    srup_skin_map_destroy
+    srup_skin_map_get_info
+    srup_skin_map_get_pixels
+    srup_skin_correction_init
+    srup_skin_measure
+    srup_skin_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json
