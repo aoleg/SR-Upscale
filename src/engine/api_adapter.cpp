@@ -9,6 +9,7 @@
 #include "api_internal.h"
 #include "cielab.h"
 #include "colorize_apply.h"
+#include "cut_pixel.h"
 #include "parallel.h"
 
 using namespace srup;
@@ -37,7 +38,6 @@ srup_adapter_info checked(const srup_adapter_info* info, bool one_pass) {
 }
 
 bool between(double v, double lo, double hi) { return v >= lo && v <= hi; }
-float unit(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 ToneNumbers tone_numbers(const srup_adapter_info& i) {
     const float* n = i.numbers;
@@ -303,10 +303,12 @@ srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast,
         parallel_strided(height, static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)), [&](int y) {
             float* p = rgb + static_cast<size_t>(y) * width * 3;
             for (int x = 0; x < width; ++x, p += 3) {
+                const CutPixel in(p);
                 float fy, a, b;
-                lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
-                srgb_from_lab(curved ? curve_fy(c, fy) : fy, a * strength, b * strength, p);
-                if (strength == 0.0f) p[0] = p[2] = p[1];  // neutral to the last bit
+                lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
+                srgb_from_lab_open(curved ? curve_fy(c, fy) : fy, a * strength, b * strength, p);
+                if (strength == 0.0f) p[0] = p[1] = p[2] = p[1] + in.mean_rest();  // neutral to the last bit
+                else in.add_rest(p, strength);
             }
         });
         return SRUP_OK;

@@ -340,10 +340,10 @@ namespace srup_app
         // The finished result in bands of rows, each composed with the operations' margin above and below; `band(y0, y1, image, top)`
         // gets the rows y0..y1, `image`'s first row being `top`. A few bands at once: it is called from several threads.
         template <class Band>
-        EngineError ComposeBands(EngineJob const& job, PostOptions const& post, Band const& band, srup_cancel* cancel)
+        EngineError ComposeBands(EngineJob const& job, PostOptions const& post, Band const& band, srup_cancel* cancel, int32_t reach = 0)
         {
             srup_grid const& g = job.Grid();
-            int32_t const margin = OperationsMargin(post);
+            int32_t const margin = OperationsMargin(post) + reach;
             constexpr int32_t kBand = 512, kAtOnce = 4;
             auto compose = [&](int32_t y0) {
                 int32_t const y1 = std::min(g.output_height, y0 + kBand);
@@ -498,6 +498,11 @@ namespace srup_app
                 }
             },
             cancel);
+    }
+
+    EngineError ComposeFloat(EngineJob const& job, PostOptions const& given, int32_t reach, FloatBand const& band, srup_cancel* cancel)
+    {
+        return ComposeBands(job, PostOf(job, given), band, cancel, reach);
     }
 
     EngineError ComposeReduced(EngineJob const& job, PostOptions const& given, int32_t longest, FloatImage& out)

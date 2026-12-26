@@ -14,6 +14,7 @@
 #include "Grey.h"
 #include "ImageInfo.h"
 #include "MemoryCheck.h"
+#include "PhotoEdits.h"
 #include "Report.h"
 #include "TwoPasses.h"
 
@@ -391,8 +392,21 @@ namespace winrt::SRUpscale::implementation
                 if (!wanted) paintId.clear();
                 else if (!paintId.empty() && tiles && (tiles->scales & (js.scale == 1 ? SRUP_SCALE_X1 : js.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4)))
                     std::copy(std::begin(tiles->id), std::end(tiles->id), js.upscale_adapter);
-                EngineImage const seen = greyed ? GreyImage(api, input, error) : input;
+                InputEdits edits;
+                edits.grey = greyed;
+                EngineImage seen;
+                try
+                {
+                    seen = EditedInput(api, SourceOf(api, source, input, options, automatic ? automatic->measures : PictureMeasures{}, automatic ? automatic->alpha : nullptr),
+                                       edits, error);
+                }
+                catch (std::bad_alloc const&)
+                {
+                    error.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                    error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+                }
                 if (seen) job = EngineJob::Create(api, seen, js, error, nullptr, chooser);
+                if (job) job->SetEdited(edits.Any());
             };
             if (source && still &&
                 still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
@@ -427,6 +441,7 @@ namespace winrt::SRUpscale::implementation
                     flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
                     OverWhite(flattened.data(), alpha.data(), alpha.size());
                     rgb = flattened.data();
+                    automatic->alpha = std::make_shared<std::vector<uint8_t> const>(std::move(alpha));
                 }
                 automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
                 InputPlan const placed = PlanInput(size, options);
@@ -523,6 +538,7 @@ namespace winrt::SRUpscale::implementation
             w.plan = automatic->plan;
             w.bw = automatic->bw;
             w.measures = automatic->measures;
+            w.alpha = automatic->alpha;
         }
         if (w.skipped)
         {
@@ -1907,37 +1923,42 @@ namespace winrt::SRUpscale::implementation
                 if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
                 skinFailed = !skin.Make(post).Ok();
                 if (skin.Wanted() && !skinFailed) options = WithSkinRecord(options, skin.level, post.color.skin);
-                e = ComposeResult(*job, post, rgb);
+                // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
+                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose. Not when a
+                // colorizer has given the picture new colours.
+                bool toGrey = false;
+                if (greyAsGrey)
+                {
+                    srup_image const* const src = source.get();
+                    int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
+                    toGrey = knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3);
+                }
                 int32_t width = job->Grid().output_width, height = job->Grid().output_height;
+                // Of a photo that something edited, before the upscale or after it, this too is made of the result in float.
+                bool const edited = job->Edited() || post.color.Active();
+                std::vector<uint8_t> grey;
+                if (edited) e = ComposeEdited(*job, post, bucket, toGrey, width, height, toGrey ? grey : rgb);
+                else e = ComposeResult(*job, post, rgb);
                 if (e.Ok() && bucket.w > 0)
                 {
-                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h)
+                    if (!edited && (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h))
                     {
                         rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
                         width = int32_t(bucket.w);
                         height = int32_t(bucket.h);
                     }
                     // The result is exactly the bucket, or nothing is written.
-                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() != size_t(width) * height * 3)
+                    if (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h || rgb.size() + grey.size() * 3 != size_t(width) * height * 3)
                     {
                         e.status = SRUP_E_INTERNAL;
                         e.message = "the result is not the size of its bucket";
                     }
                 }
-                // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
-                // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose. Not when a
-                // colorizer has given the picture new colours.
-                std::vector<uint8_t> grey;
-                if (e.Ok() && greyAsGrey)
+                if (e.Ok() && toGrey && !edited)
                 {
-                    srup_image const* const src = source.get();
-                    int32_t const sw = api.srup_image_width(src), sh = api.srup_image_height(src);
-                    if (knownBw >= 0 ? knownBw == 1 : IsBlackAndWhite(api.srup_image_rgb8(src), sw, sh, size_t(sw) * 3))
-                    {
-                        LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
-                        rgb.clear();
-                        rgb.shrink_to_fit();
-                    }
+                    LumaFromRgb(rgb.data(), width, height, size_t(width) * 3, grey);
+                    rgb.clear();
+                    rgb.shrink_to_fit();
                 }
                 if (e.Ok()) // every result carries the record: PNG in a text chunk, JPEG and WebP in the XMP packet
                 {
@@ -2224,7 +2245,7 @@ namespace winrt::SRUpscale::implementation
             if (chroma == w.chroma.end())
             {
                 EngineError failed;
-                EngineImage const seen = w.toned ? HealedImage(Ctx().engine, w.input, w.toned, 1, 1, failed) : w.input;
+                EngineImage const seen = w.toned ? HealedImage(Ctx().engine, w.input, w.toned, failed) : w.input;
                 ChromaMap made = seen ? m_colorizers->Predict(colorizer, device, seen.get()) : nullptr;
                 if (!made) return post;
                 chroma = w.chroma.emplace(key, std::move(made)).first;
@@ -2317,7 +2338,7 @@ namespace winrt::SRUpscale::implementation
                std::string colorizer, std::string key, Engine::Fields tone, int32_t device, double residue, EngineImage input) -> fire_and_forget {
                 co_await resume_background();
                 EngineError failed;
-                EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, 1, 1, failed) : input;
+                EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, failed) : input;
                 ChromaMap chroma = seen ? colorizers->Predict(colorizer, device, seen.get()) : nullptr;
                 if (residue < 0)
                 {

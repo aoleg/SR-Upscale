@@ -47,6 +47,10 @@ namespace srup_app
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel = nullptr);
+    // The same in float, in bands: band(y0, y1, image, top) gets the rows y0..y1 of the result, and `reach` more above and below them
+    // where there are any; `top` is the first row of `image`. Not cut to 0..1. From several threads, a few bands at once.
+    using FloatBand = std::function<void(int32_t y0, int32_t y1, FloatImage const& image, int32_t top)>;
+    EngineError ComposeFloat(EngineJob const& job, PostOptions const& post, int32_t reach, FloatBand const& band, srup_cancel* cancel = nullptr);
 
     // The same no longer than `longest` on its long side, each pixel the average of those it covers; a smaller result as it is. In bands:
     // the whole one is never in memory. And of 8-bit RGB (rows of width * 3 bytes).

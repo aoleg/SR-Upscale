@@ -646,10 +646,11 @@ namespace srup_app
         }
     }
 
-    std::vector<uint8_t> ResizeRgb8(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    // row(y, values): each finished row, dw * 3 values of 0..255, from several threads.
+    template <class Row>
+    static void Resize(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh, Row const& row)
     {
-        std::vector<uint8_t> out(size_t(dw) * dh * 3);
-        if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return out;
+        if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
         Taps const tx = MakeTaps(region.x, region.w, sw, dw);
         Taps const ty = MakeTaps(region.y, region.h, sh, dh);
         // The source rows the vertical pass reads.
@@ -694,9 +695,30 @@ namespace srup_app
                     float const* m = mid.data() + size_t(std::clamp(ty.first[y] + k, 0, sh - 1) - rowLo) * dw * 3;
                     for (size_t i = 0; i < acc.size(); ++i) acc[i] += wt[k] * m[i];
                 }
-                uint8_t* d = out.data() + size_t(y) * dw * 3;
-                for (size_t i = 0; i < acc.size(); ++i) d[i] = static_cast<uint8_t>(std::clamp(std::lround(acc[i]), 0l, 255l));
+                row(y, acc.data());
             }
+        });
+    }
+
+    std::vector<uint8_t> ResizeRgb8(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    {
+        std::vector<uint8_t> out(size_t(dw) * dh * 3);
+        Resize(src, sw, sh, region, dw, dh, [&](int32_t y, float const* values) {
+            uint8_t* d = out.data() + size_t(y) * dw * 3;
+            for (size_t i = 0; i < size_t(dw) * 3; ++i) d[i] = static_cast<uint8_t>(std::clamp(std::lround(values[i]), 0l, 255l));
+        });
+        return out;
+    }
+
+    FloatImage ResizeRgbF(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    {
+        FloatImage out;
+        out.w = dw;
+        out.h = dh;
+        out.px.resize(size_t(dw) * dh * 3);
+        Resize(src, sw, sh, region, dw, dh, [&](int32_t y, float const* values) {
+            float* d = out.Row(y);
+            for (size_t i = 0; i < size_t(dw) * 3; ++i) d[i] = values[i] / 255.0f;
         });
         return out;
     }

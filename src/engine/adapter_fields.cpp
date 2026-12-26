@@ -8,6 +8,7 @@
 
 #include "cielab.h"
 #include "color_hold.h"
+#include "cut_pixel.h"
 #include "parallel.h"
 
 namespace srup {
@@ -375,8 +376,9 @@ void tone_apply(const float* fields, int fw, int fh, float highlights, float sha
                 const ToneTint* tint, float* rgb, const FieldRect& r) {
     if (highlights == 0.0f && shadows == 0.0f) return;
     lay<kToneFields>(fields, fw, fh, rgb, r, [&](float* p, const float* f) {
+        const CutPixel in(p);
         float fy, a, b;
-        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
         const float l = 116.0f * fy - 16.0f;
         const float dark = unit(f[0] * l / 100.0f + f[1]), light = unit(f[2] * l / 100.0f + f[3]);
         if ((dark == 0.0f || highlights == 0.0f) && (light == 0.0f || shadows == 0.0f)) return;  // nothing to change here
@@ -400,10 +402,11 @@ void tone_apply(const float* fields, int fw, int fh, float highlights, float sha
         }
         // a neutral pixel that gets no colour stays neutral to the last bit; the matrices alone leave a* and b* up to 0.005
         const float fy2 = (l2 + 16.0f) / 116.0f;
-        if (p[0] == p[1] && p[1] == p[2] && std::fabs(a) < 0.01f && std::fabs(b) < 0.01f)
-            p[0] = p[1] = p[2] = unit(lin_srgb(lab_finv(fy2)));
+        if (in.neutral() && std::fabs(a) < 0.01f && std::fabs(b) < 0.01f)
+            p[0] = p[1] = p[2] = lin_srgb(lab_finv(fy2));
         else
-            srgb_from_lab(fy2, a, b, p);
+            srgb_from_lab_open(fy2, a, b, p);
+        in.add_rest(p);
     });
 }
 
@@ -500,14 +503,16 @@ void paint_tones(const float* light, int fw, int fh, const RestoreCurve& curve, 
     RestoreCurve back = curve.share(from);
     std::swap(back.x, back.y);
     lay<1>(light, fw, fh, rgb, r, [&](float* p, const float* f) {
+        const CutPixel in(p);
         float fy, a, b;
-        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
         float l = 116.0f * fy - 16.0f;
         if (from > 0.0f) l = on_curve(back, l - from * f[0]);
         l = std::clamp(l + to * (on_curve(curve, l) - l + f[0]), 0.0f, 100.0f);
         fy = (l + 16.0f) / 116.0f;
-        if (p[0] == p[1] && p[1] == p[2]) p[0] = p[1] = p[2] = unit(lin_srgb(lab_finv(fy)));  // neutral to the last bit
-        else srgb_from_lab(fy, a, b, p);
+        if (in.neutral()) p[0] = p[1] = p[2] = lin_srgb(lab_finv(fy));  // neutral to the last bit
+        else srgb_from_lab_open(fy, a, b, p);
+        in.add_rest(p);
     });
 }
 
@@ -824,11 +829,13 @@ void restore_apply(const float* fields, int fw, int fh, const RestoreCurve& curv
     if (weight == 0.0f) return;
     const float tint = weight * (1.0f - keep_tint);
     lay<kRestoreFields>(fields, fw, fh, rgb, r, [&](float* p, const float* f) {
+        const CutPixel in(p);
         float fy, a, b;
-        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
         const float l = 116.0f * fy - 16.0f, l2 = on_curve(curve, l);
         const float a2 = f[0] * l + f[1] * a + f[2] * b + f[3], b2 = f[4] * l + f[5] * a + f[6] * b + f[7];
-        srgb_from_lab((l + weight * (l2 - l) + 16.0f) / 116.0f, a + tint * (a2 - a), b + tint * (b2 - b), p);
+        srgb_from_lab_open((l + weight * (l2 - l) + 16.0f) / 116.0f, a + tint * (a2 - a), b + tint * (b2 - b), p);
+        in.add_rest(p);
     });
 }
 

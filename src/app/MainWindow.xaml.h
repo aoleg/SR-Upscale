@@ -284,7 +284,7 @@ namespace winrt::SRUpscale::implementation
             bool secondFailed = false;                               // the second job could not be made: not again by itself
             // Recover tones comes before the upscale. The job is made for the adapter `toneId` ("": none); until that has made
             // its pass, `toned` is empty, and the job says only which tiles there will be: none is computed (JobWaits). Then
-            // HealJob makes the job anew, of `input` with `toned` laid on as far as `options` say.
+            // HealJob makes the job anew, of the photo as `input` shows it (PhotoEdits.h) with `toned` laid on as far as `options` say.
             std::string toneId;
             srup_app::Engine::Fields toned;
             // The job is of the black-and-white copy of the photo (healed, with Recover tones), for a guided colorizer: its result
@@ -332,6 +332,7 @@ namespace winrt::SRUpscale::implementation
         {
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
             srup_app::EngineImage source; // the file as the engine read it (hash, metadata)
+            std::shared_ptr<std::vector<uint8_t> const> alpha; // and, in Auto, its transparency, when it has any (PhotoSource)
             std::shared_ptr<Healing> healing;
             std::shared_ptr<Healing> second; // 16x: the second pass's job being made, of the first's result
             bool preparing = false;
@@ -366,6 +367,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::InputPlan plan;
             srup_app::BwMeasure bw;
             srup_app::PictureMeasures measures;
+            std::shared_ptr<std::vector<uint8_t> const> alpha;
         };
         std::wstring JobKey() const { return JobKey(m_current); }
         std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)

@@ -7,6 +7,7 @@
 #include "TextFit.h"
 
 #include "AppContext.h"
+#include "PhotoEdits.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -708,8 +709,8 @@ namespace winrt::SRUpscale::implementation
         Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
         Adapters::Entry const* const tiles = healing->job->UpscaleAdapter().empty() ? nullptr : m_adapters->Find(healing->job->UpscaleAdapter());
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
-           EngineImage input, Engine::Fields fields, Engine::Fields paint, std::optional<srup_adapter_info> tiles, double highlights, double shadows,
-           bool grey, bool inputStands) -> fire_and_forget {
+           EngineImage source, EngineImage input, UpscaleOptions options, PictureMeasures measures, std::shared_ptr<std::vector<uint8_t> const> alpha,
+           InputEdits edits, std::optional<srup_adapter_info> tiles, bool inputStands) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             EngineError e;
@@ -718,24 +719,23 @@ namespace winrt::SRUpscale::implementation
             {
                 srup_job_settings js{};
                 api.srup_job_settings_init(&js);
-                EngineImage healed = inputStands ? healing->job->Image() : fields ? HealedImage(api, input, fields, highlights, shadows, e) : input;
-                if (e.Ok() && grey && !inputStands) healed = GreyImage(api, healed, e);
-                if (e.Ok() && paint && !inputStands) healed = paint->drawn ? paint->drawn : PaintedImage(api, healed, *paint, e);
+                EngineImage const seen = inputStands ? healing->job->Image() : EditedInput(api, SourceOf(api, source, input, options, measures, alpha), edits, e);
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
-                js.gentle = paint ? paint->gentle : 0;
-                if (e.Ok()) job = EngineJob::Create(api, healed, js, e, nullptr, healing->job->Chooser());
-                if (e.Ok() && paint) e = job->HoldColors(*paint, tiles ? &*tiles : nullptr);
+                js.gentle = edits.paint ? edits.paint->gentle : 0;
+                if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser());
+                if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
+                if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr);
             }
             catch (std::bad_alloc const&)
             {
                 e.status = SRUP_E_HOST_OUT_OF_MEMORY;
             }
             e.pass = !inputStands;
-            dispatcher.TryEnqueue([weak, id, healing, job, fields, paint, e] {
+            dispatcher.TryEnqueue([weak, id, healing, job, fields = edits.tones, paint = edits.paint, e] {
                 if (auto self = weak.get()) self->OnJobHealed(id, healing, job, fields, paint, e);
             });
-        }(get_weak(), DispatcherQueue(), id, healing, w.input, tones, paint, tiles ? std::optional(tiles->info) : std::nullopt, w.options.toneHighlights, w.options.toneShadows, w.greyed,
-          inputStands);
+        }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
+          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint}, tiles ? std::optional(tiles->info) : std::nullopt, inputStands);
     }
 
     void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job,

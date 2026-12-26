@@ -46,7 +46,8 @@ extern "C" {
                               12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
                                  srup_paint_apply takes the curve;
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
-                                 touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply) */
+                                 touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply);
+                                 the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -622,7 +623,16 @@ typedef struct srup_color_apply_options {
     float keep_tint;  /* 0..1: share of the original's tint (CIELAB a*, b*) given back, lightness corrected anyway */
 } srup_color_apply_options;
 SRUP_API void srup_color_apply_options_init(srup_color_apply_options* o); /* weight 1, keep_tint 0 */
-/* Applies the transform in place to interleaved float RGB (sRGB, 0..1; values outside are clamped), `pixels` pixels
+/* Values below 0 and above 1 in this function, srup_colorize_apply, srup_tone_apply, srup_restore_apply, srup_paint_apply,
+   srup_grain_apply, srup_paint_tones, srup_contrast_apply and srup_skin_apply: a step is calculated on the pixel cut to 0..1, what was
+   cut off is added to its result, and the sum is not cut. So a later step can bring back what an earlier one pushed past an end, and
+   the caller cuts once, before it makes bytes of the values. What was cut off is added to each channel as it is, but: srup_contrast_apply
+   and srup_skin_apply scale its color as they scale the pixel's; srup_colorize_apply adds its mean only; srup_paint_apply takes the mean
+   of the three values as they are first, and this mean is what it cuts. srup_skin_apply still cuts its own result before what was cut
+   off is added. Once cut, the results are, for input inside 0..1, what these functions returned before API version 13, when each of
+   them cut its result; only white is 1 now where srup_color_apply with a weight below 1 or a kept tint gave 0.99999994.
+
+   Applies the transform in place to interleaved float RGB (sRGB, 0..1; values outside: see above), `pixels` pixels
    of 3 floats. Pixel by pixel, so tiles or rows may be done separately and in any order. weight 1 with keep_tint 0
    is the transform itself; otherwise the original and the corrected pixel are mixed in CIELAB. Uses several CPU
    threads; no GPU. */
@@ -728,7 +738,7 @@ typedef struct srup_colorize_apply_options {
     float contrast;
 } srup_colorize_apply_options;
 SRUP_API void srup_colorize_apply_options_init(srup_colorize_apply_options* o); /* strength 1, the whole picture, no curve, contrast 1 */
-/* Colours interleaved float RGB (sRGB, 0..1; values outside are clamped) in place: each pixel keeps its CIELAB
+/* Colours interleaved float RGB (sRGB, 0..1; values outside: see srup_color_apply) in place: each pixel keeps its CIELAB
    lightness (but for the curve) and takes the chroma ab (ab_width x ab_height planes, as srup_colorize_predict writes them) resized
    bilinearly to full_width x full_height (pixel centres aligned, edges clamped). Uses several CPU threads; no GPU. */
 SRUP_API srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int32_t ab_height,
@@ -972,7 +982,7 @@ typedef struct srup_tone_apply_options {
     float color_from, color_to; /* the recipe's: srup_adapter_info.numbers[4] and [5] */
 } srup_tone_apply_options;
 SRUP_API void srup_tone_apply_options_init(srup_tone_apply_options* o); /* 1 and 1, no tint, the whole picture, 4 to 12 */
-/* Lays the fields of a tone adapter on interleaved float RGB (sRGB, 0..1; values outside are clamped) in place. With
+/* Lays the fields of a tone adapter on interleaved float RGB (sRGB, 0..1; values outside: see srup_color_apply) in place. With
    highlights and shadows 0, and wherever the adapter changed nothing, the values stay as they are. No GPU. */
 SRUP_API srup_status srup_tone_apply(const float* fields, int32_t field_w, int32_t field_h,
                                      const srup_tone_apply_options* o, float* rgb, int32_t width, int32_t height);
@@ -989,9 +999,9 @@ SRUP_API srup_status srup_restore_apply(const float* fields, int32_t field_w, in
                                         int32_t width, int32_t height);
 
 /* What an adapter that paints (SRUP_ADAPTER_PAINT) made of a photo, laid on that photo before its upscale: `rgb`, interleaved
-   float RGB (sRGB, 0..1), loses its colours (the mean of red, green and blue) and gets those of `fields`
+   float RGB (sRGB, 0..1; values outside: see srup_color_apply), loses its colours (the mean of red, green and blue) and gets those of `fields`
    (srup_adapter_make_fields), or none where the result is black-and-white. For an adapter that draws photos anew
-   (numbers[1]) its lightness goes the share numbers[2] of the way to the pass's as well: this is what
+   (numbers[1]) its lightness goes the share numbers[2] of the way to the pass's as well: this is what, cut to 0..1,
    srup_engine_draw_photo is given. curve: from srup_adapter_make_fields; may be NULL for the others. In place, no GPU.
    (API version 12) */
 SRUP_API srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
@@ -1004,7 +1014,7 @@ typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
    wanted); or, made black-and-white, with half of the adapter's strength. Of the others, one that gets colours (not numbers[3])
    is drawn twice: numbers[5] times its size, the long side from numbers[6] to numbers[7], and then at about its own; one made
    black-and-white is drawn once, never smaller than it is. The broad tones stay, and the drawing makes the colours no stronger than they were painted.
-   rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK. creativity: 0..8, how freely. The engine
+   rgb: interleaved float RGB, from srup_paint_apply and cut to 0..1; replaced only on SRUP_OK. creativity: 0..8, how freely. The engine
    must hold the adapter as its upscale adapter (srup_engine_set_upscale_adapter). on_step may be NULL: on the calling
    thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */
 SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
@@ -1023,8 +1033,8 @@ typedef struct srup_grain_options {
     int32_t x, y, full_width, full_height; /* as srup_tone_apply_options */
 } srup_grain_options;
 SRUP_API void srup_grain_options_init(srup_grain_options* o); /* 0, the whole picture */
-/* Lays it on any picture of the photo, enlarged with it: the lightness of interleaved float RGB (sRGB, 0..1), in place. It
-   goes on the finished picture, after everything else. No GPU. (API version 12) */
+/* Lays it on any picture of the photo, enlarged with it: the lightness of interleaved float RGB (sRGB, 0..1; values outside: see
+   srup_color_apply), in place. It goes on the finished picture, after everything else. No GPU. (API version 12) */
 SRUP_API srup_status srup_grain_apply(const int8_t* grain, int32_t grain_w, int32_t grain_h, const srup_grain_options* o, float* rgb,
                                       int32_t width, int32_t height);
 
@@ -1036,14 +1046,14 @@ typedef struct srup_paint_tones_options {
     int32_t x, y, full_width, full_height; /* as srup_tone_apply_options */
 } srup_paint_tones_options;
 SRUP_API void srup_paint_tones_options_init(srup_paint_tones_options* o); /* 0, 0, the whole picture */
-/* The contrast of a photo that was drawn anew, on any picture of it, its upscale too: interleaved float RGB (sRGB, 0..1), in
-   place. With contrast = numbers[2] and painted = 1 the values stay as they are. No GPU. (API version 12) */
+/* The contrast of a photo that was drawn anew, on any picture of it, its upscale too: interleaved float RGB (sRGB, 0..1; values
+   outside: see srup_color_apply), in place. With contrast = numbers[2] and painted = 1 the values stay as they are. No GPU. (API version 12) */
 SRUP_API srup_status srup_paint_tones(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
                                       const srup_restore_curve* curve, const srup_paint_tones_options* o, float* rgb,
                                       int32_t width, int32_t height);
 
 /* The contrast that the pass of an adapter that paints proposes, on a picture that has its colours already: the lightness of
-   interleaved float RGB (sRGB, 0..1; values outside are clamped) goes the share `contrast` (0..1) of the way to the curve, its
+   interleaved float RGB (sRGB, 0..1; values outside: see srup_color_apply) goes the share `contrast` (0..1) of the way to the curve, its
    CIELAB a* and b* are multiplied by `strength` (0..2). Each pixel for itself, in place. curve: NULL without one. With 0
    and 1 the values stay as they are. No GPU. (API version 9) */
 SRUP_API srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast, float strength, float* rgb,
@@ -1052,9 +1062,9 @@ SRUP_API srup_status srup_contrast_apply(const srup_restore_curve* curve, float 
 /* ---- touch-up ------------------------------------------------------------------------------------------------------ */
 /* What a user corrects on a photo before its upscale (API version 13): the tones of the whole photo, warmth and tint, light and
    color laid on by hand. The order: srup_touch_tones_apply; the pass of an adapter that colors the photo, if there is one;
-   srup_touch_colors_apply. On interleaved float RGB, sRGB values, in place. Unlike the functions above these cut nothing off: values
-   below 0 and above 1 are taken as they are and given back as they come out, so that a later step can bring them back. A pixel
-   that nothing changes keeps its bits. No GPU, any number of threads at once.
+   srup_touch_colors_apply. On interleaved float RGB, sRGB values, in place. Unlike the functions above, which calculate on the pixel cut
+   to 0..1 and add what was cut off (srup_color_apply), these calculate with values below 0 and above 1 as they are, and give them back
+   as they come out, so that a later step can bring them back. A pixel that nothing changes keeps its bits. No GPU, any number of threads at once.
 
    What the tones need to know of the whole photo: its darkest and lightest parts and how light it is around each place. Made once
    from the photo as it is before the tones, for all positions of the sliders. width and height at least 1. */
@@ -1158,7 +1168,8 @@ SRUP_API void srup_skin_correction_init(srup_skin_correction* c); /* off */
    srup_skin_find, at any size. No GPU. */
 SRUP_API srup_status srup_skin_measure(const srup_skin_map* map, const float* rgb, int32_t width, int32_t height, int32_t level,
                                        srup_skin_correction* out);
-/* Corrects interleaved float RGB in place: width x height pixels at (x, y) of a picture of full_width x full_height (0 and 0:
+/* Corrects interleaved float RGB (sRGB, 0..1; values outside: see srup_color_apply) in place:
+   width x height pixels at (x, y) of a picture of full_width x full_height (0 and 0:
    the whole picture). Pieces get the same pixels as the whole picture. No GPU. */
 SRUP_API srup_status srup_skin_apply(const srup_skin_map* map, const srup_skin_correction* c, float* rgb, int32_t width,
                                      int32_t height, int32_t x, int32_t y, int32_t full_width, int32_t full_height);

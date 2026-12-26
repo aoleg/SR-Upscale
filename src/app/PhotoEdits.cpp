@@ -1,0 +1,191 @@
+#include "PhotoEdits.h"
+
+#include <algorithm>
+#include <climits>
+
+namespace srup_app
+{
+    namespace
+    {
+        float Cut(float v) { return std::clamp(v, 0.0f, 1.0f); }
+
+        // Rec. 601 as LumaFromRgb has it. In double, whose rounding leaves a neutral pixel its value to the last bit.
+        float Luma(float const* p) { return float(0.299 * Cut(p[0]) + 0.587 * Cut(p[1]) + 0.114 * Cut(p[2])); }
+
+        // A row of float pixels as bytes of the file.
+        void ToFile(float const* from, int32_t width, bool grey, uint8_t* to)
+        {
+            if (grey)
+                for (int32_t x = 0; x < width; ++x) to[x] = ToByte(Luma(from + size_t(x) * 3));
+            else
+                for (size_t i = 0; i < size_t(width) * 3; ++i) to[i] = ToByte(from[i]);
+        }
+    }
+
+    PhotoSource SourceOf(EngineApi const& api, EngineImage file, EngineImage input, UpscaleOptions const& o, PictureMeasures const& measures,
+                         std::shared_ptr<std::vector<uint8_t> const> alpha)
+    {
+        PhotoSource s;
+        if (file && file != input)
+        {
+            s.region = PlanInput({uint32_t(api.srup_image_width(file.get())), uint32_t(api.srup_image_height(file.get()))}, o, measures).region;
+            s.automatic = o.resize.mode == ResizeMode::Auto;
+            s.alpha = std::move(alpha);
+        }
+        s.file = std::move(file);
+        s.input = std::move(input);
+        return s;
+    }
+
+    FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from)
+    {
+        int32_t const w = api.srup_image_width(from.input.get()), h = api.srup_image_height(from.input.get());
+        bool const resized = from.file && from.file != from.input;
+        srup_image const* const picture = resized ? from.file.get() : from.input.get();
+        int32_t const fw = api.srup_image_width(picture), fh = api.srup_image_height(picture);
+        uint8_t const* const bytes = api.srup_image_rgb8(picture);
+        if (resized && !from.automatic) return ResizeRgbF(bytes, fw, fh, from.region, w, h);
+        if (resized)
+        {
+            SourceRect const& r = from.region;
+            uint8_t const* const alpha = from.alpha && from.alpha->size() == size_t(fw) * fh ? from.alpha->data() : nullptr;
+            BoxResampler box(fw, fh, {int32_t(r.x), int32_t(r.y), int32_t(r.w), int32_t(r.h)}, w, h);
+            ParallelFor(fh, [&](int32_t y0, int32_t y1) {
+                std::vector<float> row(size_t(fw) * 3);
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    uint8_t const* s = bytes + size_t(y) * fw * 3;
+                    for (size_t i = 0; i < row.size(); ++i) row[i] = s[i] / 255.0f;
+                    if (alpha) // over white
+                        for (int32_t x = 0; x < fw; ++x)
+                        {
+                            uint8_t const a = alpha[size_t(y) * fw + x];
+                            if (a == 255) continue;
+                            for (int c = 0; c < 3; ++c) row[size_t(x) * 3 + c] = (row[size_t(x) * 3 + c] * a + (255 - a)) / 255.0f;
+                        }
+                    box.Row(y, row.data());
+                }
+            });
+            return box.Take();
+        }
+        FloatImage out;
+        out.w = w;
+        out.h = h;
+        out.px.resize(size_t(w) * h * 3);
+        for (size_t i = 0; i < out.px.size(); ++i) out.px[i] = bytes[i] / 255.0f;
+        return out;
+    }
+
+    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error)
+    {
+        error = {};
+        if (edits.paint && edits.paint->drawn) return edits.paint->drawn;
+        if (!edits.Any()) return from.input;
+        FloatImage photo = ReadPhoto(api, from);
+        ApplyToneStep({api.srup_tone_apply, edits.tones, edits.highlights, edits.shadows}, photo.px.data(), photo.w, photo.h, {});
+        if (edits.grey)
+            for (size_t i = 0; i < photo.px.size(); i += 3)
+                photo.px[i] = photo.px[i + 1] = photo.px[i + 2] = (photo.px[i] + photo.px[i + 1] + photo.px[i + 2]) / 3.0f;
+        if (edits.paint)
+        {
+            AdapterFields const& p = *edits.paint;
+            error = CaptureError(api, api.srup_paint_apply(&p.info, p.planes.data(), p.width, p.height, &p.curve, photo.px.data(), photo.w, photo.h));
+            if (!error.Ok()) return {};
+        }
+        std::vector<uint8_t> bytes(photo.px.size());
+        for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::clamp(photo.px[i] * 255.0f + 0.5f, 0.0f, 255.0f));
+        std::vector<float>().swap(photo.px);
+        return EngineImageFromPixels(api, photo.w, photo.h, SRUP_FORMAT_RGB8, bytes.data(), size_t(photo.w) * 3, error);
+    }
+
+    BoxResampler::BoxResampler(int32_t width, int32_t height, CropBox box, int32_t outWidth, int32_t outHeight)
+    {
+        ClampBox(box, width, height);
+        m_across = BoxTaps(width, box.left, box.width, outWidth);
+        m_down = BoxTaps(height, box.top, box.height, outHeight);
+        m_first = INT32_MAX;
+        for (SideTaps const& t : m_down)
+        {
+            m_first = std::min(m_first, t.first);
+            m_last = std::max(m_last, t.first + int32_t(t.weights.size()));
+        }
+        m_middle.w = outWidth;
+        m_middle.h = std::max(0, m_last - m_first);
+        m_middle.px.assign(size_t(m_middle.w) * m_middle.h * 3, 0.0f);
+    }
+
+    void BoxResampler::Row(int32_t y, float const* rgb)
+    {
+        if (y < m_first || y >= m_last) return;
+        float* d = m_middle.Row(y - m_first);
+        for (SideTaps const& t : m_across)
+        {
+            float const* s = rgb + size_t(t.first) * 3;
+            float sum[3] = {0, 0, 0};
+            for (float const k : t.weights)
+                for (int c = 0; c < 3; ++c) sum[c] += k * *s++;
+            for (int c = 0; c < 3; ++c) *d++ = sum[c];
+        }
+    }
+
+    FloatImage BoxResampler::Take()
+    {
+        FloatImage out;
+        out.w = m_middle.w;
+        out.h = int32_t(m_down.size());
+        out.px.assign(size_t(out.w) * out.h * 3, 0.0f);
+        ParallelFor(out.h, [&](int32_t y0, int32_t y1) {
+            for (int32_t y = y0; y < y1; ++y)
+            {
+                float* d = out.Row(y);
+                SideTaps const& t = m_down[size_t(y)];
+                for (size_t k = 0; k < t.weights.size(); ++k)
+                {
+                    float const* s = m_middle.Row(t.first - m_first + int32_t(k));
+                    for (size_t i = 0; i < size_t(out.w) * 3; ++i) d[i] += t.weights[k] * s[i];
+                }
+            }
+        });
+        m_middle = {};
+        return out;
+    }
+
+    EngineError ComposeEdited(EngineJob const& job, PostOptions const& post, PixelSize size, bool grey, int32_t& width, int32_t& height,
+                              std::vector<uint8_t>& pixels, srup_cancel* cancel)
+    {
+        int32_t const w = job.Grid().output_width, h = job.Grid().output_height;
+        width = size.w ? int32_t(size.w) : w;
+        height = size.h ? int32_t(size.h) : h;
+        size_t const row = size_t(width) * (grey ? 1 : 3);
+        pixels = {};
+        if (width == w && height == h)
+        {
+            pixels.resize(row * height);
+            return ComposeFloat(
+                job, post, 0,
+                [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
+                    for (int32_t y = y0; y < y1; ++y) ToFile(image.Row(y - top), w, grey, pixels.data() + size_t(y) * row);
+                },
+                cancel);
+        }
+        // What lies past white is cut before it is averaged: it must not make what is around it lighter.
+        BoxResampler box(w, h, {0, 0, w, h}, width, height);
+        EngineError const e = ComposeFloat(
+            job, post, 0,
+            [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
+                std::vector<float> line(size_t(w) * 3);
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float const* s = image.Row(y - top);
+                    for (size_t i = 0; i < line.size(); ++i) line[i] = Cut(s[i]);
+                    box.Row(y, line.data());
+                }
+            },
+            cancel);
+        if (!e.Ok()) return e;
+        FloatImage const small = box.Take();
+        pixels.resize(row * height);
+        for (int32_t y = 0; y < height; ++y) ToFile(small.Row(y), width, grey, pixels.data() + size_t(y) * row);
+        return e;
+    }
+}

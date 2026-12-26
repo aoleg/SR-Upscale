@@ -884,6 +884,11 @@ void take_colours_away(std::vector<float>& rgb) {
     for (size_t i = 0; i < rgb.size(); i += 3) rgb[i] = rgb[i + 1] = rgb[i + 2] = (rgb[i] + rgb[i + 1] + rgb[i + 2]) / 3.0f;
 }
 
+// The steps on the colors go on past black and white (srup_color_apply): cut to what a picture can show, for a network or a file.
+void cut_colors(std::vector<float>& rgb) {
+    for (float& v : rgb) v = std::min(std::max(v, 0.0f), 1.0f);
+}
+
 std::vector<float> float_rgb(const srup_image* img) {
     const uint8_t* src = srup_image_rgb8(img);
     std::vector<float> f(static_cast<size_t>(3) * srup_image_width(img) * srup_image_height(img));
@@ -1187,6 +1192,7 @@ UpscaleSetup upscale_setup(const Opts& o) {
 struct Prepared {
     std::unique_ptr<srup_image, void (*)(srup_image*)> img{nullptr, srup_image_destroy};
     std::unique_ptr<srup_image, void (*)(srup_image*)> healed{nullptr, srup_image_destroy};  // --tone: what is upscaled instead
+    std::vector<float> edited;  // the same before it was cut and rounded, for the next step on the photo; empty: nothing has changed it
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job{nullptr, srup_job_destroy};
     int W0 = 0, H0 = 0;
     bool gentle = false;  // srup_job_settings.gentle of the job
@@ -1229,9 +1235,13 @@ std::unique_ptr<srup_image, void (*)(srup_image*)> image_of(const std::vector<fl
     return {img, srup_image_destroy};
 }
 
+// What the steps so far have made of the photo, for the next one: float all the way, rounded once for each job (remake_job).
+std::vector<float> edited_photo(Prepared& p) { return p.edited.empty() ? float_rgb(p.img.get()) : std::move(p.edited); }
+
 // The picture's job made anew, of `rgb` in place of the photo.
-void remake_job(Prepared& p, const std::vector<float>& rgb, bool gentle = false) {
+void remake_job(Prepared& p, std::vector<float> rgb, bool gentle = false) {
     p.healed = image_of(rgb, p.W0, p.H0);
+    p.edited = std::move(rgb);
     srup_job_settings js{};
     js.size = sizeof js;
     api_check(srup_job_get_settings(p.job.get(), &js), "settings");
@@ -1246,7 +1256,7 @@ void remake_job(Prepared& p, const std::vector<float>& rgb, bool gentle = false)
 void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb) {
     Stopwatch sw;
     lay_photo_adapter(tone, rgb, p.W0, p.H0);
-    remake_job(p, rgb);
+    remake_job(p, std::move(rgb));
     std::printf("tone: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }
 
@@ -1255,6 +1265,7 @@ void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int 
     Stopwatch sw;
     api_check(srup_engine_set_upscale_adapter(eng, upath(file).wstring().c_str(), g_ctrl_c), "load the signal for the tiles");
     int tiles = 0;
+    cut_colors(rgb);
     const std::vector<float> photo = c.film_grain > 0 ? rgb : std::vector<float>();
     api_check(srup_engine_draw_photo(eng, &c.info, rgb.data(), W, H, creativity, &c.gentle,
                                      [](void* n, int32_t, int32_t total) { *static_cast<int*>(n) = total; }, &tiles, g_ctrl_c),
@@ -1274,7 +1285,7 @@ void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int 
 template <typename Draw>
 void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info* tiles, Draw&& draw) {
     Stopwatch sw;
-    std::vector<float> rgb = float_rgb(p.healed ? p.healed.get() : p.img.get());
+    std::vector<float> rgb = edited_photo(p);
     if (c.info.kind == SRUP_ADAPTER_PAINT) {
         api_check(srup_paint_apply(&c.info, c.first_ab.data(), c.first_w, c.first_h, c.curve.points ? &c.curve : nullptr, rgb.data(), p.W0, p.H0),
                   "lay the paint");
@@ -1285,7 +1296,7 @@ void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info*
         srup_colorize_apply_options_init(&ao);
         api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
     }
-    remake_job(p, rgb, c.gentle != 0);
+    remake_job(p, std::move(rgb), c.gentle != 0);
     srup_color_hold h;
     srup_color_hold_init(&h);
     h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
@@ -1553,6 +1564,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         std::vector<float> f(static_cast<size_t>(3) * H * W);
         if (in_float) {
             f = fres;
+            cut_colors(f);
         } else {
             bo.format = SRUP_FORMAT_RGB_F32;
             bo.pixels = f.data();
@@ -1987,13 +1999,14 @@ int cmd_upscale(const std::vector<std::string>& args) {
             run_photo_adapter(tone, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
             heal_prepared(p, tone, f);
             lay_photo_adapter(tone, 1.0f, 1.0f, f, p.W0, p.H0);
+            cut_colors(f);
         }
         if (restore.given()) run_photo_adapter(restore, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
         if (chroma.guided()) {  // told by the photo's colours, then on its upscale without them
             run_guided_first(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0);
-            std::vector<float> grey = float_rgb(p.healed ? p.healed.get() : p.img.get());
+            std::vector<float> grey = edited_photo(p);
             take_colours_away(grey);
-            remake_job(p, grey);
+            remake_job(p, std::move(grey));
         }
         if (chroma.painted) {
             const bool grey = paint_grey(o, p.img.get(), chroma.info);
@@ -2007,6 +2020,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
                               "load the upscale adapter");
             });
         }
+        std::vector<float>().swap(p.edited);  // no more steps before the upscale
         if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
         if (colorize_source) colorize_now();
     }
@@ -2353,6 +2367,7 @@ int heal_picture(const Opts& o, PhotoAdapter& a) {
         run_photo_adapter(a, le.eng.get(), adapter_vae_option(o), f, W, H, o.has("dump") && r == 0 ? &dump : nullptr);
     Stopwatch sw;
     lay_photo_adapter(a, f, W, H);
+    cut_colors(f);
     std::printf("laid on %d x %d in %.1f ms\n", W, H, sw.seconds() * 1e3);
     write_rgb_png(o.positional[1], f, W, H);
     if (o.has("dump")) {
@@ -2485,6 +2500,7 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
     Stopwatch sw;
     api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
+    cut_colors(f);
     write_rgb_png(o.positional[1], f, W, H);
     if (o.has("dump")) {
         SafeTensorsWriter w;
@@ -2601,6 +2617,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
     sw = Stopwatch();
     api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
+    cut_colors(f);
     write_rgb_png(o.positional[1], f, W, H);
     if (o.has("dump")) {
         SafeTensorsWriter w;
@@ -2735,6 +2752,7 @@ int cmd_adapter_fields(const std::vector<std::string>& args) {
         out = read(o.get("apply"), "apply", oW, oH);
         Stopwatch sw;
         lay_photo_adapter(a, out, oW, oH);
+        cut_colors(out);
         std::printf("laid on %d x %d in %.1f ms\n", oW, oH, sw.seconds() * 1e3);
         write_rgb_png(o.positional[0], out, oW, oH);
     }

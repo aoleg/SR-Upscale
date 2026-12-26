@@ -43,11 +43,18 @@ namespace srup_app
             return rgb;
         }
 
+        // What a network looks at ends at black and at white; the steps before it go on past them.
+        void Cut(std::vector<float>& rgb)
+        {
+            for (float& v : rgb) v = std::clamp(v, 0.0f, 1.0f);
+        }
+
         // What the colorizers are given: the tones as the adapter recovers them, whatever the sliders say, so that a slider
         // never makes the colours stale.
         void HealInFull(EngineApi const& api, std::shared_ptr<AdapterFields const> const& tone, std::vector<float>& rgb, int32_t w, int32_t h)
         {
             ApplyToneStep({api.srup_tone_apply, tone, 1.0, 1.0}, rgb.data(), w, h, {});
+            Cut(rgb);
         }
 
         // The same with the fields of a pass queued before (ready, or in a moment), if there is one.
@@ -71,33 +78,11 @@ namespace srup_app
                std::memcmp(api.srup_image_rgb8(a.get()), api.srup_image_rgb8(b.get()), size_t(w) * size_t(h) * 3) == 0;
     }
 
-    EngineImage GreyImage(EngineApi const& api, EngineImage const& picture, EngineError& error)
-    {
-        int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
-        uint8_t const* from = api.srup_image_rgb8(picture.get());
-        std::vector<uint8_t> bytes(size_t(w) * h * 3);
-        for (size_t i = 0; i < bytes.size(); i += 3)
-            bytes[i] = bytes[i + 1] = bytes[i + 2] = uint8_t((from[i] + from[i + 1] + from[i + 2] + 1) / 3);
-        return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
-    }
-
-    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
-                            double shadows, EngineError& error)
+    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, EngineError& error)
     {
         int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
         std::vector<float> rgb = FloatPixels(api, picture.get());
-        ApplyToneStep({api.srup_tone_apply, tone, highlights, shadows}, rgb.data(), w, h, {});
-        std::vector<uint8_t> bytes(rgb.size());
-        for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
-        return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
-    }
-
-    EngineImage PaintedImage(EngineApi const& api, EngineImage const& picture, AdapterFields const& paint, EngineError& error)
-    {
-        int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
-        std::vector<float> rgb = FloatPixels(api, picture.get());
-        error = CaptureError(api, api.srup_paint_apply(&paint.info, paint.planes.data(), paint.width, paint.height, &paint.curve, rgb.data(), w, h));
-        if (!error.Ok()) return {};
+        HealInFull(api, tone, rgb, w, h);
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
         return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
@@ -846,6 +831,7 @@ namespace srup_app
             if (Fields const tone = request.tone.get()) ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, rgb.data(), w, h, {});
         EngineError e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, rgb.data(), w, h));
         if (!e.Ok()) return e;
+        Cut(rgb); // for srup_engine_draw_photo
         if (request.adapter != m_upscaleAdapter)
         {
             m_upscaleAdapter.clear();
@@ -886,6 +872,7 @@ namespace srup_app
                         ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, photo.data(), gw, gh, {});
                 e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, photo.data(), gw, gh));
                 if (!e.Ok()) return e;
+                Cut(photo);
             }
             fields.grain.resize(size_t(gw) * gh);
             fields.grainWidth = gw;

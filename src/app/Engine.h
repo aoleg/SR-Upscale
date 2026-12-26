@@ -36,14 +36,9 @@ namespace srup_app
                                       void const* pixels, size_t stride, EngineError& error);
     // The same pixels, in one object or two.
     bool SamePixels(EngineApi const& api, EngineImage const& a, EngineImage const& b);
-    // The picture with its tones recovered: as far as the sliders say it is what the engine upscales; in full (1 and 1) it is
-    // what a colorizer looks at (a burnt-out sky would stay white).
-    // Its black-and-white copy, the mean of red, green and blue: what is upscaled for a guided colorizer (Adapters.h).
-    EngineImage GreyImage(EngineApi const& api, EngineImage const& picture, EngineError& error);
-    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, double highlights,
-                            double shadows, EngineError& error);
-    // The picture in the colours a painting adapter gave it, on its black-and-white copy (MainWindow.Paint.cpp).
-    EngineImage PaintedImage(EngineApi const& api, EngineImage const& picture, AdapterFields const& paint, EngineError& error);
+    // The picture with its tones recovered in full, whatever the sliders say: what a colorizer looks at (a burnt-out sky would stay
+    // white). What the engine upscales is EditedInput (PhotoEdits.h).
+    EngineImage HealedImage(EngineApi const& api, EngineImage const& picture, std::shared_ptr<AdapterFields const> const& tone, EngineError& error);
 
     // The tiles of "Fitted to the picture" (Settings.h): the whole picture in one pass when Flash is loaded, the card has the
     // memory (srup_engine_choose_tiling) and other programs leave it free (srup_engine_whole_fits_now), else fitted tiles. Used
@@ -104,6 +99,10 @@ namespace srup_app
         // for a painted picture: set right after Create. `tiles`: that adapter's, whose numbers say how; nullptr without one.
         std::string const& UpscaleAdapter() const { return m_upscaleAdapter; }
         EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles);
+        // Whether something of the left pane changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
+        // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
+        bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
+        void SetEdited(bool edited) { m_edited = edited; }
 
     private:
         EngineJob(EngineApi const& api) : m_api(api) {}
@@ -115,6 +114,7 @@ namespace srup_app
         std::shared_ptr<TileChooser const> m_chooser;
         mutable std::atomic<uint64_t> m_decided{0}; // the chooser's Decisions its tiles were found right at
         bool m_crowded = false;
+        bool m_edited = false;
         std::string m_upscaleAdapter;
     };
 
