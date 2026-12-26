@@ -308,7 +308,7 @@
   <data name="LoadOnDemandSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Load the model on demand</value></data>
   <data name="RecolorStrengthBox.Header" xml:space="preserve"><value>Recolor strength</value></data>
   <data name="RecolorStrengthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recolor strength</value></data>
-  <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones. 0: black-and-white, 100: full strength. Does not affect black-and-white photos.</value></data>
+  <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones, and of all photos restored with Blurry prints. 0: black-and-white, 100: full strength. Does not affect other black-and-white photos.</value></data>
   <data name="ShowFidelityNote.Text" xml:space="preserve"><value>Adds the Fidelity slider, which blends the enlarged original into the result. While it is hidden, Fidelity is 0.</value></data>
   <data name="ShowFidelitySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show Fidelity</value></data>
   <data name="ShowFidelitySwitch.Header" xml:space="preserve"><value>Show Fidelity</value></data>

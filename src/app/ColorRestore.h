@@ -67,7 +67,7 @@ namespace srup_app
     // "before_upscale": true, for earlier builds laid the tones on the finished upscale.
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows);
     // The colours a photo was painted in before its upscale ("colorize", as the command line writes it). `contrast`: nullptr when
-    // none goes with them, for a photo painted from its black-and-white copy. `strength`: 0..1 (Recolor strength). `input`: Colors, if
+    // none goes with them, for a photo painted from its black-and-white copy. `strength`: 0..1 (Recolor strength; 0 for one made black-and-white). `input`: Colors, if
     // it was not Auto. `filmGrain`: 0 when none was kept.
     std::string PaintRecordJson(AdapterFields const& adapter, double strength, double const* contrast, bool afterTone, ColorInput input, double filmGrain = 0);
 

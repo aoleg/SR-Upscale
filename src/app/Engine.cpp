@@ -860,7 +860,7 @@ namespace srup_app
         } context{this, request.step};
         std::vector<float> photo = MakesBlackAndWhite(fields.info) && !request.whole ? rgb : std::vector<float>();
         e = CaptureError(m_api, m_api.srup_engine_draw_photo(
-                                    m_engine, &fields.info, rgb.data(), w, h, request.creativity,
+                                    m_engine, &fields.info, rgb.data(), w, h, request.creativity, &fields.gentle,
                                     [](void* user, int32_t done, int32_t total) {
                                         auto const& c = *static_cast<Context*>(user);
                                         if (c.step) c.self->PostToUi([step = c.step, done, total] { step(done, total); });
