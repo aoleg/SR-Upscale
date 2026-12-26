@@ -93,4 +93,13 @@ constexpr int kGuidedFields = 2;  // a* and b* of what the model painted
 // gets the colours, to that of `made`.
 void guided_fields(int curve_steps, const float* seen, const float* made, int w, int h, float* fields, RestoreCurve& curve);
 
+// ---- a pass that gives the lightness too ("paint-photo", version 2) ----
+
+constexpr int kWholeFields = 4;  // a* and b* as above, then L* of what the model painted and L* of what it was shown
+// The last two planes; the first two are guided_fields'.
+void whole_light(const float* seen, const float* made, int w, int h, float* light);
+// The photo `rgb` (interleaved, width x height, its three values equal) gets the lightness of the pass, enlarged; detail: the
+// share that is kept of what the photo has beside what the model was shown, which is what is finer than the pass.
+void lay_light(const float* light, int w, int h, float detail, float* rgb, int width, int height);
+
 }  // namespace srup

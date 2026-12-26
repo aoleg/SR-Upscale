@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 11 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 12 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
@@ -42,7 +42,8 @@ extern "C" {
                               10: tiles fitted by area (SRUP_TILING_AREA), the default of srup_job_settings_init together with
                                  an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it;
                                  LoRA adapters that paint (srup_adapter_info.variant, .pass_input);
-                              11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply) */
+                              11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply);
+                              12: adapters whose pass gives a photo its lightness too (srup_paint_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -750,7 +751,8 @@ typedef enum srup_adapter_kind {
 
 typedef enum srup_pass_input {
     SRUP_PASS_INPUT_ANY = 0, /* the photo in its own colours, or without them (black-and-white and toned ones) */
-    SRUP_PASS_INPUT_GREY = 1 /* always without its colours: taught with black-and-white photos only */
+    SRUP_PASS_INPUT_GREY = 1, /* always without its colours: taught with black-and-white photos only */
+    SRUP_PASS_INPUT_OWN = 2   /* always as it is, a toned print with its tone: taught with such prints too (API version 12) */
 } srup_pass_input;
 
 typedef struct srup_adapter_info {
@@ -768,7 +770,8 @@ typedef struct srup_adapter_info {
     /* What the adapter is for (srup_adapter_kind, told by its recipe) and the recipe's other numbers, for
        srup_adapter_make_fields (API version 6). SRUP_ADAPTER_TONE: changes.from, .to, .radius, lay.radius, color.from,
        color.to; SRUP_ADAPTER_RESTORE: curve.steps, guide.radius, .eps, .remainder, saturation; SRUP_ADAPTER_GUIDED and
-       SRUP_ADAPTER_PAINT: curve.steps; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
+       SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] = 1: the pass gives the photo
+       its lightness as well as its colours, [2]: take.detail, [3] = 1: the result is black-and-white; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
        rest 0. */
     int32_t kind;
     float numbers[8];
@@ -958,6 +961,13 @@ SRUP_API void srup_restore_apply_options_init(srup_restore_apply_options* o); /*
 SRUP_API srup_status srup_restore_apply(const float* fields, int32_t field_w, int32_t field_h,
                                         const srup_restore_curve* curve, const srup_restore_apply_options* o, float* rgb,
                                         int32_t width, int32_t height);
+
+/* What an adapter that paints (SRUP_ADAPTER_PAINT) made of a photo, laid on that photo before its upscale: `rgb`, interleaved
+   float RGB (sRGB, 0..1), loses its colours (the mean of red, green and blue) and gets those of `fields`
+   (srup_adapter_make_fields); where the recipe says so, its lightness is the pass's too, with a share of the detail that is
+   finer than the pass. In place, no GPU. (API version 12) */
+SRUP_API srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
+                                      float* rgb, int32_t width, int32_t height);
 
 /* The contrast that the pass of an adapter that paints proposes, on a picture that has its colours already: the lightness of
    interleaved float RGB (sRGB, 0..1; values outside are clamped) goes the share `contrast` (0..1) of the way to the curve, its

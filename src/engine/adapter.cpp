@@ -25,7 +25,7 @@ constexpr KnownRecipe kRecipes[] = {
     {"tone-fields", AdapterKind::Tone, 1},
     {"restore-guided", AdapterKind::Restore, 1},
     {"colorize-guided", AdapterKind::Guided, 1},
-    {"paint-photo", AdapterKind::Paint, 1},
+    {"paint-photo", AdapterKind::Paint, 2},
     {"upscale-painted", AdapterKind::Upscale, 1},
 };
 
@@ -130,8 +130,9 @@ AdapterRecipe read_recipe(const std::string& text) {
         r.first_t = static_cast<float>(pass.number("t", 1e-6, 1.0));
         r.first_long_side = pass.whole("long_side", 256, kFitCeiling);
         if (r.kind == AdapterKind::Paint && pass.has("input")) {  // left out: it learnt photos in colour too
-            if (pass.text("input") != "grey") unknown("recipe.pass.input is outside what this version can run");
-            r.grey_only = true;
+            const std::string input = pass.text("input");
+            r.grey_only = input == "grey", r.sees_own = input == "photo" && r.version >= 2;
+            if (!r.grey_only && !r.sees_own) unknown("recipe.pass.input is outside what this version can run");
         }
         pass.done();
     }
@@ -156,6 +157,13 @@ AdapterRecipe read_recipe(const std::string& text) {
     }
     if (r.kind == AdapterKind::Paint) {
         read_curve(f, r);
+        if (r.version >= 2) {
+            Fields take(f.get("take"), "recipe.take");
+            r.whole = true;
+            r.detail = take.number("detail", 0.0, 1.0);
+            r.neutral = take.whole("neutral", 0, 1) != 0;
+            take.done();
+        }
         f.done();
         return r;
     }

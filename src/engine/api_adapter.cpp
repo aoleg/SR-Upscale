@@ -8,6 +8,7 @@
 #include "adapter_pass.h"
 #include "api_internal.h"
 #include "cielab.h"
+#include "colorize_apply.h"
 #include "parallel.h"
 
 using namespace srup;
@@ -61,6 +62,9 @@ int curve_steps(const srup_adapter_info& i) {
     if (!between(i.numbers[0], 9, 129)) bad("info is not from srup_adapter_identify");
     return static_cast<int>(i.numbers[0]);
 }
+
+// One whose lightness is taken as well as its colours.
+bool paints_whole(const srup_adapter_info& i) { return i.kind == SRUP_ADAPTER_PAINT && i.numbers[1] > 0; }
 
 void first_size(const srup_adapter_info& i, int width, int height, int& w, int& h) {
     AdapterRecipe r;
@@ -129,7 +133,7 @@ srup_status srup_adapter_fields_size(const srup_adapter_info* info, int32_t w, i
         if (!field_w || !field_h || !planes || w < 1 || h < 1) bad("a size is null, or the picture is empty");
         const bool restore = i.kind == SRUP_ADAPTER_RESTORE;
         *field_w = restore ? restore_field_side(w) : w, *field_h = restore ? restore_field_side(h) : h;
-        *planes = restore ? kRestoreFields : i.kind == SRUP_ADAPTER_TONE ? kToneFields : kGuidedFields;
+        *planes = restore ? kRestoreFields : i.kind == SRUP_ADAPTER_TONE ? kToneFields : paints_whole(i) ? kWholeFields : kGuidedFields;
         return SRUP_OK;
     });
 }
@@ -152,6 +156,7 @@ srup_status srup_adapter_make_fields(const srup_adapter_info* info, const float*
         RestoreCurve c;
         if (i.kind == SRUP_ADAPTER_GUIDED || i.kind == SRUP_ADAPTER_PAINT) guided_fields(curve_steps(i), seen, made, w, h, fields, c);
         else restore_fields(restore_numbers(i), seen, made, w, h, fields, c);
+        if (paints_whole(i)) whole_light(seen, made, w, h, fields + static_cast<size_t>(kGuidedFields) * w * h);
         srup_restore_curve r;
         srup_restore_curve_init(&r);
         r.points = c.points;
@@ -235,6 +240,26 @@ srup_status srup_restore_apply(const float* fields, int32_t field_w, int32_t fie
         if (!between(opt.weight, 0, 1) || !between(opt.keep_tint, 0, 1)) bad("srup_restore_apply: weight and keep_tint must be 0..1");
         const RestoreCurve c = read_curve(curve, "srup_restore_apply");
         restore_apply(fields, field_w, field_h, c, opt.weight, opt.keep_tint, rgb, place(opt, width, height, "srup_restore_apply"));
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h, float* rgb,
+                             int32_t width, int32_t height) {
+    return api_guard([&] {
+        const srup_adapter_info i = checked(info, true);
+        if (i.kind != SRUP_ADAPTER_PAINT) throw ApiError(SRUP_E_MISMATCH, "srup_paint_apply: the adapter does not paint");
+        check_buffers(fields, field_w, field_h, rgb, width, height, "srup_paint_apply");
+        if (!width || !height) return SRUP_OK;
+        parallel_strided(height, static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)), [&](int y) {
+            float* p = rgb + static_cast<size_t>(y) * width * 3;
+            for (int x = 0; x < width; ++x, p += 3) p[0] = p[1] = p[2] = (p[0] + p[1] + p[2]) / 3.0f;
+        });
+        if (paints_whole(i)) {
+            if (!between(i.numbers[2], 0, 1)) bad("info is not from srup_adapter_identify");
+            lay_light(fields + static_cast<size_t>(kGuidedFields) * field_w * field_h, field_w, field_h, i.numbers[2], rgb, width, height);
+        }
+        colorize_apply(fields, field_w, field_h, i.numbers[3] > 0 ? 0.0f : 1.0f, rgb, width, height, 0, 0, width, height, nullptr);
         return SRUP_OK;
     });
 }

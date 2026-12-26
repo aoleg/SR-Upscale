@@ -476,6 +476,50 @@ void guided_fields(int curve_steps, const float* seen, const float* made, int w,
     for (size_t i = 0; i < n; ++i) fields[i] = static_cast<float>(m.a.v[i]), fields[n + i] = static_cast<float>(m.b.v[i]);
 }
 
+void whole_light(const float* seen, const float* made, int w, int h, float* light) {
+    const size_t n = static_cast<size_t>(w) * h;
+    each(w, h, [&](size_t i) {
+        const float m = (seen[i * 3] + seen[i * 3 + 1] + seen[i * 3 + 2]) / 3.0f;
+        float fy, a, b;
+        lab_from_srgb(made[i * 3], made[i * 3 + 1], made[i * 3 + 2], fy, a, b);
+        light[i] = 116.0f * fy - 16.0f;
+        light[n + i] = 116.0f * lab_f(srgb_lin(m)) - 16.0f;
+    });
+}
+
+void lay_light(const float* light, int w, int h, float detail, float* rgb, int width, int height) {
+    if (width < 1 || height < 1) return;
+    const size_t n = static_cast<size_t>(w) * h;
+    const std::vector<Window> wx = windows(w, width, width >= w), wy = windows(h, height, height >= h);
+    constexpr float unit = 1.0f / (1 << kBits);
+    // the width first, for both planes, then the height row by row
+    std::vector<float> wide(static_cast<size_t>(2) * width * h);
+    rows(2 * h, [&](int r) {
+        const float* s = light + (r >= h ? n : 0) + static_cast<size_t>(r % h) * w;
+        float* d = wide.data() + static_cast<size_t>(r) * width;
+        for (int x = 0; x < width; ++x) {
+            float v = 0.0f;
+            for (size_t i = 0; i < wx[x].k.size(); ++i) v += s[wx[x].first + i] * (wx[x].k[i] * unit);
+            d[x] = v;
+        }
+    });
+    rows(height, [&](int y) {
+        std::vector<float> made(width, 0.0f), seen(width, 0.0f);
+        for (size_t i = 0; i < wy[y].k.size(); ++i) {
+            const float k = wy[y].k[i] * unit;
+            const float* a = wide.data() + static_cast<size_t>(wy[y].first + i) * width;
+            const float* b = a + static_cast<size_t>(h) * width;
+            for (int x = 0; x < width; ++x) made[x] += a[x] * k, seen[x] += b[x] * k;
+        }
+        float* p = rgb + static_cast<size_t>(y) * width * 3;
+        for (int x = 0; x < width; ++x, p += 3) {
+            const float own = 116.0f * lab_f(srgb_lin(std::clamp((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f))) - 16.0f;
+            const float l = std::clamp(made[x] + detail * (own - seen[x]), 0.0f, 100.0f);
+            p[0] = p[1] = p[2] = std::clamp(lin_srgb(lab_finv((l + 16.0f) / 116.0f)), 0.0f, 1.0f);
+        }
+    });
+}
+
 void restore_fields(const RestoreNumbers& n, const float* seen, const float* made, int w, int h, float* fields,
                     RestoreCurve& curve, std::vector<float>* full) {
     const Lab s = lab_of(seen, w, h), m = lab_of(made, w, h);

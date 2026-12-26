@@ -806,8 +806,10 @@ bool grey_option(const Opts& o, const srup_image* img, bool signals = false) {
 
 // Whether the pass over a photo that an adapter paints sees it without its colours. --grey auto: a black-and-white or toned
 // photo; one with the recipe of the color signals, a signal or a style, is shown a faded photo as it is, also one that is hardly
-// told from a toned print. A style that was taught with black-and-white photos only sees every photo without its colours.
+// told from a toned print. A style that was taught with black-and-white photos only sees every photo without its colours; a
+// signal that was taught with toned prints as they are sees every photo so, unless --grey yes is given.
 bool paint_grey(const Opts& o, const srup_image* img, const srup_adapter_info& info) {
+    if (info.pass_input == SRUP_PASS_INPUT_OWN && o.get("grey", "auto") == "auto") return false;
     if (info.pass_input != SRUP_PASS_INPUT_GREY) return grey_option(o, img, info.kind == SRUP_ADAPTER_PAINT);
     if (o.get("grey", "auto") == "no")
         throw UsageError(std::string(info.id) + " was taught with black-and-white photos only: it cannot be shown the colors of a photo (--grey no)", false);
@@ -1244,10 +1246,14 @@ void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb
 void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info* tiles) {
     Stopwatch sw;
     std::vector<float> rgb = float_rgb(p.healed ? p.healed.get() : p.img.get());
-    take_colours_away(rgb);
-    srup_colorize_apply_options ao;
-    srup_colorize_apply_options_init(&ao);
-    api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
+    if (c.info.kind == SRUP_ADAPTER_PAINT) {
+        api_check(srup_paint_apply(&c.info, c.first_ab.data(), c.first_w, c.first_h, rgb.data(), p.W0, p.H0), "lay the paint");
+    } else {
+        take_colours_away(rgb);
+        srup_colorize_apply_options ao;
+        srup_colorize_apply_options_init(&ao);
+        api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
+    }
     remake_job(p, rgb);
     srup_color_hold h;
     srup_color_hold_init(&h);
@@ -1945,6 +1951,10 @@ int cmd_upscale(const std::vector<std::string>& args) {
             const bool grey = paint_grey(o, p.img.get(), chroma.info);
             run_paint(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0, grey);
             if (grey && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
+            if (chroma.info.kind == SRUP_ADAPTER_PAINT && chroma.info.numbers[1] > 0) {  // the photo has the pass's own already
+                chroma.contrast = 0.0f;
+                if (chroma.info.numbers[3] > 0) chroma.strength = 0.0f;  // and is to stay black-and-white
+            }
             paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr);
         }
         if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
@@ -2960,7 +2970,8 @@ void usage() {
         "      are (default 1). --contrast: how much of the contrast the first look proposes the photo takes (default 0.5; 0\n"
         "      for a black-and-white or toned photo). --grey: whether the photo is a black-and-white or toned one (auto\n"
         "      measures it), whose tint is not shown to the model. A style that was taught with black-and-white photos only is\n"
-        "      never shown a photo's colors.\n"
+        "      never shown a photo's colors. A signal that redraws the photo (blurry prints, black and white) replaces its\n"
+        "      lightness too; --contrast and --colorize-strength are then left at its own.\n"
         "      --upscale-adapter: the tiles of the upscale run with this signal, which keeps the paint inside the borders of\n"
         "      things; it needs --colorize.\n"
         "      --tone: recovers blown-out highlights and clipped shadows with a tone signal of the 4B model: one step on the\n"

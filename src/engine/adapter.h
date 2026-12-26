@@ -29,7 +29,9 @@ namespace srup {
 //             and is guided by them (adapter_pass.h). From there on the photo is black-and-white: so it is upscaled, and the
 //             tiles go over that. If wanted, its tones take the contrast the first pass proposes, by one curve.
 //   Paint     "paint-photo": one pass over the whole photo, in its own colours or without them, paints its colours; they are
-//             laid on the photo before its upscale, whose tiles fit them to the borders of things. No pass after that.
+//             laid on the photo before its upscale, whose tiles fit them to the borders of things. No pass after that. From
+//             version 2 of the recipe on it may take the photo's lightness from the pass as well ("take"): a blurred print
+//             drawn anew, a black-and-white photo with its tones put right.
 //   Upscale   "upscale-painted": runs in the tiles of the upscale of a photo painted that way. The broad colour is then taken
 //             from the paint again (color_hold.h).
 enum class AdapterKind { Colorize = 0, Tone = 1, Restore = 2, Guided = 3, Paint = 4, Upscale = 5 };
@@ -67,7 +69,11 @@ struct AdapterRecipe {
     // Upscale too: what is broader than sigma (pixels) comes from the first pass
     double keep_sigma = 0.0, keep_gain = 0.0;
     int curve_steps = 0;        // Guided and Paint: of the tone curve
+    bool whole = false;         // Paint: the lightness is the pass's too, not only the colours
+    double detail = 0.0;        // with it: the share that is kept of what the photo has finer than the pass
+    bool neutral = false;       // with it: the result is black-and-white
     bool grey_only = false;     // Paint: taught with black-and-white photos only, so its pass never sees a photo's colours
+    bool sees_own = false;      // Paint: taught with toned prints as they are, so its pass sees them with their tone
     std::vector<int> scales;    // Upscale: the scales it was made for
     ToneNumbers tone;
     RestoreNumbers restore;
