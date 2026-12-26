@@ -293,6 +293,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::EngineJob> job; // the one it replaces
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
             std::atomic<bool> dropped{false}; // nobody wants it any more: the worker thread need not finish
+            std::shared_ptr<void const> layers; // its wish for the exact strokes (LayersFor), until then
         };
         // One upscale of a file: the job with its tiles, and what was made of its input and its result.
         // An adapter's colour step (MainWindow.Color.cpp) as far as it has come: one that was stopped goes on from there.
@@ -852,7 +853,8 @@ namespace winrt::SRUpscale::implementation
         struct TouchResult
         {
             bool known = false;
-            srup_app::TouchStatePtr last, saved;
+            srup_app::TouchStatePtr last;  // of the last result: written, also by Save as, or finished and not saved
+            srup_app::TouchStatePtr saved; // of the one that the row points to (QueueItem::outputPath)
         };
         std::unordered_map<uint64_t, TouchResult> m_touchResults;
         std::unordered_map<uint64_t, srup_app::TouchStatePtr> m_touchWriting; // of the results being written, by the number of the write
@@ -900,6 +902,7 @@ namespace winrt::SRUpscale::implementation
         void MoveTouch(srup_app::TouchUp next, srup_app::StepName slider);
         void SettleMoving();
         bool ChangeLastTouch(srup_app::LastChange const& change, bool moving);
+        void TakeMoving();
         void EndEdits();
         void ForgetTouch(uint64_t id);
         void ForgetTouches();
@@ -929,7 +932,12 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::TouchDrawn const& drawn);
-        std::shared_future<srup_app::TouchDrawn> LayersFor(uint64_t id, srup_app::TouchStatePtr const& touch);
+        struct LayersWish
+        {
+            std::shared_future<srup_app::TouchDrawn> drawn;
+            std::shared_ptr<void const> held; // let go: whoever asked does not wait any more
+        };
+        LayersWish LayersFor(uint64_t id, srup_app::TouchStatePtr const& touch);
         void ShowTouch();
         srup_app::TouchPlace LivePlace() const;
         void BeginStroke(srup_app::ViewPoint at);
@@ -951,7 +959,8 @@ namespace winrt::SRUpscale::implementation
         {
             uint64_t item = 0, number = 0, strokes = 0, local = 0;
             srup_app::TouchPlace place;
-            std::shared_ptr<std::atomic<bool>> stop, needed; // needed: a job waits for them, they are not left out for newer ones
+            std::shared_ptr<std::atomic<bool>> stop;
+            std::shared_ptr<std::atomic<int32_t>> wanted; // so many wait for them: they are not left out for newer ones
             std::shared_future<srup_app::TouchDrawn> drawn;
         } m_layersAsked;
         struct StrokeNow // the one under the pointer
@@ -979,6 +988,7 @@ namespace winrt::SRUpscale::implementation
         void ShowTouchState(srup_app::TouchPaneState state, srup_app::StepName back, srup_app::StepName again);
         void StepBrush(int32_t by, bool feather);
         void TakeTypedValue();
+        void LeaveTouchPanel();
         void GivePickedColor(srup_app::HintColor color);
         void LeavePicker();
 
@@ -1075,7 +1085,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_afterPart = 0; // the unfinished colours it shows, as AfterSide::part
         // What the "after" side shows where no tile is computed yet: the source with the colours to come
         // (SyncAfterSource), and the picture and part of it that belongs to.
-        std::wstring m_afterSourceKey, m_afterSourcePlace;
+        std::wstring m_afterSourceKey, m_afterSourcePlace, m_afterSourcePart;
         std::shared_ptr<std::atomic<bool>> m_afterSourceStop; // set when the one being made is no longer wanted
         std::shared_ptr<srup_app::PhotoLight> m_sourceLight;  // of the photo itself, for its touch-up until there is an input, ...
         std::wstring m_sourceLightOf;                                // ... and which one that is, and which part of it

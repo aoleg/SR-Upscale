@@ -47,8 +47,8 @@ namespace srup_app
         // These parts of level 0, whatever they had before; after AfterIs, which gives its size:
         void AfterGot(std::vector<PixelRect> const& parts, TouchDrawn const& drawn);
         void StandInIs(TouchDrawn drawn); // empty, but for the result of a first pass
-        // Whether some part of "after" has not what is to be shown: false once all tiles that a stroke changes are there. (Also true for less than a
-        // byte would show; after AfterIs with the state of Now it is false in any case.)
+        // Whether some part of "after" has not what is to be shown: false once all tiles that a stroke changes are there. True while anything is on
+        // top of the exact layers, and for less than a byte would show; else false in any case after AfterIs with the state of Now.
         bool AfterDiffers() const;
 
         // `r` of a level that lies as `at` says, from its own pixels there, `from`, into `to`: both begin with the first pixel of `r`. false: its own

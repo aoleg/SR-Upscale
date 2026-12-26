@@ -126,6 +126,7 @@ namespace winrt::SRUpscale::implementation
             ++*m_decodeGeneration; // a decode still running stops
             ClosePlayer();
             m_renderer.reset();
+            if (m_layersAsked.stop) *m_layersAsked.stop = true; // its thread is waited for
             m_layersWorker.reset();
         });
     }
@@ -168,9 +169,11 @@ namespace winrt::SRUpscale::implementation
         float const sx = panel.CompositionScaleX(), sy = panel.CompositionScaleY();
         double const w = std::round(panel.ActualWidth() * sx), h = std::round(panel.ActualHeight() * sy);
         if (w <= 0 || h <= 0 || !m_renderer) return;
+        if (w != m_view.viewW || h != m_view.viewH) LeaveStroke(); // a message has come above the photo: under the pointer is another place now
         m_renderer->Resize(static_cast<uint32_t>(w), static_cast<uint32_t>(h), sx, sy);
         ResizeView(m_view, w, h);
         UpdateZoomUi();
+        UpdateToolPointer();
         RequestRender();
         RequestPreview();
     }

@@ -77,6 +77,7 @@ namespace winrt::SRUpscale::implementation
         if (m_afterSourceStop) *m_afterSourceStop = true;
         m_afterSourceKey.clear();
         m_afterSourcePlace.clear();
+        m_afterSourcePart.clear();
         m_smallStandIns.Drop();
         SetStandIn(nullptr, {});
         if (m_layersAsked.stop) *m_layersAsked.stop = true;
@@ -191,13 +192,13 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         next.stop = elsewhere || !m_layersAsked.stop ? std::make_shared<std::atomic<bool>>(false) : m_layersAsked.stop;
-        next.needed = std::make_shared<std::atomic<bool>>(false);
+        next.wanted = std::make_shared<std::atomic<int32_t>>(0);
         auto const promise = std::make_shared<std::promise<TouchDrawn>>();
         next.drawn = promise->get_future().share();
         m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), layers = m_layers, newest = m_layersNewest, id = m_current, number = next.number,
-                              strokes, touch, place, stop = next.stop, needed = next.needed, promise] {
+                              strokes, touch, place, stop = next.stop, wanted = next.wanted, promise] {
             // (Who waits for one that is left out hears of it from the promise.)
-            if (*stop || (newest->load() != number && !*needed)) return;
+            if (*stop || (newest->load() != number && !wanted->load())) return;
             try
             {
                 layers->Set(touch->touch.actions, place, [stop] { return stop->load(); });
@@ -224,11 +225,12 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The strokes of `touch` for its job, when they are those of the viewer.
-    std::shared_future<TouchDrawn> MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch)
+    MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch)
     {
-        if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.needed) return {};
-        *m_layersAsked.needed = true;
-        return m_layersAsked.drawn;
+        if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.wanted) return {};
+        auto const wanted = m_layersAsked.wanted;
+        ++*wanted;
+        return {m_layersAsked.drawn, std::shared_ptr<void const>(wanted.get(), [wanted](void const*) { --*wanted; })};
     }
 
     // ---- a slider on its way -----------------------------------------------------------------------------------
@@ -333,7 +335,8 @@ namespace winrt::SRUpscale::implementation
     // The pointer has gone up, or something else ends the stroke: it is one more action of the photo.
     void MainWindow::EndStroke()
     {
-        DrawStroke(); // the points that no frame has shown yet
+        SettleMoving(); // a slider under another finger: its step comes before this one
+        DrawStroke();   // the points that no frame has shown yet
         if (!m_stroke) return;
         StrokeNow s = std::move(*m_stroke);
         m_stroke.reset();

@@ -84,6 +84,21 @@ namespace srup_app
         return {{0, 0, double(input.w), double(input.h)}, input, input};
     }
 
+    TouchDrawn WaitFor(std::shared_future<TouchDrawn> const& drawn, StopAsked const& stop)
+    {
+        if (!drawn.valid()) return {};
+        while (drawn.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
+            if (Stopped(stop)) return {};
+        try
+        {
+            return drawn.get();
+        }
+        catch (std::future_error const&) // that thread has ended without it
+        {
+            return {};
+        }
+    }
+
     EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
     {
         error = {};
@@ -101,6 +116,12 @@ namespace srup_app
         if (touch && touch->tones.Before() && !drawn) // before the photo's own buffer is there: it takes one of its own
         {
             light = edits.light->Of(api, *from.input, error);
+            if (stopped()) return {};
+        }
+        TouchDrawn strokes;
+        if (after && !touch->actions.empty()) // before that buffer too: jobs that wait hold no pixels
+        {
+            strokes = WaitFor(edits.drawn, stop);
             if (stopped()) return {};
         }
         FloatImage photo = ReadPhoto(api, drawn ? PhotoSource{drawn, drawn} : from);
@@ -122,17 +143,7 @@ namespace srup_app
         if (after)
         {
             TouchedPicture made;
-            TouchDrawn drawnThere;
-            if (edits.drawn.valid() && !touch->actions.empty())
-                try
-                {
-                    drawnThere = edits.drawn.get();
-                }
-                catch (std::future_error const&) // that thread has ended without it
-                {
-                }
-            if (stopped()) return {};
-            error = ApplyTouchColors(api, *touch, PlaceOf(api, from), edits.paint.get(), edits.strength, photo, made, stop, &drawnThere);
+            error = ApplyTouchColors(api, *touch, PlaceOf(api, from), edits.paint.get(), edits.strength, photo, made, stop, &strokes);
             if (!error.Ok()) return {};
             if (touched) *touched = std::move(made);
         }

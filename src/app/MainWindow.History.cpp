@@ -196,10 +196,18 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
+    // A number that is still being typed and a slider on its way count: for a run, for what is saved or copied.
+    void MainWindow::TakeMoving()
+    {
+        if (m_touchHost) TakeTypedValue();
+        SettleMoving();
+    }
+
     // Before a run, a dialog or the end: what the user has in hand is finished.
     void MainWindow::EndEdits()
     {
         LeaveStroke();
+        TakeMoving(); // also Ctrl+Enter in a number box
         SettleSteps();
         m_steps.CloseLast();
     }

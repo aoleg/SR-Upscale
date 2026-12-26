@@ -710,7 +710,12 @@ namespace winrt::SRUpscale::implementation
         healing->job = FirstJob(w); // of 16x the first pass; the second is made of its result
         if (then) healing->waiters.push_back(std::move(then));
         // What the file holds is another handle on it: whoever lets go of that, wherever that is, tells the worker thread to stop.
-        w.healing = std::shared_ptr<Healing>(healing.get(), [healing](Healing*) { healing->dropped = true; });
+        w.healing = std::shared_ptr<Healing>(healing.get(), [healing](Healing*) {
+            healing->dropped = true;
+            healing->layers = nullptr;
+        });
+        LayersWish layers = LayersFor(id, w.touch);
+        healing->layers = std::move(layers.held);
         bool const inputStands = !InputWaits(w); // the job's own picture: only its tiles are to be others
         Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
         Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
@@ -754,7 +759,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobHealed(id, healing, job, edits, touched, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
-          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, LayersFor(id, w.touch)},
+          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, std::move(layers.drawn)},
           w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base);
     }
 
@@ -1037,7 +1042,7 @@ namespace winrt::SRUpscale::implementation
     // those that the first pass's result has: they are laid over it (TouchShow.h). While a slider of the touch-up moves, small ones.
     void MainWindow::SyncAfterSource()
     {
-        std::wstring key, place;
+        std::wstring key, place, part; // part: of which photo, whatever it is made from
         ColorStep color;
         SourceRect region;
         bool pending = false, passing = false; // something is to come; an adapter's pass is
@@ -1047,7 +1052,9 @@ namespace winrt::SRUpscale::implementation
         TouchStatePtr const shown = ShownTouch(), settled = TouchOf(m_current);
         std::wstring const tones = shown ? shown->whole : std::wstring();
         bool const moving = tones != (settled ? settled->whole : std::wstring());
-        std::shared_ptr<ImagePyramid const> const second = !moving && it != m_work.end() && it->second.key == JobKey() ? it->second.firstView : nullptr;
+        // Of 16x the first pass's result, as long as it has the sliders that are shown.
+        bool const first = it != m_work.end() && it->second.key == JobKey() && tones == (it->second.touched ? it->second.touched->whole : std::wstring());
+        std::shared_ptr<ImagePyramid const> const second = first ? it->second.firstView : nullptr;
         std::shared_ptr<ImagePyramid const> const source = second ? second : m_image;
         SourceTouch touch; // the photo's touch-up; the first pass's result has it
         bool const picture = m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly;
@@ -1085,9 +1092,11 @@ namespace winrt::SRUpscale::implementation
             }
             if (w.job && w.job->TilesDone() < w.job->Grid().tile_count) color.skin = w.skinStep;
             if (second && w.touchPicture) color.hints = w.touchPicture->hints; // `place` tells it from that of another touch-up
-            region = second ? SourceRect{0, 0, double(second->Width()), double(second->Height())} : PlanInput({m_image->Width(), m_image->Height()}, o).region;
-            place = std::to_wstring(m_current) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(source.get())) + L"|" + std::to_wstring(region.x) + L"," +
-                    std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);
+            region = PlanInput({m_image->Width(), m_image->Height()}, o).region;
+            part = std::to_wstring(m_current) + L"|" + std::to_wstring(region.x) + L"," + std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," +
+                   std::to_wstring(region.h);
+            place = std::to_wstring(reinterpret_cast<uintptr_t>(source.get())) + L"|" + part;
+            if (second) region = {0, 0, double(second->Width()), double(second->Height())};
             passing = PassOf(m_current) != nullptr;
             pending = passing || (adapter && w.overlayPending);
             if (touch.state)
@@ -1116,8 +1125,10 @@ namespace winrt::SRUpscale::implementation
         if (m_afterSourceStop) *m_afterSourceStop = true;
         m_afterSourceStop = std::make_shared<std::atomic<bool>>(false);
         ++m_standInAsked;
-        if (key.empty() || place != m_afterSourcePlace) drawn && !second ? SetStandIn(m_image, region) : SetStandIn(nullptr, {});
+        // (Not when only its source is another, as when of 16x the first pass's result gives way to the photo, since a slider moves.)
+        if (key.empty() || part != m_afterSourcePart) drawn && !second ? SetStandIn(m_image, region) : SetStandIn(nullptr, {});
         m_afterSourcePlace = place;
+        m_afterSourcePart = part;
         if (key.empty() || (!color.Active() && !touch.state)) // the photo or the first result as it is
         {
             m_smallStandIns.Drop();

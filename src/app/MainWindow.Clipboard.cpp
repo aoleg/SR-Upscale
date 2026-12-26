@@ -49,6 +49,7 @@ namespace winrt::SRUpscale::implementation
 
     fire_and_forget MainWindow::CopyResult()
     {
+        TakeMoving();
         QueueItem const* item = m_queue.Find(m_current);
         if (!item) co_return;
         auto weak = get_weak();

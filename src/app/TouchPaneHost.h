@@ -30,7 +30,7 @@ namespace srup_app
         // Strength of the hint color, or of Dodge and Burn. Called for each move of the slider.
         virtual void TouchStrengthChanged() = 0;
         // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
-        virtual void TouchTonesChanged(ToneSliders const& tones, StepName slider, bool atOnce) = 0;
+        virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
 
     protected:
         ~TouchPaneHost() = default;

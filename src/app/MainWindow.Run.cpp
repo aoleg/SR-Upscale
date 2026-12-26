@@ -835,12 +835,19 @@ namespace winrt::SRUpscale::implementation
             notRun.insert(step.id);
             if (step.action == TreeCopyAction::Done)
             {
+                // A photo touched up since then has a later result beside that one, with a number: its row stays with it.
+                std::filesystem::path const own(item->outputPath), first(step.target);
+                bool const later = !item->outputPath.empty() && !SamePath(item->outputPath, step.target) &&
+                                   SamePath(own.parent_path().wstring(), first.parent_path().wstring()) && FileExists(item->outputPath);
+                if (!later)
+                {
+                    item->outputPath = step.target;
+                    item->doneEarlier = true;
+                    item->resultKey.clear();
+                    item->tileDone = item->tileCount = 0;
+                }
                 item->state = ItemState::Saved;
-                item->outputPath = step.target;
-                item->doneEarlier = true;
                 item->error.clear();
-                item->resultKey.clear();
-                item->tileDone = item->tileCount = 0;
                 if (!step.missingSidecars.empty()) fill.emplace_back(step.id, step.missingSidecars);
                 ++done;
             }
@@ -2125,7 +2132,9 @@ namespace winrt::SRUpscale::implementation
         {
             TouchResult& result = m_touchResults[id];
             result.known = true;
-            result.last = result.saved = written.mapped();
+            result.last = written.mapped();
+            // `saved` is of the file that the row points to: Save as may have written another one.
+            if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path))) result.saved = result.last;
         }
         auto work = m_work.find(id);
         bool const uncolored = e.Ok() && work != m_work.end() && work->second.colorizeFailed;
@@ -2210,6 +2219,7 @@ namespace winrt::SRUpscale::implementation
     // Save as (UI design 6): the result shown, with the current operations, wherever the user chooses.
     void MainWindow::OnSaveAsClick(IInspectable const&, RoutedEventArgs const&)
     {
+        EndEdits(); // its tiles may be others then
         if (!CanSaveCurrent()) return;
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
@@ -2904,7 +2914,7 @@ namespace winrt::SRUpscale::implementation
         bool const strokes = saved && saved->key.local && m_image && m_imageId == id;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::wstring path, uint64_t id, uint64_t generation,
            std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h, TouchStatePtr saved, TouchPlace place,
-           std::shared_future<TouchDrawn> layers) -> fire_and_forget {
+           LayersWish layers) -> fire_and_forget {
             co_await resume_background();
             auto cancelled = [current, generation] { return current->load() != generation; };
             auto pyramid = std::make_shared<ImagePyramid>();
@@ -2928,13 +2938,9 @@ namespace winrt::SRUpscale::implementation
             if (saved)
                 try
                 {
-                    try
-                    {
-                        if (layers.valid()) drawn = layers.get();
-                    }
-                    catch (std::future_error const&) // they were left out
-                    {
-                    }
+                    drawn = WaitFor(layers.drawn, cancelled);
+                    layers = {};
+                    if (cancelled()) co_return;
                     if (!(drawn.Place() == place))
                     {
                         TouchLayers all;
@@ -2956,7 +2962,7 @@ namespace winrt::SRUpscale::implementation
                 self->RequestRender();
             });
         }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h, strokes ? saved : nullptr, strokes ? InputPlace() : TouchPlace{},
-          strokes ? LayersFor(id, saved) : std::shared_future<TouchDrawn>());
+          strokes ? LayersFor(id, saved) : LayersWish{});
     }
 
     // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.
@@ -2969,10 +2975,14 @@ namespace winrt::SRUpscale::implementation
     // `over`: where no tile is there yet, what is on screen stays.
     void MainWindow::ComposeAfter(uint64_t id, std::vector<srup_rect> changed, bool over)
     {
-        if (!m_composer || id != m_current || changed.empty()) return;
+        if (!m_composer || !m_renderer || m_closing || id != m_current || changed.empty()) return;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
-        SyncAfter(); // a job that has just been made, or a preview's first tile
+        // A job that has just been made, or a preview's first tile. (Not SyncAfter: "after" has not settled, what is to be composed here is not
+        // counted yet.)
+        DrawLayers();
+        SyncAfterTiles();
+        UpdateShowAfter();
         PostOptions post = PostFor(id);
         uint64_t const generation = m_afterGeneration->load();
         double const reduction = m_shownReduction;

@@ -60,8 +60,9 @@ namespace winrt::SRUpscale::implementation
             change.strength = uint8_t(tones ? TouchValues().toneStrength : TouchValues().strength);
             if (!w.m_gesture.Drawing()) w.ChangeLastTouch(change, true);
         }
-        void TouchTonesChanged(ToneSliders const& tones, StepName slider, bool atOnce) override
+        void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) override
         {
+            // (A copy: SettleMoving shows the panel what there is, and with that its own values are others.)
             if (atOnce) w.SettleMoving();
             TouchUp next = w.TouchSeen();
             next.tones = tones;
@@ -119,6 +120,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::ShowTouchState(TouchPaneState state, StepName back, StepName again)
     {
+        if (!state.contents && TouchPanelView().IsEnabled()) LeaveTouchPanel();
         if (state.undo && back != StepName::None) state.undoName = StrF(L"UndoNamed", {StepText(back)});
         if (state.redo && again != StepName::None) state.redoName = StrF(L"RedoNamed", {StepText(again)});
         get_self<implementation::TouchPane>(TouchPanelView())->ShowState(state);
@@ -132,22 +134,24 @@ namespace winrt::SRUpscale::implementation
         if (m_tool == ViewTool::Pick) get_self<implementation::TouchPane>(TouchPanelView())->PickedColor({});
     }
 
+    // The focus out of what disappears or is dimmed: to the photo, or it would go to the first button of the window.
+    void MainWindow::LeaveTouchPanel()
+    {
+        auto const root = Content().XamlRoot();
+        auto element = root ? Input::FocusManager::GetFocusedElement(root).try_as<DependencyObject>() : nullptr;
+        for (; element; element = Media::VisualTreeHelper::GetParent(element))
+            if (element == TouchPanelView() || element == TouchDivider())
+            {
+                ViewerPanel().Focus(FocusState::Programmatic);
+                return;
+            }
+    }
+
     void MainWindow::ShowTouchPanel(bool open)
     {
         TouchUpButton().IsChecked(open); // also when nothing changes: the click has already changed the button
         if (open == m_touchPanelOpen) return;
-        if (!open)
-        {
-            // The focus out of what disappears: to the photo, or it would go to the first button of the window.
-            auto const root = Content().XamlRoot();
-            auto element = root ? Input::FocusManager::GetFocusedElement(root).try_as<DependencyObject>() : nullptr;
-            for (; element; element = Media::VisualTreeHelper::GetParent(element))
-                if (element == TouchPanelView() || element == TouchDivider())
-                {
-                    ViewerPanel().Focus(FocusState::Programmatic);
-                    break;
-                }
-        }
+        if (!open) LeaveTouchPanel();
         m_touchPanelOpen = open;
         if (open) KeepWindowWide(); // first: else the photo is laid out in what little room is left
         Visibility const shown = open ? Visibility::Visible : Visibility::Collapsed;

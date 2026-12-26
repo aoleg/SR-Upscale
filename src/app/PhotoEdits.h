@@ -16,6 +16,9 @@
 
 namespace srup_app
 {
+    // What another thread draws. Empty when that thread leaves it out, and when `stop` says so meanwhile.
+    TouchDrawn WaitFor(std::shared_future<TouchDrawn> const& drawn, StopAsked const& stop);
+
     struct InputEdits
     {
         std::shared_ptr<AdapterFields const> tones; // Recover tones ...

@@ -217,7 +217,8 @@ namespace winrt::SRUpscale::implementation
     {
         if (item.kind != ItemKind::Picture || item.viewOnly) return false;
         auto const it = m_touchResults.find(item.id);
-        return !SameTouch(TouchOf(item.id), it == m_touchResults.end() ? nullptr : it->second.last);
+        if (SameTouch(TouchOf(item.id), it == m_touchResults.end() ? nullptr : it->second.last)) return false;
+        return item.state != ItemState::Saved || item.resultKey != JobKey(item.id); // the last one may be another file, by Save as
     }
 
     // Another touch-up, with the settings as they are. The upscale there is stays, and does not become an earlier version: HealJob makes a job
