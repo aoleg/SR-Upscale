@@ -1,0 +1,243 @@
+// Touch-up: what the user has done to one photo by hand (strokes, fills, sliders for the whole photo), as a list of actions in
+// pixels of the original photo; the two layers made of them at the size of a job's input; and the steps that can be undone. Plain
+// C++ without WinRT, testable on its own. Not to be confused with "paint" elsewhere: signals that color a photo before its upscale.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ImageOps.h" // ImagePlace
+#include "Sizes.h"
+
+namespace srup_app
+{
+    inline constexpr int32_t kTouchBlock = 256;         // side of a block of the layers, in pixels of the job's input
+    inline constexpr int32_t kFillSide = 256;           // of the selection network's answer
+    inline constexpr float kTouchStops = 1.6f;          // the most that Dodge or Burn does, in stops
+    inline constexpr size_t kMostTouchActions = 10000;  // for one photo, and
+    inline constexpr size_t kMostTouchFills = 1000;     // of these (a Fill has a map of 64 KB), and
+    inline constexpr size_t kMostTouchPoints = 1000000; // of all strokes: see FitsRecord
+
+    enum class TouchTool : uint8_t // the numbers are in saved pictures
+    {
+        Brush = 1,
+        Eraser = 2,
+        Dodge = 3,
+        Burn = 4,
+        Fill = 5,
+    };
+
+    struct TouchPoint // in quarters of a pixel of the original photo: 0, 0 is the outer corner of its first pixel
+    {
+        int32_t x = 0, y = 0;
+        bool operator==(TouchPoint const&) const = default;
+    };
+
+    // How much of each cell is selected, 0..7, row by row; the cells cover the whole original photo.
+    using FillMap = std::array<uint8_t, static_cast<size_t>(kFillSide) * kFillSide>;
+
+    struct ToneSliders // all -100..100
+    {
+        bool autoLevels = false;
+        int32_t brightness = 0, contrast = 0, highlights = 0, shadows = 0; // before the coloring pass
+        int32_t warmth = 0, tint = 0;                                      // after it
+        bool operator==(ToneSliders const&) const = default;
+    };
+
+    struct TouchAction
+    {
+        TouchTool tool = TouchTool::Brush;
+        int16_t a = 0, b = 0;   // Brush, Fill: a* and b* in hundredths, -12800..12800
+        uint8_t strength = 100; // 0..100; the Eraser's is always 100
+        uint8_t feather = 50;   // 0..100; not of a Fill
+        int32_t radius = 0;     // in 1/64 pixel of the original photo, at least 1; not of a Fill
+        uint8_t area = 1;       // Fill: 0 small, 1 medium, 2 large
+        std::shared_ptr<std::vector<TouchPoint> const> points; // of the stroke, at least one; of a Fill the click alone
+        std::shared_ptr<FillMap const> map;                    // Fill
+        uint64_t hash = 0;                                     // of all of it: set by MakeAction
+    };
+    using TouchActionPtr = std::shared_ptr<TouchAction const>;
+    // Holds the values to their ranges, sets those the tool does not have to their defaults, and hashes it. nullptr without a point,
+    // for a Fill without a map, and for a tool that there is not.
+    TouchActionPtr MakeAction(TouchAction action);
+
+    // The touch-up of a photo. A value: a copy is a saved state, and the actions themselves are shared.
+    struct TouchUp
+    {
+        ToneSliders tones;
+        std::vector<TouchActionPtr> actions; // those in force, the oldest first; none is nullptr
+        bool Empty() const;                  // nothing to do on the photo
+        bool operator==(TouchUp const& o) const;
+    };
+
+    // Its fingerprint in three parts: `tones`, which a coloring pass sees; `colors`, Warmth and Tint, which come after the pass but are of
+    // the whole photo; and `local`, the actions. A part without anything in it is 0.
+    struct TouchKey
+    {
+        uint64_t tones = 0, colors = 0, local = 0;
+        bool operator==(TouchKey const&) const = default;
+        std::wstring Text() const;
+    };
+    TouchKey KeyOf(TouchUp const& touch);
+
+    // Whether a record takes them all. One with more is not read, so no more may be drawn either.
+    bool FitsRecord(std::vector<TouchActionPtr> const& actions);
+    // The actions as bytes, for the record of a saved picture (the sliders are written there by name).
+    std::vector<uint8_t> ActionBytes(std::vector<TouchActionPtr> const& actions);
+    // false: damaged, or written by a newer version; `out` is as before then.
+    bool ReadActionBytes(uint8_t const* bytes, size_t count, std::vector<TouchActionPtr>& out);
+
+    // What the job's input shows: `region` of the original photo, stretched to `input`.
+    struct TouchPlace
+    {
+        SourceRect region;
+        PixelSize photo, input;
+        bool operator==(TouchPlace const& o) const;
+    };
+
+    struct PixelRect
+    {
+        int32_t x = 0, y = 0, w = 0, h = 0;
+        bool operator==(PixelRect const&) const = default;
+    };
+
+    // The actions, drawn: a color with its weight, and an exposure in stops, for each pixel of the job's input. Kept in blocks, only where
+    // something is. This is how they were at one moment: it never changes, a copy costs nothing, and several threads may read it while the
+    // user draws on. Blocks that are still the same are not kept twice.
+    class TouchDrawn
+    {
+    public:
+        TouchDrawn(); // nothing drawn, at no place
+
+        struct Block
+        {
+            PixelRect at;                 // in the job's input
+            float const* color = nullptr; // at.w x at.h x 3, packed: a* and b*, each times the weight, and the weight 0..1; or none
+            float const* light = nullptr; // at.w x at.h, packed: stops; or none
+        };
+        TouchPlace const& Place() const;
+        std::vector<Block> Blocks(PixelRect const& in) const; // those that touch the rectangle; good as long as this is
+        std::vector<Block> Blocks() const;                    // all
+        bool HasHints() const;                                // any color
+        // The weight of the hints, 0..1, at the pixels of a picture of another size that shows the same: w x h values. In a smaller one the
+        // mean of what a pixel covers. false, and all 0, when there is none in it.
+        bool HintWeights(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
+        size_t Bytes() const; // of memory
+
+    private:
+        friend class TouchLayers;
+        struct Data;
+        explicit TouchDrawn(std::shared_ptr<Data const> data);
+        std::shared_ptr<Data const> m_data;
+    };
+
+    // The same while it is being drawn, for one thread. The values depend on the actions and the place alone, to the last bit, whatever was
+    // drawn before.
+    class TouchLayers
+    {
+    public:
+        using Block = TouchDrawn::Block;
+        TouchLayers();
+        ~TouchLayers();
+        TouchLayers(TouchLayers&&) noexcept;
+        TouchLayers& operator=(TouchLayers&&) noexcept;
+
+        // Draws what is missing and takes back what is no longer there. Gives the blocks, cut to the input, whose values may have changed. At
+        // another place everything is drawn anew, and all blocks that there are now are given. A stroke that is being drawn is dropped.
+        // After an exception, here or in a stroke, the next Set draws everything anew and gives the whole input.
+        std::vector<PixelRect> Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place);
+
+        // A stroke while the mouse is down, on top of what Set has drawn: Begin with the tool, its color, strength, feather and radius (one
+        // that is still open is dropped without telling where: End or Drop it first); Extend
+        // with each point (one very near the last is left out); then End, which gives the action, or Drop, which takes the stroke back. After
+        // End, Set with the same list and this action behind it has nothing to do. What Extend and End give in rectangles: where values may
+        // have changed, nothing (w = 0) if none has.
+        void Begin(TouchAction const& style);
+        PixelRect Extend(TouchPoint point);
+        TouchActionPtr End(PixelRect* changed = nullptr); // nullptr when there was no point
+        std::vector<PixelRect> Drop();
+        bool Drawing() const;
+
+        TouchDrawn Now() const; // as it is now, a stroke that is being drawn included
+
+        // As those of TouchDrawn; the blocks are good until the next change.
+        std::vector<Block> Blocks(PixelRect const& in) const;
+        std::vector<Block> Blocks() const;
+        bool HasHints() const;
+        bool HintWeights(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
+        size_t Bytes() const; // with what is kept of a stroke that is being drawn
+
+    private:
+        struct State;
+        std::unique_ptr<State> m_state;
+    };
+
+    // The steps that can be undone, of one photo. S: the settings of the left pane, which all photos have in common.
+    template <typename S>
+    class TouchHistory
+    {
+    public:
+        static constexpr size_t kMost = 100;
+        struct Step
+        {
+            bool settings = false; // a change of the settings: from, to; else of the touch-up
+            TouchUp touchFrom, touchTo;
+            S from{}, to{};
+        };
+
+        // Both do nothing when the two are equal. Else what was undone is gone, and with more than kMost steps the oldest.
+        void Add(TouchUp from, TouchUp to)
+        {
+            if (from == to) return;
+            Step s;
+            s.touchFrom = std::move(from), s.touchTo = std::move(to);
+            Push(std::move(s));
+        }
+        void AddSettings(S from, S to)
+        {
+            if (from == to) return;
+            Step s;
+            s.settings = true, s.from = std::move(from), s.to = std::move(to);
+            Push(std::move(s));
+        }
+
+        // The step to take back or to take again, or nullptr; good until the next change.
+        Step const* Undo() { return m_at > 0 ? &m_steps[--m_at] : nullptr; }
+        Step const* Redo() { return m_at < m_steps.size() ? &m_steps[m_at++] : nullptr; }
+        Step const* NextUndo() const { return m_at > 0 ? &m_steps[m_at - 1] : nullptr; }
+        Step const* NextRedo() const { return m_at < m_steps.size() ? &m_steps[m_at] : nullptr; }
+
+        // When another photo is shown: the photo keeps the steps of its touch-up alone.
+        void DropSettings()
+        {
+            size_t at = 0, n = 0;
+            for (size_t i = 0; i < m_steps.size(); ++i)
+            {
+                if (m_steps[i].settings) continue;
+                if (i < m_at) ++at;
+                if (n != i) m_steps[n] = std::move(m_steps[i]);
+                ++n;
+            }
+            m_steps.resize(n);
+            m_at = at;
+        }
+        void Clear() { m_steps.clear(), m_at = 0; }
+        size_t Size() const { return m_steps.size(); }
+
+    private:
+        void Push(Step s)
+        {
+            m_steps.resize(m_at);
+            m_steps.push_back(std::move(s));
+            if (m_steps.size() > kMost) m_steps.erase(m_steps.begin());
+            m_at = m_steps.size();
+        }
+        std::vector<Step> m_steps;
+        size_t m_at = 0; // how many of them are done
+    };
+}
