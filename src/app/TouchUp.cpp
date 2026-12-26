@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <thread>
 
@@ -450,20 +451,22 @@ namespace srup_app
             }
         }
 
-        // One action on the pixels of a block: `was` is the block without it, `to` gets the result, and may be the same. true when it covers
-        // any of them. cover(x, y) gives 0..1.
-        template <typename F>
-        bool Lay(TouchAction const& a, BlockData const& was, BlockData& to, int32_t w, int32_t h, Range const& r, F const& cover)
+        // One action on the pixels of a block. own() gives the block, to be changed, and is asked for only when a pixel is covered. `without`:
+        // the block without the action, or nullptr when that is the block itself. true when any pixel is covered. cover(x, y) gives 0..1.
+        template <typename O, typename F>
+        bool Lay(TouchAction const& a, BlockData const* without, O const& own, int32_t w, int32_t h, Range const& r, F const& cover)
         {
             float const strength = a.strength / 100.0f, ha = a.a / 100.0f, hb = a.b / 100.0f;
             size_t const n = static_cast<size_t>(w) * h;
-            bool any = false;
+            BlockData* mine = nullptr;
             for (int32_t y = r.y0; y < r.y1; ++y)
                 for (int32_t x = r.x0; x < r.x1; ++x)
                 {
                     float const c = cover(x, y);
                     if (!(c > 0)) continue;
-                    any = true;
+                    if (!mine) mine = &own();
+                    BlockData& to = *mine;
+                    BlockData const& was = without ? *without : to;
                     size_t const i = static_cast<size_t>(y) * w + x;
                     if (HasColor(a.tool))
                     {
@@ -490,14 +493,7 @@ namespace srup_app
                         to.light[i] = std::clamp((was.light.empty() ? 0 : was.light[i]) + e, -kTouchStops, kTouchStops);
                     }
                 }
-            return any;
-        }
-
-        // Throws away a layer of the block with nothing in it.
-        void Tidy(BlockData& b)
-        {
-            for (auto* v : {&b.color, &b.light})
-                if (!v->empty() && std::all_of(v->begin(), v->end(), [](float x) { return x == 0.0f; })) std::vector<float>().swap(*v);
+            return mine != nullptr;
         }
 
         // An action made ready to be drawn at a place.
@@ -632,16 +628,14 @@ namespace srup_app
                     all.Join(piece.reach);
                 }
                 if (all.Empty()) return false;
-                BlockData& to = own();
-                return Lay(a, to, to, block.w, block.h, all, [&](int32_t x, int32_t y) { return d.edge(squared[static_cast<size_t>(y) * block.w + x]); });
+                return Lay(a, nullptr, own, block.w, block.h, all, [&](int32_t x, int32_t y) { return d.edge(squared[static_cast<size_t>(y) * block.w + x]); });
             }
             Cells const across(at.place.region.x, at.sx, at.place.photo.w, block.x, block.w), down(at.place.region.y, at.sy, at.place.photo.h, block.y, block.h);
             bool any = false; // of the cells that the block sees
             for (int32_t y = down.i0.front(); y <= down.i0.back() + 1 && !any; ++y)
                 for (int32_t x = across.i0.front(); x <= across.i0.back() + 1 && !any; ++x) any = SharperEdge(d.soft[static_cast<size_t>(y) * kFillSide + x]) > 0;
             if (!any) return false;
-            BlockData& to = own();
-            return Lay(a, to, to, block.w, block.h, {0, 0, block.w, block.h}, [&](int32_t x, int32_t y) {
+            return Lay(a, nullptr, own, block.w, block.h, {0, 0, block.w, block.h}, [&](int32_t x, int32_t y) {
                 float const* u = &d.soft[static_cast<size_t>(down.i0[y]) * kFillSide + across.i0[x]];
                 float const* v = u + kFillSide;
                 float const f = across.f[x], top = u[0] + f * (u[1] - u[0]), low = v[0] + f * (v[1] - v[0]);
@@ -677,12 +671,18 @@ namespace srup_app
                 std::atomic_thread_fence(std::memory_order_acquire);
             return *b;
         }
+        // Throws away a layer of the block with nothing in it.
         void Tidy(size_t i)
         {
             if (!blocks[i]) return;
-            BlockData& b = Own(i);
-            srup_app::Tidy(b);
-            if (b.Empty()) blocks[i] = nullptr;
+            auto const none = [](std::vector<float> const& v) { return std::all_of(v.begin(), v.end(), [](float x) { return x == 0.0f; }); };
+            bool const color = none(blocks[i]->color), light = none(blocks[i]->light); // (true of one that is not there)
+            if (color && light)
+                blocks[i] = nullptr;
+            else if (color && !blocks[i]->color.empty())
+                std::vector<float>().swap(Own(i).color);
+            else if (light && !blocks[i]->light.empty())
+                std::vector<float>().swap(Own(i).light);
         }
 
         struct Done
@@ -727,7 +727,7 @@ namespace srup_app
                 Before& b = it->second;
                 Nearer(piece, b.squared.data(), block.w, at);
                 static BlockData const nothing;
-                if (!Lay(s.style, b.data ? *b.data : nothing, Own(i), block.w, block.h, piece.reach,
+                if (!Lay(s.style, b.data ? b.data.get() : &nothing, [&]() -> BlockData& { return Own(i); }, block.w, block.h, piece.reach,
                          [&](int32_t x, int32_t y) { return s.edge(b.squared[static_cast<size_t>(y) * block.w + x]); }))
                     return;
                 b.covered = true;
@@ -819,14 +819,18 @@ namespace srup_app
 
     void TouchLayers::Begin(TouchAction const& style)
     {
+        bool const lostBefore = std::exchange(m_state->lost, true); // (until this has come to its end)
         Drop();
-        State::Stroke s;
-        s.style = style;
-        s.style.points = nullptr, s.style.map = nullptr;
-        if (!Known(style.tool) || !IsStroke(style.tool)) return;
-        Hold(s.style);
-        s.edge = Edge(s.style, m_state->at);
-        m_state->stroke = std::move(s);
+        if (Known(style.tool) && IsStroke(style.tool))
+        {
+            State::Stroke s;
+            s.style = style;
+            s.style.points = nullptr, s.style.map = nullptr;
+            Hold(s.style);
+            s.edge = Edge(s.style, m_state->at);
+            m_state->stroke = std::move(s);
+        }
+        m_state->lost = lostBefore;
     }
 
     PixelRect TouchLayers::Extend(TouchPoint p)
@@ -852,6 +856,7 @@ namespace srup_app
         State& s = *m_state;
         if (changed) *changed = {};
         if (!s.stroke) return nullptr;
+        bool const lostBefore = std::exchange(s.lost, true); // (until this has come to its end)
         if (s.stroke->skipped && !(*s.stroke->skipped == s.stroke->points.back()))
         {
             PixelRect const r = s.Add(TouchPoint{*s.stroke->skipped});
@@ -864,10 +869,19 @@ namespace srup_app
         {
             State::Done done{action, {}};
             for (auto const& [i, b] : s.stroke->before)
-                if (b.covered) done.blocks.push_back(static_cast<uint32_t>(i)), s.Tidy(i);
+                if (b.covered) done.blocks.push_back(static_cast<uint32_t>(i));
             s.done.push_back(std::move(done));
         }
-        s.stroke.reset();
+        s.stroke.reset(); // (before Tidy: the stroke counts on the layers of its blocks)
+        try
+        {
+            if (action)
+                for (uint32_t const i : s.done.back().blocks) s.Tidy(i);
+            s.lost = lostBefore;
+        }
+        catch (std::bad_alloc const&) // the action is good all the same, and the next Set draws the blocks anew
+        {
+        }
         return action;
     }
 
@@ -876,6 +890,7 @@ namespace srup_app
         State& s = *m_state;
         std::vector<PixelRect> out;
         if (!s.stroke) return out;
+        bool const lostBefore = std::exchange(s.lost, true);
         out.reserve(s.stroke->before.size()); // (nothing below fails)
         for (auto& [i, b] : s.stroke->before)
         {
@@ -883,6 +898,7 @@ namespace srup_app
             s.blocks[i] = std::move(b.data);
         }
         s.stroke.reset();
+        s.lost = lostBefore;
         return out;
     }
 
@@ -903,25 +919,29 @@ namespace srup_app
             std::vector<float> share;   // `each` for every pixel, 0 for those it does not have
             Taps(int32_t first, int32_t count, int32_t full, int32_t n) : from(count)
             {
-                double const step = static_cast<double>(n) / full;
-                if (step > 1) each = static_cast<int32_t>(std::ceil(step)) + 1;
+                if (n > full) each = (n - 1) / full + 2;
                 each = std::min(each, n);
                 share.resize(static_cast<size_t>(count) * each);
                 for (int32_t i = 0; i < count; ++i)
                 {
                     float* const to = &share[static_cast<size_t>(i) * each];
-                    if (step > 1)
+                    int64_t const at = std::clamp(int64_t{first} + i, int64_t{0}, int64_t{full} - 1);
+                    if (n > full)
                     {
-                        double const lo = std::clamp((static_cast<double>(first) + i) * step, 0.0, n - 1.0), hi = std::clamp(lo + step, lo, static_cast<double>(n));
-                        from[i] = std::min(static_cast<int32_t>(lo), n - each);
+                        // (in whole numbers, a pixel of the input being `full` long: a pixel that is only touched must not get a tiny share)
+                        int64_t const lo = at * n, hi = lo + n;
+                        from[i] = static_cast<int32_t>(std::min<int64_t>(lo / full, n - each));
                         for (int32_t k = 0; k < each; ++k)
-                            to[k] = static_cast<float>(std::max(0.0, std::min(hi, from[i] + k + 1.0) - std::max(lo, static_cast<double>(from[i] + k))) / (hi - lo));
+                        {
+                            int64_t const p = int64_t{from[i]} + k;
+                            to[k] = static_cast<float>(static_cast<double>(std::max<int64_t>(0, std::min(hi, (p + 1) * full) - std::max(lo, p * full))) / n);
+                        }
                     }
                     else
                     {
-                        double const at = std::clamp((static_cast<double>(first) + i + 0.5) * step - 0.5, 0.0, n - 1.0);
-                        from[i] = std::min(static_cast<int32_t>(at), n - each);
-                        float const f = static_cast<float>(at - from[i]);
+                        double const x = std::clamp((at + 0.5) * n / full - 0.5, 0.0, n - 1.0);
+                        from[i] = std::min(static_cast<int32_t>(x), n - each);
+                        float const f = static_cast<float>(x - from[i]);
                         to[0] = 1.0f - f;
                         if (each > 1) to[1] = f;
                     }
