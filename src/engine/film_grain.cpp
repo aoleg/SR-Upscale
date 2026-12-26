@@ -102,12 +102,33 @@ std::vector<Taps> taps(int from, int to, int first, int n) {
     return out;
 }
 
+// The whole plane at another size.
+Plane sized(const Plane& in, int w, int h) {
+    if (in.w == w && in.h == h) return in;
+    const std::vector<Taps> tx = taps(in.w, w, 0, w), ty = taps(in.h, h, 0, h);
+    Plane mid(w, in.h), out(w, h);
+    rows(in.h, [&](int y) {
+        const float* p = in.v.data() + static_cast<size_t>(y) * in.w;
+        for (int x = 0; x < w; ++x)
+            for (size_t u = 0; u < tx[x].k.size(); ++u) mid.row(y)[x] += tx[x].k[u] * p[tx[x].first + u];
+    });
+    rows(h, [&](int y) {
+        for (size_t v = 0; v < ty[y].k.size(); ++v) {
+            const float* p = mid.v.data() + (static_cast<size_t>(ty[y].first) + v) * w;
+            for (int x = 0; x < w; ++x) out.row(y)[x] += ty[y].k[v] * p[x];
+        }
+    });
+    return out;
+}
+
 }  // namespace
 
-void film_grain(const float* photo, const float* drawn, int w, int h, int8_t* grain) {
+void film_grain(const float* photo, int w, int h, const float* drawn, int dw, int dh, int8_t* grain) {
     constexpr float kLoud = 4.5f, kMost = 3.2f, kLeast = 0.15f;  // louder than this many times the grain: dust; the most that is kept
-    Plane off(w, h), l(w, h);
-    each(l, [&](size_t i) { l.v[i] = light(drawn + i * 3), off.v[i] = light(photo + i * 3) - l.v[i]; });
+    Plane l(dw, dh), off(w, h);
+    each(l, [&](size_t i) { l.v[i] = light(drawn + i * 3); });
+    l = sized(l, w, h);
+    each(off, [&](size_t i) { off.v[i] = light(photo + i * 3) - l.v[i]; });
     Plane busy = finer(l, 4.0);
     each(busy, [&](size_t i) { busy.v[i] *= busy.v[i]; });
     hold::blur_cells(busy, 2.6, 1);

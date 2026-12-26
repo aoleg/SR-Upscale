@@ -539,7 +539,7 @@ void hold_light(const float* before, double sigma, float* drawn, int w, int h) {
     });
 }
 
-void calm_detail(const float* before, double texture, double share, float* drawn, int w, int h) {
+void calm_detail(const float* before, double texture, float* drawn, int w, int h) {
     constexpr int kBands = 6;  // finer than a Gaussian of 1, 2, 4 .. 32 pixels
     constexpr float kLeast = 0.05f;  // L* that is no contrast yet
     constexpr float kEdge[kBands] = {0.79f, 0.835f, 0.887f, 0.93f, 0.96f, 0.0f};  // an edge's band against the next broader one
@@ -611,7 +611,7 @@ void calm_detail(const float* before, double texture, double share, float* drawn
                 float& m = most.row(y)[x];
                 m = std::max(at(a), at(ratio) * m);
                 const float part = std::min(1.0f, (m + kLeast) / (at(b) + kLeast));
-                out.row(y)[x] += is.of[i].row(y)[x] * (1.0f - static_cast<float>(share) * (1.0f - part));
+                out.row(y)[x] += is.of[i].row(y)[x] * part;
             }
         });
     }
@@ -829,6 +829,109 @@ void restore_apply(const float* fields, int fw, int fh, const RestoreCurve& curv
         const float l = 116.0f * fy - 16.0f, l2 = on_curve(curve, l);
         const float a2 = f[0] * l + f[1] * a + f[2] * b + f[3], b2 = f[4] * l + f[5] * a + f[6] * b + f[7];
         srgb_from_lab((l + weight * (l2 - l) + 16.0f) / 116.0f, a + tint * (a2 - a), b + tint * (b2 - b), p);
+    });
+}
+
+void take_grain(std::vector<uint8_t>& px, int w, int h, double level) {
+    constexpr int kReach = 7, kPatch = 2;
+    const size_t n = static_cast<size_t>(w) * h;
+    std::vector<uint8_t> grey(n);
+    for (size_t i = 0; i < n; ++i) grey[i] = static_cast<uint8_t>((px[i * 3] + px[i * 3 + 1] + px[i * 3 + 2] + 1) / 3);
+    const std::vector<uint8_t> around = median(grey, w, h, 1);
+    for (size_t i = 0; i < n; ++i)  // a single pixel that stands out has no surroundings to be found by
+        if (const int off = around[i] - grey[i]; std::abs(off) > 3 * level) {
+            grey[i] = around[i];
+            for (int c = 0; c < 3; ++c) px[i * 3 + c] = static_cast<uint8_t>(std::clamp(px[i * 3 + c] + off, 0, 255));
+        }
+    // with a border, so that no neighbour has to be looked for
+    constexpr int kBorder = kReach + kPatch;
+    const int gw = w + 2 * kBorder;
+    std::vector<int16_t> g(static_cast<size_t>(gw) * (h + 2 * kBorder));
+    for (int y = 0; y < h + 2 * kBorder; ++y)
+        for (int x = 0; x < gw; ++x) g[static_cast<size_t>(y) * gw + x] = grey[static_cast<size_t>(std::clamp(y - kBorder, 0, h - 1)) * w + std::clamp(x - kBorder, 0, w - 1)];
+    const std::vector<uint8_t> in = px;
+    const float all = static_cast<float>(level * level);
+    rows(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            const int16_t* const here = g.data() + static_cast<size_t>(y + kBorder) * gw + x + kBorder;
+            float sum[3] = {}, weights = 0;
+            for (int dy = std::max(-kReach, -y); dy <= std::min(kReach, h - 1 - y); ++dy)
+                for (int dx = std::max(-kReach, -x); dx <= std::min(kReach, w - 1 - x); ++dx) {
+                    const int16_t* const there = here + static_cast<ptrdiff_t>(dy) * gw + dx;
+                    int d = 0;
+                    for (int v = -kPatch; v <= kPatch; ++v)
+                        for (int u = -kPatch; u <= kPatch; ++u) {
+                            const int e = here[v * gw + u] - there[v * gw + u];
+                            d += e * e;
+                        }
+                    const float m = d / static_cast<float>((2 * kPatch + 1) * (2 * kPatch + 1)), f = std::exp(-std::max(m - all, 0.0f) / all);
+                    const uint8_t* p = in.data() + (static_cast<size_t>(y + dy) * w + x + dx) * 3;
+                    for (int c = 0; c < 3; ++c) sum[c] += f * p[c];
+                    weights += f;
+                }
+            for (int c = 0; c < 3; ++c) px[(static_cast<size_t>(y) * w + x) * 3 + c] = static_cast<uint8_t>(sum[c] / weights + 0.5f);
+        }
+    });
+}
+
+void hold_mean_light(const float* before, float* drawn, int w, int h) {
+    auto mean = [&](const float* rgb) {
+        std::vector<double> line(h);
+        rows(h, [&](int y) {
+            for (int x = 0; x < w; ++x) {
+                const float* p = rgb + (static_cast<size_t>(y) * w + x) * 3;
+                float fy, a, b;
+                lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+                line[y] += fy;
+            }
+        });
+        double sum = 0;
+        for (const double v : line) sum += v;
+        return sum / (static_cast<double>(w) * h);
+    };
+    const float off = static_cast<float>(mean(before) - mean(drawn));
+    rows(h, [&](int y) {
+        float* p = drawn + static_cast<size_t>(y) * w * 3;
+        for (int x = 0; x < w; ++x, p += 3) {
+            float fy, a, b;
+            lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+            srgb_from_lab(std::clamp(fy + off, 16.0f / 116.0f, 1.0f), a, b, p);
+        }
+    });
+}
+
+void hold_strength(const float* before, float* drawn, int w, int h) {
+    const int k = std::max(1, std::max(w, h) / 128), cw = (w + k - 1) / k, ch = (h + k - 1) / k;
+    auto strength = [&](const float* rgb) {  // of cells, so that coloured grain does not count
+        std::vector<double> line(ch);
+        rows(ch, [&](int cy) {
+            for (int cx = 0; cx < cw; ++cx) {
+                double a = 0, b = 0;
+                int n = 0;
+                for (int y = cy * k; y < std::min(h, (cy + 1) * k); ++y)
+                    for (int x = cx * k; x < std::min(w, (cx + 1) * k); ++x, ++n) {
+                        const float* p = rgb + (static_cast<size_t>(y) * w + x) * 3;
+                        float fy, pa, pb;
+                        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, pa, pb);
+                        a += pa, b += pb;
+                    }
+                line[cy] += std::hypot(a, b) / n;
+            }
+        });
+        double sum = 0;
+        for (const double v : line) sum += v;
+        return sum;
+    };
+    const double had = strength(before), has = strength(drawn);
+    if (!(has > had)) return;
+    const float share = static_cast<float>(had / has);
+    rows(h, [&](int y) {
+        float* p = drawn + static_cast<size_t>(y) * w * 3;
+        for (int x = 0; x < w; ++x, p += 3) {
+            float fy, a, b;
+            lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+            srgb_from_lab(fy, a * share, b * share, p);
+        }
     });
 }
 

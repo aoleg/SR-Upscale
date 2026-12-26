@@ -179,7 +179,6 @@ namespace srup_app
         hold.width = paint.width;
         hold.height = paint.height;
         if (tiles) hold.sigma = tiles->numbers[0], hold.gain = tiles->numbers[1];
-        hold.drawn = paint.drawn && !MakesBlackAndWhite(paint.info);
         return CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
     }
 
@@ -859,7 +858,7 @@ namespace srup_app
             Engine* self;
             std::function<void(int32_t, int32_t)> const& step;
         } context{this, request.step};
-        std::vector<float> const photo = MakesBlackAndWhite(fields.info) ? rgb : std::vector<float>();
+        std::vector<float> photo = MakesBlackAndWhite(fields.info) && !request.whole ? rgb : std::vector<float>();
         e = CaptureError(m_api, m_api.srup_engine_draw_photo(
                                     m_engine, &fields.info, rgb.data(), w, h, request.creativity,
                                     [](void* user, int32_t done, int32_t total) {
@@ -868,12 +867,30 @@ namespace srup_app
                                     },
                                     &context, token));
         if (!e.Ok()) return e;
-        if (!photo.empty())
+        if (MakesBlackAndWhite(fields.info))
         {
-            fields.grain.resize(size_t(w) * h);
-            fields.grainWidth = w;
-            fields.grainHeight = h;
-            e = CaptureError(m_api, m_api.srup_make_grain(photo.data(), rgb.data(), w, h, fields.grain.data()));
+            int32_t gw = w, gh = h;
+            if (request.whole)
+            {
+                double constexpr kMost = 24e6; // pixels: some hundred bytes each while it is made
+                SourceRect const& r = request.region;
+                double const k = std::min(1.0, std::sqrt(kMost / (r.w * r.h)));
+                gw = std::max(1, int32_t(std::lround(r.w * k)));
+                gh = std::max(1, int32_t(std::lround(r.h * k)));
+                auto const px = ResizeRgb8(m_api.srup_image_rgb8(request.whole.get()), m_api.srup_image_width(request.whole.get()),
+                                           m_api.srup_image_height(request.whole.get()), r, gw, gh);
+                photo.resize(px.size());
+                for (size_t i = 0; i < px.size(); ++i) photo[i] = px[i] / 255.0f;
+                if (request.tone.valid())
+                    if (Fields const tone = request.tone.get())
+                        ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, photo.data(), gw, gh, {});
+                e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, photo.data(), gw, gh));
+                if (!e.Ok()) return e;
+            }
+            fields.grain.resize(size_t(gw) * gh);
+            fields.grainWidth = gw;
+            fields.grainHeight = gh;
+            e = CaptureError(m_api, m_api.srup_make_grain(photo.data(), gw, gh, rgb.data(), w, h, fields.grain.data()));
             if (!e.Ok()) return e;
         }
         std::vector<uint8_t> bytes(rgb.size());

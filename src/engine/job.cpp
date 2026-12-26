@@ -11,7 +11,6 @@
 
 #include "api_internal.h"
 #include "area_plan.h"
-#include "cielab.h"
 #include "parallel.h"
 #include "seam_texture.h"
 #include "upscale_kernels.h"
@@ -215,19 +214,6 @@ Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s)
     padded_ = area ? pad_mirror(std::move(planar), H, W, grid_.padY, grid_.padX, grid_.Hp, grid_.Wp, kAreaOver / grid_.scale)
                    : pad_replicate(std::move(planar), H, W, grid_.Hp, grid_.Wp);
     tiles_.resize(grid_.count());
-}
-
-hold::Plane Job::lightness() const {
-    hold::Plane l(grid_.W, grid_.H);
-    const size_t plane = static_cast<size_t>(grid_.Hp) * grid_.Wp;
-    parallel_for(l.h, [&](int y) {
-        const float* p = padded_.data() + static_cast<size_t>(grid_.padY + y) * grid_.Wp + grid_.padX;
-        for (int x = 0; x < l.w; ++x) {
-            float a, b;
-            lab_from_srgb(p[x], p[plane + x], p[2 * plane + x], l.row(y)[x], a, b);
-        }
-    });
-    return l;
 }
 
 Rect Job::support(int i) const {

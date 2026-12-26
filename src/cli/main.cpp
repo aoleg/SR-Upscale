@@ -1250,8 +1250,6 @@ void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb
 // The photo with its paint on it (srup_paint_apply), drawn anew by the signal in `file`, as freely as `creativity` says.
 void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int creativity, std::vector<float>& rgb, int W, int H) {
     Stopwatch sw;
-    int32_t w = 0, h = 0;
-    api_check(srup_draw_size(&c.info, W, H, &w, &h), "size of the drawing");
     api_check(srup_engine_set_upscale_adapter(eng, upath(file).wstring().c_str(), g_ctrl_c), "load the signal for the tiles");
     int tiles = 0;
     const std::vector<float> photo = c.film_grain > 0 ? rgb : std::vector<float>();
@@ -1260,9 +1258,9 @@ void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int 
               "draw the photo");
     if (!photo.empty()) {
         c.grain.resize(static_cast<size_t>(W) * H), c.grain_w = W, c.grain_h = H;
-        api_check(srup_make_grain(photo.data(), rgb.data(), W, H, c.grain.data()), "film grain");
+        api_check(srup_make_grain(photo.data(), W, H, rgb.data(), W, H, c.grain.data()), "film grain");
     }
-    std::printf("redraw: %s, creativity %d, %d x %d drawn at %d x %d in %s; %.2f s\n", c.info.name, creativity, W, H, w, h,
+    std::printf("redraw: %s, creativity %d, %d x %d in %s; %.2f s\n", c.info.name, creativity, W, H,
                 (std::to_string(tiles) + (tiles == 1 ? " tile" : " tiles")).c_str(), sw.seconds());
     std::fflush(stdout);
 }
@@ -1289,7 +1287,6 @@ void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info*
     srup_color_hold_init(&h);
     h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
     if (tiles) h.sigma = tiles->numbers[0], h.gain = tiles->numbers[1];
-    h.drawn = c.draws() && !(c.info.numbers[3] > 0);
     api_check(srup_job_hold_colors(p.job.get(), &h), "hold the colours");
     std::printf("colorize: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }

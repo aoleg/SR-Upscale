@@ -110,12 +110,19 @@ void hold_light(const float* before, double sigma, float* drawn, int w, int h);
 // `drawn` keeps the local contrast of `before` too: in no neighbourhood is there more of it than the photo has there, band by
 // band of the lightness, but for what is finer than the photo's blur: there each band may be as strong beside the next broader one
 // as a clean edge has it, and where it does not go with that one, as skin, cloth and grass do not, only `texture` times that (the fine ones).
-// share: 0..1, how much of it is done.
-void calm_detail(const float* before, double texture, double share, float* drawn, int w, int h);
+void calm_detail(const float* before, double texture, float* drawn, int w, int h);
 // How blurred a photo is: the width of its strongest edges, as the sigma of a Gaussian in pixels of the photo at the long side
 // `side`; 0 where they are sharp. Told by how much they lose when they are blurred a little more, so neither the photo's size
 // nor its contrast matter, and grain matters little.
 double edge_blur(const float* rgb, int width, int height, int side);
+// Grain and the paper's mottle off a photo reduced to what it can show: every pixel becomes the mean of those around it whose
+// surroundings look the same (non-local means); `level`: how strong what goes may be, levels of 8 bits. In place, w x h, RGB.
+void take_grain(std::vector<uint8_t>& px, int w, int h, double level);
+// `drawn` is over all as light as `before`: every place as much lighter or darker (L*). Interleaved RGB 0..1, both w x h.
+void hold_mean_light(const float* before, float* drawn, int w, int h);
+// The model paints what it draws in stronger colours each time: `drawn` gets no stronger ones, over all, than `before` has.
+// Interleaved RGB 0..1, both w x h.
+void hold_strength(const float* before, float* drawn, int w, int h);
 // In a photo blurred by `sigma` (pixels) nothing of what was photographed is finer than that. What is, single specks and
 // scratches that stand out of the grain, gets the colour around it: the median. Grain and paper stay. share: 0..1, how much
 // of it is done. In place.

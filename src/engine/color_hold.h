@@ -104,9 +104,6 @@ class ColorHold {
 public:
     // ab: the paint, a* then b*, w x h each, over the whole result of out_w x out_h.
     ColorHold(const float* ab, int w, int h, int out_w, int out_h, double sigma, double gain);
-    // The lightness goes the part `soft` (0..1) of the way to that of the picture's plain enlargement. light: of the picture,
-    // fy (cielab.h). Before the first row().
-    void soften(hold::Plane light, double soft);
 
     // Blended rows of a rectangle of the result as far as there are tiles: calls sink(y, rgb, any) as Job::blend_rows.
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
@@ -124,7 +121,6 @@ public:
 
     double sigma() const { return sigma_; }
     float gain() const { return gain_; }
-    float soft() const { return soft_; }
 
 private:
     int W_, H_;
@@ -133,9 +129,6 @@ private:
     int k_;  // the side of a cell
     hold::Plane paint_a_, paint_b_;
     hold::Enlarged big_a_, big_b_;
-    float soft_ = 0;
-    hold::Plane light_;
-    std::unique_ptr<const hold::Enlarged> big_light_;  // of light_; none: the lightness stays the tiles'
     std::mutex m_;
     hold::Plane cells_a_, cells_b_;  // paint - gain * ab, averaged; 0 where no tile is
     std::vector<char> measured_;     // tiles

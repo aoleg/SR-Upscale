@@ -59,7 +59,7 @@ public:
     // lq: device fp32 planar [16, h, w] (scaled latent); pred: fp32 planar [16, h, w]. h and w as fits() has them. use: the adapter beside the weights (Photo: set_adapter, Tiles: set_tile_adapter); one that is loaded
     // and not named changes nothing.
     void predict(const float* lq, int h, int w, float t, float* pred, cudaStream_t stream,
-                 AdapterUse use = AdapterUse::None);
+                 AdapterUse use = AdapterUse::None, float share = 1.0f);
     void predict(const float* lq, float t, float* pred, cudaStream_t stream) {
         predict(lq, kLatent, kLatent, t, pred, stream);
     }
@@ -172,6 +172,7 @@ private:
         std::vector<float> mod, bias;    // [blocks, 6D], [blocks, D], the strength multiplied in
         DeviceBuffer mod_row, bias_row;  // BF16 and fp32, as Block::mod and Block::xbias
         int idx = -1;                    // whose rows they are
+        float share = 1.0f;              // and how much of the signal is in them
     };
     struct AdapterWeights {
         struct Layers {
@@ -228,7 +229,7 @@ private:
     std::unique_ptr<AdapterWeights> read_adapter(const SafeTensors& st, const AdapterInfo& info);
     std::unique_ptr<Signal> read_signal(const SafeTensors& st, const AdapterInfo& info);
     void free_adapter(std::unique_ptr<AdapterWeights>& a);
-    void signal_rows(Signal& s, int idx);  // the tables' rows for this timestep
+    void signal_rows(Signal& s, int idx, float share);  // the tables' rows for this timestep, with this share of the signal
     // of the pass being laid out: the LoRA, or the signal, or neither
     const AdapterWeights* active_ = nullptr;
     const Signal* signal_ = nullptr;

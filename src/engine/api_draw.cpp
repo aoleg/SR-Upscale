@@ -10,6 +10,7 @@
 #include "adapter_fields.h"
 #include "area_plan.h"
 #include "api_internal.h"
+#include "api_objects.h"
 #include "film_grain.h"
 #include "model_info.h"
 #include "parallel.h"
@@ -36,20 +37,9 @@ srup_adapter_info drawing(const srup_adapter_info* info) {
     return i;
 }
 
-// A blurred print has no detail to lose above the largest size; a photo that is made black-and-white is never reduced.
-void draw_size(const srup_adapter_info& i, int width, int height, int& w, int& h) {
+// The photo's size at which its long side is `side`.
+void size_at(int width, int height, double side, int& w, int& h) {
     const double longest = std::max(width, height);
-    double side = std::clamp(longest * i.numbers[5], double(i.numbers[6]), double(i.numbers[7]));
-    if (i.numbers[3] > 0) side = std::max(side, longest);
-    w = std::max(16, static_cast<int>(std::lround(width * side / longest)));
-    h = std::max(16, static_cast<int>(std::lround(height * side / longest)));
-}
-
-// The second drawing of a blurred print: the photo's own size, within the first one's bounds, or half of the largest for one that
-// is much blurred (1).
-void second_size(const srup_adapter_info& i, int width, int height, double blurred, int& w, int& h) {
-    const double longest = std::max(width, height), most = i.numbers[7] * (1 - 0.5 * blurred);
-    const double side = std::clamp(longest, std::min(double(i.numbers[6]), most), most);
     w = std::max(16, static_cast<int>(std::lround(width * side / longest)));
     h = std::max(16, static_cast<int>(std::lround(height * side / longest)));
 }
@@ -60,15 +50,9 @@ int tiles(int w, int h) {
     return n;
 }
 
-// The dust of a print that is much more blurred than its pixels say would be drawn, as specks, rings and drops. Ordinary photos
-// keep theirs: in them it cannot be told from detail. Returns how much of a blurred print it is, 0..1.
-double clean_blurred(float* rgb, int width, int height) {
-    constexpr int kSeen = 1024;
-    constexpr double kFrom = 1.6, kFull = 2.2;  // the blur (sigma at that long side) where it begins, and where it is whole
-    const double blur = edge_blur(rgb, width, height, kSeen), share = std::clamp((blur - kFrom) / (kFull - kFrom), 0.0, 1.0);
-    if (share > 0) take_specks(rgb, width, height, blur * std::max(width, height) / kSeen, share);
-    return share;
-}
+// How much of a blurred print a photo is, 0..1, by its blur (edge_blur) at the long side kSeen.
+constexpr int kSeen = 1024;
+double blurred_print(double blur) { return std::clamp((blur - 1.6) / (2.2 - 1.6), 0.0, 1.0); }
 
 struct Steps {
     srup_step_fn fn;
@@ -86,9 +70,10 @@ struct Close {
     void operator()(srup_job* j) const { srup_job_destroy(j); }
 };
 
-// Draws the picture (8 bits, w x h) anew in tiles, freely as `timestep` says; its broad light stays that of `light`.
+// Draws the picture (8 bits, w x h) anew in tiles, freely as `timestep` says, with the part `strength` of the adapter. Its colours get
+// no stronger than those of `light`, and it stays as light: place by place (broad), or over all.
 srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vector<uint8_t>& px, const std::vector<uint8_t>& light, int w, int h,
-                      float timestep, Steps& steps, srup_cancel* cancel, std::vector<float>& drawn) {
+                      float timestep, float strength, bool broad, Steps& steps, srup_cancel* cancel, std::vector<float>& drawn) {
     srup_job_settings s;
     srup_job_settings_init(&s);
     s.scale = 1;
@@ -105,6 +90,7 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
         job.reset(j);
     }
     image.reset();
+    job->job->signal_share = strength;
     srup_run_options run;
     srup_run_options_init(&run);
     run.on_tile = on_tile, run.user = &steps;
@@ -119,7 +105,9 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
     ok(srup_job_blend(job.get(), &b, cancel));
     std::vector<float> before(row * h);
     for (size_t k = 0; k < before.size(); ++k) before[k] = light[k] / 255.0f;
-    hold_light(before.data(), i.numbers[4] * std::max(w, h) / i.first_long_side, drawn.data(), w, h);
+    if (broad) hold_light(before.data(), i.numbers[4] * std::max(w, h) / i.first_long_side, drawn.data(), w, h);
+    else hold_mean_light(before.data(), drawn.data(), w, h);
+    if (!(i.numbers[3] > 0)) hold_strength(before.data(), drawn.data(), w, h);
     return SRUP_OK;
 }
 
@@ -127,62 +115,78 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
 
 extern "C" {
 
-srup_status srup_draw_size(const srup_adapter_info* info, int32_t width, int32_t height, int32_t* draw_width, int32_t* draw_height) {
-    return api_guard([&] {
-        const srup_adapter_info i = drawing(info);
-        if (width < 1 || height < 1 || !draw_width || !draw_height) throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_draw_size: bad argument");
-        draw_size(i, width, height, *draw_width, *draw_height);
-        return SRUP_OK;
-    });
-}
-
 srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
                                    int32_t creativity, srup_step_fn on_step, void* user, srup_cancel* cancel) {
     return api_guard([&] {
         const srup_adapter_info i = drawing(info);
         if (!e || !rgb || width < 1 || height < 1 || creativity < 0 || creativity > 8)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_engine_draw_photo: bad argument");
-        int w = 0, h = 0;
-        draw_size(i, width, height, w, h);
-        std::vector<float> photo(rgb, rgb + static_cast<size_t>(width) * height * 3), drawn;
-        const double blurred = clean_blurred(photo.data(), width, height);
-        std::vector<uint8_t> px, light;
-        resize_photo(photo.data(), width, height, w, h, px);
+        const bool grey = i.numbers[3] > 0;
+        const double longest = std::max(width, height), blur = edge_blur(rgb, width, height, kSeen), blurred = blurred_print(blur);
         const auto times = creativity_timesteps(4);
-        Steps steps{on_step, user, 0, tiles(w, h)};
-        if (i.numbers[3] > 0 && blurred == 0) {  // a black-and-white photo keeps its own drawing as far as Creativity says
-            const srup_status st = draw_once(e, i, px, px, w, h, times.at(creativity), steps, cancel, drawn);
-            if (st != SRUP_OK) return st;
+        Steps steps{on_step, user, 0, 0};
+        std::vector<float> photo(rgb, rgb + static_cast<size_t>(width) * height * 3), drawn;
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        srup_status st = SRUP_OK;
+        if (blurred > 0) {
+            // Drawn as large as it is, such a print gets its grain and the mottle of the paper drawn as skin and cloth. What it can
+            // show fits a much smaller picture, without them, and the model does with that what it was made for: four times the
+            // size. Half of the signal: all of it makes emblems of letters. The light is held only over all: beside a border that
+            // was blurred and is sharp now, a broad hold leaves a bright rim.
+            constexpr double kSharp = 1.0, kGrain = 5;  // the blur that is left, in pixels; the grain that goes, in levels
+            constexpr float kStrength = 0.5f;
+            size_at(width, height, std::min({longest, kSharp * kSeen / blur, i.numbers[7] / 4.0}), w, h);
+            take_specks(photo.data(), width, height, blur * longest / kSeen, blurred);
+            std::vector<uint8_t> small;
+            resize_photo(photo.data(), width, height, w, h, small);
+            take_grain(small, w, h, kGrain * (0.4 + 0.6 * blurred));
+            photo.resize(small.size());
+            for (size_t k = 0; k < small.size(); ++k) photo[k] = small[k] / 255.0f;
+            resize_photo(photo.data(), w, h, 4 * w, 4 * h, px);
+            w *= 4, h *= 4;
+            steps.total = tiles(w, h);
+            st = draw_once(e, i, px, px, w, h, times.at(5 + creativity / 4), kStrength, false, steps, cancel, drawn);
         } else {
-            // A blurred print. Large and as freely as the model can, whatever Creativity is: drawn with less, the blurred shapes stay
-            // and the new ones lie over them, and what is left of the dust becomes rings. Then about as large as the photo is, where
-            // cloth, land and skin become one picture; what is small is sharp by then and stays. The more blurred the print, the
-            // smaller.
-            int w2 = 0, h2 = 0;
-            second_size(i, width, height, blurred, w2, h2);
-            steps.total += tiles(w2, h2);
-            srup_status st = draw_once(e, i, px, px, w, h, times.at(8), steps, cancel, drawn);
-            if (st != SRUP_OK) return st;
-            resize_photo(drawn.data(), w, h, w2, h2, px);
-            resize_photo(photo.data(), width, height, w2, h2, light);
-            w = w2, h = h2;
-            st = draw_once(e, i, px, light, w, h, times.at(std::min(8, creativity + 4)), steps, cancel, drawn);
-            if (st != SRUP_OK) return st;
-            // The model draws skin, cloth and land with more contrast than any photo has, at every Creativity.
-            std::vector<float> before(light.size());
-            for (size_t k = 0; k < before.size(); ++k) before[k] = light[k] / 255.0f;
-            calm_detail(before.data(), 0.45 + 0.55 * creativity / 8, i.numbers[3] > 0 ? blurred : 1.0, drawn.data(), w, h);
+            const double side = std::clamp(longest * i.numbers[5], double(i.numbers[6]), double(i.numbers[7]));
+            size_at(width, height, grey ? std::max(side, longest) : side, w, h);
+            resize_photo(photo.data(), width, height, w, h, px);
+            steps.total = tiles(w, h);
+            if (grey) st = draw_once(e, i, px, px, w, h, times.at(creativity), 1.0f, true, steps, cancel, drawn);
+            else {
+                // First large and as freely as the model can, whatever Creativity is: drawn with less, what is a little blurred stays
+                // and the new shapes lie over it. Then about as large as the photo is, where cloth, land and skin become one
+                // picture; what is small is sharp by then and stays.
+                int w2 = 0, h2 = 0;
+                size_at(width, height, std::clamp(longest, double(i.numbers[6]), double(i.numbers[7])), w2, h2);
+                steps.total += tiles(w2, h2);
+                st = draw_once(e, i, px, px, w, h, times.at(8), 1.0f, true, steps, cancel, drawn);
+                if (st != SRUP_OK) return st;
+                resize_photo(drawn.data(), w, h, w2, h2, px);
+                std::vector<uint8_t> light;
+                resize_photo(photo.data(), width, height, w2, h2, light);
+                w = w2, h = h2;
+                st = draw_once(e, i, px, light, w, h, times.at(std::min(8, creativity + 4)), 1.0f, true, steps, cancel, drawn);
+                if (st != SRUP_OK) return st;
+                // The model draws skin, cloth and land with more contrast than any photo has, at every Creativity.
+                std::vector<float> before(light.size());
+                for (size_t k = 0; k < before.size(); ++k) before[k] = light[k] / 255.0f;
+                calm_detail(before.data(), 0.45 + 0.55 * creativity / 8, drawn.data(), w, h);
+            }
         }
+        if (st != SRUP_OK) return st;
         resize_photo(drawn.data(), w, h, width, height, px);
         for (size_t k = 0; k < px.size(); ++k) rgb[k] = px[k] / 255.0f;
         return SRUP_OK;
     });
 }
 
-srup_status srup_make_grain(const float* photo, const float* drawn, int32_t width, int32_t height, int8_t* grain) {
+srup_status srup_make_grain(const float* photo, int32_t width, int32_t height, const float* drawn, int32_t drawn_width, int32_t drawn_height,
+                            int8_t* grain) {
     return api_guard([&] {
-        if (!photo || !drawn || !grain || width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_make_grain: bad argument");
-        film_grain(photo, drawn, width, height, grain);
+        if (!photo || !drawn || !grain || width < 1 || height < 1 || drawn_width < 1 || drawn_height < 1)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_make_grain: bad argument");
+        film_grain(photo, width, height, drawn, drawn_width, drawn_height, grain);
         return SRUP_OK;
     });
 }

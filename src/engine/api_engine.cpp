@@ -699,7 +699,7 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     res.encode_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job));
+    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job), job.signal_share);
     dit_correct(e.buf.d_lq.as<float>(), e.buf.d_pred.as<float>(), t, e.buf.d_corr.as<float>(), lat_elems, s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.predict_ms = 1e3 * sw.seconds();
@@ -769,7 +769,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         const Size z = size(n);
         SRUP_CUDA(cudaStreamWaitEvent(A, ev[1], 0));
         SRUP_CUDA(cudaEventRecord(ev[2], A));
-        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job));
+        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job), job.signal_share);
         dit_correct(b.d_lq.as<float>(), b.d_pred.as<float>(), t, b.d_corr.as<float>(), z.lat_elems, A);
         SRUP_CUDA(cudaEventRecord(ev[3], A));
     };
@@ -1303,11 +1303,7 @@ srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold) {
         if (!h.ab || h.width < 1 || h.height < 1 || !(h.sigma >= 8.0f && h.sigma <= 1024.0f) || !(h.gain >= 0.1f && h.gain <= 10.0f))
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "the colours are missing, or sigma or gain is out of range");
         const Grid& g = J.grid();
-        auto held = std::make_unique<ColorHold>(h.ab, h.width, h.height, g.outW, g.outH, h.sigma, h.gain);
-        const srup_job_settings& s = J.settings();
-        const double soft = h.drawn && s.timestep <= 0.0f ? 0.4 * (1.0 - std::clamp(s.creativity, 0, 8) / 8.0) : 0.0;
-        if (soft > 0) held->soften(J.lightness(), soft);
-        J.hold_colors(std::move(held));
+        J.hold_colors(std::make_unique<ColorHold>(h.ab, h.width, h.height, g.outW, g.outH, h.sigma, h.gain));
         return SRUP_OK;
     });
 }

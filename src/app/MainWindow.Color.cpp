@@ -592,6 +592,14 @@ namespace winrt::SRUpscale::implementation
             request.creativity = PassCreativity(w.options);
             request.highlights = w.options.toneHighlights;
             request.shadows = w.options.toneShadows;
+            if (QueueItem const* const item = m_queue.Find(id); item && item->kind == ItemKind::Picture && w.source && w.source != w.input)
+            {
+                EngineApi const& api = Ctx().engine;
+                SourceRect const region =
+                    PlanInput({uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))}, w.options, w.measures).region;
+                if (region.w > api.srup_image_width(w.input.get()) && region.h > api.srup_image_height(w.input.get()))
+                    request.whole = w.source, request.region = region;
+            }
             request.step = [this, run](int32_t done, int32_t total) {
                 if (m_closing || std::find(m_colorings.begin(), m_colorings.end(), run) == m_colorings.end()) return;
                 run->done = done;

@@ -11,6 +11,7 @@
 
 #include "EngineApi.h"
 #include "ImageOps.h"
+#include "Sizes.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -221,6 +222,8 @@ namespace srup_app
         struct FieldsRequest
         {
             EngineImage picture;
+            EngineImage whole;                   // the photo as it is in its file, when `picture` is `region` of it made smaller: it has the finer
+            SourceRect region;                   // grain; else null
             std::wstring adapter, officialVae;   // as ColorizeRequest's
             srup_adapter_info info{};            // the adapter's
             bool grey = false;                   // for tones and paint: the picture is black-and-white or toned; with tones it stays so

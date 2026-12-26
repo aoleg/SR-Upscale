@@ -11,8 +11,9 @@ namespace srup {
 
 constexpr float kGrainStep = 8.0f;  // a photo's grain is kept in eighths of L*
 
-// photo, drawn: interleaved RGB 0..1, w x h, with the same broad tones. grain: w x h, L* in steps of 1 / kGrainStep.
-void film_grain(const float* photo, const float* drawn, int w, int h, int8_t* grain);
+// photo, drawn: interleaved RGB 0..1, w x h and dw x dh, the whole of the same picture with the same broad tones. grain: w x h, L* in
+// steps of 1 / kGrainStep.
+void film_grain(const float* photo, int w, int h, const float* drawn, int dw, int dh, int8_t* grain);
 // Lays it (gw x gh, stretched over the whole picture) on the lightness of the rectangle `rgb`. amount: 1 as strong as it was.
 void lay_grain(const int8_t* grain, int gw, int gh, float amount, float* rgb, const FieldRect& r);
 

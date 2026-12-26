@@ -56,7 +56,8 @@ public:
     void hold_colors(std::unique_ptr<ColorHold> h) { hold_ = std::move(h); }
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
-    hold::Plane lightness() const;  // of the picture, W x H: fy (cielab.h)
+
+    float signal_share = 1.0f;  // how much of its signal the tiles run with (a LoRA always whole); not changed after the first tile
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};
