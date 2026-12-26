@@ -633,6 +633,7 @@ namespace winrt::SRUpscale::implementation
             {
                 it->second.fields.insert_or_assign(run->key, fields);
                 LimitPasses(it->second, fields);
+                TouchNote("passes kept: " + std::to_string(it->second.fields.size()));
                 if (fields->info.kind == SRUP_ADAPTER_GUIDED || fields->info.kind == SRUP_ADAPTER_PAINT) // for the viewer, until its tiles are there
                 {
                     auto colors = std::make_shared<ChromaPlanes>();
@@ -714,11 +715,16 @@ namespace winrt::SRUpscale::implementation
         Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
         Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
         Adapters::Entry const* const tiles = healing->job->UpscaleAdapter().empty() ? nullptr : m_adapters->Find(healing->job->UpscaleAdapter());
+        // Another touch-up: the tiles it leaves as they are come from the job before, or from those kept for undo (TileStore.h).
+        std::shared_ptr<TileStore> const undo = id == m_current ? m_undoTiles : std::make_shared<TileStore>();
+        bool const keepTiling = !inputStands && (healing->job->TilesDone() > 0 || undo->Bytes() > 0);
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
            EngineImage source, EngineImage input, UpscaleOptions options, PictureMeasures measures, std::shared_ptr<std::vector<uint8_t> const> alpha,
-           InputEdits edits, std::shared_ptr<TouchedPicture const> touched, std::optional<srup_adapter_info> tiles, bool inputStands) -> fire_and_forget {
+           InputEdits edits, std::shared_ptr<TouchedPicture const> touched, std::optional<srup_adapter_info> tiles, bool inputStands,
+           std::shared_ptr<TileStore> undo, bool keepTiling, std::wstring settings) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
+            TileStore::Taken taken;
             EngineError e;
             std::shared_ptr<EngineJob> job;
             try
@@ -732,10 +738,11 @@ namespace winrt::SRUpscale::implementation
                 if (!inputStands) touched = edits.touch ? std::make_shared<TouchedPicture const>(std::move(made)) : nullptr;
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
                 js.gentle = edits.paint ? edits.paint->gentle : 0;
-                if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser());
+                if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser(), keepTiling);
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
                 if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
                 if (e.Ok() && touched) e = job->HoldHints(touched->hints);
+                if (e.Ok() && keepTiling && !healing->dropped) taken = undo->Fill(*job, healing->job.get(), settings);
             }
             catch (std::bad_alloc const&)
             {
@@ -743,16 +750,16 @@ namespace winrt::SRUpscale::implementation
             }
             e.pass = !inputStands && (edits.tones || edits.paint);
             e.touchUp = !inputStands && !e.pass;
-            dispatcher.TryEnqueue([weak, id, healing, job, edits, touched, e] {
-                if (auto self = weak.get()) self->OnJobHealed(id, healing, job, edits, touched, e);
+            dispatcher.TryEnqueue([weak, id, healing, job, edits, touched, taken, e] {
+                if (auto self = weak.get()) self->OnJobHealed(id, healing, job, edits, touched, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
           InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light},
-          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands);
+          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base);
     }
 
     void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job, InputEdits const& edits,
-                                 std::shared_ptr<TouchedPicture const> const& touched, EngineError const& e)
+                                 std::shared_ptr<TouchedPicture const> const& touched, TileStore::Taken const& taken, EngineError const& e)
     {
         if (m_closing) return;
         EngineError result = e;
@@ -766,13 +773,19 @@ namespace winrt::SRUpscale::implementation
             if (result.Ok())
             {
                 bool const otherInput = InputWaits(w);
+                if (otherInput && id == m_current) m_undoTiles->Replace(*healing->job, taken, w.base);
+                if (otherInput && w.first && !w.job->IsPlanned()) w.before = w.job;
+                TouchNote("the job is there: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, of " +
+                          std::to_string(job->Grid().tile_count));
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
                 for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
                     if (c->job == FirstJob(w)) c->job = job;
+                if (otherInput && !w.first && id == m_current) StepAfter(*w.job, *w.job, *job, taken.before);
                 (w.first ? w.first : w.job) = job;
                 if (EngineError none; w.first && (w.job->IsPlanned() || otherInput)) // its tiles go by the first pass's, and it is made of that one's result
-                    if (auto const planned = EngineJob::Planned(job, none))
+                    if (auto const planned = EngineJob::Planned(job, none, w.before.get()))
                     {
+                        if (w.before && id == m_current) StepAfter(*w.job, *w.before, *planned, {}); // what is on screen waits for the second one
                         w.job = planned;
                         w.firstView = nullptr;
                         w.second = nullptr;
@@ -786,6 +799,7 @@ namespace winrt::SRUpscale::implementation
                 w.toned = edits.tones;
                 w.painted = edits.paint;
                 w.touched = edits.touch;
+                w.strengthIn = w.strength;
                 w.touchPicture = touched;
             }
         }
@@ -797,6 +811,8 @@ namespace winrt::SRUpscale::implementation
         SyncAfter();
         UpdateRunEstimate();
         UpdatePreview();
+        if (!m_previewRequest) ResyncComplete(id); // no tile is to come: all from undo, or no model
+        UpdateUpscaleUi();
     }
 
     // The passes of the picture shown, by themselves: with the model loaded and nothing running, before its tiles, and not
@@ -1028,10 +1044,13 @@ namespace winrt::SRUpscale::implementation
         UpscaleOptions const o = OptionsFor(m_current);
         std::shared_ptr<ImagePyramid const> const second = it != m_work.end() && it->second.key == JobKey() ? it->second.firstView : nullptr;
         std::shared_ptr<ImagePyramid const> const source = second ? second : m_image;
-        if (m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly && it != m_work.end() &&
-            (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))
+        SourceTouch touch; // the photo's touch-up; the first pass's result has it
+        bool const picture = m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly;
+        if (picture && !second) touch.state = TouchOf(m_current);
+        ItemWork nothing; // a photo with a touch-up shows it at once, before anything has been made of it
+        if (picture && (touch.state || (it != m_work.end() && (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))))
         {
-            ItemWork& w = it->second;
+            ItemWork& w = it != m_work.end() ? it->second : nothing;
             std::wstring fields;
             for (Pass const& pass : PassesFor(m_current))
             {
@@ -1063,7 +1082,19 @@ namespace winrt::SRUpscale::implementation
                     std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);
             passing = PassOf(m_current) != nullptr;
             pending = passing || (adapter && w.overlayPending);
-            if (color.Active())
+            if (touch.state)
+            {
+                touch.api = &Ctx().engine;
+                touch.input = w.light ? w.input : nullptr;
+                touch.light = touch.input ? w.light : nullptr;
+                if (!touch.light)
+                {
+                    if (!m_sourceLight || m_sourceLightOf != place) m_sourceLight = std::make_shared<PhotoLight>(), m_sourceLightOf = place;
+                    touch.light = m_sourceLight;
+                }
+                fields += (touch.input ? L"touch " : L"touch of the photo ") + touch.state->text;
+            }
+            if (color.Active() || touch.state)
                 key = place + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(color.chroma.get())) + L"|" + std::to_wstring(color.weight) + L"|" +
                       std::to_wstring(color.keepTint) + L"|" + fields + L"|" + std::to_wstring(color.contrast) + L"," + std::to_wstring(color.strength) + L"," + std::to_wstring(color.grainAmount) + L"|" +
                       std::to_wstring(color.tone.highlights) + L"|" + std::to_wstring(color.tone.shadows) + (color.skin.Active() ? L"|" + color.skin.Key() : L"");
@@ -1071,6 +1102,8 @@ namespace winrt::SRUpscale::implementation
         }
         if (key == m_afterSourceKey || ((passing || (key.empty() && pending)) && place == m_afterSourcePlace)) return;
         m_afterSourceKey = key;
+        if (m_afterSourceStop) *m_afterSourceStop = true;
+        m_afterSourceStop = std::make_shared<std::atomic<bool>>(false);
         if (key.empty() || place != m_afterSourcePlace)
         {
             m_renderer->SetAfterSource(nullptr, {});
@@ -1078,24 +1111,28 @@ namespace winrt::SRUpscale::implementation
         }
         m_afterSourcePlace = place;
         if (key.empty()) return;
-        if (!color.Active()) // the first result as it is
+        if (!color.Active() && !touch.state) // the first result as it is
         {
             m_renderer->SetAfterSource(source, region);
             RequestRender();
             return;
         }
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::shared_ptr<ImagePyramid const> source, SourceRect region,
-           ColorStep color, std::wstring key) -> fire_and_forget {
+           ColorStep color, SourceTouch touch, std::shared_ptr<std::atomic<bool>> stop, std::wstring key) -> fire_and_forget {
             co_await resume_background();
             SourceRect placed;
-            std::shared_ptr<ImagePyramid> colored = ColorSource(*source, region, color, placed);
+            touch.stop = [stop] { return stop->load(); };
+            std::shared_ptr<ImagePyramid> colored = *stop ? nullptr : ColorSource(*source, region, color, placed, touch);
+            if (!colored && *stop) co_return;
             dispatcher.TryEnqueue([weak, colored, placed, key] {
                 auto self = weak.get();
                 if (!self || self->m_closing || self->m_afterSourceKey != key || !self->m_renderer) return;
                 self->m_renderer->SetAfterSource(colored, placed);
+                self->m_standIn = colored;
                 self->RequestRender();
+                TouchNote("the source side is on screen");
             });
-        }(get_weak(), DispatcherQueue(), source, region, color, key);
+        }(get_weak(), DispatcherQueue(), source, region, color, touch, m_afterSourceStop, key);
     }
 
     // Runs `then` once the finished upscale of `id` has its tones and colours: at once when it needs none, else after the

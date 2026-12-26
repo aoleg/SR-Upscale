@@ -37,7 +37,7 @@ namespace winrt::SRUpscale::implementation
         if (!w.skin || w.skin->Job() != w.job)
         {
             w.skin = std::make_shared<SkinOfPicture>(w.job);
-            w.skinStep = {};
+            if (std::exchange(w.skinFamily, w.family) != w.family) w.skinStep = {}; // after a stroke the one before stays until its own is made
         }
         work.picture = w.skin;
         work.finder = m_skinFinder;
@@ -55,6 +55,7 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = it->second;
         bool const whole = work.Wanted() && w.job->TilesDone() == w.job->Grid().tile_count && !ColorsToCome(id, w);
         // Not on a job that waits for a pass: its picture is another one then. And no card is woken for a picture without tiles.
+        if (work.Wanted() && OnlyTouchWaits(w)) return w.skinStep;
         if (!work.Wanted() || work.device < 0 || JobWaits(w) || (!whole && m_modelState != ModelState::Loaded))
         {
             w.skinStep = {};

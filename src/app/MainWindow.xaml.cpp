@@ -62,6 +62,7 @@ namespace winrt::SRUpscale::implementation
         RestorePlacement();
         StartEngine();
         StartForwarding();
+        WatchTouchTest();
     }
 
     void MainWindow::SetupWindow()

@@ -8,9 +8,13 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
+#include "AppContext.h"
+#include "CrashLog.h"
 #include "ImageInfo.h"
 #include "TouchTest.h"
 
+#include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 
@@ -21,16 +25,30 @@ namespace winrt::SRUpscale::implementation
 {
     namespace
     {
-        // SRUP_TOUCH_TEST=<file>: every photo gets the touch-up of that file (TouchTest.h), as if the user had made it. For tests of the
-        // window. Not set: "".
-        std::string TouchTestText()
+        // SRUP_TOUCH_TEST=<file>: every photo gets the touch-up of that file (TouchTest.h), as if the user had made it. When the file is
+        // written anew, the photo shown gets what it says then. For tests of the window. Not set: "".
+        std::wstring const& TouchTestPath()
         {
-            wchar_t path[4096];
-            DWORD const n = GetEnvironmentVariableW(L"SRUP_TOUCH_TEST", path, DWORD(std::size(path)));
-            if (n == 0 || n >= std::size(path)) return {};
-            std::ifstream file(path, std::ios::binary);
+            static std::wstring const path = [] {
+                wchar_t name[4096];
+                DWORD const n = GetEnvironmentVariableW(L"SRUP_TOUCH_TEST", name, DWORD(std::size(name)));
+                return n == 0 || n >= std::size(name) ? std::wstring() : std::wstring(name, n);
+            }();
+            return path;
+        }
+
+        std::string ReadTestFile()
+        {
+            if (TouchTestPath().empty()) return {};
+            std::ifstream file(TouchTestPath(), std::ios::binary);
             std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-            if (text.empty()) OutputDebugStringW((L"SRUpscale: SRUP_TOUCH_TEST: nothing in " + std::wstring(path) + L"\n").c_str());
+            if (text.empty()) OutputDebugStringW((L"SRUpscale: SRUP_TOUCH_TEST: nothing in " + TouchTestPath() + L"\n").c_str());
+            return text;
+        }
+
+        std::string& TestText() // of the UI thread
+        {
+            static std::string text = ReadTestFile();
             return text;
         }
     }
@@ -39,8 +57,14 @@ namespace winrt::SRUpscale::implementation
     TouchStatePtr MainWindow::TouchOf(uint64_t id) const
     {
         if (auto const it = m_touchUps.find(id); it != m_touchUps.end()) return it->second;
-        static std::string const test = TouchTestText();
-        if (kOldColor || test.empty()) return nullptr;
+        if (kOldColor || TestText().empty()) return nullptr;
+        TouchStatePtr const touch = TestTouch(id);
+        if (touch) m_touchUps.emplace(id, touch);
+        return touch;
+    }
+
+    TouchStatePtr MainWindow::TestTouch(uint64_t id) const
+    {
         auto const& items = m_queue.Items();
         auto const item = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id; });
         if (item == items.end() || item->kind != ItemKind::Picture || item->viewOnly) return nullptr;
@@ -48,9 +72,138 @@ namespace winrt::SRUpscale::implementation
         std::string error;
         PixelSize const size = ReadImageSize(item->path);
         if (!size.w) error = "the photo's size is not known";
-        else ReadTouchTest(test, size, touch, error);
+        else ReadTouchTest(TestText(), size, touch, error);
         if (!error.empty()) OutputDebugStringA(("SRUpscale: SRUP_TOUCH_TEST: " + error + "\n").c_str());
-        return m_touchUps.emplace(id, StateOf(std::move(touch))).first->second;
+        return StateOf(std::move(touch));
+    }
+
+    namespace
+    {
+        // Both sides as the viewer has them, for a comparison with the saved result: width, height, then BGRA; 0 x 0: none.
+        void WriteViews(std::filesystem::path const& request, std::initializer_list<ImagePyramid const*> views)
+        {
+            std::string path;
+            std::getline(std::ifstream(request), path);
+            std::ofstream out(std::filesystem::path(path + ".new"), std::ios::binary);
+            for (ImagePyramid const* view : views)
+            {
+                uint32_t const size[2] = {view ? view->Width() : 0, view ? view->Height() : 0};
+                out.write(reinterpret_cast<char const*>(size), sizeof(size));
+                for (uint32_t y = 0; y < size[1]; ++y) out.write(reinterpret_cast<char const*>(view->levels[0].Row(y)), std::streamsize(size[0]) * 4);
+            }
+            out.close();
+            std::error_code none;
+            std::filesystem::rename(path + ".new", path, none);
+            std::filesystem::remove(request, none);
+        }
+    }
+
+    void MainWindow::WatchTouchTest()
+    {
+        if (kOldColor || TouchTestPath().empty()) return;
+        TestText();
+        std::error_code none;
+        m_touchTestTimer = DispatcherQueue().CreateTimer();
+        m_touchTestTimer.Interval(std::chrono::milliseconds(50));
+        m_touchTestTimer.Tick([weak = get_weak(), written = std::filesystem::last_write_time(TouchTestPath(), none)](auto const&, auto const&) mutable {
+            auto self = weak.get();
+            std::error_code error;
+            if (std::filesystem::path const request = std::filesystem::path(TouchTestPath()) += L".view"; self && std::filesystem::exists(request, error))
+            {
+                WriteViews(request, {self->m_after.get(), self->m_standIn.lock().get()});
+                TouchNote("the viewer's pictures are written");
+            }
+            auto const now = std::filesystem::last_write_time(TouchTestPath(), error);
+            if (!self || self->m_closing || error || now == written || self->InFlight(self->m_current)) return;
+            written = now;
+            TestText() = ReadTestFile();
+            TouchNote("another touch-up");
+            self->SetTouch(self->m_current, self->TestTouch(self->m_current));
+        });
+        m_touchTestTimer.Start();
+    }
+
+    // How the picture follows a change of the touch-up, for tests of the window: into the log, with the time.
+    void MainWindow::TouchNote(std::string const& text)
+    {
+        if (TouchTestPath().empty()) return;
+        auto const now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        LogCrashNote("touch-up, at " + std::to_string(now) + " ms: " + text);
+    }
+
+    // Below Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors): which it is, or -1. Not where the settings alone
+    // say that it is always 0 or 1 (PaintStrength); that it is so for this very photo is known too late for its key.
+    int32_t MainWindow::StrengthInside(TouchStatePtr const& touch, UpscaleOptions const& o) const
+    {
+        Adapters::Entry const* const painter = touch && touch->touch.tones.After() ? PainterIn(o) : nullptr;
+        bool const inside =
+            painter && !MakesBlackAndWhite(painter->info) && (RedrawsPhoto(painter->info) || (!painter->GreyOnly() && o.colorInput != ColorInput::BlackAndWhite));
+        return inside ? o.recolorStrength : -1;
+    }
+
+    // The touch-up's part of a job's key.
+    std::wstring MainWindow::TouchPart(uint64_t id, UpscaleOptions const& o) const
+    {
+        TouchStatePtr const touch = TouchOf(id);
+        if (!touch) return {};
+        std::wstring key = L"|touch " + touch->text;
+        if (int32_t const strength = StrengthInside(touch, o); strength >= 0) key += L"," + std::to_wstring(strength);
+        return key;
+    }
+
+    // The job of `w`, whose settings are those of now, is to have the photo's touch-up as it is now. Until HealJob has made it, it waits (JobWaits).
+    void MainWindow::TakeTouch(uint64_t id, ItemWork& w)
+    {
+        UpscaleOptions const& o = Ctx().settings.options;
+        w.touch = TouchOf(id);
+        w.strength = StrengthInside(w.touch, o);
+        w.options.recolorStrength = o.recolorStrength; // not of the job's settings, but in its key
+        w.key = w.base + TouchPart(id, o);
+    }
+
+    // The user has made a stroke, moved a slider, or taken something back (nullptr: all of it). Not while the photo is in a run.
+    void MainWindow::SetTouch(uint64_t id, TouchStatePtr touch)
+    {
+        if (kOldColor || m_closing || InFlight(id)) return;
+        bool const same = SameTouch(TouchOf(id), touch);
+        m_touchUps.insert_or_assign(id, std::move(touch));
+        if (!same) TouchChanged(id);
+    }
+
+    // Another touch-up, with the settings as they are. The upscale there is stays, and does not become an earlier version: HealJob makes a job
+    // of the photo as it is now, which takes over each tile that would come out the same (TileStore.h); only the others are computed.
+    void MainWindow::TouchChanged(uint64_t id)
+    {
+        auto const it = m_work.find(id);
+        bool heal = false;
+        if (it != m_work.end() && it->second.base == JobKeyBase(id) && (it->second.job || it->second.skipped))
+        {
+            ItemWork& w = it->second;
+            if (m_previewItem == id) StopPreview(); // its tiles stay
+            TakeTouch(id, w);
+            w.healing = nullptr;
+            w.healFailed = false;
+            w.second = nullptr;
+            w.secondFailed = false;
+            auto const passes = PassesFor(id); // a signal sees the photo after the sliders for the tones: those for other positions stop
+            StopColoring([&](ColorRun const& c) {
+                return c.item == id && (!c.pass || std::none_of(passes.begin(), passes.end(), [&](Pass const& p) { return p.key == c.key; }));
+            });
+            heal = w.job && JobWaits(w) && InputsReady(id, w);
+        }
+        // Taken back before the job of a photo that is shown from its file was made: it is not needed.
+        if (QueueItem const* item = m_queue.Find(id); it != m_work.end() && it->second.preparing && !it->second.job && item && item->state == ItemState::Saved &&
+                                                      item->resultKey == JobKey(id))
+        {
+            it->second.preparing = false;
+            it->second.waiters.clear(); // the preview
+        }
+        if (id != m_current) return; // made when its turn comes
+        SyncAfter();
+        UpdateRunEstimate();
+        UpdateUpscaleUi();
+        if (heal) HealJob(id); // also without a model: then the tiles there are, at least
+        else RequestPreview();
     }
 
     // Each position of a slider for the tones gives a signal or a style another photo to see, and what its pass gives (with a photo drawn anew
