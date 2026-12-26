@@ -2,7 +2,11 @@
 // once, small, after Recover tones when that is on. Its colours are laid on the photo's black-and-white copy, the job is made of that,
 // and the tiles run with an adapter of their own (SRUP_ADAPTER_UPSCALE) that fits the colours to the borders of things. The
 // job holds the broad colours at the painted ones. So the colours are there with the upscale, and nothing follows it but the
-// contrast that goes with them and, for a photo painted from its own colours, their strength (Recolor strength): both instant.
+// contrast that goes with them and, for a photo painted from its own colours or drawn anew, their strength (Recolor strength): both instant.
+//
+// A signal that redraws the photo (RedrawsPhoto) goes on after its pass, before the upscale: the photo with its colours and half of the
+// tones it proposed, enlarged, is drawn in tiles, as freely as Creativity says, and reduced to its own size again (Engine::DrawOnWorker).
+// The job is made of that; Contrast is laid on the upscale, from the same tones, at once.
 //
 // The viewer lays the painted colours over the source as soon as the pass is done (SyncAfterSource), and the tiles over that.
 //
@@ -67,18 +71,39 @@ namespace winrt::SRUpscale::implementation
     }
 
     // What a painting adapter sees of a photo: such a one without its colours. A style that was taught with black-and-white photos only
-    // sees none in their colours.
+    // sees none in their colours; a signal that was taught with toned prints as they are sees them so.
+    // So a black-and-white signal sees a colour photo without its colours. The option Colors says it for every photo, but not for such a style.
     bool MainWindow::PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter)
     {
-        return painter.pass_input == SRUP_PASS_INPUT_GREY || PaintedFromGrey(w);
+        if (painter.pass_input == SRUP_PASS_INPUT_GREY) return true;
+        if (ColorInput const input = w.options.colorInput; input != ColorInput::Auto) return input == ColorInput::BlackAndWhite;
+        if (MakesBlackAndWhite(painter)) return !PaintedFromGrey(w);
+        return painter.pass_input != SRUP_PASS_INPUT_OWN && PaintedFromGrey(w);
     }
+
+
 
     // What a painting adapter gave, put into the colour step of what is shown or saved. `overlay`: its colours, for the source; nullptr
     // for the upscale, which has them.
     void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, UpscaleOptions const& o)
     {
+        // One that redraws the photo has put its colours right, and a black-and-white result stays neutral; how far its tones go is the slider's.
+        if (RedrawsPhoto(paint->info))
+        {
+            color.strength = MakesBlackAndWhite(paint->info) ? 0.0 : o.recolorStrength / 100.0;
+            color.toned = Ctx().engine.srup_paint_tones;
+            color.tones = paint;
+            color.drawn = !overlay;
+            color.contrast = o.contrast;
+            if (color.drawn && !paint->grain.empty()) // the photo has its own
+            {
+                color.grained = Ctx().engine.srup_grain_apply;
+                color.grain = paint;
+                color.grainAmount = o.filmGrain;
+            }
+        }
         // Shown a photo's own colours, a signal makes them stronger than they were; from a black-and-white copy it does not.
-        if (!PaintSeesGrey(w, paint->info))
+        else if (!PaintSeesGrey(w, paint->info))
         {
             if (o.contrast > 0) color.curve = paint, color.contrast = o.contrast;
             color.strength = o.recolorStrength / 100.0;

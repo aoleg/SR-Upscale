@@ -446,12 +446,17 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
             numbers = {t.from, t.to, double(t.radius), double(t.lay_radius), t.color_from, t.color_to};
         if (a.recipe.kind == AdapterKind::Restore)
             numbers = {double(g.steps), double(g.radius), g.eps, double(g.remainder), g.saturation};
-        if (a.recipe.kind == AdapterKind::Guided || a.recipe.kind == AdapterKind::Paint) numbers = {double(a.recipe.curve_steps)};
+        if (a.recipe.kind == AdapterKind::Guided) numbers = {double(a.recipe.curve_steps)};
+        if (a.recipe.kind == AdapterKind::Paint)
+            numbers = {double(a.recipe.curve_steps), !a.recipe.draws ? 0.0 : a.light ? 2.0 : 1.0, a.recipe.tone_share, a.recipe.neutral ? 1.0 : 0.0,
+                       a.recipe.tone_sigma, double(a.recipe.draw_scale), double(a.recipe.draw_least), double(a.recipe.draw_most)};
         if (a.recipe.kind == AdapterKind::Upscale) numbers = {a.recipe.keep_sigma, a.recipe.keep_gain};
         r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
         for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
         r.variant = SRUP_VARIANT_4B;  // no other is read (adapter.cpp)
-        r.pass_input = a.recipe.grey_only ? SRUP_PASS_INPUT_GREY : SRUP_PASS_INPUT_ANY;
+        r.pass_input = a.recipe.grey_only  ? SRUP_PASS_INPUT_GREY
+                       : a.recipe.sees_own ? SRUP_PASS_INPUT_OWN
+                                           : SRUP_PASS_INPUT_ANY;
         std::transform(numbers.begin(), numbers.end(), r.numbers, [](double v) { return static_cast<float>(v); });
         write_struct(out, r);
         return SRUP_OK;

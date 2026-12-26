@@ -117,6 +117,13 @@
     X(srup_engine_set_upscale_adapter)                                                                                 \
     X(srup_color_hold_init)                                                                                            \
     X(srup_job_hold_colors)                                                                                            \
+    X(srup_paint_apply)                                                                                                \
+    X(srup_paint_tones_options_init)                                                                                   \
+    X(srup_paint_tones)                                                                                                \
+    X(srup_engine_draw_photo)                                                                                          \
+    X(srup_make_grain)                                                                                                 \
+    X(srup_grain_options_init)                                                                                         \
+    X(srup_grain_apply)                                                                                                \
     X(srup_contrast_apply)                                                                                             \
     X(srup_skin_model_load)                                                                                            \
     X(srup_skin_model_destroy)                                                                                         \

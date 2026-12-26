@@ -11,6 +11,7 @@
 
 #include "EngineApi.h"
 #include "ImageOps.h"
+#include "Sizes.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -221,10 +222,17 @@ namespace srup_app
         struct FieldsRequest
         {
             EngineImage picture;
+            EngineImage whole;                   // the photo as it is in its file, when `picture` is `region` of it made smaller: it has the finer
+            SourceRect region;                   // grain; else null
             std::wstring adapter, officialVae;   // as ColorizeRequest's
             srup_adapter_info info{};            // the adapter's
             bool grey = false;                   // for tones and paint: the picture is black-and-white or toned; with tones it stays so
             PendingFields tone;                  // for a restoration adapter with Recover tones on: it is shown the picture healed in full
+            // For an adapter that draws photos anew (RedrawsPhoto), which does so after its pass, in tiles (AdapterFields::drawn): how freely,
+            // and the picture's tones as far as they are to be recovered. `step`: on the UI thread, after each tile.
+            int32_t creativity = 0;
+            double highlights = 0, shadows = 0;
+            std::function<void(int32_t done, int32_t total)> step;
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };
         uint64_t MakeFields(FieldsRequest request, std::function<void(EngineError const&, Fields const&)> done, PendingFields* pending = nullptr);
@@ -304,6 +312,7 @@ namespace srup_app
         EngineError UseAdapterOnWorker(std::wstring const& adapter, std::wstring const& officialVae, srup_cancel* token);
         EngineError PassOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float>& seen, std::vector<float>& made,
                                  AdapterFields& fields);
+        EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
         EngineError FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made, AdapterFields& fields) const;
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
                                      std::shared_ptr<ChromaPlanes>& chroma);

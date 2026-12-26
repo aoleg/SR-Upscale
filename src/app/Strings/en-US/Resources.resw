@@ -105,11 +105,26 @@
   <data name="GroupStyles" xml:space="preserve"><value>Styles</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
   <data name="GuidedTip" xml:space="preserve"><value>For faded or tinted color photos: uses the colors that are left. Also colorizes black-and-white photos.</value></data>
+  <data name="ColorInputLabel.Text" xml:space="preserve"><value>Colors</value></data>
+  <data name="ColorInputRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Input to the color model. Auto: chosen for each photo and model. Black-and-white: colors and toning removed first. As is: original colors or toning kept.</value></data>
+  <data name="ColorInputCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Input to the color model. Auto: chosen for each photo and model. Black-and-white: colors and toning removed first. As is: original colors or toning kept.</value></data>
+  <data name="ColorInputCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Colors</value></data>
+  <data name="ColorInputAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="ColorInputAuto.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Chosen for each photo and model.</value></data>
+  <data name="ColorInputGrey.Content" xml:space="preserve"><value>Black-and-white</value></data>
+  <data name="ColorInputGrey.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Colors and toning removed first.</value></data>
+  <data name="ColorInputAsIs.Content" xml:space="preserve"><value>As is</value></data>
+  <data name="ColorInputAsIs.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Original colors or toning kept.</value></data>
   <data name="ContrastLabel.Text" xml:space="preserve"><value>Contrast</value></data>
-  <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>
-  <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>
+  <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0: original contrast. 1: full contrast suggested by the color model.</value></data>
+  <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0: original contrast. 1: full contrast suggested by the color model.</value></data>
   <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast</value></data>
   <data name="ContrastValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast value</value></data>
+  <data name="GrainLabel.Text" xml:space="preserve"><value>Film grain</value></data>
+  <data name="GrainRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Keeps the photo's own film grain, without the dust. 0: none. 1: full grain.</value></data>
+  <data name="GrainSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Keeps the photo's own film grain, without the dust. 0: none. 1: full grain.</value></data>
+  <data name="GrainSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Film grain</value></data>
+  <data name="GrainValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Film grain value</value></data>
   <data name="ColorizerTip" xml:space="preserve"><value>{0} Uses DDColor.</value></data>
   <data name="ColorizerLookArtistic" xml:space="preserve"><value>Colors black-and-white photographs in vivid, saturated colors.</value></data>
   <data name="ColorizerLookNatural" xml:space="preserve"><value>Colors black-and-white photographs in calm, restrained colors.</value></data>
@@ -293,7 +308,7 @@
   <data name="LoadOnDemandSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Load the model on demand</value></data>
   <data name="RecolorStrengthBox.Header" xml:space="preserve"><value>Recolor strength</value></data>
   <data name="RecolorStrengthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recolor strength</value></data>
-  <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones. 0: black-and-white, 100: full strength. Does not affect black-and-white photos.</value></data>
+  <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones, and of all photos restored with Blurry prints. 0: black-and-white, 100: full strength. Does not affect other black-and-white photos.</value></data>
   <data name="ShowFidelityNote.Text" xml:space="preserve"><value>Adds the Fidelity slider, which blends the enlarged original into the result. While it is hidden, Fidelity is 0.</value></data>
   <data name="ShowFidelitySwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show Fidelity</value></data>
   <data name="ShowFidelitySwitch.Header" xml:space="preserve"><value>Show Fidelity</value></data>
@@ -324,6 +339,7 @@
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
   <data name="MsgColorModelDownload" xml:space="preserve"><value>Download {0}</value></data>
   <data name="MsgColorModelMissing" xml:space="preserve"><value> {0} is not installed: the colors are left as they are.</value></data>
+  <data name="MsgColorOther" xml:space="preserve"><value> Its colors were made with {0}; {1} is used now, so they can differ slightly.</value></data>
   <data name="MsgColorMethodGone" xml:space="preserve"><value> Its colors were made with {0}, a method this version no longer has.</value></data>
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
@@ -544,6 +560,8 @@
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
   <data name="RunStatusTones" xml:space="preserve"><value>{0}: recovering tones</value></data>
+  <data name="RunStatusRedrawing" xml:space="preserve"><value>{0}: redrawing, tile {1} of {2}</value></data>
+  <data name="RunStatusRedrawingFirst" xml:space="preserve"><value>{0}: redrawing</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>

@@ -628,7 +628,7 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         j += "  \"input\": {\"width\": " + std::to_string(g.W) + ", \"height\": " + std::to_string(g.H) + "},\n";
         j += "  \"output\": {\"width\": " + std::to_string(g.outW) + ", \"height\": " + std::to_string(g.outH) + "},\n";
         j += "  \"upscale\": {\"scale\": " + std::to_string(s.scale);
-        if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity);
+        if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity) + (s.gentle ? ", \"gentle\": true" : "");
         j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
              ", \"overlap\": " + num(s.overlap) + ", \"tiling\": " + q(tiling_name(g));
         if (!b.upscale_adapter.empty())

@@ -98,6 +98,13 @@ EXPORTS
     srup_tone_apply
     srup_restore_apply_options_init
     srup_restore_apply
+    srup_paint_apply
+    srup_paint_tones_options_init
+    srup_paint_tones
+    srup_engine_draw_photo
+    srup_make_grain
+    srup_grain_options_init
+    srup_grain_apply
     srup_contrast_apply
     srup_skin_model_load
     srup_skin_model_destroy

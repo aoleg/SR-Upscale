@@ -114,7 +114,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), GrainValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -215,6 +215,7 @@ namespace winrt::SRUpscale::implementation
         ColorFixCombo().SelectedIndex(static_cast<int32_t>(o.colorFix));
         // Restore colors: the drop-down lists Auto, Always, Never.
         ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
+        ColorInputCombo().SelectedIndex(static_cast<int32_t>(o.colorInput));
         SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
@@ -269,14 +270,15 @@ namespace winrt::SRUpscale::implementation
         UpdateColorUi();
     }
 
-    // A choice of an earlier version, none or one of its methods: the list's first entry instead. With it Always becomes Auto,
+    // A signal or a style that is not here any more, but another version of it is: that one.
+    // A choice of an earlier version, none or one of its methods: the first choice of a new installation instead. With it Always becomes Auto,
     // this once: a small model hardly changed a good colour photo, a signal repaints it.
     void MainWindow::RenewColorChoice()
     {
         auto& o = Ctx().settings.options;
+        o.colorModel = InstalledVersion(m_adapters->Entries(), o.colorModel);
         if (kOldColor || IsSignalOrStyle(o.colorModel)) return;
-        auto const choices = ColorChoices(m_adapters->Entries());
-        o.colorModel = choices.empty() ? std::string() : choices.front().id;
+        o.colorModel = FirstColorChoice(ColorChoices(m_adapters->Entries()));
         if (o.colorRestore != ColorRestoreMode::Always) return;
         o.colorRestore = ColorRestoreMode::Auto;
         bool const was = std::exchange(m_loading, true);
@@ -405,6 +407,13 @@ namespace winrt::SRUpscale::implementation
         ContrastRow().Visibility(paints && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
         ContrastSlider().IsEnabled(on);
         ContrastValueBox().IsEnabled(on);
+        // Film grain: what a photo drawn anew in black and white keeps of its own.
+        GrainRow().Visibility(kind == ColorKind::Painter && MakesBlackAndWhite(adapter->info) ? Visibility::Visible : Visibility::Collapsed);
+        GrainSlider().IsEnabled(on);
+        GrainValueBox().IsEnabled(on);
+        // Colors: what a signal or a style is shown; no choice for a style that never sees a photo's colours.
+        ColorInputRow().Visibility(kind == ColorKind::Painter && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
+        ColorInputCombo().IsEnabled(on);
         // One line on the look, on what the entry is for, and why it is off; or that the colour step is off for want of the file.
         std::wstring note;
         auto const add = [&note](hstring const& text) {
@@ -534,6 +543,8 @@ namespace winrt::SRUpscale::implementation
         KeepTintValueBox().Value(o.keepTint);
         ContrastSlider().Value(o.contrast);
         ContrastValueBox().Value(o.contrast);
+        GrainSlider().Value(o.filmGrain);
+        GrainValueBox().Value(o.filmGrain);
         ToneHighlightsSlider().Value(o.toneHighlights);
         ToneHighlightsValueBox().Value(o.toneHighlights);
         ToneShadowsSlider().Value(o.toneShadows);
@@ -586,6 +597,7 @@ namespace winrt::SRUpscale::implementation
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         else if (slider == ContrastSlider()) o.contrast = SnapToStep(v, 0, 1, 0.05);
+        else if (slider == GrainSlider()) o.filmGrain = SnapToStep(v, 0, 1, 0.05);
         else if (slider == ToneHighlightsSlider()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
         else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
@@ -609,6 +621,7 @@ namespace winrt::SRUpscale::implementation
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
             else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
             else if (box == ContrastValueBox()) o.contrast = SnapToStep(v, 0, 1, 0.05);
+            else if (box == GrainValueBox()) o.filmGrain = SnapToStep(v, 0, 1, 0.05);
             else if (box == ToneHighlightsValueBox()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
             else if (box == ToneShadowsValueBox()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         }
@@ -796,10 +809,11 @@ namespace winrt::SRUpscale::implementation
             o.skinTones = static_cast<SkinTones>(i);
             ReleaseSkinFinder();
         }
-        else if (combo == ColorRestoreCombo() || combo == ColorModelCombo())
+        else if (combo == ColorRestoreCombo() || combo == ColorModelCombo() || combo == ColorInputCombo())
         {
             std::wstring const jobs = JobKey(0); // of the pictures
-            if (combo == ColorRestoreCombo())
+            if (combo == ColorInputCombo()) o.colorInput = static_cast<ColorInput>(i);
+            else if (combo == ColorRestoreCombo())
                 o.colorRestore = i == 0 ? ColorRestoreMode::Auto : i == 1 ? ColorRestoreMode::Always : ColorRestoreMode::Never;
             else if (size_t(i) < m_colorModelIds.size() && m_colorModelIds[size_t(i)].starts_with('?')) return OnColorDownloadRow(i);
             else if (size_t(i) < m_colorModelIds.size() && !m_colorModelIds[size_t(i)].empty()) o.colorModel = m_colorModelIds[size_t(i)];

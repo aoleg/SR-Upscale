@@ -49,6 +49,17 @@ namespace srup_app
         return std::clamp(r, lo, hi);
     }
 
+    static constexpr char const* kColorInput[] = {"auto", "black_and_white", "as_is"};
+
+    char const* ColorInputKey(ColorInput input) { return kColorInput[std::clamp(static_cast<int>(input), 0, 2)]; }
+
+    ColorInput ColorInputFromKey(std::string_view key, ColorInput otherwise)
+    {
+        for (int i = 0; i < 3; ++i)
+            if (key == kColorInput[i]) return static_cast<ColorInput>(i);
+        return otherwise;
+    }
+
     static constexpr char const* kSkinTones[] = {"off", "auto", "low", "medium", "high"};
 
     char const* SkinTonesKey(SkinTones level) { return kSkinTones[std::clamp(static_cast<int>(level), 0, 4)]; }
@@ -76,6 +87,7 @@ namespace srup_app
         if (static_cast<int>(options.skinTones) < 0 || static_cast<int>(options.skinTones) > 4) options.skinTones = SkinTones::Auto;
         options.keepTint = SnapToStep(options.keepTint, 0.0, 1.0, 0.05);
         options.contrast = SnapToStep(options.contrast, 0.0, 1.0, 0.05);
+        options.filmGrain = SnapToStep(options.filmGrain, 0.0, 1.0, 0.05);
         options.recolorStrength = std::clamp(options.recolorStrength, 0, 100);
         options.toneHighlights = SnapToStep(options.toneHighlights, 0.0, 1.5, 0.05);
         options.toneShadows = SnapToStep(options.toneShadows, 0.0, 1.5, 0.05);
@@ -256,8 +268,10 @@ namespace srup_app
         kv("color_fix", ColorFixName(s.options.colorFix));
         kv("color_restore", kColorRestore[static_cast<int>(s.options.colorRestore)]);
         kv("color_model", s.options.colorModel);
+        kv("color_input", ColorInputKey(s.options.colorInput));
         kd("keep_tint", s.options.keepTint);
         kd("contrast", s.options.contrast);
+        kd("film_grain", s.options.filmGrain);
         ki("recolor_strength", s.options.recolorStrength);
         kv("skin_tones", SkinTonesKey(s.options.skinTones));
         kb("tone", s.options.tone);
@@ -369,7 +383,9 @@ namespace srup_app
             else if (key == "color_model") s.options.colorModel = value;
             else if (key == "keep_tint" && ParseDouble(v, d)) s.options.keepTint = d;
             else if (key == "contrast" && ParseDouble(v, d)) s.options.contrast = d;
+            else if (key == "film_grain" && ParseDouble(v, d)) s.options.filmGrain = d;
             else if (key == "recolor_strength" && ParseInt(v, i)) s.options.recolorStrength = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100));
+            else if (key == "color_input") s.options.colorInput = ColorInputFromKey(v, s.options.colorInput);
             else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;

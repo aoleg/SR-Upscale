@@ -28,6 +28,7 @@ add_library(srup_engine STATIC
     color_hold.cpp
     adapter_pass.cpp
     adapter_fields.cpp
+    film_grain.cpp
     dit_kernels.cu
     flash_kernels.cu
     flash_pipeline.cpp
@@ -51,6 +52,7 @@ add_library(srup_engine STATIC
     api_colorize.cpp
     colorize_apply.cpp
     api_adapter.cpp
+    api_draw.cpp
     color_restore.cpp
     color_restore_kernels.cu
     api_skin.cpp

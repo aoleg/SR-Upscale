@@ -54,7 +54,7 @@ namespace srup_app
         // picture (information only, -1 when the record has none: off, or made before colour restoration).
         double colorWeight = -1;
         // Recolor strength, 0..100; -1 when the record says nothing of it: not painted, or painted from a black-and-white copy, which
-        // is always at full strength.
+        // is always at full strength. Of a result made black-and-white it is 0, which is not the setting (MainWindow.Restore.cpp).
         int32_t recolorStrength = -1;
     };
     // False when a required field is missing (the engine's reader has checked the rest).

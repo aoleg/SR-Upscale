@@ -565,7 +565,7 @@ const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
                                                  "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
                                                  "vae-precision", "tile-pipeline", "colorize-vae", "tone", "tone-highlights", "tone-shadows",
-                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "upscale-adapter"};
+                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "film-grain", "upscale-adapter"};
 
 // The options and commands of the earlier colour methods (old_color.h), which a build without them refuses. The options stay
 // in the lists above, so that the answer is not "unknown option".
@@ -765,6 +765,11 @@ struct SourceChroma {
     int first_w = 0, first_h = 0;
     srup_restore_curve curve{};
     float contrast = 0;  // how much of the curve
+    std::vector<int8_t> grain;  // --film-grain: what the drawing took away, at the photo's size
+    int32_t gentle = 0;         // srup_job_settings.gentle, as the drawing said
+    int grain_w = 0, grain_h = 0;
+    float film_grain = 0;
+    bool draws() const { return info.kind == SRUP_ADAPTER_PAINT && info.numbers[1] > 0; }  // the photo is drawn anew
     bool guided() const { return adapter && !painted && info.kind == SRUP_ADAPTER_GUIDED; }
     // Or the photo is painted before its upscale, and no step comes after it: an adapter that only paints, or any colouring
     // adapter with --upscale-adapter, of which only the first pass runs then (paint_prepared).
@@ -806,8 +811,12 @@ bool grey_option(const Opts& o, const srup_image* img, bool signals = false) {
 
 // Whether the pass over a photo that an adapter paints sees it without its colours. --grey auto: a black-and-white or toned
 // photo; one with the recipe of the color signals, a signal or a style, is shown a faded photo as it is, also one that is hardly
-// told from a toned print. A style that was taught with black-and-white photos only sees every photo without its colours.
+// told from a toned print. A style that was taught with black-and-white photos only sees every photo without its colours; a
+// signal that was taught with toned prints as they are sees every photo so, unless --grey yes is given; but one that makes
+// photos black-and-white sees a color photo without its colours.
 bool paint_grey(const Opts& o, const srup_image* img, const srup_adapter_info& info) {
+    if (info.kind == SRUP_ADAPTER_PAINT && info.numbers[3] > 0 && o.get("grey", "auto") == "auto") return !grey_option(o, img, true);
+    if (info.pass_input == SRUP_PASS_INPUT_OWN && o.get("grey", "auto") == "auto") return false;
     if (info.pass_input != SRUP_PASS_INPUT_GREY) return grey_option(o, img, info.kind == SRUP_ADAPTER_PAINT);
     if (o.get("grey", "auto") == "no")
         throw UsageError(std::string(info.id) + " was taught with black-and-white photos only: it cannot be shown the colors of a photo (--grey no)", false);
@@ -1180,6 +1189,7 @@ struct Prepared {
     std::unique_ptr<srup_image, void (*)(srup_image*)> healed{nullptr, srup_image_destroy};  // --tone: what is upscaled instead
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job{nullptr, srup_job_destroy};
     int W0 = 0, H0 = 0;
+    bool gentle = false;  // srup_job_settings.gentle of the job
     double t_load = 0;
 };
 
@@ -1220,11 +1230,12 @@ std::unique_ptr<srup_image, void (*)(srup_image*)> image_of(const std::vector<fl
 }
 
 // The picture's job made anew, of `rgb` in place of the photo.
-void remake_job(Prepared& p, const std::vector<float>& rgb) {
+void remake_job(Prepared& p, const std::vector<float>& rgb, bool gentle = false) {
     p.healed = image_of(rgb, p.W0, p.H0);
     srup_job_settings js{};
     js.size = sizeof js;
     api_check(srup_job_get_settings(p.job.get(), &js), "settings");
+    js.gentle = p.gentle = gentle;
     srup_job* job = nullptr;
     api_check(srup_job_create(p.healed.get(), &js, &job), "job");
     p.job.reset(job);
@@ -1239,16 +1250,42 @@ void heal_prepared(Prepared& p, const PhotoAdapter& tone, std::vector<float> rgb
     std::printf("tone: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }
 
+// The photo with its paint on it (srup_paint_apply), drawn anew by the signal in `file`, as freely as `creativity` says.
+void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int creativity, std::vector<float>& rgb, int W, int H) {
+    Stopwatch sw;
+    api_check(srup_engine_set_upscale_adapter(eng, upath(file).wstring().c_str(), g_ctrl_c), "load the signal for the tiles");
+    int tiles = 0;
+    const std::vector<float> photo = c.film_grain > 0 ? rgb : std::vector<float>();
+    api_check(srup_engine_draw_photo(eng, &c.info, rgb.data(), W, H, creativity, &c.gentle,
+                                     [](void* n, int32_t, int32_t total) { *static_cast<int*>(n) = total; }, &tiles, g_ctrl_c),
+              "draw the photo");
+    if (!photo.empty()) {
+        c.grain.resize(static_cast<size_t>(W) * H), c.grain_w = W, c.grain_h = H;
+        api_check(srup_make_grain(photo.data(), W, H, rgb.data(), W, H, c.grain.data()), "film grain");
+    }
+    std::printf("redraw: %s, creativity %d, %d x %d in %s%s; %.2f s\n", c.info.name, creativity, W, H,
+                (std::to_string(tiles) + (tiles == 1 ? " tile" : " tiles")).c_str(), c.gentle ? ", a blurred print" : "", sw.seconds());
+    std::fflush(stdout);
+}
+
 // The photo with the colours of run_paint on it, and nothing left of its own; its job made anew of that. The colours of the
 // upscale are held at them (`tiles`: the upscale adapter, whose numbers these are; without one, the usual).
-void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info* tiles) {
+// draw: for an adapter that draws the photo anew (draw_photo).
+template <typename Draw>
+void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info* tiles, Draw&& draw) {
     Stopwatch sw;
     std::vector<float> rgb = float_rgb(p.healed ? p.healed.get() : p.img.get());
-    take_colours_away(rgb);
-    srup_colorize_apply_options ao;
-    srup_colorize_apply_options_init(&ao);
-    api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
-    remake_job(p, rgb);
+    if (c.info.kind == SRUP_ADAPTER_PAINT) {
+        api_check(srup_paint_apply(&c.info, c.first_ab.data(), c.first_w, c.first_h, c.curve.points ? &c.curve : nullptr, rgb.data(), p.W0, p.H0),
+                  "lay the paint");
+        if (c.draws()) draw(rgb);
+    } else {
+        take_colours_away(rgb);
+        srup_colorize_apply_options ao;
+        srup_colorize_apply_options_init(&ao);
+        api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
+    }
+    remake_job(p, rgb, c.gentle != 0);
     srup_color_hold h;
     srup_color_hold_init(&h);
     h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
@@ -1418,7 +1455,20 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         if (chroma.painted) {  // the colours are there: the contrast that goes with them, and how strong they are
             Stopwatch sa;
             const srup_restore_curve* curve = chroma.curve.points ? &chroma.curve : nullptr;
-            api_check(srup_contrast_apply(curve, chroma.contrast, chroma.strength, fres.data(), W, H), "contrast");
+            if (chroma.draws()) {
+                srup_paint_tones_options po;
+                srup_paint_tones_options_init(&po);
+                po.contrast = chroma.contrast, po.painted = 1;
+                api_check(srup_paint_tones(&chroma.info, chroma.first_ab.data(), chroma.first_w, chroma.first_h, curve, &po, fres.data(), W, H), "contrast");
+                curve = nullptr;
+            }
+            api_check(srup_contrast_apply(curve, curve ? chroma.contrast : 0.0f, chroma.strength, fres.data(), W, H), "colour strength");
+            if (!chroma.grain.empty()) {
+                srup_grain_options go;
+                srup_grain_options_init(&go);
+                go.amount = chroma.film_grain;
+                api_check(srup_grain_apply(chroma.grain.data(), chroma.grain_w, chroma.grain_h, &go, fres.data(), W, H), "film grain");
+            }
             r.t_colorize_apply = sa.seconds();
         } else if (o.has("colorize")) {
             Stopwatch sa;
@@ -1451,10 +1501,11 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             std::string options;  // these are not part of the upscale: the record names them as options
             const char* healed = tone.given() ? ", \"after_tone\": true" : "";
             if (chroma.painted) {
-                char buf[256];
+                char buf[256], grain[48] = "";
                 std::snprintf(buf, sizeof buf, "\"strength\": %.3g, \"recipe\": \"%s\", \"recipe_version\": %d, \"before_upscale\": true, \"contrast\": %.3g",
                               chroma.strength, chroma.info.recipe, chroma.info.recipe_version, chroma.curve.points ? chroma.contrast : 0.0f);
-                options = "\"colorize\": {\"model\": \"" + json_escape(chroma.info.id) + "\", " + buf + healed + ", \"sha256\": \"" +
+                if (!chroma.grain.empty()) std::snprintf(grain, sizeof grain, ", \"film_grain\": %.3g", chroma.film_grain);
+                options = "\"colorize\": {\"model\": \"" + json_escape(chroma.info.id) + "\", " + buf + grain + healed + ", \"sha256\": \"" +
                           file_sha256(o.get("colorize")) + "\"}";
             } else if (chroma.adapter) {
                 char buf[192];
@@ -1525,7 +1576,7 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
                           const UpscaleResult& r, const SourceChroma& chroma, double total_s) {
     const srup_job_settings& js = s.js;
     const TileTotals& tt = r.tt;
-    const float t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
+    const float t = js.timestep > 0 ? js.timestep : (p.gentle ? gentle_timesteps(js.scale) : creativity_timesteps(js.scale)).at(js.creativity);
     if (r.whole)
         std::printf("%dx%d -> %dx%d, x%d, t=%f, the whole picture at once\n", p.W0, p.H0, r.W, r.H, js.scale, t);
     else
@@ -1887,7 +1938,10 @@ int cmd_upscale(const std::vector<std::string>& args) {
         chroma.painted = o.has("upscale-adapter") || chroma.info.kind == SRUP_ADAPTER_PAINT;
         chroma.strength = static_cast<float>(real_opt(o, "colorize-strength", 1.0, 0.0, 2.0));
         chroma.contrast = contrast_option(o);
+        chroma.film_grain = static_cast<float>(real_opt(o, "film-grain", 0.0, 0.0, 1.0));
     }
+    if (o.has("film-grain") && !(chroma.draws() && chroma.info.numbers[3] > 0))
+        throw UsageError("--film-grain needs a signal that makes a photo black-and-white (--colorize)", false);
     if (o.has("upscale-adapter") && !chroma.painted)
         throw UsageError("--upscale-adapter needs an adapter that colours the photo (--colorize)", false);
     if (o.has("contrast") && !(chroma.guided() || (chroma.painted && chroma.info.kind != SRUP_ADAPTER_COLORIZE)))
@@ -1944,8 +1998,14 @@ int cmd_upscale(const std::vector<std::string>& args) {
         if (chroma.painted) {
             const bool grey = paint_grey(o, p.img.get(), chroma.info);
             run_paint(chroma, le.eng.get(), o.get("colorize"), adapter_vae_option(o), f, p.W0, p.H0, grey);
-            if (grey && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
-            paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr);
+            if (grey && !chroma.draws() && !o.has("contrast")) chroma.contrast = 0.0f;  // its contrast is its own
+            if (chroma.info.kind == SRUP_ADAPTER_PAINT && chroma.info.numbers[3] > 0) chroma.strength = 0.0f;  // it stays black-and-white
+            paint_prepared(p, chroma, o.has("upscale-adapter") ? &tiles : nullptr, [&](std::vector<float>& rgb) {
+                draw_photo(chroma, le.eng.get(), o.get("colorize"), s.js.creativity, rgb, p.W0, p.H0);
+                if (s.js.upscale_adapter[0])
+                    api_check(srup_engine_set_upscale_adapter(le.eng.get(), upath(o.get("upscale-adapter")).wstring().c_str(), g_ctrl_c),
+                              "load the upscale adapter");
+            });
         }
         if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
         if (colorize_source) colorize_now();
@@ -2896,7 +2956,8 @@ void usage() {
         "                    [--adapter-vae <official VAE>]] [--restore <adapter.safetensors> [--restore-weight 0..1]\n"
         "                    [--keep-tint 0..1] [--adapter-vae <official VAE>]]\n"
 #else
-        "                    [--colorize <signal or style> [--colorize-strength 0..2] [--contrast 0..1] [--grey auto|yes|no]]\n"
+        "                    [--colorize <signal or style> [--colorize-strength 0..2] [--contrast 0..1] [--film-grain 0..1]\n"
+        "                     [--grey auto|yes|no]]\n"
         "                    [--tone <signal> [--tone-highlights 0..2] [--tone-shadows 0..2] [--grey auto|yes|no]]\n"
         "                    [--upscale-adapter <signal>] [--adapter-vae <official VAE>]\n"
 #endif
@@ -2960,7 +3021,9 @@ void usage() {
         "      are (default 1). --contrast: how much of the contrast the first look proposes the photo takes (default 0.5; 0\n"
         "      for a black-and-white or toned photo). --grey: whether the photo is a black-and-white or toned one (auto\n"
         "      measures it), whose tint is not shown to the model. A style that was taught with black-and-white photos only is\n"
-        "      never shown a photo's colors.\n"
+        "      never shown a photo's colors. A signal that redraws the photo (blurry prints, black and white) replaces its\n"
+        "      lightness too; a black-and-white one takes no --colorize-strength. --film-grain: how much of the photo's own grain\n"
+        "      goes on the black-and-white result (default 0).\n"
         "      --upscale-adapter: the tiles of the upscale run with this signal, which keeps the paint inside the borders of\n"
         "      things; it needs --colorize.\n"
         "      --tone: recovers blown-out highlights and clipped shadows with a tone signal of the 4B model: one step on the\n"

@@ -476,6 +476,7 @@ namespace winrt::SRUpscale::implementation
         bool NeedsPass(uint64_t id);
         int32_t PassSteps(uint64_t id);
         std::string ColorKey(uint64_t id, std::string const& adapter); // of ItemWork::chroma, parts, overlay and fields
+        static int32_t PassCreativity(srup_app::UpscaleOptions const& o); // the Creativity a picture is made with
         srup_app::Engine::PendingFields FieldsToCome(uint64_t id, std::string const& key);
         void EnsurePasses(uint64_t id); // the picture shown: by themselves, before its tiles
         // `tones`: `then` runs once the first of them, the tones, is there, whatever comes of the other.

@@ -448,6 +448,19 @@
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
+                                <Grid x:Name="ColorInputRow" x:Uid="ColorInputRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ColorInputLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ComboBox x:Name="ColorInputCombo" x:Uid="ColorInputCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="ColorInputAuto" />
+                                        <ComboBoxItem x:Uid="ColorInputGrey" />
+                                        <ComboBoxItem x:Uid="ColorInputAsIs" />
+                                    </ComboBox>
+                                </Grid>
                                 <Grid x:Name="ContrastRow" x:Uid="ContrastRow" ColumnSpacing="8" Visibility="Collapsed">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
@@ -458,6 +471,19 @@
                                     <Slider x:Name="ContrastSlider" x:Uid="ContrastSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
                                             SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
                                     <NumberBox x:Name="ContrastValueBox" x:Uid="ContrastValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
+                                <Grid x:Name="GrainRow" x:Uid="GrainRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="GrainLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="GrainSlider" x:Uid="GrainSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="GrainValueBox" x:Uid="GrainValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
