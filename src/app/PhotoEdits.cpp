@@ -76,21 +76,55 @@ namespace srup_app
         return out;
     }
 
-    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error)
+    TouchPlace PlaceOf(EngineApi const& api, PhotoSource const& from)
+    {
+        auto const size = [&](EngineImage const& i) { return PixelSize{uint32_t(api.srup_image_width(i.get())), uint32_t(api.srup_image_height(i.get()))}; };
+        PixelSize const input = size(from.input);
+        if (from.file && from.file != from.input) return {from.region, size(from.file), input};
+        return {{0, 0, double(input.w), double(input.h)}, input, input};
+    }
+
+    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
     {
         error = {};
-        if (edits.paint && edits.paint->drawn) return edits.paint->drawn;
+        if (touched) *touched = {};
+        auto const stopped = [&] {
+            if (Stopped(stop)) error.status = SRUP_CANCELLED;
+            return !error.Ok();
+        };
+        EngineImage const drawn = edits.paint ? edits.paint->drawn : nullptr;
+        TouchUp const* const touch = edits.touch ? &edits.touch->touch : nullptr;
+        bool const after = touch && (touch->tones.After() || !touch->actions.empty()); // steps that follow the pass
+        if (drawn && !after) return drawn;
         if (!edits.Any()) return from.input;
-        FloatImage photo = ReadPhoto(api, from);
-        ApplyToneStep({api.srup_tone_apply, edits.tones, edits.highlights, edits.shadows}, photo.px.data(), photo.w, photo.h, {});
-        if (edits.grey)
-            for (size_t i = 0; i < photo.px.size(); i += 3)
-                photo.px[i] = photo.px[i + 1] = photo.px[i + 2] = (photo.px[i] + photo.px[i + 1] + photo.px[i + 2]) / 3.0f;
-        if (edits.paint)
+        std::shared_ptr<srup_touch_measure const> light;
+        if (touch && touch->tones.Before() && !drawn) // before the photo's own buffer is there: it takes one of its own
         {
-            AdapterFields const& p = *edits.paint;
-            error = CaptureError(api, api.srup_paint_apply(&p.info, p.planes.data(), p.width, p.height, &p.curve, photo.px.data(), photo.w, photo.h));
+            light = edits.light->Of(api, *from.input, error);
+            if (stopped()) return {};
+        }
+        FloatImage photo = ReadPhoto(api, drawn ? PhotoSource{drawn, drawn} : from);
+        if (!drawn)
+        {
+            ApplyToneStep({api.srup_tone_apply, edits.tones, edits.highlights, edits.shadows}, photo.px.data(), photo.w, photo.h, {});
+            if (light) error = ApplyTouchTones(api, *light, touch->tones, photo.px.data(), photo.w, photo.h);
+            if (stopped()) return {};
+            if (edits.grey)
+                for (size_t i = 0; i < photo.px.size(); i += 3)
+                    photo.px[i] = photo.px[i + 1] = photo.px[i + 2] = (photo.px[i] + photo.px[i + 1] + photo.px[i + 2]) / 3.0f;
+            if (edits.paint)
+            {
+                AdapterFields const& p = *edits.paint;
+                error = CaptureError(api, api.srup_paint_apply(&p.info, p.planes.data(), p.width, p.height, &p.curve, photo.px.data(), photo.w, photo.h));
+                if (!error.Ok()) return {};
+            }
+        }
+        if (after)
+        {
+            TouchedPicture made;
+            error = ApplyTouchColors(api, *touch, PlaceOf(api, from), edits.paint.get(), edits.strength, photo, made, stop);
             if (!error.Ok()) return {};
+            if (touched) *touched = std::move(made);
         }
         std::vector<uint8_t> bytes(photo.px.size());
         for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::clamp(photo.px[i] * 255.0f + 0.5f, 0.0f, 255.0f));

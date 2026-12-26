@@ -125,6 +125,17 @@
     X(srup_grain_options_init)                                                                                         \
     X(srup_grain_apply)                                                                                                \
     X(srup_contrast_apply)                                                                                             \
+    X(srup_contrast_apply_kept)                                                                                        \
+    X(srup_lab_from_rgb)                                                                                               \
+    X(srup_job_share_tile)                                                                                             \
+    X(srup_job_take_tile)                                                                                              \
+    X(srup_tile_destroy)                                                                                               \
+    X(srup_touch_measure_create)                                                                                       \
+    X(srup_touch_measure_destroy)                                                                                      \
+    X(srup_touch_tones_init)                                                                                           \
+    X(srup_touch_tones_apply)                                                                                          \
+    X(srup_touch_colors_init)                                                                                          \
+    X(srup_touch_colors_apply)                                                                                         \
     X(srup_skin_model_load)                                                                                            \
     X(srup_skin_model_destroy)                                                                                         \
     X(srup_skin_find)                                                                                                  \
@@ -163,6 +174,7 @@ namespace srup_app
         uint64_t freeBytes = 0;
         bool noModel = false;     // the request needed a loaded model and none was loaded (status SRUP_E_BUSY)
         bool pass = false;        // of a tone or restoration adapter's pass (Engine::MakeFields), for the message
+        bool touchUp = false;     // of the touch-up laid on a photo, for the message too
 
         bool Ok() const { return status == SRUP_OK; }
         bool Cancelled() const { return status == SRUP_CANCELLED; }

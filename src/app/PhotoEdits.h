@@ -1,6 +1,7 @@
-// What the left pane changes about a photo before it is upscaled: Recover tones, the black-and-white copy, the colors a signal lays on
-// it. All of it runs in one float buffer, from the file's own pixels (resized in float, where it is resized): nothing is rounded or cut
-// between the steps, and once at the end, where the engine's input is 8 bits. And the other end: the file of an edited photo that is
+// What the left pane changes about a photo before it is upscaled. In this order: Recover tones; the touch-up's sliders for the tones; the
+// black-and-white copy, or the colors a signal lays on it; the touch-up's Warmth and Tint, Dodge and Burn, and the color laid on by hand
+// (TouchPicture.h). All of it runs in one float buffer, from the file's own pixels (resized in float, where it is resized): nothing is rounded
+// or cut between the steps, and once at the end, where the engine's input is 8 bits. And the other end: the file of an edited photo that is
 // brought to the size of its bucket or saved in one channel, both from the result in float.
 // A photo that nothing edits takes neither way: its files stay as they are, byte for byte.
 // Plain C++ over the engine's thread-safe calls; runs on worker threads. Memory that is not there: std::bad_alloc.
@@ -9,6 +10,7 @@
 #include "Buckets.h"
 #include "Compose.h"
 #include "Engine.h"
+#include "TouchPicture.h"
 
 namespace srup_app
 {
@@ -18,14 +20,17 @@ namespace srup_app
         double highlights = 0, shadows = 0;         // ... as far as its sliders say
         bool grey = false;                          // its black-and-white copy, the mean of red, green and blue: for a guided colorizer
         std::shared_ptr<AdapterFields const> paint; // the colors a signal laid on it, or the photo it drew anew
-        bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint; }
+        double strength = 1;                        // Recolor strength, for those colors: laid on here only with Warmth or Tint
+        TouchStatePtr touch;                        // the touch-up; needs `light`
+        std::shared_ptr<PhotoLight> light;
+        bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || touch; }
     };
 
     // Where its pixels come from: the file as it was read, and how that becomes the engine's input.
     struct PhotoSource
     {
         EngineImage file, input; // the same one when nothing resizes or crops it; `file` may be missing: `input` is all there is, then
-        SourceRect region;       // the part of `file` that `input` shows
+        SourceRect region;       // the part of `file` that `input` shows; when they are the same one, not set
         bool automatic = false;  // Auto (training buckets): its own filters
         std::shared_ptr<std::vector<uint8_t> const> alpha; // in Auto, of a photo with transparency: the file's, which goes over white
     };
@@ -35,8 +40,12 @@ namespace srup_app
     // The photo at the size of the engine's input, 0..1 and a little past it beside sharp edges where it was resized. The one place that
     // knows how deep the file's pixels are.
     FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from);
-    // The engine's input with the edits. A photo drawn anew is that: the tones and the colors went into the drawing.
-    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error);
+    // Where the engine's input lies on the original photo.
+    TouchPlace PlaceOf(EngineApi const& api, PhotoSource const& from);
+    // The engine's input with the edits. A photo drawn anew has the tones and the colors already: they went into the drawing. `touched`, when
+    // given: what the touch-up made of it. Told to stop: nullptr and SRUP_CANCELLED.
+    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched = nullptr,
+                            StopAsked const& stop = {});
 
     // ResampleBox8 in float, given the picture row by row, in any order and from several threads.
     class BoxResampler

@@ -54,10 +54,9 @@ namespace srup_app
         void HealInFull(EngineApi const& api, std::shared_ptr<AdapterFields const> const& tone, std::vector<float>& rgb, int32_t w, int32_t h)
         {
             ApplyToneStep({api.srup_tone_apply, tone, 1.0, 1.0}, rgb.data(), w, h, {});
-            Cut(rgb);
         }
 
-        // The same with the fields of a pass queued before (ready, or in a moment), if there is one.
+        // The same with the fields of a pass queued before (ready, or in a moment), if there is one. Neither cuts what it gives.
         EngineError HealPending(EngineApi const& api, Engine::PendingFields const& pending, std::vector<float>& rgb, int32_t w, int32_t h)
         {
             EngineError none;
@@ -66,6 +65,15 @@ namespace srup_app
             if (tone) HealInFull(api, tone, rgb, w, h);
             else none.status = SRUP_CANCELLED; // that pass has said why
             return none;
+        }
+
+        // The touch-up's sliders for the tones, on the request's photo at any size.
+        EngineError TouchTones(EngineApi const& api, Engine::FieldsRequest const& request, std::vector<float>& rgb, int32_t w, int32_t h)
+        {
+            EngineError e;
+            if (!request.touch || !request.touch->touch.tones.Before()) return e;
+            std::shared_ptr<srup_touch_measure const> const light = request.light->Of(api, *request.picture, e);
+            return e.Ok() ? ApplyTouchTones(api, *light, request.touch->touch.tones, rgb.data(), w, h) : e;
         }
     }
 
@@ -83,6 +91,7 @@ namespace srup_app
         int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
         std::vector<float> rgb = FloatPixels(api, picture.get());
         HealInFull(api, tone, rgb, w, h);
+        Cut(rgb);
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
         return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
@@ -156,11 +165,11 @@ namespace srup_app
         return error.Ok() ? job : nullptr;
     }
 
-    EngineError EngineJob::HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles)
+    EngineError EngineJob::HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles, std::vector<float> const* held)
     {
         srup_color_hold hold{};
         m_api.srup_color_hold_init(&hold);
-        hold.ab = paint.planes.data();
+        hold.ab = held ? held->data() : paint.planes.data();
         hold.width = paint.width;
         hold.height = paint.height;
         if (tiles) hold.sigma = tiles->numbers[0], hold.gain = tiles->numbers[1];
@@ -564,6 +573,7 @@ namespace srup_app
             int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
             std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
             if (EngineError const e = HealPending(m_api, request.tone, rgb, w, h); !e.Ok()) return e;
+            Cut(rgb);
             srup_adapter_info info{};
             m_api.srup_adapter_info_init(&info);
             auto planes = std::make_shared<ChromaPlanes>();
@@ -805,8 +815,13 @@ namespace srup_app
     {
         if (EngineError const e = UseAdapterOnWorker(request.adapter, request.officialVae, token); !e.Ok()) return e;
         int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
+        if (EngineError e; request.touch && request.touch->touch.tones.Before() && request.info.kind != SRUP_ADAPTER_TONE)
+            if (request.light->Of(m_api, *request.picture, e); !e.Ok()) return e; // now, while there is no other buffer of the photo's size
         std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
         if (EngineError const e = HealPending(m_api, request.tone, rgb, w, h); !e.Ok()) return e;
+        if (request.info.kind != SRUP_ADAPTER_TONE)
+            if (EngineError const e = TouchTones(m_api, request, rgb, w, h); !e.Ok()) return e;
+        Cut(rgb);
         fields.info = request.info;
         fields.ownTint = request.grey && request.info.kind == SRUP_ADAPTER_TONE;
         // The size of the pass, until FieldsFromPass puts that of the fields there.
@@ -829,7 +844,9 @@ namespace srup_app
         std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
         if (request.tone.valid())
             if (Fields const tone = request.tone.get()) ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, rgb.data(), w, h, {});
-        EngineError e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, rgb.data(), w, h));
+        EngineError e = TouchTones(m_api, request, rgb, w, h);
+        if (!e.Ok()) return e;
+        e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, rgb.data(), w, h));
         if (!e.Ok()) return e;
         Cut(rgb); // for srup_engine_draw_photo
         if (request.adapter != m_upscaleAdapter)
@@ -870,6 +887,8 @@ namespace srup_app
                 if (request.tone.valid())
                     if (Fields const tone = request.tone.get())
                         ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, photo.data(), gw, gh, {});
+                e = TouchTones(m_api, request, photo, gw, gh);
+                if (!e.Ok()) return e;
                 e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, photo.data(), gw, gh));
                 if (!e.Ok()) return e;
                 Cut(photo);

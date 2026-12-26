@@ -235,6 +235,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             StopColoring();
             m_work.clear(); // the tiles of the files replaced
+            m_touchUps.clear();
             m_sizeById.clear();
             m_current = 0;
         }
@@ -535,6 +536,7 @@ namespace winrt::SRUpscale::implementation
                 if (id == m_previewItem) StopPreview();
                 StopColoringOf(id);
                 m_work.erase(id);
+                m_touchUps.erase(id);
                 if (id == m_playerItem) ClosePlayer();
                 m_videoSources.erase(id);
             }
@@ -558,6 +560,7 @@ namespace winrt::SRUpscale::implementation
         if (id == m_previewItem) StopPreview();
         StopColoringOf(id);
         m_work.erase(id);
+        m_touchUps.erase(id);
         if (id == m_playerItem) ClosePlayer();
         m_videoSources.erase(id);
         if (m_current == id)

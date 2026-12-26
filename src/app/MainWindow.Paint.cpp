@@ -83,6 +83,13 @@ namespace winrt::SRUpscale::implementation
 
 
 
+    // Recolor strength for the colors that a painting adapter gave: 0..1.
+    double MainWindow::PaintStrength(ItemWork& w, srup_adapter_info const& painter, UpscaleOptions const& o)
+    {
+        if (RedrawsPhoto(painter)) return MakesBlackAndWhite(painter) ? 0.0 : o.recolorStrength / 100.0;
+        return PaintSeesGrey(w, painter) ? 1.0 : o.recolorStrength / 100.0;
+    }
+
     // What a painting adapter gave, put into the colour step of what is shown or saved. `overlay`: its colours, for the source; nullptr
     // for the upscale, which has them.
     void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, UpscaleOptions const& o)
@@ -90,7 +97,6 @@ namespace winrt::SRUpscale::implementation
         // One that redraws the photo has put its colours right, and a black-and-white result stays neutral; how far its tones go is the slider's.
         if (RedrawsPhoto(paint->info))
         {
-            color.strength = MakesBlackAndWhite(paint->info) ? 0.0 : o.recolorStrength / 100.0;
             color.toned = Ctx().engine.srup_paint_tones;
             color.tones = paint;
             color.drawn = !overlay;
@@ -106,11 +112,12 @@ namespace winrt::SRUpscale::implementation
         else if (!PaintSeesGrey(w, paint->info))
         {
             if (o.contrast > 0) color.curve = paint, color.contrast = o.contrast;
-            color.strength = o.recolorStrength / 100.0;
         }
+        // The upscale may have it already (TouchedPicture).
+        color.strength = !overlay && w.touchPicture && w.touchPicture->strengthInside ? 1.0 : PaintStrength(w, paint->info, o);
         if (!overlay)
         {
-            if (color.curve || color.strength != 1) color.contrasted = Ctx().engine.srup_contrast_apply;
+            if (color.curve || color.strength != 1) color.contrasted = Ctx().engine.srup_contrast_apply_kept;
             return;
         }
         color.grey = true;

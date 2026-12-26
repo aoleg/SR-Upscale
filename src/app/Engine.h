@@ -12,6 +12,7 @@
 #include "EngineApi.h"
 #include "ImageOps.h"
 #include "Sizes.h"
+#include "TouchPicture.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -98,7 +99,8 @@ namespace srup_app
         // The id of the adapter its tiles run with, "" without one. And the colours the result's are held at (srup_job_hold_colors),
         // for a painted picture: set right after Create. `tiles`: that adapter's, whose numbers say how; nullptr without one.
         std::string const& UpscaleAdapter() const { return m_upscaleAdapter; }
-        EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles);
+        // `held`: colors to hold them at instead of that paint's own, two planes of the same size (TouchedPicture).
+        EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles, std::vector<float> const* held = nullptr);
         // Whether something of the left pane changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
         // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
         bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
@@ -232,6 +234,10 @@ namespace srup_app
             // and the picture's tones as far as they are to be recovered. `step`: on the UI thread, after each tile.
             int32_t creativity = 0;
             double highlights = 0, shadows = 0;
+            // The touch-up of the photo, when it has sliders for the tones: those come after Recover tones, before the pass. And what they know
+            // of the photo. Not for a tone adapter: its pass comes before them.
+            TouchStatePtr touch;
+            std::shared_ptr<PhotoLight> light;
             std::function<void(int32_t done, int32_t total)> step;
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };

@@ -8,6 +8,7 @@
 
 #include "Engine.h"
 #include "Grey.h"
+#include "TouchUp.h"
 
 namespace srup_app
 {
@@ -16,6 +17,16 @@ namespace srup_app
         constexpr int32_t kCopySide = 1024; // the engine looks at no more
         static_assert(int(SkinTones::Off) == SRUP_SKIN_OFF && int(SkinTones::Auto) == SRUP_SKIN_AUTO && int(SkinTones::Low) == SRUP_SKIN_LOW &&
                       int(SkinTones::Medium) == SRUP_SKIN_MEDIUM && int(SkinTones::High) == SRUP_SKIN_HIGH);
+
+        // The pixels with color laid on by hand, 1 for each of them: they say nothing about the photo's own colors. Empty: there are none.
+        std::vector<uint8_t> Hinted(ColorStep const& color, FloatImage const& image)
+        {
+            std::vector<float> weight(color.hints ? size_t(image.w) * image.h : 0);
+            if (weight.empty() || !color.hints->Weights({0, 0, image.w, image.h}, image.w, image.h, weight.data())) return {};
+            std::vector<uint8_t> hinted(weight.size());
+            for (size_t i = 0; i < weight.size(); ++i) hinted[i] = weight[i] > 0;
+            return hinted;
+        }
     }
 
     std::string WithSkinRecord(std::string const& options, SkinTones level, SkinStep const& step)
@@ -102,7 +113,8 @@ namespace srup_app
         ColorStep const &p = a.color, &q = b.color;
         return p.tone.apply == q.tone.apply && p.tone.fields == q.tone.fields && p.tone.highlights == q.tone.highlights && p.tone.shadows == q.tone.shadows &&
                p.apply == q.apply && std::memcmp(&p.transform, &q.transform, sizeof(p.transform)) == 0 && p.colorize == q.colorize && p.chroma == q.chroma &&
-               !p.guard == !q.guard && p.grey == q.grey && p.restore == q.restore && p.restored == q.restored && p.weight == q.weight;
+               !p.guard == !q.guard && p.grey == q.grey && p.restore == q.restore && p.restored == q.restored && p.weight == q.weight &&
+               p.hints == q.hints;
     }
 
     bool SkinOfPicture::Same(Asked const& a, Asked const& b)
@@ -221,9 +233,10 @@ namespace srup_app
             color.contrasted = nullptr;
             color.strength = 1;
             FloatImage const image = Colored(color);
+            std::vector<uint8_t> const hinted = Hinted(color, image);
             std::vector<uint8_t> bytes(image.px.size());
             for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::lround(std::clamp(image.px[i], 0.0f, 1.0f) * 255.0f));
-            m_colorless = MeasureBlackAndWhite(bytes.data(), image.w, image.h, size_t(image.w) * 3).blackAndWhite;
+            m_colorless = MeasureBlackAndWhite(bytes.data(), image.w, image.h, size_t(image.w) * 3, hinted.empty() ? nullptr : hinted.data()).blackAndWhite;
             m_map = m_colorless ? nullptr : finder.Find(device, image, e);
             static std::atomic<uint64_t> last{0};
             m_mapId = ++last;
@@ -236,7 +249,10 @@ namespace srup_app
             step.correction.state = SRUP_SKIN_NOT_NEEDED;
             return e;
         }
-        FloatImage const image = Colored(asked.color);
+        FloatImage image = Colored(asked.color);
+        std::vector<uint8_t> const hinted = Hinted(asked.color, image);
+        for (size_t i = 0; i < hinted.size(); ++i) // srup_skin_measure passes over what is gray
+            if (float* const p = &image.px[3 * i]; hinted[i]) p[0] = p[1] = p[2] = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
         e = CaptureError(api, api.srup_skin_measure(m_map.get(), image.px.data(), image.w, image.h, int32_t(asked.level), &step.correction));
         step.apply = api.srup_skin_apply;
         step.map = m_map;

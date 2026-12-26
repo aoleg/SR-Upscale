@@ -1,0 +1,234 @@
+#include "TouchPicture.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+#include "Adapters.h"
+
+namespace srup_app
+{
+    TouchStatePtr StateOf(TouchUp touch)
+    {
+        if (touch.Empty()) return nullptr;
+        auto s = std::make_shared<TouchState>();
+        s->key = KeyOf(touch);
+        s->text = s->key.Text();
+        if (s->key.tones) s->tones = TouchKey{s->key.tones, 0, 0}.Text().substr(0, 16);
+        s->touch = std::move(touch);
+        return s;
+    }
+
+    bool SameTouch(TouchStatePtr const& a, TouchStatePtr const& b) { return a == b || (a && b && a->key == b->key); }
+
+    std::shared_ptr<srup_touch_measure const> PhotoLight::Of(EngineApi const& api, srup_image const& input, EngineError& error)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        if (m_measure) return m_measure;
+        int32_t const w = api.srup_image_width(&input), h = api.srup_image_height(&input);
+        uint8_t const* const bytes = api.srup_image_rgb8(&input);
+        std::vector<float> rgb(size_t(w) * h * 3);
+        for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = bytes[i] / 255.0f;
+        srup_touch_measure* made = nullptr;
+        error = CaptureError(api, api.srup_touch_measure_create(rgb.data(), w, h, &made));
+        if (error.Ok()) m_measure = {made, [destroy = api.srup_touch_measure_destroy](srup_touch_measure const* m) { destroy(const_cast<srup_touch_measure*>(m)); }};
+        return m_measure;
+    }
+
+    EngineError ApplyTouchTones(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& tones, float* rgb, int32_t w, int32_t h, ImagePlace const& place)
+    {
+        srup_touch_tones t{};
+        api.srup_touch_tones_init(&t);
+        t.auto_levels = tones.autoLevels ? 1 : 0;
+        t.brightness = float(tones.brightness);
+        t.contrast = float(tones.contrast);
+        t.highlights = float(tones.highlights);
+        t.shadows = float(tones.shadows);
+        t.x = place.x;
+        t.y = place.y;
+        t.full_width = place.fullWidth;
+        t.full_height = place.fullHeight;
+        return CaptureError(api, api.srup_touch_tones_apply(&light, &t, rgb, w, h));
+    }
+
+    namespace
+    {
+        // The means of what the touch-up changed over the cells of the signal's planes, as far as a block of the photo reaches into them: of a*, of
+        // b* and of the hints' weight. A cell may be larger than a pixel or smaller; each pixel counts with the part of the cell it covers.
+        struct Cells
+        {
+            int32_t x0 = 0, y0 = 0, w = 0, h = 0;
+            std::vector<double> sums; // w x h x 3
+        };
+
+        // One side: `cells` of them over `pixels`.
+        struct Side
+        {
+            int64_t cells, pixels;
+            int32_t First(int32_t pixel) const { return int32_t(pixel * cells / pixels); }
+            int32_t Last(int32_t pixel) const { return int32_t(((pixel + 1) * cells - 1) / pixels); }
+            double Share(int32_t cell, int32_t pixel) const // in units of which a pixel has `cells` and a cell `pixels`
+            {
+                return double(std::min((cell + 1) * pixels, (pixel + 1) * cells) - std::max(cell * pixels, pixel * cells)) / double(pixels);
+            }
+        };
+
+        struct Scratch
+        {
+            std::vector<float> before, after, kept;
+            std::vector<double> line;
+        };
+
+        // `before` and `after`: L*, a*, b* of the block's pixels. `color`: its hints, or nullptr. A pixel that neither they nor `warm` have changed does
+        // not count.
+        Cells Changes(PixelRect const& r, Side const& across, Side const& down, float const* before, float const* after, float const* color, bool warm,
+                      std::vector<double>& line)
+        {
+            Cells c;
+            c.x0 = across.First(r.x), c.y0 = down.First(r.y);
+            c.w = across.Last(r.x + r.w - 1) + 1 - c.x0, c.h = down.Last(r.y + r.h - 1) + 1 - c.y0;
+            c.sums.resize(size_t(c.w) * c.h * 3);
+            line.resize(size_t(c.w) * 3);
+            for (int32_t y = 0; y < r.h; ++y)
+            {
+                std::fill(line.begin(), line.end(), 0.0);
+                for (int32_t x = 0; x < r.w; ++x)
+                {
+                    size_t const i = (size_t(y) * r.w + x) * 3;
+                    float const weight = color ? color[i + 2] : 0.0f;
+                    if (!warm && weight == 0) continue;
+                    double const da = after[i + 1] - (1.0 - weight) * before[i + 1], db = after[i + 2] - (1.0 - weight) * before[i + 2];
+                    for (int32_t k = across.First(r.x + x); k <= across.Last(r.x + x); ++k)
+                    {
+                        double const share = across.Share(k, r.x + x);
+                        double* const to = &line[size_t(k - c.x0) * 3];
+                        to[0] += share * da, to[1] += share * db, to[2] += share * weight;
+                    }
+                }
+                for (int32_t k = down.First(r.y + y); k <= down.Last(r.y + y); ++k)
+                {
+                    double const share = down.Share(k, r.y + y);
+                    double* const to = &c.sums[size_t(k - c.y0) * c.w * 3];
+                    for (size_t i = 0; i < line.size(); ++i) to[i] += share * line[i];
+                }
+            }
+            return c;
+        }
+    }
+
+    EngineError ApplyTouchColors(EngineApi const& api, TouchUp const& touch, TouchPlace const& place, AdapterFields const* signal, double strength,
+                                 FloatImage& photo, TouchedPicture& made, StopAsked const& stop)
+    {
+        made = {};
+        EngineError error;
+        auto const stopped = [&] {
+            if (Stopped(stop)) error.status = SRUP_CANCELLED;
+            return !error.Ok();
+        };
+        TouchLayers layers;
+        layers.Set(touch.actions, place, stop);
+        if (stopped()) return error;
+        TouchDrawn const drawn = layers.Now();
+        bool const warm = touch.tones.After(), hints = drawn.HasHints();
+        bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
+        made.color = warm || hints;
+        if (signal && warm)
+        {
+            made.strengthInside = true;
+            error = CaptureError(api, api.srup_contrast_apply(nullptr, 0, float(std::clamp(strength, 0.0, 1.0)), photo.px.data(), photo.w, photo.h));
+            if (stopped()) return error;
+        }
+
+        int32_t const columns = (photo.w + kTouchBlock - 1) / kTouchBlock, rows = (photo.h + kTouchBlock - 1) / kTouchBlock;
+        std::vector<TouchDrawn::Block> at(size_t(columns) * rows);
+        for (TouchDrawn::Block const& b : drawn.Blocks()) at[size_t(b.at.y / kTouchBlock) * columns + b.at.x / kTouchBlock] = b;
+        bool const hold = signal && (warm || hints), share = signal && hints && !warm;
+        Side const across{signal ? signal->width : 1, photo.w}, down{signal ? signal->height : 1, photo.h};
+        std::vector<TouchHints::Block> packed(hints ? at.size() : 0);
+        std::vector<Cells> changes(hold ? at.size() : 0);
+        std::mutex lock; // of `error`
+        ForEach<Scratch>(at.size(), [&](size_t i, Scratch& s) {
+            TouchDrawn::Block const& b = at[i];
+            if (!warm && !b.color && !b.light) return;
+            int32_t const bx = int32_t(i % columns) * kTouchBlock, by = int32_t(i / columns) * kTouchBlock;
+            PixelRect const r{bx, by, std::min(kTouchBlock, photo.w - bx), std::min(kTouchBlock, photo.h - by)};
+            size_t const n = size_t(r.w) * r.h;
+            float* const px = photo.Row(r.y) + size_t(r.x) * 3;
+            bool const measured = hold && (warm || b.color);
+            EngineError e;
+            auto const call = [&](srup_status status) {
+                if (status == SRUP_OK) return true;
+                e = CaptureError(api, status);
+                std::lock_guard<std::mutex> guard(lock);
+                if (error.Ok()) error = e;
+                return false;
+            };
+            if (measured)
+            {
+                s.before.resize(n * 3);
+                for (int32_t y = 0; y < r.h; ++y) std::copy_n(px + size_t(y) * photo.w * 3, size_t(r.w) * 3, &s.before[size_t(y) * r.w * 3]);
+                if (!call(api.srup_lab_from_rgb(s.before.data(), s.before.data(), n))) return;
+            }
+            if (b.color)
+            {
+                if (share)
+                {
+                    s.kept.assign(n, 0.0f);
+                    for (size_t k = 0; k < n; ++k)
+                    {
+                        float const* const c = b.color + 3 * k;
+                        if (!(c[2] > 0)) continue;
+                        float const left = neutral ? 0.0f : 1.0f - c[2]; // of the signal's color
+                        float const a = left * s.before[3 * k + 1] + c[0], bb = left * s.before[3 * k + 2] + c[1], square = a * a + bb * bb;
+                        s.kept[k] = square < 0.01f ? (neutral ? 0.0f : 1.0f) : std::clamp((c[0] * a + c[1] * bb) / square, -1.0f, 2.0f);
+                    }
+                }
+                packed[i] = TouchHints::Pack(r, b.color, share ? s.kept.data() : nullptr);
+            }
+            srup_touch_colors c{};
+            api.srup_touch_colors_init(&c);
+            c.warmth = float(touch.tones.warmth);
+            c.tint = float(touch.tones.tint);
+            c.color = b.color;
+            c.light = b.light;
+            c.stride = photo.w;
+            if (!call(api.srup_touch_colors_apply(&c, px, r.w, r.h)) || !measured) return;
+            // as the engine will see it: colors that a pixel cannot show are not to be asked of the upscale either
+            s.after.resize(n * 3);
+            for (int32_t y = 0; y < r.h; ++y)
+                std::transform(px + size_t(y) * photo.w * 3, px + (size_t(y) * photo.w + r.w) * 3, &s.after[size_t(y) * r.w * 3], [](float v) { return std::clamp(v, 0.0f, 1.0f); });
+            if (!call(api.srup_lab_from_rgb(s.after.data(), s.after.data(), n))) return;
+            changes[i] = Changes(r, across, down, s.before.data(), s.after.data(), b.color, warm, s.line);
+        }, [&] {
+            if (Stopped(stop)) return true;
+            std::lock_guard<std::mutex> guard(lock);
+            return !error.Ok();
+        });
+        if (stopped()) return error;
+
+        if (hints)
+        {
+            std::erase_if(packed, [](TouchHints::Block const& b) { return b.weight.empty(); });
+            made.hints = std::make_shared<TouchHints const>(place.input, std::move(packed));
+        }
+        if (hold)
+        {
+            // One block after the other, or the sums of cells that several reach into would differ from run to run.
+            size_t const cells = size_t(signal->width) * signal->height;
+            std::vector<double> sums(cells * 3);
+            for (Cells const& c : changes)
+                for (int32_t y = 0; y < c.h; ++y)
+                {
+                    double* const to = &sums[(size_t(c.y0 + y) * signal->width + c.x0) * 3];
+                    for (size_t k = 0; k < size_t(c.w) * 3; ++k) to[k] += c.sums[size_t(y) * c.w * 3 + k];
+                }
+            double const own = neutral ? 0.0 : warm ? std::clamp(strength, 0.0, 1.0) : 1.0;
+            auto held = std::make_shared<std::vector<float>>(cells * 2);
+            for (size_t k = 0; k < cells; ++k)
+                for (size_t c = 0; c < 2; ++c)
+                    (*held)[c * cells + k] = float((1.0 - std::min(sums[3 * k + 2], 1.0)) * own * signal->planes[c * cells + k] + sums[3 * k + c]);
+            made.held = std::move(held);
+        }
+        return error;
+    }
+}

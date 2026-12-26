@@ -509,6 +509,7 @@ namespace winrt::SRUpscale::implementation
         {
             w->second.colorDeclined.clear();
             w->second.passDeclined.clear();
+            w->second.healFailed = false;
             w->second.overlayAsked.clear();
             w->second.overlayPending = false;
         }

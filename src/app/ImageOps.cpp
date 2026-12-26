@@ -1,4 +1,5 @@
 #include "ImageOps.h"
+#include "TouchUp.h"
 
 #include <algorithm>
 #include <cmath>
@@ -508,8 +509,17 @@ namespace srup_app
             color.toned(&f.info, f.planes.data(), f.width, f.height, &f.curve, &po, rgb, width, height);
         }
         if (color.Colors()) ApplyColors(color, rgb, width, height, place);
-        if (color.skin.Active())
-            color.skin.apply(color.skin.map.get(), &color.skin.correction, rgb, width, height, place.x, place.y, place.fullWidth, place.fullHeight);
+        if (!color.skin.Active()) return;
+        size_t const n = size_t(width) * height;
+        std::vector<float> weight(color.hints ? n : 0), before;
+        if (color.hints && color.hints->Weights(place, width, height, weight.data())) before.assign(rgb, rgb + n * 3);
+        color.skin.apply(color.skin.map.get(), &color.skin.correction, rgb, width, height, place.x, place.y, place.fullWidth, place.fullHeight);
+        if (before.empty()) return;
+        ParallelFor(height, [&](int32_t y0, int32_t y1) {
+            for (size_t i = size_t(y0) * width; i < size_t(y1) * width; ++i)
+                if (float const w = weight[i]; w > 0)
+                    for (size_t c = 3 * i; c < 3 * i + 3; ++c) rgb[c] = w >= 1 ? before[c] : rgb[c] + (before[c] - rgb[c]) * w;
+        });
     }
 
     void ApplyGrain(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
@@ -530,8 +540,10 @@ namespace srup_app
     {
         if (color.contrasted)
         {
+            std::vector<float> kept(color.hints && color.strength != 1 ? size_t(width) * height : 0);
+            if (!kept.empty() && !color.hints->Kept(place, width, height, kept.data())) kept.clear();
             color.contrasted(color.curve ? &color.curve->curve : nullptr, float(std::clamp(color.contrast, 0.0, 1.0)),
-                             float(std::clamp(color.strength, 0.0, 1.0)), rgb, width, height);
+                             float(std::clamp(color.strength, 0.0, 1.0)), kept.empty() ? nullptr : kept.data(), rgb, width, height);
             return;
         }
         size_t const n = size_t(width) * height;

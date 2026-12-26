@@ -88,6 +88,7 @@ namespace srup_app
         double highlights = 0, shadows = 0;          // 0..2, 1 as the adapter wants it
         bool Active() const { return apply && fields && (highlights > 0 || shadows > 0); }
     };
+    class TouchHints; // TouchUp.h
     // Skin tones: the last of the colours, on the picture with everything before it.
     struct SkinStep
     {
@@ -114,7 +115,7 @@ namespace srup_app
         std::shared_ptr<AdapterFields const> restored;   // for a restoration adapter
         // Set instead of all of these for a photo painted before its upscale: the colours are there, and only the contrast that goes
         // with them (`curve`, `contrast`) and their strength are to come.
-        decltype(&srup_contrast_apply) contrasted = nullptr;
+        decltype(&srup_contrast_apply_kept) contrasted = nullptr;
         // For a photo drawn anew before its upscale, before all other colours: its tones go the share `contrast` of the way to those the pass
         // proposed (srup_paint_tones). `drawn`: the picture is the upscale, which has a share of them; else it is the photo.
         decltype(&srup_paint_tones) toned = nullptr;
@@ -130,6 +131,9 @@ namespace srup_app
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
         SkinStep skin;                // after all of these
+        // Color laid on by hand before the upscale: `strength` and `skin` leave it as it is. It is no step of its own, so it says nothing to
+        // Colors and Active.
+        std::shared_ptr<TouchHints const> hints;
         bool Colors() const
         {
             if (contrasted) return (curve && contrast > 0) || strength != 1;

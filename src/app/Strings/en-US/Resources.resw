@@ -344,6 +344,7 @@
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgPassFailed" xml:space="preserve"><value>The tones or colors could not be restored: {0}</value></data>
+  <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgPassNoMemory" xml:space="preserve"><value>Not enough graphics memory to restore the tones or colors: needs about {0}, {1} free. Close programs that use the graphics card and try again.</value></data>
   <data name="MsgToneDownloaded" xml:space="preserve"><value>{0} is downloaded: switch on Recover tones to use it.</value></data>
   <data name="MsgToneInUse" xml:space="preserve"><value>{0} is downloaded and used by Recover tones from now on.</value></data>

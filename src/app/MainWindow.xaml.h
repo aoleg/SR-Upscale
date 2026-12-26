@@ -16,6 +16,7 @@
 #include "ModelPage.h"
 #include "ModelsHost.h"
 #include "OldColor.h"
+#include "PhotoEdits.h"
 #include "Restore.h"
 #include "RunPipeline.h"
 #include "Queue.h"
@@ -258,11 +259,12 @@ namespace winrt::SRUpscale::implementation
         std::vector<srup_app::DownloadFile const*> OfferedUpscalers(bool firstRunOnly) const;
 
         // Upscaling (MainWindow.Run.cpp).
-        // The job of a file being made anew, of its input with the tones recovered (HealJob), and who waits for it.
+        // The job of a file being made anew, of its input with the left pane's edits (HealJob), and who waits for it.
         struct Healing
         {
             std::shared_ptr<srup_app::EngineJob> job; // the one it replaces
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
+            std::atomic<bool> dropped{false}; // nobody wants it any more: the worker thread need not finish
         };
         // One upscale of a file: the job with its tiles, and what was made of its input and its result.
         // An adapter's colour step (MainWindow.Color.cpp) as far as it has come: one that was stopped goes on from there.
@@ -294,6 +296,11 @@ namespace winrt::SRUpscale::implementation
             // empty until that has made its pass.
             std::string paintId;
             srup_app::Engine::Fields painted;
+            // The photo's touch-up (MainWindow.TouchUp.cpp): the one the job is to have, and the one its picture has. Until both are the same the
+            // job waits as it does for the tones. nullptr: none.
+            srup_app::TouchStatePtr touch, touched;
+            std::shared_ptr<srup_app::TouchedPicture const> touchPicture; // what `touched` made of the picture
+            std::shared_ptr<srup_app::PhotoLight> light;                  // of `input`, for the touch-up
             std::wstring key;                          // JobKey() the job was made for
             int64_t seed = 0;                          // the seed used
             srup_app::UpscaleOptions options;          // the options the job was made with (its pre-resize goes into the record)
@@ -324,6 +331,7 @@ namespace winrt::SRUpscale::implementation
             // and kept, with `overlayInput`, through every change that leaves the input as it is.
             std::map<std::string, srup_app::Engine::Fields> fields;
             std::set<std::string> passDeclined; // the passes that were cancelled or failed: not started by themselves again
+            bool healFailed = false;            // the job could not be made of its input with the edits (HealJob): the same
             // Skin tones: what is known of the skin in the job's picture, and the step on screen (MainWindow.Skin.cpp).
             std::shared_ptr<srup_app::SkinOfPicture> skin;
             srup_app::SkinStep skinStep;
@@ -337,6 +345,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<Healing> second; // 16x: the second pass's job being made, of the first's result
             bool preparing = false;
             std::wstring preparingKey;
+            srup_app::TouchStatePtr preparingTouch;
             std::vector<std::function<void(bool)>> waiters;
             std::wstring error;
             bool skipped = false; // in Auto (training buckets), too small: there is no job
@@ -372,6 +381,9 @@ namespace winrt::SRUpscale::implementation
         std::wstring JobKey() const { return JobKey(m_current); }
         std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)
         std::wstring JobKey(uint64_t id, srup_app::UpscaleOptions const& o) const;
+        std::wstring JobKeyBase(uint64_t id, srup_app::UpscaleOptions const& o) const; // without the touch-up
+        // Touch-up (MainWindow.TouchUp.cpp).
+        srup_app::TouchStatePtr TouchOf(uint64_t id) const;
         // 16x: whether a file is made in two passes with the settings as they are, and the options that say so (off for a
         // video and in Auto).
         srup_app::UpscaleOptions StillOptions(uint64_t id) const;
@@ -441,6 +453,7 @@ namespace winrt::SRUpscale::implementation
         // is chosen during its run (OptionsFor). And the guided colorizer that `o` mean, when it can run.
         srup_app::Adapters::Entry const* AdapterFor(uint64_t id);
         srup_app::Adapters::Entry const* GuidedIn(srup_app::UpscaleOptions const& o) const;
+        double PaintStrength(ItemWork& w, srup_adapter_info const& painter, srup_app::UpscaleOptions const& o);
         double AdapterWeight(srup_app::UpscaleOptions const& o, srup_app::Adapters::Entry const& adapter, ItemWork& w);
         srup_app::Adapters::Entry const* GuidedPass(uint64_t id);
         void ReleaseColorizer();
@@ -461,9 +474,12 @@ namespace winrt::SRUpscale::implementation
         };
         double RestoredWeight(srup_app::UpscaleOptions const& o, ItemWork& w, bool now); // negative: not known yet
         srup_app::Adapters::Entry const* TonePass(uint64_t id);
-        // For its tones, or its paint, or to be made again with other tiles (EngineJob::PlanStands): no tiles before. And
+        // For its tones, or its paint, or its touch-up, or to be made again with other tiles (EngineJob::PlanStands): no tiles before. And
         // whether the passes for the first two have been made.
-        static bool InputWaits(ItemWork const& w) { return (!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted); }
+        static bool InputWaits(ItemWork const& w)
+        {
+            return (!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted) || !srup_app::SameTouch(w.touch, w.touched);
+        }
         static bool JobWaits(ItemWork const& w) { return w.job && (InputWaits(w) || !FirstJob(w)->PlanStands()); }
         bool InputsReady(uint64_t id, ItemWork const& w);
         // Sees to it that the job of `id` is of the photo with its tones recovered, and has the tiles it is to have: the pass, if
@@ -471,7 +487,7 @@ namespace winrt::SRUpscale::implementation
         void WithTones(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
         void HealJob(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
         void OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<srup_app::EngineJob> const& job,
-                         srup_app::Engine::Fields const& fields, srup_app::Engine::Fields const& paint, srup_app::EngineError const& e);
+                         srup_app::InputEdits const& edits, std::shared_ptr<srup_app::TouchedPicture const> const& touched, srup_app::EngineError const& e);
         srup_app::Adapters::Entry const* RestorePass(uint64_t id, bool now = false);
         std::vector<Pass> PassesFor(uint64_t id, bool now = false);
         bool NeedsPass(uint64_t id);
@@ -778,6 +794,8 @@ namespace winrt::SRUpscale::implementation
         bool m_ejected = false;
         std::function<void(bool)> m_afterLoad; // waits for the model being loaded
         std::unordered_map<uint64_t, ItemWork> m_work;
+        // By item too, but the user's own work: it stays when the memory of `m_work` is given back, and goes with the photo.
+        mutable std::unordered_map<uint64_t, srup_app::TouchStatePtr> m_touchUps;
 
         // Earlier versions of the picture shown, undo and redo (MainWindow.Versions.cpp).
         bool KeepsVersions(uint64_t id);

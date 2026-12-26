@@ -199,6 +199,20 @@ namespace winrt::SRUpscale::implementation
 
     std::wstring MainWindow::JobKey(uint64_t id, UpscaleOptions const& o) const
     {
+        std::wstring key = JobKeyBase(id, o);
+        TouchStatePtr const touch = TouchOf(id);
+        if (!touch) return key;
+        key += L"|touch " + touch->text;
+        // Below Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors). Not where the settings alone say that it is
+        // always 0 or 1 (PaintStrength); that it is so for this very photo is known too late for its key.
+        Adapters::Entry const* const painter = touch->touch.tones.After() ? PainterIn(o) : nullptr;
+        if (painter && !MakesBlackAndWhite(painter->info) && (RedrawsPhoto(painter->info) || (!painter->GreyOnly() && o.colorInput != ColorInput::BlackAndWhite)))
+            key += L"," + std::to_wstring(o.recolorStrength);
+        return key;
+    }
+
+    std::wstring MainWindow::JobKeyBase(uint64_t id, UpscaleOptions const& o) const
+    {
         auto const& s = Ctx().settings;
         auto const& r = o.resize;
         bool const video = IsVideo(id);
@@ -302,6 +316,7 @@ namespace winrt::SRUpscale::implementation
         if (w.preparing && w.preparingKey == key) return;
         w.preparing = true;
         w.preparingKey = key;
+        w.preparingTouch = TouchOf(id);
         w.error.clear();
 
         auto const& s = Ctx().settings;
@@ -562,7 +577,12 @@ namespace winrt::SRUpscale::implementation
             w.paintId = colorize ? colorize->paintId : std::string();
             w.toned = nullptr;
             w.painted = nullptr;
+            w.touch = w.preparingTouch;
+            w.touched = nullptr;
+            w.touchPicture = nullptr;
+            w.light = std::make_shared<PhotoLight>();
             w.healing = nullptr;
+            w.healFailed = false;
             w.key = key;
             w.seed = seed;
             w.options = options;
@@ -633,6 +653,7 @@ namespace winrt::SRUpscale::implementation
                 w.healing.reset();
                 w.second.reset();
                 w.input.reset();
+                w.touchPicture.reset();
                 w.chroma.clear(); // an adapter's is as large as the result
                 w.parts.clear();
             }
@@ -1895,7 +1916,8 @@ namespace winrt::SRUpscale::implementation
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
-        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral); // colours asked for are kept
+        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
+                                !(w.touchPicture && w.touchPicture->color);
         // Copy of the folder tree: the source's sidecars go beside its result once it is written (not with Save as).
         std::vector<std::wstring> sidecars;
         if (!saveAs && Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted)
@@ -2175,6 +2197,7 @@ namespace winrt::SRUpscale::implementation
             o.colorRestore = it->second.options.colorRestore;
             o.colorModel = it->second.options.colorModel;
             o.colorInput = it->second.options.colorInput;
+            if (it->second.touchPicture && it->second.touchPicture->strengthInside) o.recolorStrength = it->second.options.recolorStrength; // so is this
         }
         return o;
     }
@@ -2198,6 +2221,7 @@ namespace winrt::SRUpscale::implementation
         for (Pass const& pass : PassesFor(id, wait))
             if (auto const made = w.fields.find(pass.key); made != w.fields.end() && pass.adapter->info.kind == SRUP_ADAPTER_RESTORE)
                 AddPass(post.color, pass, made->second, o, RestoredWeight(o, w, wait));
+        if (w.touchPicture) post.color.hints = w.touchPicture->hints;
         if (o.colorRestore == ColorRestoreMode::Never) return post;
         ColorKind const kind = ColorKindOf(o.colorModel);
         if (Painted(w))
@@ -2888,7 +2912,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             EnsurePasses(id);
             EnsureOverlay(id);
-            if (ItemWork const& w = it->second; InputsReady(id, w) && !w.passDeclined.count(w.paintId.empty() ? w.toneId : ColorKey(id, w.paintId))) HealJob(id);
+            if (ItemWork const& w = it->second; InputsReady(id, w) && !w.healFailed) HealJob(id);
             return;
         }
         if (FirstWaits(it->second)) return PreviewFirst(id);

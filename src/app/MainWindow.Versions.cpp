@@ -116,6 +116,7 @@ namespace winrt::SRUpscale::implementation
             w.healing.reset();
             w.second.reset();
             w.input.reset();
+            w.touchPicture.reset();
             w.chroma.clear();
             w.parts.clear();
         }
@@ -159,6 +160,7 @@ namespace winrt::SRUpscale::implementation
             }
             static_cast<Version&>(w) = std::move(v);
             w.healing = nullptr;
+            w.healFailed = false;
             w.second = nullptr;
             w.skipped = false;
             w.error.clear();

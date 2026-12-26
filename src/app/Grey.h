@@ -43,8 +43,9 @@ namespace srup_app
         bool colourless = false;    // and bandResidue <= kBwBandMax
     };
 
-    // Interleaved 8-bit RGB (stride in bytes). An empty image is not black-and-white.
-    BwMeasure MeasureBlackAndWhite(uint8_t const* rgb, int32_t width, int32_t height, size_t stride);
+    // Interleaved 8-bit RGB (stride in bytes). An empty image is not black-and-white. `leftOut`: width x height values, not 0 for a pixel that
+    // is not to be looked at; a block with one of those does not count.
+    BwMeasure MeasureBlackAndWhite(uint8_t const* rgb, int32_t width, int32_t height, size_t stride, uint8_t const* leftOut = nullptr);
 
     // The decision alone: decoded RGB in, yes or no out.
     inline bool IsBlackAndWhite(uint8_t const* rgb, int32_t width, int32_t height, size_t stride)

@@ -96,6 +96,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             StopColoring();
             m_work.clear();
+            m_touchUps.clear();
             m_sizeById.clear();
             m_current = 0;
         }
@@ -299,7 +300,7 @@ namespace winrt::SRUpscale::implementation
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() && colorOther.empty() ? JobKey() : std::wstring();
+            item->resultKey = toneOther.empty() && colorOther.empty() ? JobKeyBase(id, Ctx().settings.options) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -358,6 +359,7 @@ namespace winrt::SRUpscale::implementation
         item->tileDone = item->tileCount = 0;
         StopColoringOf(id);
         m_work.erase(id);
+        m_touchUps.erase(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
         // The row keeps its id but not its picture: the viewer decodes the new source instead of keeping the original.

@@ -243,13 +243,16 @@ namespace winrt::SRUpscale::implementation
         return tone + (RestorePass(id) ? 1 : 0);
     }
 
-    // With Recover tones on, a colorizer or a restoration adapter is shown the photo healed: what it gives is another then.
+    // With Recover tones on, a colorizer or a restoration adapter is shown the photo healed: what it gives is another then. And another
+    // after the touch-up's sliders for the tones; what follows the pass it does not see.
     std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter)
     {
         Adapters::Entry const* const tone = TonePass(id);
         std::string key = tone ? adapter + "@" + tone->info.id : adapter;
         Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(adapter) : nullptr;
         auto const it = m_work.find(id);
+        if (TouchStatePtr const touch = it != m_work.end() && it->second.job ? it->second.touch : TouchOf(id); touch && touch->key.tones)
+            key += "|touch " + ToUtf8(touch->tones);
         if (!painter || !painter->Paints() || it == m_work.end()) return key;
         UpscaleOptions const& o = it->second.job ? it->second.options : Ctx().settings.options;
         if (o.colorInput != ColorInput::Auto) key += std::string("|") + ColorInputKey(o.colorInput);
@@ -593,6 +596,7 @@ namespace winrt::SRUpscale::implementation
             request.creativity = PassCreativity(w.options);
             request.highlights = w.options.toneHighlights;
             request.shadows = w.options.toneShadows;
+            if (w.touch && w.touch->key.tones) request.touch = w.touch, request.light = w.light;
             if (QueueItem const* const item = m_queue.Find(id); item && item->kind == ItemKind::Picture && w.source && w.source != w.input)
             {
                 EngineApi const& api = Ctx().engine;
@@ -703,14 +707,15 @@ namespace winrt::SRUpscale::implementation
         auto healing = std::make_shared<Healing>();
         healing->job = FirstJob(w); // of 16x the first pass; the second is made of its result
         if (then) healing->waiters.push_back(std::move(then));
-        w.healing = healing;
+        // What the file holds is another handle on it: whoever lets go of that, wherever that is, tells the worker thread to stop.
+        w.healing = std::shared_ptr<Healing>(healing.get(), [healing](Healing*) { healing->dropped = true; });
         bool const inputStands = !InputWaits(w); // the job's own picture: only its tiles are to be others
         Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
         Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
         Adapters::Entry const* const tiles = healing->job->UpscaleAdapter().empty() ? nullptr : m_adapters->Find(healing->job->UpscaleAdapter());
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
            EngineImage source, EngineImage input, UpscaleOptions options, PictureMeasures measures, std::shared_ptr<std::vector<uint8_t> const> alpha,
-           InputEdits edits, std::optional<srup_adapter_info> tiles, bool inputStands) -> fire_and_forget {
+           InputEdits edits, std::shared_ptr<TouchedPicture const> touched, std::optional<srup_adapter_info> tiles, bool inputStands) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             EngineError e;
@@ -719,27 +724,33 @@ namespace winrt::SRUpscale::implementation
             {
                 srup_job_settings js{};
                 api.srup_job_settings_init(&js);
-                EngineImage const seen = inputStands ? healing->job->Image() : EditedInput(api, SourceOf(api, source, input, options, measures, alpha), edits, e);
+                TouchedPicture made;
+                EngineImage const seen = inputStands ? healing->job->Image()
+                                                     : EditedInput(api, SourceOf(api, source, input, options, measures, alpha), edits, e, &made,
+                                                                   [&] { return healing->dropped.load(); });
+                if (!inputStands) touched = edits.touch ? std::make_shared<TouchedPicture const>(std::move(made)) : nullptr;
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
                 js.gentle = edits.paint ? edits.paint->gentle : 0;
                 if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser());
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
-                if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr);
+                if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
             }
             catch (std::bad_alloc const&)
             {
                 e.status = SRUP_E_HOST_OUT_OF_MEMORY;
             }
-            e.pass = !inputStands;
-            dispatcher.TryEnqueue([weak, id, healing, job, fields = edits.tones, paint = edits.paint, e] {
-                if (auto self = weak.get()) self->OnJobHealed(id, healing, job, fields, paint, e);
+            e.pass = !inputStands && (edits.tones || edits.paint);
+            e.touchUp = !inputStands && !e.pass;
+            dispatcher.TryEnqueue([weak, id, healing, job, edits, touched, e] {
+                if (auto self = weak.get()) self->OnJobHealed(id, healing, job, edits, touched, e);
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
-          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint}, tiles ? std::optional(tiles->info) : std::nullopt, inputStands);
+          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light},
+          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands);
     }
 
-    void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job,
-                                 Engine::Fields const& fields, Engine::Fields const& paint, EngineError const& e)
+    void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job, InputEdits const& edits,
+                                 std::shared_ptr<TouchedPicture const> const& touched, EngineError const& e)
     {
         if (m_closing) return;
         EngineError result = e;
@@ -749,23 +760,32 @@ namespace winrt::SRUpscale::implementation
         {
             ItemWork& w = it->second;
             w.healing = nullptr;
+            w.healFailed = !result.Ok(); // then not again by itself
             if (result.Ok())
             {
+                bool const otherInput = InputWaits(w);
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
                 for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
                     if (c->job == FirstJob(w)) c->job = job;
                 (w.first ? w.first : w.job) = job;
-                if (EngineError none; w.first && w.job->IsPlanned())
-                    if (auto const planned = EngineJob::Planned(job, none)) w.job = planned; // its tiles go by the first pass's
+                if (EngineError none; w.first && (w.job->IsPlanned() || otherInput)) // its tiles go by the first pass's, and it is made of that one's result
+                    if (auto const planned = EngineJob::Planned(job, none))
+                    {
+                        w.job = planned;
+                        w.firstView = nullptr;
+                        w.second = nullptr;
+                        w.secondFailed = false;
+                    }
                 if (QueueItem* item = m_queue.Find(id))
                 {
                     item->tileCount = TileCount(w);
                     item->tileDone = TilesHeld(w);
                 }
-                w.toned = fields;
-                w.painted = paint;
+                w.toned = edits.tones;
+                w.painted = edits.paint;
+                w.touched = edits.touch;
+                w.touchPicture = touched;
             }
-            else w.passDeclined.insert(paint ? ColorKey(id, w.paintId) : w.toneId); // not again by itself
         }
         auto const waiters = std::move(healing->waiters);
         healing->waiters.clear();
@@ -811,7 +831,7 @@ namespace winrt::SRUpscale::implementation
             return StrF(e.pass ? L"MsgPassNoMemory" : L"MsgColoringNoMemory", {FormatBytes(e.neededBytes), FormatBytes(e.freeBytes)});
         case SRUP_E_HOST_OUT_OF_MEMORY: return Str(L"MsgHostMemory");
         case SRUP_E_DEVICE_LOST: return Str(L"MsgDeviceLost");
-        default: return StrF(e.pass ? L"MsgPassFailed" : L"MsgColoringFailed", {e.noModel ? std::wstring(Str(L"ErrorNoModel")) : std::wstring(to_hstring(e.message))});
+        default: return StrF(e.pass ? L"MsgPassFailed" : e.touchUp ? L"MsgTouchUpFailed" : L"MsgColoringFailed", {e.noModel ? std::wstring(Str(L"ErrorNoModel")) : std::wstring(to_hstring(e.message))});
         }
     }
 
