@@ -293,16 +293,28 @@ srup_status srup_paint_tones(const srup_adapter_info* info, const float* fields,
 
 srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast, float strength, float* rgb, int32_t width,
                                 int32_t height) {
+    return srup_contrast_apply_kept(curve, contrast, strength, nullptr, rgb, width, height);
+}
+
+srup_status srup_contrast_apply_kept(const srup_restore_curve* curve, float contrast, float strength_all, const float* kept, float* rgb,
+                                     int32_t width, int32_t height) {
     return api_guard([&] {
         if (width < 0 || height < 0 || (width && height && !rgb)) bad("srup_contrast_apply: bad argument");
-        if (!between(contrast, 0, 1) || !between(strength, 0, 2)) bad("srup_contrast_apply: contrast must be 0..1 and strength 0..2");
+        if (!between(contrast, 0, 1) || !between(strength_all, 0, 2)) bad("srup_contrast_apply: contrast must be 0..1 and strength 0..2");
         const bool curved = curve && contrast > 0.0f;
-        if (!curved && strength == 1.0f) return SRUP_OK;
+        if (!curved && strength_all == 1.0f) return SRUP_OK;
         RestoreCurve c;
         if (curved) c = read_curve(curve, "srup_contrast_apply").share(contrast);
         parallel_strided(height, static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)), [&](int y) {
             float* p = rgb + static_cast<size_t>(y) * width * 3;
+            const float* keep = kept ? kept + static_cast<size_t>(y) * width : nullptr;
             for (int x = 0; x < width; ++x, p += 3) {
+                float strength = strength_all;
+                if (keep && keep[x] != 0.0f) {  // (a NaN is no share: nothing is kept)
+                    const float k = keep[x] >= -1.0f ? std::min(keep[x], 2.0f) : keep[x] < -1.0f ? -1.0f : 0.0f;
+                    strength = k == 1.0f ? 1.0f : strength_all + (1.0f - strength_all) * k;
+                    if (!curved && strength == 1.0f) continue;
+                }
                 const CutPixel in(p);
                 float fy, a, b;
                 lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
@@ -310,6 +322,30 @@ srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast,
                 if (strength == 0.0f) p[0] = p[1] = p[2] = p[1] + in.mean_rest();  // neutral to the last bit
                 else in.add_rest(p, strength);
             }
+        });
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_lab_from_rgb(const float* rgb, float* lab, size_t count) {
+    return api_guard([&] {
+        if (count && (!rgb || !lab)) bad("srup_lab_from_rgb: bad argument");
+        constexpr size_t kPart = 65536;
+        const size_t parts = (count + kPart - 1) / kPart;
+        const auto part = [&](size_t k) {
+            for (size_t i = k * kPart; i < std::min(count, (k + 1) * kPart); ++i) {
+                float fy, a, b;
+                lab_from_srgb(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2], fy, a, b);
+                lab[3 * i] = 116.0f * fy - 16.0f, lab[3 * i + 1] = a, lab[3 * i + 2] = b;
+            }
+        };
+        if (parts <= 1) {
+            if (parts) part(0);
+            return SRUP_OK;
+        }
+        const size_t threads = std::min<size_t>(parts, std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
+        parallel_strided(static_cast<int>(threads), static_cast<int>(threads), [&](int t) {
+            for (size_t k = t; k < parts; k += threads) part(k);
         });
         return SRUP_OK;
     });

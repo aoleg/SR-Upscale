@@ -46,7 +46,8 @@ extern "C" {
                               12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
                                  srup_paint_apply takes the curve;
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
-                                 touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply);
+                                 touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
+                                 srup_contrast_apply_kept, srup_lab_from_rgb);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
@@ -1058,6 +1059,14 @@ SRUP_API srup_status srup_paint_tones(const srup_adapter_info* info, const float
    and 1 the values stay as they are. No GPU. (API version 9) */
 SRUP_API srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast, float strength, float* rgb,
                                          int32_t width, int32_t height);
+/* The same with a share for each pixel, width x height values from -1 to 2: how much of its color is not the adapter's and keeps its
+   strength. a* and b* are multiplied by strength + (1 - strength) * kept. NULL, or 0 everywhere: as above. (API version 13) */
+SRUP_API srup_status srup_contrast_apply_kept(const srup_restore_curve* curve, float contrast, float strength, const float* kept,
+                                              float* rgb, int32_t width, int32_t height);
+
+/* The CIELAB (D65) L*, a* and b* of `count` pixels, interleaved, from float RGB (sRGB; values below 0 and above 1 as they are), as
+   the functions here calculate with them. `lab` may be `rgb`. Up to 65536 pixels on the calling thread. (API version 13) */
+SRUP_API srup_status srup_lab_from_rgb(const float* rgb, float* lab, size_t count);
 
 /* ---- touch-up ------------------------------------------------------------------------------------------------------ */
 /* What a user corrects on a photo before its upscale (API version 13): the tones of the whole photo, warmth and tint, light and

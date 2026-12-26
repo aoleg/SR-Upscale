@@ -109,6 +109,8 @@ EXPORTS
     srup_grain_options_init
     srup_grain_apply
     srup_contrast_apply
+    srup_contrast_apply_kept
+    srup_lab_from_rgb
     srup_touch_measure_create
     srup_touch_measure_destroy
     srup_touch_tones_init
