@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "TouchPanel.h"
+
 namespace srup_app
 {
     enum class Theme { System = 0, Dark = 1, Light = 2 };
@@ -203,6 +205,7 @@ namespace srup_app
         double divider = 0.5; // before | after divider, fraction of the viewer width
         bool afterOnLeft = false; // the sides swapped: "after" left of the divider, "before" right of it
         double optionsPaneWidth = 0.0; // width of the options pane in effective pixels; 0 = the default (fits its contents)
+        TouchPanel touch; // the Touch-up panel's
         std::map<std::wstring, double> secondsPerTile; // per 1024 x 1024 tile; key: model fingerprint + "|x" + scale
 
         // Clamps every value into its documented range; called after loading.

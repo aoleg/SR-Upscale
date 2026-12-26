@@ -141,6 +141,7 @@ namespace srup_app
         // The window clamps it again to its own limits (at least the default, at most 30 % of the window).
         if (!std::isfinite(optionsPaneWidth) || optionsPaneWidth < 0.0) optionsPaneWidth = 0.0;
         optionsPaneWidth = std::min(optionsPaneWidth, 4000.0);
+        touch.Normalize();
         for (auto it = secondsPerTile.begin(); it != secondsPerTile.end();)
         {
             if (!std::isfinite(it->second) || it->second <= 0.0 || it->second > 600.0) it = secondsPerTile.erase(it);
@@ -338,6 +339,7 @@ namespace srup_app
         kw("last_save_folder", s.lastSaveFolder);
         kd("divider", s.divider);
         kd("options_pane_width", s.optionsPaneWidth);
+        if (!kOldColor) o << WriteTouchPanel(s.touch);
         for (auto const& [k, v] : s.secondsPerTile) kv("seconds_per_tile", ToUtf8(k) + "=" + Num(v));
         return o.str();
     }
@@ -464,6 +466,7 @@ namespace srup_app
             else if (key == "last_save_folder") s.lastSaveFolder = FromUtf8(v);
             else if (key == "divider" && ParseDouble(v, d)) s.divider = d;
             else if (key == "options_pane_width" && ParseDouble(v, d)) s.optionsPaneWidth = d;
+            else if (!kOldColor && ReadTouchPanel(s.touch, key, v)) {}
             else if (key == "seconds_per_tile")
             {
                 size_t e = v.rfind('=');
