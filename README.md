@@ -271,6 +271,10 @@ $sr = "D:\SR Upscale"
 & "$sr\srupscale-cli.exe" upscale "D:\Photos\2019" --out-dir "D:\Photos\2019 x2" --recursive --scale 2 --transformer "$sr\models\Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors" --vae "$sr\models\Kandinsky-ImageSR-2.0-VAE.safetensors"
 ```
 
+## ComfyUI nodes
+
+[ComfyUI-SR-Upscale](comfyui/ComfyUI-SR-Upscale/README.md) puts the options of the app into a ComfyUI workflow. The nodes run the engine of the SR Upscale you have installed, with its models. Windows only; new, and not yet tried on a real graphics card.
+
 ## Troubleshooting
 
 - **"Windows protected your PC":** SmartScreen, because the executables are not signed. More info, Run anyway; or unblock the zip (Properties, Unblock) before unpacking.
