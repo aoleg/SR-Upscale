@@ -262,6 +262,13 @@ void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) co
     });
 }
 
+void Job::need_tiles(const Rect& r) const {
+    int missing = 0;
+    for (int i = 0; i < grid_.count(); ++i)
+        if (const Rect c = common(grid_.output_rect(i), r); c.w > 0 && c.h > 0 && !has(i)) ++missing;
+    if (missing) throw ApiError(SRUP_E_TILES_MISSING, std::to_string(missing) + " tile(s) covering the region are not computed");
+}
+
 void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     const Grid& g = grid_;
     const size_t px = format_bytes(o.format);
@@ -280,6 +287,9 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown layer");
     const bool partial = o.mode == SRUP_BLEND_PARTIAL;
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
+    // Before anything else is read: a tile stays once it is there, and the job is bound to its model before its first one, so
+    // the steps below see the same tiles and the right model while others are being stored.
+    if (!partial && !bicubic) need_tiles(r);
     if (hold_ && !bicubic) {
         std::vector<Rect> tiles(g.count());
         for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);
@@ -432,12 +442,12 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
     }
 
     // which of them are present; the final blend needs all
-    const bool f16 = tiles_f16();
     std::vector<const uint16_t*> stored(g.count(), nullptr);
     {
         std::shared_lock lk(m_);
         for (const int i : covering) stored[i] = tiles_[i].get();
     }
+    const bool f16 = tiles_f16();  // after the tiles: the job is bound before its first one is stored
     auto present = [&](int idx) { return bicubic ? (!partial || stored[idx] != nullptr) : stored[idx] != nullptr; };
     if (!partial) {
         const auto missing = std::count_if(covering.begin(), covering.end(), [&](int i) { return !present(i); });

@@ -72,6 +72,7 @@ private:
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
     void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink,
                     bool texture = true) const;
+    void need_tiles(const Rect& r) const;  // SRUP_E_TILES_MISSING unless every tile that covers r is there
     // The seams' part of it: the pixels of r, interleaved, of the tiles in `tiles` that are stored.
     void blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16, float* rgb) const;
     Rect support(int i) const;  // where the tile weighs something, of the result
