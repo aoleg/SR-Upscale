@@ -182,8 +182,9 @@ namespace srup_app
         // Settings, Advanced: the app loads the model by itself only once a file is in the list, not at its start, so that
         // it leaves a busy graphics card alone until there is something to do.
         bool loadOnDemand = true;
-        // Settings, Advanced: how many earlier versions of the picture shown stay in memory, and steps of undo there are
-        // (MainWindow.Versions.cpp). 0..20; 0 = neither. Fewer versions when the memory is short.
+        // Settings, Advanced: how many earlier versions of the picture shown stay in memory, so that undo shows them at once
+        // (MainWindow.Versions.cpp). 0..20; 0 = none: undo upscales again. Fewer when the memory is short. The steps of undo have
+        // a limit of their own (EditSteps.h).
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all

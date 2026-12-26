@@ -1,0 +1,123 @@
+#pragma once
+#include "TouchPane.g.h"
+
+#include "TouchPaneHost.h"
+
+#include <array>
+#include <optional>
+#include <string>
+
+namespace winrt::SRUpscale::implementation
+{
+    // The Touch-up panel (TouchPane.xaml), the right pane of the main window. It shows the values that the settings remember and the sliders of the
+    // photo shown, changes them, and tells the window (TouchPaneHost.h). The window reaches it with get_self.
+    struct TouchPane : TouchPaneT<TouchPane>
+    {
+        TouchPane() {}
+        void InitializeComponent();
+
+        void SetHost(srup_app::TouchPaneHost* host); // once, before anything else; it outlives the panel
+        void ShowValues();                           // everything from host->TouchValues(), after the window has changed them
+        void ShowState(srup_app::TouchPaneState const& state); // may be called as often as one likes
+
+        srup_app::ViewTool Tool() const { return m_tool; } // Pick while the eyedropper is chosen
+        void ChooseTool(srup_app::ViewTool tool) { ChooseTool(tool, false); }
+        // The eyedropper's answer: this color is chosen; nullopt: it was left. The tool before it comes back.
+        void PickedColor(std::optional<srup_app::HintColor> color);
+        void StepBrush(int32_t by, bool feather); // the keys [ and ], for the chosen tool
+        // A number that is being typed counts from now on (a stroke begins, and its box still has the focus). false: none was.
+        bool TakeTypedValue();
+
+        // Above the tools
+        void OnUndoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRedoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnResetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnHintsToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+        // The tools and their controls; Strength of the hint color too
+        void OnToolClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnAreaClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnToolSlider(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnToolBox(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+
+        // Hint color
+        void OnPresetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnOwnClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnOwnContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+        void OnOwnKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnRemoveOwnClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnAddColorClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPickerOpening(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnSpectrumChanged(Microsoft::UI::Xaml::Controls::Primitives::ColorSpectrum const&, Microsoft::UI::Xaml::Controls::ColorChangedEventArgs const&);
+        void OnHexChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+        void OnHexKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnPickerAddClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPickerCancelClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+        // Whole photo
+        void OnAutoLevelsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnToneSlider(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnToneSliderSized(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+        void OnToneBox(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnToneLabelDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+
+        void OnGroupExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
+        void OnGroupCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
+
+    private:
+        // A slider of the whole photo with what belongs to it.
+        struct ToneRow
+        {
+            Microsoft::UI::Xaml::Controls::TextBlock label{nullptr};
+            Microsoft::UI::Xaml::Controls::Slider slider{nullptr};
+            Microsoft::UI::Xaml::Shapes::Rectangle fill{nullptr};
+            Microsoft::UI::Xaml::Controls::NumberBox box{nullptr};
+            int32_t srup_app::ToneSliders::*value = nullptr;
+            srup_app::StepName name{};
+        };
+        std::array<ToneRow, 6> ToneRows();
+        std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 6> Tools();
+        std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 12> Presets();
+        std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, srup_app::kOwnColors> Owns();
+        std::array<Microsoft::UI::Xaml::Controls::NumberBox, 10> Boxes();
+
+        // The tool whose controls are shown: the eyedropper has none, those of the tool that comes back after it stay.
+        srup_app::ViewTool Shown() const { return m_tool == srup_app::ViewTool::Pick ? m_before : m_tool; }
+        void ChooseTool(srup_app::ViewTool tool, bool byPointer);
+        int32_t& NumberOf(Windows::Foundation::IInspectable const& control); // the remembered number that a slider or a box stands for
+        void TakeNumber(Windows::Foundation::IInspectable const& control, int32_t n);
+        void TakeColor(srup_app::HintColor color, bool byPointer);
+        void TakeTone(ToneRow const& row, int32_t n, bool atOnce);
+        void AddPicked();
+        void RemoveOwn(int32_t index);
+
+        void ShowTool();
+        void ShowNumbers();
+        void ShowColors();
+        void ShowTones();
+        void ShowFill(ToneRow const& row);
+        void ShowGroups();
+        void ShowPicked(bool field, bool text);
+        void Later(void (TouchPane::*what)()); // after the event that is being handled
+
+        srup_app::TouchPaneHost* m_host = nullptr; // null while the XAML loads: events come then too
+        srup_app::ViewTool m_tool = srup_app::ViewTool::Move;
+        srup_app::ViewTool m_before = srup_app::ViewTool::Move; // the one that comes back after the eyedropper
+        std::optional<srup_app::TouchPaneState> m_state; // as shown last
+        srup_app::ToneSliders m_tones;                   // in the controls; ahead of m_state while a slider moves
+        srup_app::HintColor m_picked; // in the picker
+        // What the panel itself put into the picker's field and text box, until the user changes it: their events may come later.
+        std::optional<Windows::UI::Color> m_fieldShown;
+        std::optional<winrt::hstring> m_hexShown;
+        int32_t m_menuOwn = -1;  // the color that the menu is open for
+        bool m_setting = false;  // the panel itself sets sliders and boxes
+        bool m_colorFits = true; // the chosen tool uses the hint color, or is Move
+    };
+}
+
+namespace winrt::SRUpscale::factory_implementation
+{
+    struct TouchPane : TouchPaneT<TouchPane, implementation::TouchPane>
+    {
+    };
+}

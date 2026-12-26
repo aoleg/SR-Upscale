@@ -37,7 +37,7 @@ namespace srup_app
             size_t const comma = v.find(',');
             int64_t a = 0, b = 0;
             if (comma == std::string_view::npos || !WholeNumber(v.substr(0, comma), a) || !WholeNumber(v.substr(comma + 1), b)) return {};
-            if (std::abs(a) > 12800 || std::abs(b) > 12800) return {};
+            if (a < -12800 || a > 12800 || b < -12800 || b > 12800) return {};
             return HintColor{int16_t(a), int16_t(b)};
         }
     }
@@ -88,7 +88,7 @@ namespace srup_app
 
     std::optional<Rgb8> ParseHex(std::wstring_view text)
     {
-        auto const blank = [](wchar_t c) { return c == L' ' || c == L'\t'; };
+        auto const blank = [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n' || c == L'\u00A0'; }; // also as it is copied from a page
         while (!text.empty() && blank(text.front())) text.remove_prefix(1);
         while (!text.empty() && blank(text.back())) text.remove_suffix(1);
         if (!text.empty() && text.front() == L'#') text.remove_prefix(1);

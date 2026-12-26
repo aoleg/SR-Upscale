@@ -261,7 +261,7 @@
                 </ComboBox>
                 <TextBlock x:Uid="VaePrecisionNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <!-- Undo and the versions kept for it (MainWindow.Versions.cpp) -->
+                <!-- The versions kept for undo (MainWindow.Versions.cpp) -->
                 <NumberBox x:Name="VersionsBox" x:Uid="VersionsBox" Minimum="0" Maximum="20" SmallChange="1" LargeChange="5" Width="220"
                            HorizontalAlignment="Left" SpinButtonPlacementMode="Inline" ValueChanged="OnVersionsChanged" />
                 <TextBlock x:Uid="VersionsNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
