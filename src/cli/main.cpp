@@ -3019,7 +3019,7 @@ void usage() {
         "      for a black-and-white or toned photo). --grey: whether the photo is a black-and-white or toned one (auto\n"
         "      measures it), whose tint is not shown to the model. A style that was taught with black-and-white photos only is\n"
         "      never shown a photo's colors. A signal that redraws the photo (blurry prints, black and white) replaces its\n"
-        "      lightness too; --colorize-strength is then left at its own. --film-grain: how much of the photo's own grain\n"
+        "      lightness too; a black-and-white one takes no --colorize-strength. --film-grain: how much of the photo's own grain\n"
         "      goes on the black-and-white result (default 0).\n"
         "      --upscale-adapter: the tiles of the upscale run with this signal, which keeps the paint inside the borders of\n"
         "      things; it needs --colorize.\n"

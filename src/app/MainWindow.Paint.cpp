@@ -2,7 +2,7 @@
 // once, small, after Recover tones when that is on. Its colours are laid on the photo's black-and-white copy, the job is made of that,
 // and the tiles run with an adapter of their own (SRUP_ADAPTER_UPSCALE) that fits the colours to the borders of things. The
 // job holds the broad colours at the painted ones. So the colours are there with the upscale, and nothing follows it but the
-// contrast that goes with them and, for a photo painted from its own colours, their strength (Recolor strength): both instant.
+// contrast that goes with them and, for a photo painted from its own colours or drawn anew, their strength (Recolor strength): both instant.
 //
 // A signal that redraws the photo (RedrawsPhoto) goes on after its pass, before the upscale: the photo with its colours and half of the
 // tones it proposed, enlarged, is drawn in tiles, as freely as Creativity says, and reduced to its own size again (Engine::DrawOnWorker).
@@ -90,7 +90,7 @@ namespace winrt::SRUpscale::implementation
         // One that redraws the photo has put its colours right, and a black-and-white result stays neutral; how far its tones go is the slider's.
         if (RedrawsPhoto(paint->info))
         {
-            color.strength = MakesBlackAndWhite(paint->info) ? 0.0 : 1.0;
+            color.strength = MakesBlackAndWhite(paint->info) ? 0.0 : o.recolorStrength / 100.0;
             color.toned = Ctx().engine.srup_paint_tones;
             color.tones = paint;
             color.drawn = !overlay;

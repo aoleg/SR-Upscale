@@ -229,9 +229,11 @@ namespace winrt::SRUpscale::implementation
         if (vaePrecision != s.vaePrecision) vaeNote = std::wstring(StrF(L"MsgVaePrecision", {VaePrecisionLabel(r.vaePrecision)}));
         s.vaePrecision = vaePrecision;
 
-        // The same for the strength of a recoloured photo's colours; a record that says nothing of it leaves the setting alone.
+        // The same for the strength of a recoloured photo's colours; a record that says nothing of it leaves the setting alone, and so does
+        // one of a photo made black-and-white.
         std::wstring strengthNote;
-        if (r.recolorStrength < 0) s.options.recolorStrength = before.recolorStrength;
+        Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(s.options.colorModel) : nullptr;
+        if (r.recolorStrength < 0 || (painter && MakesBlackAndWhite(painter->info))) s.options.recolorStrength = before.recolorStrength;
         else if (s.options.recolorStrength != before.recolorStrength)
             strengthNote = std::wstring(StrF(L"MsgRecolorStrength", {std::to_wstring(s.options.recolorStrength)}));
 

@@ -1872,7 +1872,7 @@ namespace winrt::SRUpscale::implementation
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
-                                         : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : neutral ? 0.0 : 1.0,
+                                         : Painted(w) ? PaintRecordJson(*w.painted, neutral ? 0.0 : recolored || redrawn ? o.recolorStrength / 100.0 : 1.0,
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
