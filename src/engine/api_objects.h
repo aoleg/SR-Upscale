@@ -18,3 +18,7 @@ struct srup_image {
 struct srup_job {
     std::unique_ptr<srup::Job> job;
 };
+
+struct srup_tile {
+    srup::SharedTile tile;
+};

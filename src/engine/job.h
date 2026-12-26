@@ -33,6 +33,16 @@ struct ModelBinding {
     int upscale_recipe_version = 0;
 };
 
+// The stored pixels of a tile: the job's and every SharedTile's of it.
+using TilePixels = std::shared_ptr<const uint16_t[]>;
+
+// A finished tile outside its job, for another one that would compute the same (api_tile.cpp).
+struct SharedTile {
+    std::string key;         // Job::tile_key
+    ModelBinding made_with;  // the rest of what makes a tile: the model and what goes with it
+    TilePixels pixels;
+};
+
 class Job {
 public:
     Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s);
@@ -45,7 +55,15 @@ public:
     int done() const { return done_.load(); }
     // The tile's stored pixels (BF16 planar [3, h, w] of its own size, clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
-    void store(int i, std::unique_ptr<uint16_t[]> t);
+    void store(int i, TilePixels t);
+
+    // What the tile is made of, as far as the job knows it: a hash of its part of the padded input, its place in the plan and
+    // the settings. Equal keys and equal models make equal tiles. The keys of all tiles are made at the first call.
+    const std::string& tile_key(int i) const;
+    SharedTile share(int i) const;  // SRUP_E_TILES_MISSING: it is not there
+    // In place of computing it. SRUP_E_MISMATCH: it is not what the job would compute, and the job stays as it is. Not during a
+    // run or a blend.
+    void take(int i, const SharedTile& t);
 
     // Tile pixels of one tile in an output format.
     void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
@@ -57,12 +75,12 @@ public:
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
 
-    float signal_share = 1.0f;  // how much of its signal the tiles run with (a LoRA always whole); not changed after the first tile
+    float signal_share = 1.0f;  // how much of its signal the tiles run with (a LoRA always whole); not changed after the first tile or key
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};
     std::atomic<int> users{0};
-    ModelBinding binding;  // written only by the run holding `running`
+    ModelBinding binding;  // written only by the run, or the take of a tile, holding `running`
     mutable std::mutex binding_mutex;
 
 private:
@@ -100,7 +118,9 @@ private:
     std::vector<Rect> seams_;  // Area: where two tiles or more weigh something, and kTextureReach around that; clipped to the result
     std::unique_ptr<ColorHold> hold_;
     mutable std::shared_mutex m_;
-    std::vector<std::unique_ptr<uint16_t[]>> tiles_;
+    std::vector<TilePixels> tiles_;
+    mutable std::once_flag keys_made_;
+    mutable std::vector<std::string> keys_;  // tile_key
     std::atomic<int> done_{0};
 };
 

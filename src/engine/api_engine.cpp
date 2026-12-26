@@ -258,33 +258,6 @@ void ensure_tile_buffers(TileBuffers& b) {
     b.h_tile.resize(kTileElems);
 }
 
-// Marks an object busy for one call; SRUP_E_BUSY if it already is.
-class BusyFlag {
-public:
-    BusyFlag(std::atomic<bool>& f, const char* what) : f_(f) {
-        bool expected = false;
-        if (!f.compare_exchange_strong(expected, true))
-            throw ApiError(SRUP_E_BUSY, std::string(what) + " is in use by another call");
-    }
-    ~BusyFlag() { f_.store(false); }
-    BusyFlag(const BusyFlag&) = delete;
-    BusyFlag& operator=(const BusyFlag&) = delete;
-
-private:
-    std::atomic<bool>& f_;
-};
-
-class UserCount {
-public:
-    explicit UserCount(std::atomic<int>& n) : n_(n) { n_.fetch_add(1); }
-    ~UserCount() { n_.fetch_sub(1); }
-    UserCount(const UserCount&) = delete;
-    UserCount& operator=(const UserCount&) = delete;
-
-private:
-    std::atomic<int>& n_;
-};
-
 std::string file_name_utf8(const wchar_t* path) {
     return utf8_from_wide(std::filesystem::path(path).filename().wstring());
 }

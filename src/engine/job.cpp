@@ -232,7 +232,7 @@ const uint16_t* Job::tile(int i) const {
     return i >= 0 && i < static_cast<int>(tiles_.size()) ? tiles_[i].get() : nullptr;
 }
 
-void Job::store(int i, std::unique_ptr<uint16_t[]> t) {
+void Job::store(int i, TilePixels t) {
     std::unique_lock lk(m_);
     if (tiles_[i]) return;  // tiles are immutable once stored
     tiles_[i] = std::move(t);

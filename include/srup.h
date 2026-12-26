@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 12 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 13 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
@@ -44,7 +44,8 @@ extern "C" {
                                  LoRA adapters that paint (srup_adapter_info.variant, .pass_input);
                               11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply);
                               12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
-                                 srup_paint_apply takes the curve */
+                                 srup_paint_apply takes the curve;
+                              13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -398,6 +399,25 @@ SRUP_API void srup_color_hold_init(srup_color_hold* h);
    tiles are not final: a region's are once every tile within 2.5 * sigma + 32 pixels of it is there. With all tiles the
    result does not depend on their order. SRUP_E_BUSY while a run or a blend uses the job. */
 SRUP_API srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold);
+
+/* Finished tiles in other jobs (API version 13), for a photo of which only a part has changed: a new job of the changed photo
+   takes over every tile that would come out the same, and a run computes the rest. A tile is shared, not copied: the jobs and
+   the srup_tile objects of it hold the same memory (6 bytes for each pixel of srup_tile_info.output), which goes with the last
+   of them. The first of these calls for a job reads its whole input, on several threads (0.04 s for 50 megapixels). */
+typedef struct srup_tile srup_tile;
+/* A computed tile of a job, which may be destroyed before it. SRUP_E_TILES_MISSING if the tile is not computed. Any thread,
+   also inside the tile callback. */
+SRUP_API srup_status srup_job_share_tile(const srup_job* job, int32_t index, srup_tile** out);
+/* Puts a tile into the job as its tile `index`, as if a run had computed it; a run then skips it. SRUP_E_MISMATCH, and the job
+   stays as it is, unless the tile is the one a run would make: from the same input pixels, at the same place of the same plan,
+   with the same settings, and with the model, VAE and adapter of the tiles that are there already. A tile that is there already
+   stays. The colors that are held (srup_job_hold_colors) are not part of a tile. SRUP_E_BUSY while a run or a blend uses the job.
+   A job without tiles does not know which model is wanted: it takes any model's tile and is bound to that model from then on.
+   srup_engine_run compares it with the engine's, also when no tile is missing, and gives SRUP_E_MISMATCH. A caller that does
+   not run a complete job must offer only tiles made with the same model files, VAE precision and INT8 path. */
+SRUP_API srup_status srup_job_take_tile(srup_job* job, int32_t index, const srup_tile* tile);
+/* Not while another call uses the tile. */
+SRUP_API srup_status srup_tile_destroy(srup_tile* tile);
 
 /* ---- engine (GPU) ---------------------------------------------------------------------------------------------- */
 
