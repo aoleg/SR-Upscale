@@ -355,6 +355,7 @@ namespace winrt::SRUpscale::implementation
             bool overlayPending = false; // not there yet: until then the viewer keeps the colours it shows
             srup_app::EngineError passFailed; // in a run: why this file gets no result
             bool colorizeFailed = false; // the colorizer could not run for the last result written: it has no new colours
+            std::vector<std::weak_ptr<srup_app::AdapterFields const>> lastPasses; // of signals and styles, the newest last (LimitPasses)
             bool skinMaking = false;     // a step is being made
             bool skinFailed = false;     // of the last result written: its skin could not be looked for
         };
@@ -384,6 +385,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring JobKeyBase(uint64_t id, srup_app::UpscaleOptions const& o) const; // without the touch-up
         // Touch-up (MainWindow.TouchUp.cpp).
         srup_app::TouchStatePtr TouchOf(uint64_t id) const;
+        static void LimitPasses(ItemWork& w, srup_app::Engine::Fields const& made);
         // 16x: whether a file is made in two passes with the settings as they are, and the options that say so (off for a
         // video and in Auto).
         srup_app::UpscaleOptions StillOptions(uint64_t id) const;

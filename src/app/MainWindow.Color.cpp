@@ -632,6 +632,7 @@ namespace winrt::SRUpscale::implementation
             if (result.Ok())
             {
                 it->second.fields.insert_or_assign(run->key, fields);
+                LimitPasses(it->second, fields);
                 if (fields->info.kind == SRUP_ADAPTER_GUIDED || fields->info.kind == SRUP_ADAPTER_PAINT) // for the viewer, until its tiles are there
                 {
                     auto colors = std::make_shared<ChromaPlanes>();
@@ -1056,6 +1057,7 @@ namespace winrt::SRUpscale::implementation
                 color.keepTint = color.grey ? 0 : o.keepTint;
             }
             if (w.job && w.job->TilesDone() < w.job->Grid().tile_count) color.skin = w.skinStep;
+            if (second && w.touchPicture) color.hints = w.touchPicture->hints; // `place` tells it from that of another touch-up
             region = second ? SourceRect{0, 0, double(second->Width()), double(second->Height())} : PlanInput({m_image->Width(), m_image->Height()}, o).region;
             place = std::to_wstring(m_current) + L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(source.get())) + L"|" + std::to_wstring(region.x) + L"," +
                     std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," + std::to_wstring(region.h);

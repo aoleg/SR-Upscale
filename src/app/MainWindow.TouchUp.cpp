@@ -52,4 +52,34 @@ namespace winrt::SRUpscale::implementation
         if (!error.empty()) OutputDebugStringA(("SRUpscale: SRUP_TOUCH_TEST: " + error + "\n").c_str());
         return m_touchUps.emplace(id, StateOf(std::move(touch))).first->second;
     }
+
+    // Each position of a slider for the tones gives a signal or a style another photo to see, and what its pass gives (with a photo drawn anew
+    // tens of megabytes) is kept. Called with a new one: the last eight stay, and those that this version of the picture or an earlier one has.
+    void MainWindow::LimitPasses(ItemWork& w, Engine::Fields const& made)
+    {
+        if (made->info.kind != SRUP_ADAPTER_PAINT) return;
+        constexpr size_t kMost = 8;
+        w.lastPasses.push_back(made);
+        std::erase_if(w.lastPasses, [](auto const& p) { return p.expired(); });
+        if (w.lastPasses.size() > kMost) w.lastPasses.erase(w.lastPasses.begin(), w.lastPasses.end() - std::ptrdiff_t(kMost));
+        auto const stays = [&](Engine::Fields const& f) {
+            return f->info.kind != SRUP_ADAPTER_PAINT || f == w.painted ||
+                   std::any_of(w.kept.begin(), w.kept.end(), [&](Version const& v) { return v.painted == f; }) ||
+                   std::any_of(w.lastPasses.begin(), w.lastPasses.end(), [&](auto const& p) { return p.lock() == f; });
+        };
+        auto const limit = [&](Version& v) {
+            for (auto it = v.fields.begin(); it != v.fields.end();)
+            {
+                if (stays(it->second))
+                {
+                    ++it;
+                    continue;
+                }
+                v.overlay.erase(it->first); // its colors, for the viewer
+                it = v.fields.erase(it);
+            }
+        };
+        limit(w);
+        for (Version& v : w.kept) limit(v);
+    }
 }
