@@ -132,12 +132,12 @@ namespace srup_app
         bool const warm = touch.tones.After(), hints = drawn.HasHints();
         bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
         made.color = warm || hints;
-        if (signal && warm)
-        {
-            made.strengthInside = true;
-            error = CaptureError(api, api.srup_contrast_apply(nullptr, 0, float(std::clamp(strength, 0.0, 1.0)), photo.px.data(), photo.w, photo.h));
-            if (stopped()) return error;
-        }
+        made.strengthInside = signal && warm;
+        // The strength is laid on as a hint without color that leaves so much of what is there. Not by srup_contrast_apply, which calculates on the
+        // pixel as it can be shown: a blue past the ends would then leave a shadow of its own when it is made weaker.
+        float const paler = made.strengthInside ? 1.0f - float(std::clamp(strength, 0.0, 1.0)) : 0.0f;
+        std::vector<float> pale(paler > 0 ? size_t(kTouchBlock) * kTouchBlock * 3 : 0);
+        for (size_t i = 2; i < pale.size(); i += 3) pale[i] = paler;
 
         int32_t const columns = (photo.w + kTouchBlock - 1) / kTouchBlock, rows = (photo.h + kTouchBlock - 1) / kTouchBlock;
         std::vector<TouchDrawn::Block> at(size_t(columns) * rows);
@@ -163,6 +163,14 @@ namespace srup_app
                 if (error.Ok()) error = e;
                 return false;
             };
+            srup_touch_colors lay{};
+            api.srup_touch_colors_init(&lay);
+            lay.stride = photo.w;
+            if (!pale.empty())
+            {
+                lay.color = pale.data();
+                if (!call(api.srup_touch_colors_apply(&lay, px, r.w, r.h))) return;
+            }
             if (measured)
             {
                 s.before.resize(n * 3);
@@ -185,14 +193,11 @@ namespace srup_app
                 }
                 packed[i] = TouchHints::Pack(r, b.color, share ? s.kept.data() : nullptr);
             }
-            srup_touch_colors c{};
-            api.srup_touch_colors_init(&c);
-            c.warmth = float(touch.tones.warmth);
-            c.tint = float(touch.tones.tint);
-            c.color = b.color;
-            c.light = b.light;
-            c.stride = photo.w;
-            if (!call(api.srup_touch_colors_apply(&c, px, r.w, r.h)) || !measured) return;
+            lay.warmth = float(touch.tones.warmth);
+            lay.tint = float(touch.tones.tint);
+            lay.color = b.color;
+            lay.light = b.light;
+            if (!call(api.srup_touch_colors_apply(&lay, px, r.w, r.h)) || !measured) return;
             // as the engine will see it: colors that a pixel cannot show are not to be asked of the upscale either
             s.after.resize(n * 3);
             for (int32_t y = 0; y < r.h; ++y)
