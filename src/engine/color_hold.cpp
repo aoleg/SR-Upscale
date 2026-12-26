@@ -21,6 +21,12 @@ ColorHold::ColorHold(const float* ab, int w, int h, int out_w, int out_h, double
       paint_a_(plane_of(ab, w, h)), paint_b_(plane_of(ab + static_cast<size_t>(w) * h, w, h)), big_a_(paint_a_, out_w, out_h),
       big_b_(paint_b_, out_w, out_h), cells_a_((out_w + k_ - 1) / k_, (out_h + k_ - 1) / k_), cells_b_(cells_a_.w, cells_a_.h) {}
 
+void ColorHold::soften(Plane light, double soft) {
+    soft_ = static_cast<float>(soft);
+    light_ = std::move(light);
+    big_light_ = std::make_unique<hold::Enlarged>(light_, W_, H_);
+}
+
 void ColorHold::measure(const std::vector<Rect>& tiles, const std::function<bool(int)>& has, const Blend& blend) {
     std::lock_guard lk(m_);
     measured_.resize(tiles.size(), 0);
@@ -94,12 +100,15 @@ void ColorHold::row(const Now& now, int y, int x0, int n, const uint8_t* any, fl
     int i0, i1, j0, j1;
     float fy, fx;
     hold::bilinear_at(y, now.a.h, H_, i0, i1, fy);
+    std::vector<float> plain(big_light_ ? n : 0);
+    if (big_light_) big_light_->row(y, x0, n, plain.data());
     const float *ua = now.a.row(i0), *da = now.a.row(i1), *ub = now.b.row(i0), *db = now.b.row(i1);
     for (int x = 0; x < n; ++x, rgb += 3) {
         if (!any[x]) continue;
         hold::bilinear_at(x0 + x, now.a.w, W_, j0, j1, fx);
         float l, a, b;
         lab_from_srgb(rgb[0], rgb[1], rgb[2], l, a, b);
+        if (big_light_) l = std::clamp(l + soft_ * (plain[x] - l), 16.0f / 116.0f, 1.0f);
         a = a * gain_ + (1 - fy) * ((1 - fx) * ua[j0] + fx * ua[j1]) + fy * ((1 - fx) * da[j0] + fx * da[j1]);
         b = b * gain_ + (1 - fy) * ((1 - fx) * ub[j0] + fx * ub[j1]) + fy * ((1 - fx) * db[j0] + fx * db[j1]);
         srgb_from_lab(l, a, b, rgb);

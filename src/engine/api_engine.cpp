@@ -1303,7 +1303,11 @@ srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold) {
         if (!h.ab || h.width < 1 || h.height < 1 || !(h.sigma >= 8.0f && h.sigma <= 1024.0f) || !(h.gain >= 0.1f && h.gain <= 10.0f))
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "the colours are missing, or sigma or gain is out of range");
         const Grid& g = J.grid();
-        J.hold_colors(std::make_unique<ColorHold>(h.ab, h.width, h.height, g.outW, g.outH, h.sigma, h.gain));
+        auto held = std::make_unique<ColorHold>(h.ab, h.width, h.height, g.outW, g.outH, h.sigma, h.gain);
+        const srup_job_settings& s = J.settings();
+        const double soft = h.drawn && s.timestep <= 0.0f ? 0.4 * (1.0 - std::clamp(s.creativity, 0, 8) / 8.0) : 0.0;
+        if (soft > 0) held->soften(J.lightness(), soft);
+        J.hold_colors(std::move(held));
         return SRUP_OK;
     });
 }

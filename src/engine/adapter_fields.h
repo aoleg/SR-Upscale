@@ -107,6 +107,11 @@ void broad_light(const float* seen, const float* made, int w, int h, const Resto
 void paint_tones(const float* light, int fw, int fh, const RestoreCurve& curve, float from, float to, float* rgb, const FieldRect& r);
 // `drawn` (interleaved, w x h) keeps the broad lightness of `before`: sigma as above, but in pixels of this picture.
 void hold_light(const float* before, double sigma, float* drawn, int w, int h);
+// `drawn` keeps the local contrast of `before` too: in no neighbourhood is there more of it than the photo has there, band by
+// band of the lightness, but for what is finer than the photo's blur: there each band may be as strong beside the next broader one
+// as a clean edge has it, and where it does not go with that one, as skin, cloth and grass do not, only `texture` times that (the fine ones).
+// share: 0..1, how much of it is done.
+void calm_detail(const float* before, double texture, double share, float* drawn, int w, int h);
 // How blurred a photo is: the width of its strongest edges, as the sigma of a Gaussian in pixels of the photo at the long side
 // `side`; 0 where they are sharp. Told by how much they lose when they are blurred a little more, so neither the photo's size
 // nor its contrast matter, and grain matters little.

@@ -168,6 +168,10 @@ srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info
             w = w2, h = h2;
             st = draw_once(e, i, px, light, w, h, times.at(std::min(8, creativity + 4)), steps, cancel, drawn);
             if (st != SRUP_OK) return st;
+            // The model draws skin, cloth and land with more contrast than any photo has, at every Creativity.
+            std::vector<float> before(light.size());
+            for (size_t k = 0; k < before.size(); ++k) before[k] = light[k] / 255.0f;
+            calm_detail(before.data(), 0.45 + 0.55 * creativity / 8, i.numbers[3] > 0 ? blurred : 1.0, drawn.data(), w, h);
         }
         resize_photo(drawn.data(), w, h, width, height, px);
         for (size_t k = 0; k < px.size(); ++k) rgb[k] = px[k] / 255.0f;

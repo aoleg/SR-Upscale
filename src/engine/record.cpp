@@ -636,7 +636,8 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
                  q(b.upscale_recipe) + ", \"recipe_version\": " + std::to_string(b.upscale_recipe_version) + ", \"sha256\": " +
                  q(b.upscale_adapter_sha256) + "}";
         if (const ColorHold* h = J.held())
-            j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) + "}";
+            j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) +
+                 (h->soft() > 0 ? ", \"soft\": " + numf(h->soft()) : std::string()) + "}";
         j += "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +

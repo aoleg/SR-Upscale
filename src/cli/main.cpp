@@ -1289,6 +1289,7 @@ void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info*
     srup_color_hold_init(&h);
     h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
     if (tiles) h.sigma = tiles->numbers[0], h.gain = tiles->numbers[1];
+    h.drawn = c.draws() && !(c.info.numbers[3] > 0);
     api_check(srup_job_hold_colors(p.job.get(), &h), "hold the colours");
     std::printf("colorize: laid on the photo before the upscale in %.1f ms\n", sw.seconds() * 1e3);
 }

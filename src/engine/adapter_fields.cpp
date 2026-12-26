@@ -539,6 +539,95 @@ void hold_light(const float* before, double sigma, float* drawn, int w, int h) {
     });
 }
 
+void calm_detail(const float* before, double texture, double share, float* drawn, int w, int h) {
+    constexpr int kBands = 6;  // finer than a Gaussian of 1, 2, 4 .. 32 pixels
+    constexpr float kLeast = 0.05f;  // L* that is no contrast yet
+    constexpr float kEdge[kBands] = {0.79f, 0.835f, 0.887f, 0.93f, 0.96f, 0.0f};  // an edge's band against the next broader one
+    constexpr float kFine[kBands] = {1.0f, 1.0f, 1.0f, 0.5f, 0.0f, 0.0f};  // how far `texture` counts: a veil would lie over broader ones
+    constexpr float kApart = 0.45f, kTogether = 0.8f;  // how alike the two are where there is texture, and at an edge
+    struct Bands {
+        hold::Plane of[kBands], rest;
+    };
+    auto split = [&](const float* rgb, Bands& b) {
+        b.rest = hold::Plane(w, h);
+        rows(h, [&](int y) {
+            for (int x = 0; x < w; ++x) {
+                const float* p = rgb + (static_cast<size_t>(y) * w + x) * 3;
+                float fy, ca, cb;
+                lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, ca, cb);
+                b.rest.row(y)[x] = 116.0f * fy;
+            }
+        });
+        const hold::Plane whole = b.rest;
+        for (int i = 0; i < kBands; ++i) {
+            hold::Plane broader = whole;
+            hold::blur_cells(broader, 1 << i, 1);
+            each(w, h, [&](size_t k) { b.rest.v[k] -= broader.v[k]; });
+            b.of[i] = std::move(b.rest);
+            b.rest = std::move(broader);
+        }
+    };
+    // the mean of two bands' product around each cell of k x k pixels
+    auto product = [&](const hold::Plane& a, const hold::Plane& b, double sigma, int k) {
+        hold::Plane cells((w + k - 1) / k, (h + k - 1) / k);
+        rows(cells.h, [&](int cy) {
+            for (int cx = 0; cx < cells.w; ++cx) {
+                double sum = 0;
+                int n = 0;
+                for (int y = cy * k; y < std::min(h, (cy + 1) * k); ++y)
+                    for (int x = cx * k; x < std::min(w, (cx + 1) * k); ++x, ++n) sum += double(a.row(y)[x]) * b.row(y)[x];
+                cells.row(cy)[cx] = static_cast<float>(sum / n);
+            }
+        });
+        hold::blur_cells(cells, sigma, k);
+        return cells;
+    };
+    Bands was, is;
+    split(before, was), split(drawn, is);
+    hold::Plane out = is.rest, most(w, h);
+    for (int i = kBands; i-- > 0;) {
+        const double sigma = (2 << i) + 6;
+        const int k = hold::cell_side(sigma);
+        const bool broadest = i + 1 == kBands;
+        hold::Plane a = product(was.of[i], was.of[i], sigma, k), b = product(is.of[i], is.of[i], sigma, k), ratio(a.w, a.h);
+        if (!broadest) {
+            const hold::Plane both = product(is.of[i], is.of[i + 1], sigma, k), next = product(is.of[i + 1], is.of[i + 1], sigma, k);
+            for (size_t c = 0; c < ratio.v.size(); ++c) {
+                const float alike = both.v[c] / (std::sqrt(b.v[c] * next.v[c]) + 0.02f), edge = std::clamp((alike - kApart) / (kTogether - kApart), 0.0f, 1.0f);
+                ratio.v[c] = kEdge[i] * (1.0f - kFine[i] * (1.0f - static_cast<float>(texture)) * (1.0f - edge));
+            }
+        }
+        for (hold::Plane* p : {&a, &b})
+            for (float& v : p->v) v = std::sqrt(v);
+        rows(h, [&](int y) {
+            int i0, i1, j0, j1;
+            float fy, fx;
+            hold::bilinear_at(y, a.h, h, i0, i1, fy);
+            for (int x = 0; x < w; ++x) {
+                hold::bilinear_at(x, a.w, w, j0, j1, fx);
+                auto at = [&](const hold::Plane& p) {
+                    return (1 - fy) * ((1 - fx) * p.row(i0)[j0] + fx * p.row(i0)[j1]) + fy * ((1 - fx) * p.row(i1)[j0] + fx * p.row(i1)[j1]);
+                };
+                float& m = most.row(y)[x];
+                m = std::max(at(a), at(ratio) * m);
+                const float part = std::min(1.0f, (m + kLeast) / (at(b) + kLeast));
+                out.row(y)[x] += is.of[i].row(y)[x] * (1.0f - static_cast<float>(share) * (1.0f - part));
+            }
+        });
+    }
+    // the new lightness as a factor of the light, so that the colours stay
+    rows(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t k = static_cast<size_t>(y) * w + x;
+            float* p = drawn + k * 3;
+            float fy, ca, cb;
+            lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, ca, cb);
+            const float f = std::clamp(out.v[k] / 116.0f, 16.0f / 116.0f, 1.0f) / fy;
+            for (int c = 0; c < 3; ++c) p[c] = unit(lin_srgb(srgb_lin(unit(p[c])) * f * f * f));
+        }
+    });
+}
+
 double edge_blur(const float* rgb, int width, int height, int side) {
     constexpr double kLess = 1.5, kMore = 3.0;  // sigmas of the two blurs, pixels
     constexpr int kCell = 32, kBorder = 12;

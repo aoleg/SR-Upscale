@@ -392,6 +392,8 @@ typedef struct srup_color_hold {
     const float* ab; /* the a* plane, then the b* plane, width x height each, over the whole result; copied */
     int32_t width, height;
     float sigma, gain; /* the upscale adapter's: srup_adapter_info.numbers[0] and [1]; default 128 and 1.1 */
+    int32_t drawn; /* 1: the job's photo is a blurred print drawn anew (srup_engine_draw_photo), which the model makes too crisp:
+                      the lightness goes a part of the way to the photo's plain enlargement, 0.4 at Creativity 0, nothing at 8 */
 } srup_color_hold;
 SRUP_API void srup_color_hold_init(srup_color_hold* h);
 /* From now on every blend of the job's model layer is held (NULL: no longer). In partial mode the colours near missing
@@ -981,7 +983,8 @@ typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
 /* Draws a photo anew with an adapter whose numbers[1] says so: enlarged to srup_draw_size, in tiles, and reduced to its own
    size again, so that small things are drawn as large as the model needs them. One whose result has colours (not numbers[3])
    is for blurred prints and draws twice, the second time at about the photo's size; the other does so with a much blurred
-   photo. The broad tones stay. rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK.
+   photo. The broad tones stay, and there is nowhere more local contrast than in the photo, but for the detail that it had lost:
+   the less of that, the lower creativity is. rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK.
    creativity: 0..8, how freely, as for an upscale x4 (the first of two drawings always is as free as it can be). The engine
    must hold the adapter as its upscale adapter (srup_engine_set_upscale_adapter). on_step may be NULL: on the calling
    thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */

@@ -179,6 +179,7 @@ namespace srup_app
         hold.width = paint.width;
         hold.height = paint.height;
         if (tiles) hold.sigma = tiles->numbers[0], hold.gain = tiles->numbers[1];
+        hold.drawn = paint.drawn && !MakesBlackAndWhite(paint.info);
         return CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
     }
 
