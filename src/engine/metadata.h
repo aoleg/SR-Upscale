@@ -18,6 +18,7 @@ struct SourceMetadata {
     };
     std::string xmp_said;  // a packet that is not copied, only asked what it says of AI: one that is not UTF-8, or of another file type
     std::vector<Chunk> text;  // PNG tEXt, zTXt and iTXt chunks copied as they are (a JPEG comment becomes one)
+    bool converted = false;   // the pixels were converted to sRGB: the colour space the tags name is no longer theirs
     bool empty() const { return exif.empty() && xmp.empty() && text.empty(); }
 };
 
@@ -28,7 +29,8 @@ SourceMetadata extract_metadata(const uint8_t* data, size_t size);
 int exif_block_orientation(const std::vector<uint8_t>& exif);
 
 // The source's EXIF block and XMP packet as they go into the result (width x height): orientation 1, the result's
-// pixel dimensions, the EXIF thumbnail removed, the XMP without a parameter record of an earlier upscale. Either is empty when the source has none or its EXIF cannot be read.
+// pixel dimensions, sRGB as the colour space when the pixels were converted, the EXIF thumbnail removed, the XMP
+// without a parameter record of an earlier upscale. Either is empty when the source has none or its EXIF cannot be read.
 struct ResultMetadata {
     std::vector<uint8_t> exif;  // TIFF layout
     std::string xmp;            // UTF-8
