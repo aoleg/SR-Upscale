@@ -45,6 +45,11 @@ extern "C" {
                               11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply);
                               12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
                                  srup_paint_apply takes the curve */
+/* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
+   on) and never used here. The fork sets its own number below this check. */
+#if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
+#error "SRUP_API_VERSION: 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale; go on with 2000"
+#endif
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
