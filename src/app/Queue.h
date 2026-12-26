@@ -133,8 +133,13 @@ namespace srup_app
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
                                std::wstring const& extension = {});
+    // `path`, or with "_2", "_3", ... behind its stem the first one that is free: as above, for a result that has a fixed name otherwise.
+    std::wstring FreeResultName(std::wstring const& path, std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved);
     // The part every one of those paths begins with: the folder and "<stem>_<suffix>", without a number or an extension.
     std::wstring OutputStemFor(QueueItem const& item, Settings const& settings);
+
+    // Whether Upscale takes this picture up by itself. `again`: its last result is not of the photo as it has been touched up since.
+    bool WaitsForRun(QueueItem const& item, bool again);
 
     class Queue
     {
