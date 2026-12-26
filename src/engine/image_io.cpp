@@ -532,6 +532,7 @@ OpenFrame open_frame(const uint8_t* data, size_t size, const std::string& name) 
     ComPtr<IWICStream>& mem = o.bytes;
     hr_check(f->CreateStream(&mem), "stream");
     SRUP_REQUIRE(size <= kMaxImageFileBytes, "image: file larger than 4 GiB");
+    if (size == 0) throw ImageDecodeError(name + ": the file is empty (0 bytes)");
     hr_check(mem->InitializeFromMemory(const_cast<BYTE*>(data), static_cast<DWORD>(size)), "memory stream");
     ComPtr<IWICBitmapDecoder>& dec = o.decoder;
     {
