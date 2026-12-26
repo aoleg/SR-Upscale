@@ -44,7 +44,9 @@ namespace srup_app
 
     bool AppContext::Save()
     {
-        settingsWritable = SaveSettings(settingsPath, settings);
+        Settings s = settings;
+        if (!crashLogRefused.empty()) s.crashLog = true; // off for this run only
+        settingsWritable = SaveSettings(settingsPath, s);
         return settingsWritable;
     }
 
