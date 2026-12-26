@@ -69,6 +69,7 @@ namespace winrt::SRUpscale::implementation
         {
             auto job = it->second.job;
             PostOptions post = PostFor(m_current, true);
+            SkinWork const skin = SkinFor(m_current);
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
             co_await resume_background();
@@ -78,6 +79,7 @@ namespace winrt::SRUpscale::implementation
             try
             {
                 if (post.colorFix == ColorFix::AdaIN) post.stats = MeasureColorStats(*job);
+                skin.Make(post);
                 std::vector<uint8_t> rgb;
                 error = ComposeResult(*job, post, rgb);
                 if (error.Ok())

@@ -3,12 +3,13 @@
 //
 // Order after the model: Color fix (towards the original's colours), Fidelity (mix with the original enlarged by the
 // engine's per-tile bicubic), Recover tones (a tone adapter's fields, Adapters.h), Restore colors (the colour model's
-// transform, ColorRestore.h), Sharpen. Images are interleaved RGB float in [0, 1].
+// transform, ColorRestore.h), Skin tones (SkinTones.h), Sharpen. Images are interleaved RGB float in [0, 1].
 #pragma once
 
 #include <srup.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <shared_mutex>
 #include <string>
@@ -58,7 +59,8 @@ namespace srup_app
         int32_t tiles = 0;
         std::string sha256;
     };
-    // What the one pass of a tone or restoration adapter (Adapters.h) changed in a picture: smooth fields, made once from
+    // What the one pass of a tone or restoration adapter (Adapters.h) changed in a picture, or the colours a guided colorizer's
+    // first pass gave it: smooth fields, made once from
     // the picture the engine upscales (srup_adapter_make_fields) and laid on whatever is shown or saved of it, pixel by
     // pixel, by srup_tone_apply (on the picture, before the upscale) or srup_restore_apply (on the upscale). No GPU: a control's
     // change needs no new pass.
@@ -67,7 +69,7 @@ namespace srup_app
         srup_adapter_info info{};   // the adapter's: its id, its recipe and the recipe's numbers
         std::vector<float> planes;  // info's planes of width x height each
         int32_t width = 0, height = 0;
-        srup_restore_curve curve{}; // a restoration adapter's
+        srup_restore_curve curve{}; // a restoration adapter's, or a guided colorizer's
         bool ownTint = false;       // a tone adapter on a black-and-white or toned photo: what was healed gets `tint`
         srup_tone_tint tint{};
         std::string sha256;         // the adapter file's, for the record
@@ -80,6 +82,17 @@ namespace srup_app
         double highlights = 0, shadows = 0;          // 0..2, 1 as the adapter wants it
         bool Active() const { return apply && fields && (highlights > 0 || shadows > 0); }
     };
+    // Skin tones: the last of the colours, on the picture with everything before it.
+    struct SkinStep
+    {
+        decltype(&srup_skin_apply) apply = nullptr;
+        std::shared_ptr<srup_skin_map const> map; // where the skin is; none in a picture without colour
+        srup_skin_correction correction{};        // what was measured there, and what is to be done
+        uint64_t mapId = 0;                       // tells one map from another
+        bool failed = false;                      // the skin could not be looked for: nothing is done
+        bool Active() const { return apply && map && correction.state == SRUP_SKIN_CORRECTED; }
+        std::wstring Key() const; // tells one correction from another
+    };
     struct ColorStep
     {
         ToneStep tone; // first, and by itself; only on the source, shown where no tile is yet: the upscale is made of it healed
@@ -88,15 +101,24 @@ namespace srup_app
         ColorizeApplyFn colorize = nullptr;              // set instead of `apply` for a colorizer
         std::shared_ptr<ChromaPlanes const> chroma;      // for a colorizer
         std::shared_ptr<std::shared_mutex> guard;        // set while `chroma` is still being made: held to read it
+        std::shared_ptr<AdapterFields const> curve;      // for a guided colorizer: the tones go towards its curve
+        double contrast = 0;                             // how far, 0..1
+        bool grey = false;                               // for a guided colorizer: the picture has its own colours still
         decltype(&srup_restore_apply) restore = nullptr; // set instead of both for a restoration adapter
         std::shared_ptr<AdapterFields const> restored;   // for a restoration adapter
+        // Set instead of all of these for a photo painted before its upscale: the colours are there, and only the contrast that goes
+        // with them (`curve`, `contrast`) and their strength are to come.
+        decltype(&srup_contrast_apply) contrasted = nullptr;
+        double strength = 1;          // 0..1, of the painted colours, here and laid over the source (Recolor strength)
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
+        SkinStep skin;                // after all of these
         bool Colors() const
         {
+            if (contrasted) return (curve && contrast > 0) || strength != 1;
             return weight > 0 && (restore ? restored != nullptr : colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
         }
-        bool Active() const { return tone.Active() || Colors(); }
+        bool Active() const { return tone.Active() || Colors() || skin.Active(); }
     };
 
     // Where an image being processed lies in the whole picture (a colorizer's chroma and an adapter's fields are stretched
@@ -108,7 +130,7 @@ namespace srup_app
 
     // Recover tones alone, on interleaved float RGB (0..1) in place.
     void ApplyToneStep(ToneStep const& tone, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
-    // Recover tones and Restore colors, the same way.
+    // Recover tones, Restore colors and Skin tones, the same way.
     void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
 
     struct PostOptions
@@ -117,6 +139,10 @@ namespace srup_app
         double sharpen = 0;    // 0..2
         SharpenMethod sharpenMethod = SharpenMethod::Bilateral;
         ColorFix colorFix = ColorFix::None;
+        int waveletLevels = 5; // Wavelet: 5 as in StableSR, made for 4x; the split between detail and colour is 2^levels pixels wide
+        // Wavelet acts on the lightness only: for a painted photo, whose painted colours run over the borders of things (the upscale
+        // has put that right, and the job holds the broad colours itself).
+        bool waveletLightness = false;
         ColorStats stats;      // for AdaIN
         ColorStep color;       // Recover tones and Restore colors; per picture, so PostOptionsFrom leaves it off
 
@@ -125,6 +151,9 @@ namespace srup_app
     };
 
     PostOptions PostOptionsFrom(UpscaleOptions const& o);
+
+    // Splits [0, n) into bands, one per hardware thread, and runs them in parallel.
+    void ParallelFor(int32_t n, std::function<void(int32_t, int32_t)> const& fn);
 
     // How far (in pixels) the operations reach: a change of one pixel alters the result this far around it.
     int32_t OperationsMargin(PostOptions const& post);

@@ -37,7 +37,8 @@ constexpr const char* kRecordTitle = "SR Upscale parameters";
 constexpr const char* kSoftwareName = "SR Upscale";
 // 1.1: "upscale.tiling" (a record without it is from the 1024 grid) and "model.variant"
 // 1.2: "vae.precision" ("fp16", "bf16"; a record without it is from the BF16 VAE)
-constexpr int kMajor = 1, kMinor = 2;
+// 1.3: "upscale.adapter" (the tiles ran with it) and "upscale.hold_colors"; only where there is one
+constexpr int kMajor = 1, kMinor = 3;
 constexpr uint64_t kMaxRecordBytes = 1u << 20;  // a record chunk larger than this is treated as damaged
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t c = 0) {
@@ -315,25 +316,32 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
         hr_ok(frame->SetPixelFormat(&fmt), "pixel format");
         if (!IsEqualGUID(fmt, want))
             throw ApiError(SRUP_E_INTERNAL, grey ? "PNG encoder does not take 8-bit grey" : "PNG encoder does not take 24-bit BGR");
-        // the whole image in one WritePixels call, as the CLI always did (the encoded bytes depend on it)
+        // The whole image in one WritePixels call, as the CLI always did (the encoded bytes depend on it). One call takes less
+        // than 4 GiB: a larger image goes in bands of rows of up to 256 MiB, without a second copy of it all.
         const size_t row = static_cast<size_t>(o.width) * (grey ? 1 : 3);
-        std::vector<uint8_t> bgr(row * o.height);
+        const int band = row * o.height <= 0xffffffffu
+                             ? o.height
+                             : static_cast<int>(std::max<size_t>(1, std::min<size_t>(o.height, (size_t{256} << 20) / row)));
+        std::vector<uint8_t> bgr(row * band);
         const int src_px = o.format == SRUP_FORMAT_BGRA8 ? 4 : 3;
-        for (int y = 0; grey && y < o.height; ++y)
-            std::memcpy(bgr.data() + row * y, static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride, row);
-        for (int y = 0; !grey && y < o.height; ++y) {
-            const uint8_t* s = static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y) * o.stride;
-            uint8_t* d = bgr.data() + row * y;
-            for (int x = 0; x < o.width; ++x) {
-                const uint8_t* px = s + static_cast<size_t>(x) * src_px;
-                if (src_px == 3) d[3 * x] = px[2], d[3 * x + 1] = px[1], d[3 * x + 2] = px[0];
-                else d[3 * x] = px[0], d[3 * x + 1] = px[1], d[3 * x + 2] = px[2];
+        for (int y0 = 0; y0 < o.height; y0 += band) {
+            const int n = std::min(band, o.height - y0);
+            for (int y = 0; y < n; ++y) {
+                const uint8_t* s = static_cast<const uint8_t*>(o.pixels) + static_cast<size_t>(y0 + y) * o.stride;
+                uint8_t* d = bgr.data() + row * y;
+                if (grey) {
+                    std::memcpy(d, s, row);
+                    continue;
+                }
+                for (int x = 0; x < o.width; ++x) {
+                    const uint8_t* px = s + static_cast<size_t>(x) * src_px;
+                    if (src_px == 3) d[3 * x] = px[2], d[3 * x + 1] = px[1], d[3 * x + 2] = px[0];
+                    else d[3 * x] = px[0], d[3 * x + 1] = px[1], d[3 * x + 2] = px[2];
+                }
             }
+            hr_ok(frame->WritePixels(static_cast<UINT>(n), static_cast<UINT>(row), static_cast<UINT>(row * n), bgr.data()),
+                  "write pixels");
         }
-        if (bgr.size() > 0xffffffffu) throw ApiError(SRUP_E_INVALID_ARGUMENT, "image too large for one PNG write");
-        hr_ok(frame->WritePixels(static_cast<UINT>(o.height), static_cast<UINT>(row), static_cast<UINT>(bgr.size()),
-                                 bgr.data()),
-              "write pixels");
         hr_ok(frame->Commit(), "frame commit");
         hr_ok(enc->Commit(), "encoder commit");
         if (!stream->complete()) throw ApiError(SRUP_E_INTERNAL, "PNG: no IHDR was written");
@@ -622,7 +630,14 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         j += "  \"upscale\": {\"scale\": " + std::to_string(s.scale);
         if (s.timestep <= 0.0f) j += ", \"creativity\": " + std::to_string(s.creativity);
         j += ", \"timestep\": " + numf(b.timestep) + ", \"seed\": " + std::to_string(s.seed) +
-             ", \"overlap\": " + num(s.overlap) + ", \"tiling\": " + q(tiling_name(g)) + "},\n";
+             ", \"overlap\": " + num(s.overlap) + ", \"tiling\": " + q(tiling_name(g));
+        if (!b.upscale_adapter.empty())
+            j += ", \"adapter\": {\"model\": " + q(b.upscale_adapter) + ", \"name\": " + q(b.upscale_adapter_name) + ", \"recipe\": " +
+                 q(b.upscale_recipe) + ", \"recipe_version\": " + std::to_string(b.upscale_recipe_version) + ", \"sha256\": " +
+                 q(b.upscale_adapter_sha256) + "}";
+        if (const ColorHold* h = J.held())
+            j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) + "}";
+        j += "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +
              (b.transformer.variant == SRUP_VARIANT_FLASH ? "Flash"

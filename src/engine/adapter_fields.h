@@ -1,5 +1,5 @@
 // What stands before and after the one pass of a tone or a restoration adapter (recipes "tone-fields" and
-// "restore-guided", adapter.h): the picture the model is shown, the smooth fields that say what it changed, and laying
+// "restore-guided", adapter.h), and the first of "colorize-guided": the picture the model is shown, the smooth fields that say what it changed, and laying
 // these on a picture of any size, pixel by pixel. The model's own picture is never used itself: it is small, and its
 // detail is not the photo's. Everything here runs on the CPU; no CUDA headers.
 //
@@ -7,6 +7,7 @@
 // own lightness in every neighbourhood (a guided filter, He et al., solved at the size of the pass).
 // Restoration: the lightness goes through one rising curve; a* and b* are in every neighbourhood a straight function of
 // the photo's own L*, a* and b*. So nothing runs over the borders of things, however small the pass was.
+// "colorize-guided": the colours as they were painted, which tiles then fit to the borders, and the same rising curve.
 #pragma once
 
 #include <vector>
@@ -16,9 +17,14 @@
 namespace srup {
 
 // The picture the model is shown: reduced (Lanczos) or enlarged (bicubic, A = -0.5) to w x h in 8 bits, as Pillow does
-// it to the last bit; the adapters are trained on such pictures. grey: its colours taken away, the lightness kept.
-// rgb, out: interleaved, 0..1 (rgb is rounded to 8 bits first).
-void adapter_pass_input(const float* rgb, int width, int height, int w, int h, bool grey, float* out);
+// it to the last bit; the adapters are trained on such pictures. rgb, out: interleaved, 0..1 (rgb is rounded to 8 bits
+// first).
+enum class SeenAs {
+    Color,
+    Lightness,  // its colours taken away, the lightness kept
+    Mean        // the mean of red, green and blue, as what is upscaled
+};
+void adapter_pass_input(const float* rgb, int width, int height, int w, int h, SeenAs as, float* out);
 
 // ---- tone ----
 
@@ -57,7 +63,17 @@ constexpr int kMaxCurve = 131;     // the most steps a recipe may have, and the 
 struct RestoreCurve {
     int points = 0;
     float x[kMaxCurve] = {}, y[kMaxCurve] = {};
+    // The curve that goes only this part (0..1) of the way: between the points both are straight, so it is the same part
+    // everywhere.
+    RestoreCurve share(float part) const {
+        RestoreCurve c = *this;
+        for (int i = 0; part < 1.0f && i < points; ++i) c.y[i] = x[i] + part * (y[i] - x[i]);
+        return c;
+    }
 };
+
+// The lightness fy = (L* + 16) / 116 (cielab.h) through the curve.
+float curve_fy(const RestoreCurve& curve, float fy);
 
 inline int restore_field_side(int n) { return (n + kRestoreStep - 1) / kRestoreStep; }
 // fields: kRestoreFields planes of restore_field_side(w) x restore_field_side(h). full: when given, receives them at the
@@ -68,5 +84,13 @@ void restore_fields(const RestoreNumbers& n, const float* seen, const float* mad
 // weight, keep_tint: as srup_color_apply's.
 void restore_apply(const float* fields, int fw, int fh, const RestoreCurve& curve, float weight, float keep_tint, float* rgb,
                    const FieldRect& r);
+
+// ---- guided colouring ----
+
+constexpr int kGuidedFields = 2;  // a* and b* of what the model painted
+
+// fields: kGuidedFields planes of w x h. curve: from the lightness of the photo's mean of red, green and blue, which is what
+// gets the colours, to that of `made`.
+void guided_fields(int curve_steps, const float* seen, const float* made, int w, int h, float* fields, RestoreCurve& curve);
 
 }  // namespace srup

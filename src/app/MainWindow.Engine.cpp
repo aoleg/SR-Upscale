@@ -254,8 +254,9 @@ namespace winrt::SRUpscale::implementation
     {
         ModelFile const* m = SelectedModel();
         m_scaleNote.clear();
-        UpdateScaleButtons(); // enabled as the model allows (and not at all in Auto)
         auto& o = Ctx().settings.options;
+        if (m && !SupportsScale(m->info, 4)) o.twice = false;
+        UpdateScaleButtons(); // enabled as the model allows (and not at all in Auto)
         if (m && !SupportsScale(m->info, o.scale))
         {
             m_scaleNote = StrF(L"ModelScaleFallback", {std::to_wstring(o.scale) + L"x"});
@@ -487,6 +488,7 @@ namespace winrt::SRUpscale::implementation
             m_ejected = true;
             m_afterLoad = nullptr;
             StopPreview();
+            m_previewHeld.clear(); // with the model loaded again it goes on
             StopColoring();
             m_modelState = ModelState::Ejecting;
             m_loadedModel.clear();
@@ -597,6 +599,7 @@ namespace winrt::SRUpscale::implementation
                 // The adapter with the most to do. A second one is on the card only where there is room for it.
                 Adapters::Entry const* adapter = Ctx().settings.options.colorRestore != ColorRestoreMode::Never ? SelectedAdapter() : nullptr;
                 if (!adapter && Ctx().settings.options.colorRestore != ColorRestoreMode::Never) adapter = SelectedRestorer();
+                if (!adapter) adapter = PainterIn(Ctx().settings.options);
                 if (!adapter) adapter = ToneAdapter();
                 if (EstimateMemory(Ctx().engine, m->info, ActiveVae().info, Ctx().settings.int8Fused ? SRUP_INT8_DEFAULT : SRUP_INT8_DEQUANT,
                                    JobAttention(), nullptr, estimate, adapter ? &adapter->info : nullptr))
