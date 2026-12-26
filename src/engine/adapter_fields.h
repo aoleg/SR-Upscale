@@ -123,6 +123,12 @@ void hold_mean_light(const float* before, float* drawn, int w, int h);
 // The model paints what it draws in stronger colours each time: `drawn` gets no stronger ones, over all, than `before` has.
 // Interleaved RGB 0..1, both w x h.
 void hold_strength(const float* before, float* drawn, int w, int h);
+// The picture (8 bits, RGB) in grey, as light as it was.
+void without_colours(std::vector<uint8_t>& px, int w, int h);
+// `light` is another drawing of the same picture, from a grey copy of it. Where the two clearly disagree (at letters and badges:
+// colour that is blurred makes the model invent there), `drawn` gets the lightness of `light`, with its own broad tones, and its
+// colours follow the borders of that; everywhere else it stays as it is. Interleaved RGB 0..1, both w x h; light is changed.
+void take_lines(float* light, float* drawn, int w, int h);
 // In a photo blurred by `sigma` (pixels) nothing of what was photographed is finer than that. What is, single specks and
 // scratches that stand out of the grain, gets the colour around it: the median. Grain and paper stay. share: 0..1, how much
 // of it is done. In place.

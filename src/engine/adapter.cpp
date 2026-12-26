@@ -233,7 +233,11 @@ AdapterInfo read_adapter_info(const SafeTensors& st) {
             unknown("the recipe \"" + a.recipe.name + "\" is not run with a signal");
         for (const char* t : {kSignalModulation, kSignalBias})
             if (!st.has(t)) bad(std::string("the tensor ") + t + " is missing");
-        if (st.tensors().size() != 2) bad("a signal has two tensors, not " + std::to_string(st.tensors().size()));
+        a.light = st.has(kSignalLightModulation) && st.has(kSignalLightBias);
+        if (a.light && !(a.recipe.draws && !a.recipe.neutral))
+            unknown("the recipe \"" + a.recipe.name + "\" does not draw the lightness apart");
+        if (st.tensors().size() != (a.light ? 4u : 2u))
+            bad("a signal has two tensors, or four with those for the lightness, not " + std::to_string(st.tensors().size()));
         return a;
     }
 

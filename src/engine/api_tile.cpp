@@ -33,6 +33,7 @@ std::string make_key(const Job& job, int i) {
     put(static_cast<int>(s.exact_input != 0));
     put(s.seed);
     put(job.signal_share);
+    put(static_cast<int>(job.signal_light));
     const std::string adapter = s.upscale_adapter;
     put(static_cast<int>(adapter.size()));
     h.update(adapter.data(), adapter.size());
