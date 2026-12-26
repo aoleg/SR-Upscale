@@ -109,6 +109,12 @@ EXPORTS
     srup_grain_options_init
     srup_grain_apply
     srup_contrast_apply
+    srup_touch_measure_create
+    srup_touch_measure_destroy
+    srup_touch_tones_init
+    srup_touch_tones_apply
+    srup_touch_colors_init
+    srup_touch_colors_apply
     srup_skin_model_load
     srup_skin_model_destroy
     srup_skin_map_info_init

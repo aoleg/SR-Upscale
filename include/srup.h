@@ -45,7 +45,8 @@ extern "C" {
                               11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply);
                               12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
                                  srup_paint_apply takes the curve;
-                              13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile) */
+                              13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
+                                 touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -1047,6 +1048,49 @@ SRUP_API srup_status srup_paint_tones(const srup_adapter_info* info, const float
    and 1 the values stay as they are. No GPU. (API version 9) */
 SRUP_API srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast, float strength, float* rgb,
                                          int32_t width, int32_t height);
+
+/* ---- touch-up ------------------------------------------------------------------------------------------------------ */
+/* What a user corrects on a photo before its upscale (API version 13): the tones of the whole photo, warmth and tint, light and
+   color laid on by hand. The order: srup_touch_tones_apply; the pass of an adapter that colors the photo, if there is one;
+   srup_touch_colors_apply. On interleaved float RGB, sRGB values, in place. Unlike the functions above these cut nothing off: values
+   below 0 and above 1 are taken as they are and given back as they come out, so that a later step can bring them back. A pixel
+   that nothing changes keeps its bits. No GPU, any number of threads at once.
+
+   What the tones need to know of the whole photo: its darkest and lightest parts and how light it is around each place. Made once
+   from the photo as it is before the tones, for all positions of the sliders. width and height at least 1. */
+typedef struct srup_touch_measure srup_touch_measure;
+SRUP_API srup_status srup_touch_measure_create(const float* rgb, int32_t width, int32_t height, srup_touch_measure** out);
+SRUP_API srup_status srup_touch_measure_destroy(srup_touch_measure* m); /* NULL is fine; not while another call uses it */
+
+/* The colors follow the light, except in nearly black pixels, where it grows more than 8 times: those would show their noise. The
+   order: auto levels, brightness, contrast, then highlights and shadows together. */
+typedef struct srup_touch_tones {
+    uint32_t size;
+    int32_t auto_levels;  /* 1: the darkest and lightest 0.5 % go to L* 2 and 98, or stay where they lie beyond that; the rest is
+                             stretched with them, at most 3 times. A picture of one tone (the two less than 1 apart) stays */
+    float brightness;     /* all -100..100; black and white stay */
+    float contrast;       /* around L* 50: above 0 an S-curve that keeps black and white, below 0 flatter */
+    float highlights;     /* lighter or darker where the surroundings are light, up to 1.3 stops */
+    float shadows;        /* where they are dark, up to 1.5 stops */
+    int32_t x, y;                    /* the buffer's place in the whole picture */
+    int32_t full_width, full_height; /* of the whole picture; 0: the buffer is the whole. Another size than the photo measured is fine */
+} srup_touch_tones;
+SRUP_API void srup_touch_tones_init(srup_touch_tones* t); /* all 0: no change, the whole picture */
+SRUP_API srup_status srup_touch_tones_apply(const srup_touch_measure* m, const srup_touch_tones* t, float* rgb, int32_t width,
+                                            int32_t height);
+
+/* In this order: warmth and tint, light, color. In two calls, the first with warmth and tint alone, the result is the same but for
+   the rounding of floats. Up to 65536 pixels are done on the calling thread: many small blocks are best called from several. */
+typedef struct srup_touch_colors {
+    uint32_t size;
+    float warmth, tint;   /* -100..100: up to 20 units of CIELAB b* (with a little a*) and a*, less toward black and white */
+    const float* color;   /* width * height * 3: a* and b*, each times the weight, and the weight 0..1; or NULL */
+    const float* light;   /* width * height: stops of light, the lightness alone; or NULL */
+    int32_t stride;       /* pixels from one row of rgb to the next; 0: width */
+    int32_t layer_stride; /* the same for color and light; 0: width */
+} srup_touch_colors;
+SRUP_API void srup_touch_colors_init(srup_touch_colors* c);
+SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* rgb, int32_t width, int32_t height);
 
 /* ---- skin tones -------------------------------------------------------------------------------------------------- */
 /* Skin that is too strong in colour, made calmer in a finished picture (API version 11). A small network finds the skin once

@@ -1,0 +1,268 @@
+#include "touch.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <thread>
+
+#include "cielab.h"
+#include "parallel.h"
+
+namespace srup {
+
+namespace {
+
+int threads() { return static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)); }
+
+float lightness(float y) { return 116.0f * lab_f(y) - 16.0f; }
+float light_of(float l) { return lab_finv((l + 16.0f) / 116.0f); }
+
+// 0 up to x = 0, 1 from x = width on, smooth between.
+float fade(float x, float width) {
+    const float u = std::clamp(x / width, 0.0f, 1.0f);
+    return u * u * (3.0f - 2.0f * u);
+}
+
+// The histogram of L*: bins of 1/16 from -56 to 200.
+constexpr int kBins = 4096;
+constexpr float kFirst = -56.0f, kLast = 200.0f, kPerUnit = 16.0f;
+
+// The L* below which `share` of the pixels lie; straight within a bin.
+float quantile(const std::vector<int64_t>& bins, int64_t total, double share) {
+    const double want = share * static_cast<double>(total);
+    double below = 0;
+    for (int i = 0; i < kBins; ++i) {
+        const double n = static_cast<double>(bins[i]);
+        if (n > 0 && below + n >= want) return static_cast<float>(kFirst + (i + (want - below) / n) / kPerUnit);
+        below += n;
+    }
+    return kLast;
+}
+
+// ---- the surroundings: a guided filter of the reduced plane with itself ----
+
+using Plane = std::vector<double>;
+
+// Mean over (2 r + 1)^2 cells; at the edges only those that exist count.
+Plane box(const Plane& in, int w, int h, int r) {
+    Plane mid(in.size()), out(in.size());
+    parallel_strided(h, threads(), [&](int y) {
+        const double* s = in.data() + static_cast<size_t>(y) * w;
+        double* d = mid.data() + static_cast<size_t>(y) * w;
+        double sum = 0;
+        for (int x = 0; x < std::min(r, w); ++x) sum += s[x];
+        for (int x = 0; x < w; ++x) {
+            if (x + r < w) sum += s[x + r];
+            if (x - r - 1 >= 0) sum -= s[x - r - 1];
+            d[x] = sum / (std::min(w - 1, x + r) - std::max(0, x - r) + 1);
+        }
+    });
+    constexpr int kStrip = 64;
+    parallel_strided((w + kStrip - 1) / kStrip, threads(), [&](int i) {
+        const int x0 = i * kStrip, n = std::min(kStrip, w - x0);
+        const auto row = [&](int y) { return mid.data() + static_cast<size_t>(y) * w + x0; };
+        double sum[kStrip] = {};
+        for (int y = 0; y < std::min(r, h); ++y)
+            for (int x = 0; x < n; ++x) sum[x] += row(y)[x];
+        for (int y = 0; y < h; ++y) {
+            if (y + r < h)
+                for (int x = 0; x < n; ++x) sum[x] += row(y + r)[x];
+            if (y - r - 1 >= 0)
+                for (int x = 0; x < n; ++x) sum[x] -= row(y - r - 1)[x];
+            const double count = std::min(h - 1, y + r) - std::max(0, y - r) + 1;
+            double* d = out.data() + static_cast<size_t>(y) * w + x0;
+            for (int x = 0; x < n; ++x) d[x] = sum[x] / count;
+        }
+    });
+    return out;
+}
+
+// The two cells between which a pixel lies, centers aligned; beyond the outer centers the outer cell alone.
+struct Between {
+    int i0 = 0, i1 = 0;
+    float f = 0;
+    Between(int i, int full, int measured, int cell, int cells) {
+        const double at = (i + 0.5) * measured / full / cell - 0.5;
+        const double c = std::clamp(at, 0.0, static_cast<double>(cells - 1));
+        i0 = static_cast<int>(c);
+        i1 = std::min(i0 + 1, cells - 1);
+        f = static_cast<float>(c - i0);
+    }
+};
+
+}  // namespace
+
+TouchMeasure touch_measure(const float* rgb, int width, int height) {
+    TouchMeasure m;
+    m.width = width, m.height = height;
+    m.cell = std::max(1, (std::max(width, height) + 1023) / 1024);
+    m.w = (width + m.cell - 1) / m.cell, m.h = (height + m.cell - 1) / m.cell;
+    m.light.resize(static_cast<size_t>(m.w) * m.h);
+    // 3 % on each side, which may be a frame, do not count for the darkest and lightest
+    const int bx = static_cast<int>(static_cast<int64_t>(width) * 3 / 100), by = static_cast<int>(static_cast<int64_t>(height) * 3 / 100);
+    const int nt = std::min(threads(), m.h);
+    std::vector<std::vector<int64_t>> counts(nt);
+    parallel_strided(nt, nt, [&](int k) {
+        std::vector<int64_t> bins(kBins);
+        std::vector<double> sums(m.w);
+        for (int j = k; j < m.h; j += nt) {
+            std::fill(sums.begin(), sums.end(), 0.0);
+            const int y0 = j * m.cell, y1 = std::min(height, y0 + m.cell);
+            for (int y = y0; y < y1; ++y) {
+                const float* p = rgb + static_cast<size_t>(y) * width * 3;
+                const bool in = y >= by && y < height - by;
+                for (int x = 0; x < width; ++x, p += 3) {
+                    const float l = lightness(0.212671f * srgb_lin(p[0]) + 0.715160f * srgb_lin(p[1]) + 0.072169f * srgb_lin(p[2]));
+                    const float held = l > kFirst ? std::min(l, kLast) : kFirst;  // (also of a value that is no number)
+                    sums[x / m.cell] += held;
+                    if (in && x >= bx && x < width - bx) ++bins[std::min(static_cast<int>((held - kFirst) * kPerUnit), kBins - 1)];
+                }
+            }
+            for (int i = 0; i < m.w; ++i)
+                m.light[static_cast<size_t>(j) * m.w + i] =
+                    static_cast<float>(sums[i] / (static_cast<double>(y1 - y0) * (std::min(width, (i + 1) * m.cell) - i * m.cell)));
+        }
+        counts[k] = std::move(bins);
+    });
+    for (int k = 1; k < nt; ++k)
+        for (int i = 0; i < kBins; ++i) counts[0][i] += counts[k][i];
+    const int64_t total = static_cast<int64_t>(width - 2 * bx) * (height - 2 * by);
+    m.lo = quantile(counts[0], total, 0.005);
+    m.hi = quantile(counts[0], total, 0.995);
+    return m;
+}
+
+TouchCurve::TouchCurve(const TouchMeasure& m, const TouchTones& t) {
+    // Auto levels: the ends go to 2 and 98. An end that lies beyond that already stays, and so does a picture of one tone.
+    if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 2.0f || m.hi < 98.0f)) {
+        const float lo = std::min(m.lo, 2.0f), hi = std::max(m.hi, 98.0f), middle = 0.5f * (m.lo + m.hi);
+        gain_ = std::min(3.0f, (hi - lo) / (m.hi - m.lo));
+        // where the limit leaves room, as near to its own place as it can be
+        const float half = 0.5f * gain_ * (m.hi - m.lo);
+        shift_ = std::min(std::max(middle, lo + half), hi - half) - gain_ * middle;
+    }
+    power_ = std::exp2(-t.brightness / 100.0f);
+    contrast_ = t.contrast / 100.0f;
+    same_ = gain_ == 1.0f && shift_ == 0.0f && power_ == 1.0f && contrast_ == 0.0f;
+}
+
+float TouchCurve::operator()(float l) const {
+    if (same_) return l;
+    l = gain_ * l + shift_;
+    if (power_ != 1.0f && l > 0.0f) {
+        const float x = l / 100.0f;
+        l = 100.0f * (x <= 1.0f ? std::pow(x, power_) : 1.0f + power_ * (x - 1.0f));
+    }
+    if (contrast_ > 0.0f) {
+        const float k = 2.0f * contrast_, u = (l - 50.0f) / 50.0f, v = std::fabs(u);
+        l = 50.0f + 50.0f * std::copysign(v <= 1.0f ? v * (1.0f + k) / (1.0f + k * v) : 1.0f + (v - 1.0f) / (1.0f + k), u);
+    } else if (contrast_ < 0.0f) {
+        l = 50.0f + (l - 50.0f) / (1.0f - 2.0f * contrast_);
+    }
+    return l;
+}
+
+TouchSurroundings touch_surroundings(const TouchMeasure& m, const TouchCurve& curve) {
+    constexpr double kEdge = 20;  // variance of L*: clearly less is smoothed, clearly more is an edge
+    const int r = std::max(1, static_cast<int>(std::lround(0.01 * std::max(m.w, m.h))));
+    const size_t n = m.light.size();
+    Plane q(n), qq(n);
+    for (size_t i = 0; i < n; ++i) q[i] = curve(m.light[i]), qq[i] = q[i] * q[i];
+    const Plane mean = box(q, m.w, m.h, r), square = box(qq, m.w, m.h, r);
+    for (size_t i = 0; i < n; ++i) {
+        const double variance = std::max(0.0, square[i] - mean[i] * mean[i]);
+        q[i] = variance / (variance + kEdge);
+        qq[i] = mean[i] - q[i] * mean[i];
+    }
+    const Plane a = box(q, m.w, m.h, r), b = box(qq, m.w, m.h, r);
+    TouchSurroundings s{std::vector<float>(n), std::vector<float>(n)};
+    for (size_t i = 0; i < n; ++i) s.a[i] = static_cast<float>(a[i]), s.b[i] = static_cast<float>(b[i]);
+    return s;
+}
+
+void touch_tones_apply(const TouchMeasure& m, const TouchTones& t, const TouchSurroundings* s, float* rgb, const TouchRect& r) {
+    // Highlights with 1.5 stops would make a light area darker than one that was darker before it; with 1.3 every tone keeps its rank.
+    constexpr float kHighlights = 1.3f, kShadows = 1.5f;
+    const TouchCurve curve(m, t);
+    if (!t.local()) s = nullptr;
+    if ((curve.same() && !s) || r.w <= 0 || r.h <= 0) return;
+    const float high = kHighlights * t.highlights / 100.0f, low = kShadows * t.shadows / 100.0f;
+    std::vector<Between> across;
+    if (s) {
+        across.reserve(r.w);
+        for (int x = 0; x < r.w; ++x) across.emplace_back(r.x + x, r.full_w, m.width, m.cell, m.w);
+    }
+    parallel_strided(r.h, threads(), [&](int y) {
+        std::vector<float> line;  // the two planes in this row, beside each other
+        if (s) {
+            line.resize(static_cast<size_t>(m.w) * 2);
+            const Between v(r.y + y, r.full_h, m.height, m.cell, m.h);
+            const size_t up = static_cast<size_t>(v.i0) * m.w, down = static_cast<size_t>(v.i1) * m.w;
+            for (int i = 0; i < m.w; ++i) {
+                line[2 * static_cast<size_t>(i)] = s->a[up + i] + v.f * (s->a[down + i] - s->a[up + i]);
+                line[2 * static_cast<size_t>(i) + 1] = s->b[up + i] + v.f * (s->b[down + i] - s->b[up + i]);
+            }
+        }
+        float* p = rgb + static_cast<size_t>(y) * r.w * 3;
+        for (int x = 0; x < r.w; ++x, p += 3) {
+            const float lin[3] = {srgb_lin(p[0]), srgb_lin(p[1]), srgb_lin(p[2])};
+            const float light = 0.212671f * lin[0] + 0.715160f * lin[1] + 0.072169f * lin[2];
+            const float l = lightness(light), l2 = curve(l);
+            float stops = 0.0f;
+            if (s) {
+                const Between& at = across[x];
+                const float *f = &line[2 * static_cast<size_t>(at.i0)], *g = &line[2 * static_cast<size_t>(at.i1)];
+                const float around = std::clamp((f[0] + at.f * (g[0] - f[0])) * l2 + f[1] + at.f * (g[1] - f[1]), 0.0f, 100.0f);
+                stops = high * fade(around - 50.0f, 40.0f) + low * fade(60.0f - around, 50.0f);
+            }
+            if (l2 == l && stops == 0.0f) continue;
+            float light2 = l2 == l ? light : light_of(l2);
+            if (stops != 0.0f) light2 *= std::exp2(stops);
+            if (p[0] == p[1] && p[1] == p[2]) {  // neutral to the last bit
+                p[0] = p[1] = p[2] = lin_srgb(light2);
+                continue;
+            }
+            // Colors follow the light, but in nearly black pixels at most 8 times: what those have of them is noise and compression, and a
+            // negative Contrast, which makes gray of black, would show it as red, green and blue blotches. The limit grows with the strongest
+            // channel, from byte 14 on and up to 32: underexposed photos would come up pale, and dark red folds gray. At black and below there
+            // is no ratio.
+            constexpr float kFloor = 0.0005f, kMost = 8.0f, kDark = 0.0044f;
+            const float most = kMost * std::clamp(std::max({lin[0], lin[1], lin[2]}) / kDark, 1.0f, 4.0f);
+            const float ratio = std::min((std::max(light2, 0.0f) + kFloor) / (std::max(light, 0.0f) + kFloor), most);
+            for (int c = 0; c < 3; ++c) p[c] = lin_srgb(light2 + (lin[c] - light) * ratio);
+        }
+    });
+}
+
+void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h) {
+    const bool warm = c.warmth != 0.0f || c.tint != 0.0f;
+    if ((!warm && !c.color && !c.light) || w <= 0 || h <= 0) return;
+    const float to_a = (3.0f * c.warmth + 20.0f * c.tint) / 100.0f, to_b = 20.0f * c.warmth / 100.0f;
+    const size_t stride = c.stride ? c.stride : w, layer = c.layer_stride ? c.layer_stride : w;
+    parallel_strided(h, static_cast<int64_t>(w) * h <= 65536 ? 1 : threads(), [&](int y) {
+        float* p = rgb + y * stride * 3;
+        const float *color = c.color ? c.color + y * layer * 3 : nullptr, *light = c.light ? c.light + y * layer : nullptr;
+        for (int x = 0; x < w; ++x, p += 3) {
+            const float weight = color ? color[3 * static_cast<size_t>(x) + 2] : 0.0f, stops = light ? light[x] : 0.0f;
+            if (!warm && weight == 0.0f && stops == 0.0f) continue;
+            float fy, a, b;
+            lab_from_srgb(p[0], p[1], p[2], fy, a, b);
+            if (warm) {
+                const float l = 116.0f * fy - 16.0f, share = fade(l, 20.0f) * fade(100.0f - l, 20.0f);
+                if (share == 0.0f && weight == 0.0f && stops == 0.0f) continue;
+                a += share * to_a, b += share * to_b;
+            }
+            if (stops != 0.0f) fy = lab_f(lab_finv(fy) * std::exp2(stops));
+            if (weight != 0.0f) {
+                a = (1.0f - weight) * a + color[3 * static_cast<size_t>(x)];
+                b = (1.0f - weight) * b + color[3 * static_cast<size_t>(x) + 1];
+            }
+            // neutral to the last bit; the matrices alone leave a* and b* up to 0.005
+            if (std::fabs(a) < 0.01f && std::fabs(b) < 0.01f) p[0] = p[1] = p[2] = lin_srgb(lab_finv(fy));
+            else srgb_from_lab_open(fy, a, b, p);
+        }
+    });
+}
+
+}  // namespace srup
