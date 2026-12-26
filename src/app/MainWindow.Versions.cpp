@@ -155,7 +155,7 @@ namespace winrt::SRUpscale::implementation
                 for (auto const& [k, part] : other->parts) v.parts.insert_or_assign(k, part);
                 std::erase_if(v.parts, [&](auto const& p) { return v.chroma.count(p.first) > 0; });
             }
-            if (back && SameTouch(v.touch, other->touch) && (twice || other->job->IsPlanned())) w.kept.erase(other); // the one taken has all of it
+            if (back && SameTouch(v.touch, other->touch) && (twice || (other->job->IsPlanned() && !other->before))) w.kept.erase(other); // the one taken has all of it
         }
         if (back)
         {

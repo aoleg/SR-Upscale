@@ -116,6 +116,7 @@ namespace winrt::SRUpscale::implementation
             auto const now = std::filesystem::last_write_time(TouchTestPath(), error);
             if (!self || self->m_closing || error || now == written || self->InFlight(self->m_current)) return;
             written = now;
+            self->m_touchUps.insert_or_assign(self->m_current, self->TouchOf(self->m_current)); // from here on without the file's text
             TestText() = ReadTestFile();
             TouchNote("another touch-up");
             self->SetTouch(self->m_current, self->TestTouch(self->m_current));
@@ -180,7 +181,10 @@ namespace winrt::SRUpscale::implementation
         {
             ItemWork& w = it->second;
             if (m_previewItem == id) StopPreview(); // its tiles stay
+            auto const sliders = [&] { return w.touch ? w.touch->whole : std::wstring(); };
+            std::wstring const before = sliders();
             TakeTouch(id, w);
+            if (sliders() != before) w.passDeclined.clear(); // a pass of a new choice
             w.healing = nullptr;
             w.healFailed = false;
             w.second = nullptr;

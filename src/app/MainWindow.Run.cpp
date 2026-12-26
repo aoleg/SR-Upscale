@@ -1318,8 +1318,8 @@ namespace winrt::SRUpscale::implementation
         }
         if (it != m_work.end() && it->second.job)
         {
-            // Of the job before a stroke, whose own is still being made: it may take this tile over.
-            if (JobWaits(it->second)) return void(m_afterStale.insert(t.index));
+            // Of the job before a stroke, whose own is still being made: it may take this tile over. Or the settings are others, perhaps for a moment.
+            if (JobWaits(it->second) || it->second.key != JobKey()) return void(m_afterStale.insert(t.index));
             if (!it->second.job->TileDone(t.index)) return; // it did not
         }
         if (m_afterStale.count(t.index)) return ComposeStale(id);
@@ -1778,7 +1778,7 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         // The job of another touch-up is made in a fraction of a second, and then it is known what it still needs: the line waits for that.
-        if (auto it = m_work.find(m_current); it != m_work.end() && ((it->second.healing && it->second.touched && TilesHeld(it->second) > 0) || it->second.before)) return;
+        if (auto it = m_work.find(m_current); it != m_work.end() && ((it->second.healing && it->second.touched && TilesHeld(it->second) > 0) || (it->second.before && it->second.second))) return;
         int32_t const tiles = grid.tile_count + first.tile_count;
         int32_t left = tiles;
         if (auto it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey())
@@ -2096,6 +2096,7 @@ namespace winrt::SRUpscale::implementation
                 item->outputPath = path;
                 RefreshRow(id);
             }
+            else if (item && e.Ok() && item->state == ItemState::Saved && SamePath(item->outputPath, path)) item->resultKey = key; // written over
             return;
         }
         bool const ofRun = m_runWrites.erase(id) > 0;
@@ -2522,6 +2523,7 @@ namespace winrt::SRUpscale::implementation
         {
             m_afterStep.to = 0;
             m_afterStale.insert(m_afterStep.changed.begin(), m_afterStep.changed.end());
+            m_afterAgainTiles = 0;
             m_afterSignature = signature;
             m_afterJobId = jobId;
             if (!m_plainKey.empty()) m_plainKey = plainKey;
@@ -2538,7 +2540,7 @@ namespace winrt::SRUpscale::implementation
         // Only Restore colors, Skin tones or Sharpen changed: the side before them is still good, and recoloured at once.
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
         // A kept side's is not written over, and one of another touch-up is not recolored where a tile is missing.
-        if ((plainKey != m_plainKey && m_afterPlain.use_count() > 1) || jobId != m_afterJobId) m_afterPlain = nullptr;
+        if ((plainKey.empty() || plainKey != m_plainKey) && (m_afterPlain.use_count() > 1 || jobId != m_afterJobId)) m_afterPlain = nullptr;
         bool const recolors = o.colorRestore != ColorRestoreMode::Never || (skin.map && skin.correction.state != SRUP_SKIN_NONE);
         m_plainKey = recolors ? plainKey : std::wstring(); // what the patches from now on keep
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
@@ -2581,10 +2583,14 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* item = m_queue.Find(m_current);
         if (!item) return;
         auto it = m_work.find(m_current);
-        if (it != m_work.end() && JobWaits(it->second)) return; // its tiles, if it has any, are of another touch-up
+        if (it != m_work.end() && JobWaits(it->second)) // its tiles, if it has any, are of another touch-up
+        {
+            m_afterSignature.clear(); // nothing of it is on screen, also when it is the photo's again without a new job
+            return;
+        }
         if (it != m_work.end() && it->second.job && it->second.key == JobKey())
         {
-            if (recolor) PostRecolor();
+            if (recolor) PostRecolor(it->second.job->IsPlanned()); // no patches follow for that one
             // Every tile present, nearest the middle of the view first, several at once.
             auto const& job = it->second.job;
             srup_grid const& g = job->Grid();
@@ -2603,7 +2609,7 @@ namespace winrt::SRUpscale::implementation
             AfterIsWhole(m_afterStatsTiles == g.tile_count);
             if (job->IsPlanned()) m_afterJobId = 0; // what stays on screen has other operations: its second pass is no step from it (StepAfter)
             m_afterAgainTiles = m_afterStatsTiles;
-            ComposeAfter(m_current, std::move(changed));
+            ComposeAfter(m_current, std::move(changed), keepShown); // what stays, stays where a tile is still missing
             return;
         }
         if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
@@ -2675,7 +2681,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ComposeStale(uint64_t id, bool last)
     {
         auto const it = m_work.find(id);
-        if (id != m_current || it == m_work.end() || !it->second.job || JobWaits(it->second)) return;
+        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
         auto const& job = it->second.job;
         srup_grid const& g = job->Grid();
         if (last && std::exchange(m_afterAgainTiles, job->TilesDone()) != job->TilesDone())
@@ -2695,9 +2701,13 @@ namespace winrt::SRUpscale::implementation
             int32_t const x0 = std::max(0, t.x - by), y0 = std::max(0, t.y - by);
             return srup_rect{x0, y0, std::min(g.output_width, t.x + t.width + by) - x0, std::min(g.output_height, t.y + t.height + by) - y0};
         };
+        constexpr int32_t kPiece = 1024;
+        ModelFile const* const model = SelectedModel();
+        // Flash's color correction is left out of all of a piece that a missing tile has a part in.
+        int32_t const further = model && model->info.variant == SRUP_VARIANT_FLASH ? kPiece : 0;
         std::vector<srup_rect> missing; // and as far as they have a part in what is around them
         for (int32_t i = 0; ComposedTogether(id) && i < g.tile_count; ++i)
-            if (!job->TileDone(i)) missing.push_back(around(i, reach));
+            if (!job->TileDone(i)) missing.push_back(around(i, reach + further));
         std::vector<srup_rect> tiles, rings;
         std::erase_if(m_afterStale, [&](int32_t i) {
             if (!job->TileDone(i)) return false;
@@ -2714,7 +2724,7 @@ namespace winrt::SRUpscale::implementation
             return true;
         });
         if (m_afterStale.empty() && m_afterAgain.empty() && m_afterTogether) m_afterStatsTiles = job->TilesDone();
-        if (!tiles.empty()) ComposeAfter(id, Apart(tiles, rings, 1024), true); // the tile that is still missing beside them keeps its old picture
+        if (!tiles.empty()) ComposeAfter(id, Apart(tiles, rings, kPiece), true); // the tile that is still missing beside them keeps its old picture
     }
 
     bool MainWindow::ComposedTogether(uint64_t id)
@@ -2765,6 +2775,7 @@ namespace winrt::SRUpscale::implementation
         patch->y = y0;
         patch->w = x1 - x0;
         patch->h = y1 - y0;
+        patch->over = true; // the picture before m_afterPlain's stays where a tile is still missing
         std::vector<uint8_t> pixels(size_t(patch->w) * patch->h * 4);
         for (uint32_t y = 0; y < patch->h; ++y)
             std::memcpy(pixels.data() + size_t(y) * patch->w * 4, plain.Row(y0 + y) + size_t(x0) * 4, size_t(patch->w) * 4);
@@ -3032,8 +3043,12 @@ namespace winrt::SRUpscale::implementation
     {
         // The tiles that another touch-up leaves as they are need no model: an earlier version that has come back gets them all the same.
         auto const heal = [this] {
-            if (auto const it = m_work.find(m_current); it != m_work.end() && it->second.job && it->second.key == JobKey() && OnlyTouchWaits(it->second) && !it->second.healFailed)
-                HealJob(m_current);
+            auto const it = m_work.find(m_current);
+            if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+            ItemWork const& w = it->second;
+            if (OnlyTouchWaits(w) && !w.healFailed) HealJob(m_current);
+            // Nor does the second job of 16x, which has its tiles from the one before.
+            else if (!JobWaits(w) && FirstWaits(w) && w.before && w.first->TilesDone() == w.first->Grid().tile_count && !w.second && !w.secondFailed) MakeSecond(m_current);
         };
         // No preview during a run (UI design 4), after an Eject (3.2), or without a decoded file.
         if (m_running || m_videoRunning || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
@@ -3099,6 +3114,8 @@ namespace winrt::SRUpscale::implementation
             RefreshAfterStats(); // a preview or a run that ended before its "done" could
             ResyncComplete(id);
             ColorShown();
+            UpdateUpscaleUi(); // the last tile may have come from a run that had been stopped
+            UpdateRunEstimate();
             return;
         }
         RunPreview(id, it->second.job, std::move(wanted));
