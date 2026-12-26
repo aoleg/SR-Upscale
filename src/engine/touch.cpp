@@ -157,8 +157,9 @@ float TouchCurve::operator()(float l) const {
     if (contrast_ > 0.0f) {
         const float k = 2.0f * contrast_, u = (l - 50.0f) / 50.0f, v = std::fabs(u);
         l = 50.0f + 50.0f * std::copysign(v <= 1.0f ? v * (1.0f + k) / (1.0f + k * v) : 1.0f + (v - 1.0f) / (1.0f + k), u);
-    } else if (contrast_ < 0.0f) {
-        l = 50.0f + (l - 50.0f) / (1.0f - 2.0f * contrast_);
+    } else if (contrast_ < 0.0f) {  // takes back what the same amount above 0 does
+        const float k = -2.0f * contrast_, u = (l - 50.0f) / 50.0f, v = std::fabs(u);
+        l = 50.0f + 50.0f * std::copysign(v <= 1.0f ? v / (1.0f + k - k * v) : 1.0f + (v - 1.0f) * (1.0f + k), u);
     }
     return l;
 }
@@ -223,8 +224,8 @@ void touch_tones_apply(const TouchMeasure& m, const TouchTones& t, const TouchSu
                 p[0] = p[1] = p[2] = lin_srgb(light2);
                 continue;
             }
-            // Colors follow the light, but in nearly black pixels at most 8 times: what those have of them is noise and compression, and a
-            // negative Contrast, which makes gray of black, would show it as red, green and blue blotches. The limit grows with the strongest
+            // Colors follow the light, but in nearly black pixels at most 8 times: what those have of them is noise and compression, and
+            // Auto levels, Brightness and Shadows together would show it as red, green and blue blotches. The limit grows with the strongest
             // channel, from byte 14 on and up to 32: underexposed photos would come up pale, and dark red folds gray. At black and below there
             // is no ratio.
             constexpr float kFloor = 0.0005f, kMost = 8.0f, kDark = 0.0044f;

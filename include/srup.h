@@ -1090,7 +1090,7 @@ typedef struct srup_touch_tones {
     int32_t auto_levels;  /* 1: the darkest and lightest 0.5 % go to L* 2 and 98, or stay where they lie beyond that; the rest is
                              stretched with them, at most 3 times. A picture of one tone (the two less than 1 apart) stays */
     float brightness;     /* all -100..100; black and white stay */
-    float contrast;       /* around L* 50: above 0 an S-curve that keeps black and white, below 0 flatter */
+    float contrast;       /* around L* 50, an S-curve: -100..0 takes back what 0..100 does */
     float highlights;     /* lighter or darker where the surroundings are light, up to 1.3 stops */
     float shadows;        /* where they are dark, up to 1.5 stops */
     int32_t x, y;                    /* the buffer's place in the whole picture */
