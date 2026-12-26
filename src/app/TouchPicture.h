@@ -52,6 +52,7 @@ namespace srup_app
         bool strengthInside = false; // Recolor strength is in it, below Warmth and Tint: after the upscale it is 1
         std::shared_ptr<TouchHints const> hints;        // none: no color was laid on by hand
         std::shared_ptr<std::vector<float> const> held; // the colors the job is to be held at (EngineJob::HoldColors) instead of the signal's own; none: those
+        TouchDrawn drawn;            // the strokes and fills that are in it, for the viewer (TouchShow.h)
     };
 
     // Warmth and Tint, then Dodge and Burn, then the color laid on by hand, on `photo`, whose pixels lie on the original photo as `place`
@@ -62,6 +63,7 @@ namespace srup_app
     // can still be done there, but for the hints: at a pixel with the signal's color p that is left under a hint and the hint's color t
     // (both a*, b*) the color p + t is to become strength * p + t. The part of it that keeps its strength is t.(p + t) / |p + t|^2 (TouchHints), or
     // 1 where p + t is next to nothing. On a black-and-white signal's photo p counts as 0, and a hint without color makes it neutral.
+    // `drawn`: the actions as they were drawn already, used when they are for this place; nullptr: they are drawn here.
     EngineError ApplyTouchColors(EngineApi const& api, TouchUp const& touch, TouchPlace const& place, AdapterFields const* signal, double strength,
-                                 FloatImage& photo, TouchedPicture& made, StopAsked const& stop = {});
+                                 FloatImage& photo, TouchedPicture& made, StopAsked const& stop = {}, TouchDrawn const* drawn = nullptr);
 }

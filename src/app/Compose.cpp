@@ -255,6 +255,42 @@ namespace srup_app
         return parts;
     }
 
+    namespace
+    {
+        // Of the tiles that are there, what lies in `area`.
+        std::vector<srup_rect> TilesThere(EngineJob const& job, srup_rect const& area)
+        {
+            std::vector<srup_rect> there;
+            srup_grid const& g = job.Grid();
+            for (int32_t i = 0; i < g.tile_count; ++i)
+            {
+                srup_tile_info info{};
+                info.size = sizeof(info);
+                if (job.Api().srup_grid_tile(&g, i, 0, &info) != SRUP_OK) continue;
+                srup_rect const& t = info.visible;
+                int32_t const x0 = std::max(t.x, area.x), y0 = std::max(t.y, area.y);
+                int32_t const x1 = std::min(t.x + t.width, area.x + area.width), y1 = std::min(t.y + t.height, area.y + area.height);
+                if (x0 < x1 && y0 < y1 && job.TileDone(i)) there.push_back({x0, y0, x1 - x0, y1 - y0});
+            }
+            return there;
+        }
+
+        // ComposeBgra, and the tiles that are in its pixels. One can come meanwhile, and then nobody knows whether it is in them: once more.
+        EngineError ComposeTiles(EngineJob const& job, srup_rect const& area, PostOptions const& post, std::vector<uint8_t>& bgra, srup_cancel* cancel,
+                                 std::vector<uint8_t>* plain, std::vector<srup_rect>& tiles)
+        {
+            tiles = TilesThere(job, area);
+            for (;;)
+            {
+                EngineError const e = ComposeBgra(job, area, post, bgra, cancel, plain);
+                if (!e.Ok()) return e;
+                std::vector<srup_rect> now = TilesThere(job, area);
+                if (now.size() == tiles.size()) return e;
+                tiles = std::move(now);
+            }
+        }
+    }
+
     EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& given, double reduction, AfterPatch& out, srup_cancel* cancel,
                              bool withPlain)
     {
@@ -270,7 +306,10 @@ namespace srup_app
             out.y = uint32_t(affected.y);
             out.w = uint32_t(affected.width);
             out.h = uint32_t(affected.height);
-            return ComposeBgra(job, affected, post, out.bgra, cancel, withPlain ? &out.plain : nullptr);
+            std::vector<srup_rect> tiles;
+            EngineError const e = ComposeTiles(job, affected, post, out.bgra, cancel, withPlain ? &out.plain : nullptr, tiles);
+            for (srup_rect const& t : tiles) out.tiles.push_back({t.x, t.y, t.width, t.height});
+            return e;
         }
 
         // Shown reduced: each displayed pixel averages the result pixels in its footprint.
@@ -285,12 +324,19 @@ namespace srup_app
         auto srcY = [&](int32_t d) { return std::clamp(int32_t(std::floor(d * fy)), 0, g.output_height); };
         srup_rect const source{srcX(dx0), srcY(dy0), srcX(dx1) - srcX(dx0), srcY(dy1) - srcY(dy0)};
         std::vector<uint8_t> full, fullPlain;
-        EngineError e = ComposeBgra(job, source, post, full, cancel, withPlain ? &fullPlain : nullptr);
+        std::vector<srup_rect> tiles;
+        EngineError e = ComposeTiles(job, source, post, full, cancel, withPlain ? &fullPlain : nullptr, tiles);
         if (!e.Ok()) return e;
         out.x = uint32_t(dx0);
         out.y = uint32_t(dy0);
         out.w = uint32_t(dx1 - dx0);
         out.h = uint32_t(dy1 - dy0);
+        for (srup_rect const& t : tiles)
+        {
+            int32_t const x0 = std::max(dx0, int32_t(std::lround(t.x / fx))), x1 = std::min(dx1, int32_t(std::lround((t.x + t.width) / fx)));
+            int32_t const y0 = std::max(dy0, int32_t(std::lround(t.y / fy))), y1 = std::min(dy1, int32_t(std::lround((t.y + t.height) / fy)));
+            if (x0 < x1 && y0 < y1) out.tiles.push_back({x0, y0, x1 - x0, y1 - y0});
+        }
         auto reduce = [&](std::vector<uint8_t> const& src, std::vector<uint8_t>& reduced) {
             reduced.assign(size_t(out.w) * out.h * 4, 0);
             for (int32_t dy = dy0; dy < dy1; ++dy)
@@ -395,11 +441,12 @@ namespace srup_app
         }
     }
 
-    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed, SourceTouch const& touch)
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed, SourceTouch const& touch,
+                                              double most)
     {
         if (source.levels.empty() || region.w <= 0 || region.h <= 0) return nullptr;
         size_t level = 0;
-        for (double area = region.w * region.h; area > 16e6 && level + 1 < source.levels.size(); area /= 4) ++level;
+        for (double area = region.w * region.h; area > most && level + 1 < source.levels.size(); area /= 4) ++level;
         HostImage const& s = source.levels[level];
         double const fx = double(s.w) / source.Width(), fy = double(s.h) / source.Height();
         uint32_t const x0 = uint32_t(std::clamp(std::floor(region.x * fx), 0.0, s.w - 1.0)), y0 = uint32_t(std::clamp(std::floor(region.y * fy), 0.0, s.h - 1.0));

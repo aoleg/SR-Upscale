@@ -130,7 +130,7 @@ namespace srup_app
     }
 
     EngineError ApplyTouchColors(EngineApi const& api, TouchUp const& touch, TouchPlace const& place, AdapterFields const* signal, double strength,
-                                 FloatImage& photo, TouchedPicture& made, StopAsked const& stop)
+                                 FloatImage& photo, TouchedPicture& made, StopAsked const& stop, TouchDrawn const* there)
     {
         made = {};
         EngineError error;
@@ -138,10 +138,12 @@ namespace srup_app
             if (Stopped(stop)) error.status = SRUP_CANCELLED;
             return !error.Ok();
         };
+        if (there && !(there->Place() == place)) there = nullptr;
         TouchLayers layers;
-        layers.Set(touch.actions, place, stop);
+        if (!there) layers.Set(touch.actions, place, stop);
         if (stopped()) return error;
-        TouchDrawn const drawn = layers.Now();
+        TouchDrawn const drawn = there ? *there : layers.Now();
+        made.drawn = drawn;
         bool const warm = touch.tones.After(), hints = drawn.HasHints();
         bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
         made.color = warm || hints;

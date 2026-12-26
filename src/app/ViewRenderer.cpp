@@ -5,6 +5,8 @@
 
 #include <cfloat>
 
+#include "ForEach.h"
+
 namespace srup_app
 {
     namespace
@@ -12,7 +14,8 @@ namespace srup_app
         constexpr uint32_t kTile = 512;                    // tile size on the graphics card, before its border
         constexpr uint32_t kBorder = 8;                    // neighbours' pixels around each tile, for filtering
         // The layers, bottom first: the top two bits of a cached tile's key.
-        constexpr uint64_t kSourceLayer = 0, kAfterSourceLayer = 1, kAfterLayer = 2;
+        constexpr uint64_t kSourceLayer = uint64_t(ViewLayer::Before), kAfterSourceLayer = uint64_t(ViewLayer::StandIn), kAfterLayer = uint64_t(ViewLayer::After);
+        constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
         constexpr size_t kCacheBudget = 256ull << 20;      // tiles kept on the graphics card
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
@@ -31,6 +34,32 @@ namespace srup_app
         D2D1_POINT_2F Apply(D2D1_MATRIX_3X2_F const& m, float x, float y)
         {
             return {x * m._11 + y * m._21 + m._31, x * m._12 + y * m._22 + m._32};
+        }
+
+        // A cached tile's key: the layer in the top two bits, then the level and the place.
+        uint64_t KeyOf(uint64_t layer, int level, uint32_t tx, uint32_t ty) { return (layer << 62) | (uint64_t(level) << 48) | (uint64_t(ty) << 24) | tx; }
+
+        // The part of a level of `size` that such a tile holds, with its border.
+        PixelRect TileRect(PixelSize size, uint32_t tx, uint32_t ty)
+        {
+            uint32_t const x0 = tx * kTile, y0 = ty * kTile;
+            uint32_t const bx0 = x0 > kBorder ? x0 - kBorder : 0, by0 = y0 > kBorder ? y0 - kBorder : 0;
+            uint32_t const bx1 = std::min(size.w, x0 + kTile + kBorder), by1 = std::min(size.h, y0 + kTile + kBorder);
+            return {int32_t(bx0), int32_t(by0), int32_t(bx1 - bx0), int32_t(by1 - by0)};
+        }
+
+        PixelRect Both(PixelRect const& a, PixelRect const& b) // what they share; w = 0: nothing
+        {
+            int32_t const x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y), x1 = std::min(a.x + a.w, b.x + b.w), y1 = std::min(a.y + a.h, b.y + b.h);
+            return x1 > x0 && y1 > y0 ? PixelRect{x0, y0, x1 - x0, y1 - y0} : PixelRect{};
+        }
+
+        PixelRect Around(PixelRect const& a, PixelRect const& b) // the smallest that has both
+        {
+            if (a.w <= 0) return b;
+            if (b.w <= 0) return a;
+            int32_t const x0 = std::min(a.x, b.x), y0 = std::min(a.y, b.y);
+            return {x0, y0, std::max(a.x + a.w, b.x + b.w) - x0, std::max(a.y + a.h, b.y + b.h) - y0};
         }
     }
 
@@ -274,32 +303,102 @@ namespace srup_app
         m_displayH = displayH;
     }
 
-    ViewRenderer::Tile* ViewRenderer::GetTile(ImagePyramid const& src, uint64_t layer, int level, uint32_t tx, uint32_t ty)
+    void ViewRenderer::Repaint(ViewLayer layer, PixelRect const& part)
     {
-        uint64_t const key = (layer << 62) | (uint64_t(level) << 48) | (uint64_t(ty) << 24) | tx;
-        if (auto it = m_tiles.find(key); it != m_tiles.end())
+        if (part.w <= 0 || part.h <= 0) return;
+        ImagePyramid const* const picture = (layer == ViewLayer::Before ? m_source : layer == ViewLayer::StandIn ? m_afterSource : m_after).get();
+        if (!picture || picture->levels.empty()) return;
+        for (auto& [key, tile] : m_tiles)
         {
-            it->second.lastFrame = m_frame;
-            return &it->second;
+            if (key >> 62 != uint64_t(layer)) continue;
+            size_t const level = size_t((key >> 48) & 0x3FFF);
+            if (level >= picture->levels.size()) continue;
+            HostImage const& lv = picture->levels[level];
+            // One pixel of the level more on each side: a reduced one mixes several of level 0.
+            double const fx = double(lv.w) / picture->levels[0].w, fy = double(lv.h) / picture->levels[0].h;
+            int32_t const x0 = int32_t(std::floor(part.x * fx)) - 1, y0 = int32_t(std::floor(part.y * fy)) - 1;
+            PixelRect const changed{x0, y0, int32_t(std::ceil((double(part.x) + part.w) * fx)) + 1 - x0, int32_t(std::ceil((double(part.y) + part.h) * fy)) + 1 - y0};
+            tile.dirty = Around(tile.dirty, Both(changed, TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF))));
         }
+    }
+
+    void ViewRenderer::MakeTiles(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1)
+    {
+        struct Piece
+        {
+            uint64_t key;
+            PixelRect tile, at; // all of the tile, and the part to be uploaded
+            std::vector<uint8_t> px;
+            bool painted = false;
+        };
+        std::vector<Piece> pieces;
+        HostImage const& lv = src.levels[size_t(level)];
+        size_t pixels = 0;
+        for (uint32_t ty = ty0; ty <= ty1; ++ty)
+            for (uint32_t tx = tx0; tx <= tx1; ++tx)
+            {
+                uint64_t const key = KeyOf(layer, level, tx, ty);
+                PixelRect const all = TileRect({lv.w, lv.h}, tx, ty);
+                auto const it = m_tiles.find(key);
+                if (it != m_tiles.end())
+                {
+                    it->second.lastFrame = m_frame;
+                    if (it->second.dirty.w <= 0) continue;
+                }
+                PixelRect const at = it != m_tiles.end() ? it->second.dirty : all;
+                pieces.push_back({key, all, at});
+                pixels += size_t(at.w) * size_t(at.h);
+            }
+        if (pieces.empty()) return;
+
+        // Painted all together, before the first of them goes to the graphics card.
+        if (m_paint)
+        {
+            double const t0 = Now();
+            auto const paint = [&](size_t i, char&) {
+                Piece& p = pieces[i];
+                try
+                {
+                    p.px.resize(size_t(p.at.w) * size_t(p.at.h) * 4);
+                    p.painted = m_paint(ViewLayer(layer), src, region, level, p.at, p.px.data(), size_t(p.at.w) * 4);
+                }
+                catch (std::bad_alloc const&) // then without what is to be laid over it
+                {
+                }
+            };
+            char none = 0;
+            if (pixels < kAlone || pieces.size() == 1)
+                for (size_t i = 0; i < pieces.size(); ++i) paint(i, none);
+            else ForEach<char>(pieces.size(), paint);
+            m_stats.painted += pixels;
+            m_stats.paintMs += Now() - t0;
+        }
+
         double const t0 = Now();
-        HostImage const& lv = src.levels[level];
-        uint32_t const x0 = tx * kTile, y0 = ty * kTile;
-        uint32_t const x1 = std::min(lv.w, x0 + kTile), y1 = std::min(lv.h, y0 + kTile);
-        uint32_t const bx0 = x0 > kBorder ? x0 - kBorder : 0, by0 = y0 > kBorder ? y0 - kBorder : 0;
-        uint32_t const bx1 = std::min(lv.w, x1 + kBorder), by1 = std::min(lv.h, y1 + kBorder);
-        Tile tile;
-        auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, kFormat);
-        if (FAILED(m_ctx->CreateBitmap(D2D1::SizeU(bx1 - bx0, by1 - by0), lv.Row(by0) + size_t(bx0) * 4, static_cast<UINT32>(lv.stride), &props,
-                                       tile.bitmap.put())))
-            return nullptr;
-        tile.bordered = D2D1::RectF(float(bx0), float(by0), float(bx1), float(by1));
-        tile.lastFrame = m_frame;
-        tile.bytes = size_t(bx1 - bx0) * (by1 - by0) * 4;
-        m_cacheBytes += tile.bytes;
-        ++m_stats.uploads;
+        for (Piece const& p : pieces)
+        {
+            uint8_t const* const px = p.painted ? p.px.data() : lv.Row(uint32_t(p.at.y)) + size_t(p.at.x) * 4;
+            UINT32 const stride = p.painted ? UINT32(p.at.w) * 4 : UINT32(lv.stride);
+            ++m_stats.uploads;
+            if (auto const it = m_tiles.find(p.key); it != m_tiles.end())
+            {
+                D2D1_RECT_U const to = D2D1::RectU(UINT32(p.at.x - p.tile.x), UINT32(p.at.y - p.tile.y), UINT32(p.at.x - p.tile.x + p.at.w), UINT32(p.at.y - p.tile.y + p.at.h));
+                it->second.dirty = {};
+                if (SUCCEEDED(it->second.bitmap->CopyFromMemory(&to, px, stride))) continue;
+                m_cacheBytes -= it->second.bytes; // made anew by the next frame
+                m_tiles.erase(it);
+                continue;
+            }
+            Tile tile;
+            auto const props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, kFormat);
+            if (FAILED(m_ctx->CreateBitmap(D2D1::SizeU(UINT32(p.tile.w), UINT32(p.tile.h)), px, stride, &props, tile.bitmap.put()))) continue;
+            tile.bordered = D2D1::RectF(float(p.tile.x), float(p.tile.y), float(p.tile.x + p.tile.w), float(p.tile.y + p.tile.h));
+            tile.lastFrame = m_frame;
+            tile.bytes = size_t(p.tile.w) * size_t(p.tile.h) * 4;
+            m_cacheBytes += tile.bytes;
+            m_tiles.emplace(p.key, std::move(tile));
+        }
         m_stats.uploadMs += Now() - t0;
-        return &m_tiles.emplace(key, std::move(tile)).first->second;
     }
 
     void ViewRenderer::Trim()
@@ -323,9 +422,7 @@ namespace srup_app
     {
         double const ax = m_displayW / region.w, ay = m_displayH / region.h; // displayed pixels per source pixel
         double const perSource = std::min(ax, ay) * targetScale;                 // target pixels per source pixel
-        int level = 0;
-        if (perSource < 1)
-            level = std::clamp(static_cast<int>(std::floor(std::log2(1.0 / perSource))), 0, static_cast<int>(src.levels.size()) - 1);
+        int const level = LevelFor(perSource, src.levels.size());
         HostImage const& lv = src.levels[level];
         double const lx = double(src.Width()) / lv.w, ly = double(src.Height()) / lv.h; // source pixels per level pixel
         D2D1_MATRIX_3X2_F const levelToTarget = D2D1::Matrix3x2F::Scale(float(lx), float(ly)) *
@@ -356,16 +453,17 @@ namespace srup_app
         uint32_t tx0, tx1, ty0, ty1;
         if (tileRange(a.x, b.x, lv.w, tx0, tx1) && tileRange(a.y, b.y, lv.h, ty0, ty1))
         {
+            MakeTiles(src, region, layer, level, tx0, ty0, tx1, ty1);
             m_ctx->SetTransform(levelToTarget);
             for (uint32_t ty = ty0; ty <= ty1; ++ty)
                 for (uint32_t tx = tx0; tx <= tx1; ++tx)
                 {
-                    Tile* tile = GetTile(src, layer, level, tx, ty);
-                    if (!tile) continue;
+                    auto const tile = m_tiles.find(KeyOf(layer, level, tx, ty));
+                    if (tile == m_tiles.end()) continue;
                     D2D1_RECT_F const core = D2D1::RectF(float(tx * kTile), float(ty * kTile), float(std::min(lv.w, (tx + 1) * kTile)),
                                                          float(std::min(lv.h, (ty + 1) * kTile)));
                     m_ctx->PushAxisAlignedClip(core, D2D1_ANTIALIAS_MODE_ALIASED);
-                    m_ctx->DrawBitmap(tile->bitmap.get(), &tile->bordered, 1.0f, perSource < 1 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : enlarge,
+                    m_ctx->DrawBitmap(tile->second.bitmap.get(), &tile->second.bordered, 1.0f, perSource < 1 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : enlarge,
                                       nullptr, nullptr);
                     m_ctx->PopAxisAlignedClip();
                     ++m_stats.tilesDrawn;
@@ -376,8 +474,8 @@ namespace srup_app
         m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
-    // The source everywhere, then the upscaled side over it in `afterPart`. Where the upscaled side is transparent (not
-    // computed yet) the source shows, in its colours to come when they are known.
+    // The source, then the upscaled side over it in `afterPart`. Where the upscaled side is transparent (not computed yet) the source shows, in
+    // its colours to come when they are known.
     void ViewRenderer::DrawBoth(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& targetVisible, D2D1_RECT_F const& afterPart)
     {
         if (m_streamBefore)
@@ -385,17 +483,31 @@ namespace srup_app
             DrawStream(displayToTarget, targetScale, afterPart);
             return;
         }
-        DrawLayer(*m_source, m_region, kSourceLayer, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale, targetVisible);
-        bool const after = m_after && !m_after->levels.empty();
+        bool const after = m_showAfter && m_after && !m_after->levels.empty();
         bool const afterSource = m_afterSource && !m_afterSource->levels.empty() && m_afterSourceRegion.w > 0 && m_afterSourceRegion.h > 0;
-        if ((!after && !afterSource) || afterPart.left >= afterPart.right) return;
+        bool const two = (after || afterSource) && afterPart.left < afterPart.right;
+        // Below the source with its colors to come the source itself is not needed, but for one pixel at the divider.
+        D2D1_RECT_F rest = targetVisible;
+        if (two && afterSource)
+        {
+            if (afterPart.left > targetVisible.left) rest.right = std::min(rest.right, afterPart.left + 1);
+            else if (afterPart.right < targetVisible.right) rest.left = std::max(rest.left, afterPart.right - 1);
+            else rest.right = rest.left;
+        }
+        if (rest.left < rest.right)
+        {
+            m_ctx->PushAxisAlignedClip(rest, D2D1_ANTIALIAS_MODE_ALIASED);
+            DrawLayer(*m_source, m_region, kSourceLayer, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale, rest);
+            m_ctx->PopAxisAlignedClip();
+        }
+        if (!two) return;
         m_ctx->PushAxisAlignedClip(afterPart, D2D1_ANTIALIAS_MODE_ALIASED);
         if (afterSource)
             DrawLayer(*m_afterSource, m_afterSourceRegion, kAfterSourceLayer, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, displayToTarget, targetScale,
-                      targetVisible);
+                      afterPart);
         if (after)
-            DrawLayer(*m_after, {0, 0, double(m_after->Width()), double(m_after->Height())}, kAfterLayer, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                      displayToTarget, targetScale, targetVisible);
+            DrawLayer(*m_after, {0, 0, double(m_after->levels[0].w), double(m_after->levels[0].h)}, kAfterLayer, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                      displayToTarget, targetScale, afterPart);
         m_ctx->PopAxisAlignedClip();
     }
 

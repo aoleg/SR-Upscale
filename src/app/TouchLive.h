@@ -35,7 +35,8 @@ namespace srup_app
     PixelRect PixelsAt(TouchPlace const& place, SourceRect const& photo); // and the pixels that touch a part of the photo; cut to the place
 
     // The layers at the pixels `r` of a picture that lies as `to` says: means where it is smaller, linear between the pixels where it is larger.
-    // 0 outside the part of the photo that `drawn` has. false, and `out` empty: nothing there.
+    // 0 outside the part of the photo that `drawn` has. false, and `out` empty: nothing there. A pixel's values are the same whatever else is in
+    // `r`. On the calling thread alone, as all of these: the viewer does several tiles at once.
     bool SampleTouch(TouchDrawn const& drawn, TouchPlace const& to, PixelRect const& r, TouchSample& out);
     // One stroke on top of others, as TouchLayers does it. `stroke` was drawn alone on nothing; an Eraser as a Brush without color at 100 %: its
     // weight is what it takes away.
@@ -49,6 +50,7 @@ namespace srup_app
     // `was`: the layers that `from` has in it; `now`: those that `to` is to have; either may be empty. `under`: the picture without any layers
     // at the same pixels, for the color where a hint is taken away; without it that is gray there.
     void MixTouch(Pixels from, uint8_t* to, size_t toStride, int32_t w, int32_t h, TouchSample const& was, TouchSample const& now, Pixels under);
+    bool NeedsUnder(TouchSample const& was, TouchSample const& now); // whether `under` counts for any pixel
     // `r` of a picture that lies as `at` says, taken from another one (`picture`, of whose level 0 `fills` lies over `shown`): for `under`.
     bool PictureAt(ImagePyramid const& picture, SourceRect const& fills, SourceRect const& shown, PixelSize photo, TouchPlace const& at, PixelRect const& r,
                    std::vector<uint8_t>& bgra);

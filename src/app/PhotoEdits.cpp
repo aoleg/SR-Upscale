@@ -122,7 +122,17 @@ namespace srup_app
         if (after)
         {
             TouchedPicture made;
-            error = ApplyTouchColors(api, *touch, PlaceOf(api, from), edits.paint.get(), edits.strength, photo, made, stop);
+            TouchDrawn drawnThere;
+            if (edits.drawn.valid() && !touch->actions.empty())
+                try
+                {
+                    drawnThere = edits.drawn.get();
+                }
+                catch (std::future_error const&) // that thread has ended without it
+                {
+                }
+            if (stopped()) return {};
+            error = ApplyTouchColors(api, *touch, PlaceOf(api, from), edits.paint.get(), edits.strength, photo, made, stop, &drawnThere);
             if (!error.Ok()) return {};
             if (touched) *touched = std::move(made);
         }

@@ -26,6 +26,8 @@ namespace srup_app
         std::vector<uint8_t> bgra;           // w * h * 4
         std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
         bool due = false;                    // one of those that make the picture whole (MainWindow: m_patchesDue)
+        std::vector<PixelRect> tiles;        // where it has pixels of a tile, ...
+        TouchDrawn touched;                  // ... and the strokes that these were made with (TouchShow.h)
         bool over = false;                   // where it has nothing (alpha 0), what is on screen stays
     };
 
@@ -57,7 +59,7 @@ namespace srup_app
         StopAsked stop;
     };
     std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed,
-                                              SourceTouch const& touch = {});
+                                              SourceTouch const& touch = {}, double most = 16e6); // most: pixels, before a reduced level is taken
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.
