@@ -49,6 +49,11 @@ extern "C" {
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
+/* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
+   on) and never used here. The fork sets its own number below this check. */
+#if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
+#error "SRUP_API_VERSION: 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale; go on with 2000"
+#endif
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
