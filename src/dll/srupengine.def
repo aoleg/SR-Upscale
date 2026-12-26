@@ -103,6 +103,9 @@ EXPORTS
     srup_paint_tones
     srup_draw_size
     srup_engine_draw_photo
+    srup_make_grain
+    srup_grain_options_init
+    srup_grain_apply
     srup_contrast_apply
     srup_skin_model_load
     srup_skin_model_destroy

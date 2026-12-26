@@ -95,6 +95,12 @@ namespace winrt::SRUpscale::implementation
             color.tones = paint;
             color.drawn = !overlay;
             color.contrast = o.contrast;
+            if (color.drawn && !paint->grain.empty()) // the photo has its own
+            {
+                color.grained = Ctx().engine.srup_grain_apply;
+                color.grain = paint;
+                color.grainAmount = o.filmGrain;
+            }
         }
         // Shown a photo's own colours, a signal makes them stronger than they were; from a black-and-white copy it does not.
         else if (!PaintSeesGrey(w, paint->info))

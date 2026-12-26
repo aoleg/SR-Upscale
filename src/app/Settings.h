@@ -99,6 +99,7 @@ namespace srup_app
         ColorInput colorInput = ColorInput::Auto;
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         double contrast = 0.5;   // 0..1, step 0.05: of a guided colorizer (Adapters.h): from the photo's own tones to those it proposes
+        double filmGrain = 0;    // 0..1, step 0.05: the photo's own grain on a photo drawn anew in black and white
         int32_t recolorStrength = 70; // 0..100 %: the colours of a photo painted from its own ones (MainWindow.Paint.cpp); Settings > Advanced
         SkinTones skinTones = SkinTones::Auto;
         bool tone = false;       // Recover tones

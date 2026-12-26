@@ -68,8 +68,8 @@ namespace srup_app
     std::string ToneRecordJson(AdapterFields const& adapter, double highlights, double shadows);
     // The colours a photo was painted in before its upscale ("colorize", as the command line writes it). `contrast`: nullptr when
     // none goes with them, for a photo painted from its black-and-white copy. `strength`: 0..1 (Recolor strength). `input`: Colors, if
-    // it was not Auto.
-    std::string PaintRecordJson(AdapterFields const& adapter, double strength, double const* contrast, bool afterTone, ColorInput input);
+    // it was not Auto. `filmGrain`: 0 when none was kept.
+    std::string PaintRecordJson(AdapterFields const& adapter, double strength, double const* contrast, bool afterTone, ColorInput input, double filmGrain = 0);
 
     // The colour models of a folder, loaded on the CPU (device -1): no CUDA context, no GPU memory, nothing to release
     // before a device is. Loaded once; the list does not change while the application runs.

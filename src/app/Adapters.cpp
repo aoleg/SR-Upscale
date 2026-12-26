@@ -127,13 +127,28 @@ namespace srup_app
         return out;
     }
 
+    // "signal-modern-2" without the version.
+    static std::string_view LookOf(std::string_view id) { return id.substr(0, id.find_last_of('-')); }
+
+    std::string InstalledVersion(std::vector<Adapters::Entry> const& entries, std::string const& id)
+    {
+        if (id.empty() || VersionNumber(id) == 0) return id;
+        std::string found;
+        for (Adapters::Entry const& e : entries)
+        {
+            if (!e.Paints()) continue;
+            if (e.info.id == id) return id;
+            if (LookOf(e.info.id) == LookOf(id) && (found.empty() || LaterVersion(e.info.id, found))) found = e.info.id;
+        }
+        return found.empty() ? id : found;
+    }
+
     std::string FirstColorChoice(std::vector<ColorChoice> const& choices)
     {
         if (choices.empty()) return {};
-        auto const look = [](std::string const& id) { return id.substr(0, id.find_last_of('-')); }; // "signal-modern-2": without the version
         ColorChoice const* first = nullptr;
         for (ColorChoice const& c : choices) // sorted: later ones of the same look are later versions
-            if (!c.redraws && (!first || look(c.id) == look(first->id))) first = &c;
+            if (!c.redraws && (!first || LookOf(c.id) == LookOf(first->id))) first = &c;
         return first ? first->id : choices.front().id;
     }
 }

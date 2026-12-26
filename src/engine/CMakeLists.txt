@@ -28,6 +28,7 @@ add_library(srup_engine STATIC
     color_hold.cpp
     adapter_pass.cpp
     adapter_fields.cpp
+    film_grain.cpp
     dit_kernels.cu
     flash_kernels.cu
     flash_pipeline.cpp

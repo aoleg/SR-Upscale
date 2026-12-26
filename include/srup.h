@@ -979,12 +979,29 @@ SRUP_API srup_status srup_paint_apply(const srup_adapter_info* info, const float
 SRUP_API srup_status srup_draw_size(const srup_adapter_info* info, int32_t width, int32_t height, int32_t* draw_width, int32_t* draw_height);
 typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
 /* Draws a photo anew with an adapter whose numbers[1] says so: enlarged to srup_draw_size, in tiles, and reduced to its own
-   size again, so that small things are drawn as large as the model needs them. Its broad tones stay. rgb: interleaved float
-   RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK. creativity: 0..8, how freely, as for an upscale x4. The engine
+   size again, so that small things are drawn as large as the model needs them. One whose result has colours (not numbers[3])
+   is for blurred prints and draws twice, the second time at about the photo's size; the other does so with a much blurred
+   photo. The broad tones stay. rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK.
+   creativity: 0..8, how freely, as for an upscale x4 (the first of two drawings always is as free as it can be). The engine
    must hold the adapter as its upscale adapter (srup_engine_set_upscale_adapter). on_step may be NULL: on the calling
    thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */
 SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
                                             int32_t creativity, srup_step_fn on_step, void* user, srup_cancel* cancel);
+
+/* The film grain that the drawing took away: photo and drawn, interleaved float RGB (sRGB, 0..1) of the same size, are what
+   srup_engine_draw_photo was given and what it gave. grain: width x height, L* in eighths. Dust is left out, and so is what
+   lies on the borders of things. No GPU. (API version 12) */
+SRUP_API srup_status srup_make_grain(const float* photo, const float* drawn, int32_t width, int32_t height, int8_t* grain);
+typedef struct srup_grain_options {
+    uint32_t size;
+    float amount;  /* 0..2: 1 as strong as it was in the photo */
+    int32_t x, y, full_width, full_height; /* as srup_tone_apply_options */
+} srup_grain_options;
+SRUP_API void srup_grain_options_init(srup_grain_options* o); /* 0, the whole picture */
+/* Lays it on any picture of the photo, enlarged with it: the lightness of interleaved float RGB (sRGB, 0..1), in place. It
+   goes on the finished picture, after everything else. No GPU. (API version 12) */
+SRUP_API srup_status srup_grain_apply(const int8_t* grain, int32_t grain_w, int32_t grain_h, const srup_grain_options* o, float* rgb,
+                                      int32_t width, int32_t height);
 
 typedef struct srup_paint_tones_options {
     uint32_t size;

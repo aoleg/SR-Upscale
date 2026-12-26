@@ -439,6 +439,7 @@ namespace srup_app
         if (post.color.Active()) ApplyColorStep(post.color, image.px.data(), image.w, image.h, place);
 
         if (post.sharpen > 0) Sharpen(image, post.sharpenMethod, float(post.sharpen));
+        ApplyGrain(post.color, image.px.data(), image.w, image.h, place);
     }
 
     void ApplyToneStep(ToneStep const& tone, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
@@ -486,6 +487,19 @@ namespace srup_app
         if (color.Colors()) ApplyColors(color, rgb, width, height, place);
         if (color.skin.Active())
             color.skin.apply(color.skin.map.get(), &color.skin.correction, rgb, width, height, place.x, place.y, place.fullWidth, place.fullHeight);
+    }
+
+    void ApplyGrain(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place)
+    {
+        if (!color.Grain() || !rgb || width < 1 || height < 1) return;
+        srup_grain_options go{};
+        go.size = sizeof(go);
+        go.amount = float(std::clamp(color.grainAmount, 0.0, 1.0));
+        go.x = place.x;
+        go.y = place.y;
+        go.full_width = place.fullWidth;
+        go.full_height = place.fullHeight;
+        color.grained(color.grain->grain.data(), color.grain->grainWidth, color.grain->grainHeight, &go, rgb, width, height);
     }
 
     // Restore colors alone.

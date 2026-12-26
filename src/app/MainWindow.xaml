@@ -474,6 +474,19 @@
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
+                                <Grid x:Name="GrainRow" x:Uid="GrainRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="GrainLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Slider x:Name="GrainSlider" x:Uid="GrainSlider" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
+                                            SmallChange="0.05" LargeChange="0.25" ValueChanged="OnSliderChanged" />
+                                    <NumberBox x:Name="GrainValueBox" x:Uid="GrainValueBox" Grid.Column="2" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.05"
+                                               SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                               ValueChanged="OnValueBoxChanged" />
+                                </Grid>
 
                                 <Grid x:Uid="SkinTonesRow" ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>

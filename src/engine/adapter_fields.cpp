@@ -586,23 +586,85 @@ double edge_blur(const float* rgb, int width, int height, int side) {
     return width_of[width_of.size() / 2];
 }
 
-void take_faint_marks(float* rgb, int width, int height, double sigma, double share) {
-    constexpr float kFaint = 8.0f / 255.0f;
-    hold::Plane fine(width, height);
-    rows(height, [&](int y) {
-        const float* p = rgb + static_cast<size_t>(y) * width * 3;
-        for (int x = 0; x < width; ++x, p += 3) fine.row(y)[x] = (p[0] + p[1] + p[2]) / 3.0f;
-    });
-    hold::Plane broad = fine;
-    hold::blur_cells(fine, 0.5 * sigma, 1);
-    hold::blur_cells(broad, 2.0 * sigma, 1);
-    rows(height, [&](int y) {
-        float* p = rgb + static_cast<size_t>(y) * width * 3;
-        for (int x = 0; x < width; ++x, p += 3) {
-            const float mean = (p[0] + p[1] + p[2]) / 3.0f, d = fine.row(y)[x] - broad.row(y)[x];
-            const float by = static_cast<float>(share) * (broad.row(y)[x] + d * d * d / (d * d + kFaint * kFaint) - mean);
-            for (int c = 0; c < 3; ++c) p[c] = unit(p[c] + by);
+namespace {
+
+// The median of the (2 r + 1) x (2 r + 1) pixels around each, those outside as the nearest one inside.
+std::vector<uint8_t> median(const std::vector<uint8_t>& in, int w, int h, int r) {
+    std::vector<uint8_t> out(in.size());
+    const int half = (2 * r + 1) * (2 * r + 1) / 2;
+    rows(h, [&](int y) {
+        int count[256] = {}, below = 0, m = 0;  // below: how many are less than m
+        auto column = [&](int x, int by) {
+            x = std::clamp(x, 0, w - 1);
+            for (int k = y - r; k <= y + r; ++k) {
+                const int v = in[static_cast<size_t>(std::clamp(k, 0, h - 1)) * w + x];
+                count[v] += by;
+                if (v < m) below += by;
+            }
+        };
+        for (int x = -r; x <= r; ++x) column(x, 1);
+        for (int x = 0; x < w; ++x) {
+            if (x) column(x + r, 1), column(x - r - 1, -1);
+            while (below > half) below -= count[--m];
+            while (below + count[m] <= half) below += count[m++];
+            out[static_cast<size_t>(y) * w + x] = static_cast<uint8_t>(m);
         }
+    });
+    return out;
+}
+
+}  // namespace
+
+void take_specks(float* rgb, int width, int height, double sigma, double share) {
+    constexpr int kSide = 1280, kAround = 30;
+    constexpr double kClear = 3.5, kEdge = 1.2, kMost = 12.0;  // against the noise around, against the edge it lies on; levels
+    const double scale = std::min(1.0, double(kSide) / std::max(width, height)), s = sigma * scale;
+    const int w = std::max(1, static_cast<int>(std::lround(width * scale))), h = std::max(1, static_cast<int>(std::lround(height * scale)));
+    const int r = static_cast<int>(std::lround(2 * s)) | 1;
+    const size_t n = static_cast<size_t>(w) * h;
+    std::vector<uint8_t> px;
+    resize_photo(rgb, width, height, w, h, px);
+    std::vector<float> fields(n * 4);  // how much of a pixel is a speck, then the colour around it
+    hold::Plane fine(w, h), around(w, h), broad(w, h);
+    for (int c = 0; c < 4; ++c) {
+        std::vector<uint8_t> one(n);
+        for (size_t i = 0; i < n; ++i) {
+            const int sum = px[i * 3] + px[i * 3 + 1] + px[i * 3 + 2];
+            one[i] = c ? px[i * 3 + c - 1] : static_cast<uint8_t>((sum + 1) / 3);
+            if (!c) fine.v[i] = broad.v[i] = sum / 3.0f;
+        }
+        const std::vector<uint8_t> m = median(one, w, h, r);
+        for (size_t i = 0; i < n; ++i) (c ? fields[n * c + i] : around.v[i]) = c ? m[i] / 255.0f : m[i];
+    }
+    hold::blur_cells(fine, 0.6, 1);
+    hold::blur_cells(around, 1.0, 1);
+    hold::blur_cells(broad, s, 1);
+    Plane off(w, h);
+    each(w, h, [&](size_t i) { off.v[i] = std::min(double(std::abs(fine.v[i] - around.v[i])), kMost); });
+    const Plane noise = box(off, kAround);
+    std::vector<uint8_t> speck(n);
+    rows(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(y) * w + x;
+            const double dx = broad.row(y)[std::min(w - 1, x + 1)] - broad.row(y)[std::max(0, x - 1)];
+            const double dy = broad.row(std::min(h - 1, y + 1))[x] - broad.row(std::max(0, y - 1))[x];
+            const double d = std::abs(fine.v[i] - around.v[i]);
+            speck[i] = d > kClear * std::max(1.0, 1.25 * noise.v[i]) && d > kEdge * s * std::hypot(dx, dy) / 2;
+        }
+    });
+    hold::Plane part(w, h);
+    rows(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            bool any = false;
+            for (int v = std::max(0, y - 1); v <= std::min(h - 1, y + 1); ++v)
+                for (int u = std::max(0, x - 1); u <= std::min(w - 1, x + 1); ++u) any |= speck[static_cast<size_t>(v) * w + u] != 0;
+            part.row(y)[x] = any;
+        }
+    });
+    hold::blur_cells(part, 1.0, 1);
+    for (size_t i = 0; i < n; ++i) fields[i] = static_cast<float>(share) * std::min(1.0f, 1.6f * part.v[i]);
+    lay<4>(fields.data(), w, h, rgb, {0, 0, width, height, width, height}, [](float* p, const float* f) {
+        for (int c = 0; c < 3; ++c) p[c] += f[0] * (f[1 + c] - p[c]);
     });
 }
 

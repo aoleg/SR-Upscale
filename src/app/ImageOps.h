@@ -75,6 +75,9 @@ namespace srup_app
         std::string sha256;         // the adapter file's, for the record
         // From an adapter that draws photos anew (RedrawsPhoto): the photo so drawn, at its own size, of which the upscale is made.
         std::shared_ptr<srup_image const> drawn;
+        // And the grain it had, of that size, from one that makes it black-and-white (srup_make_grain).
+        std::vector<int8_t> grain;
+        int32_t grainWidth = 0, grainHeight = 0;
     };
     // Recover tones: burnt-out highlights and blocked shadows, before the colours.
     struct ToneStep
@@ -117,6 +120,11 @@ namespace srup_app
         std::shared_ptr<AdapterFields const> tones;
         bool drawn = false;
         bool Tones() const { return toned && tones && (!drawn || float(contrast) != tones->info.numbers[2]); }
+        // Film grain, of a photo drawn anew: laid on the upscale last, after Sharpen (ApplyGrain).
+        decltype(&srup_grain_apply) grained = nullptr;
+        std::shared_ptr<AdapterFields const> grain;
+        double grainAmount = 0;       // 0..1
+        bool Grain() const { return grained && grain && !grain->grain.empty() && grainAmount > 0; }
         double strength = 1;          // 0..1, of the painted colours, here and laid over the source (Recolor strength)
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
@@ -126,7 +134,7 @@ namespace srup_app
             if (contrasted) return (curve && contrast > 0) || strength != 1;
             return weight > 0 && (restore ? restored != nullptr : colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
         }
-        bool Active() const { return tone.Active() || Tones() || Colors() || skin.Active(); }
+        bool Active() const { return tone.Active() || Tones() || Colors() || skin.Active() || Grain(); }
     };
 
     // Where an image being processed lies in the whole picture (a colorizer's chroma and an adapter's fields are stretched
@@ -140,6 +148,8 @@ namespace srup_app
     void ApplyToneStep(ToneStep const& tone, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
     // Recover tones, Restore colors and Skin tones, the same way.
     void ApplyColorStep(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
+    // Film grain, the same way.
+    void ApplyGrain(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
 
     struct PostOptions
     {

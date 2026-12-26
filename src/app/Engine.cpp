@@ -858,6 +858,7 @@ namespace srup_app
             Engine* self;
             std::function<void(int32_t, int32_t)> const& step;
         } context{this, request.step};
+        std::vector<float> const photo = MakesBlackAndWhite(fields.info) ? rgb : std::vector<float>();
         e = CaptureError(m_api, m_api.srup_engine_draw_photo(
                                     m_engine, &fields.info, rgb.data(), w, h, request.creativity,
                                     [](void* user, int32_t done, int32_t total) {
@@ -866,6 +867,14 @@ namespace srup_app
                                     },
                                     &context, token));
         if (!e.Ok()) return e;
+        if (!photo.empty())
+        {
+            fields.grain.resize(size_t(w) * h);
+            fields.grainWidth = w;
+            fields.grainHeight = h;
+            e = CaptureError(m_api, m_api.srup_make_grain(photo.data(), rgb.data(), w, h, fields.grain.data()));
+            if (!e.Ok()) return e;
+        }
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
         fields.drawn = EngineImageFromPixels(m_api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, e);

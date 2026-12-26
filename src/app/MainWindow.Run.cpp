@@ -1873,7 +1873,7 @@ namespace winrt::SRUpscale::implementation
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
                                          : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : neutral ? 0.0 : 1.0,
-                                                                        recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput)
+                                                                        recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
@@ -2406,7 +2406,7 @@ namespace winrt::SRUpscale::implementation
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
-                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength);
+                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength) + L"," + std::to_wstring(o.filmGrain);
             if (work) signature += colors = ColorState(m_current, *work);
             if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})

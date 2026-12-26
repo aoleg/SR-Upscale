@@ -120,6 +120,11 @@
   <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0: original contrast. 1: full contrast suggested by the color model.</value></data>
   <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast</value></data>
   <data name="ContrastValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast value</value></data>
+  <data name="GrainLabel.Text" xml:space="preserve"><value>Film grain</value></data>
+  <data name="GrainRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Keeps the photo's own film grain, without the dust. 0: none. 1: full grain.</value></data>
+  <data name="GrainSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Keeps the photo's own film grain, without the dust. 0: none. 1: full grain.</value></data>
+  <data name="GrainSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Film grain</value></data>
+  <data name="GrainValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Film grain value</value></data>
   <data name="ColorizerTip" xml:space="preserve"><value>{0} Uses DDColor.</value></data>
   <data name="ColorizerLookArtistic" xml:space="preserve"><value>Colors black-and-white photographs in vivid, saturated colors.</value></data>
   <data name="ColorizerLookNatural" xml:space="preserve"><value>Colors black-and-white photographs in calm, restrained colors.</value></data>
@@ -334,6 +339,7 @@
   <data name="ModelsSection.Text" xml:space="preserve"><value>Models</value></data>
   <data name="MsgColorModelDownload" xml:space="preserve"><value>Download {0}</value></data>
   <data name="MsgColorModelMissing" xml:space="preserve"><value> {0} is not installed: the colors are left as they are.</value></data>
+  <data name="MsgColorOther" xml:space="preserve"><value> Its colors were made with {0}; {1} is used now, so they can differ slightly.</value></data>
   <data name="MsgColorMethodGone" xml:space="preserve"><value> Its colors were made with {0}, a method this version no longer has.</value></data>
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>

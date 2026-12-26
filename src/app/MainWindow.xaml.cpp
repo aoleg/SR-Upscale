@@ -114,7 +114,7 @@ namespace winrt::SRUpscale::implementation
 
         CreativityValueBox().NumberFormatter(MakeValueFormatter(0));
         SeedRow().Visibility(EngineStochastic() ? Visibility::Visible : Visibility::Collapsed);
-        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
+        for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), GrainValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
         // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
@@ -269,11 +269,13 @@ namespace winrt::SRUpscale::implementation
         UpdateColorUi();
     }
 
+    // A signal or a style that is not here any more, but another version of it is: that one.
     // A choice of an earlier version, none or one of its methods: the first choice of a new installation instead. With it Always becomes Auto,
     // this once: a small model hardly changed a good colour photo, a signal repaints it.
     void MainWindow::RenewColorChoice()
     {
         auto& o = Ctx().settings.options;
+        o.colorModel = InstalledVersion(m_adapters->Entries(), o.colorModel);
         if (kOldColor || IsSignalOrStyle(o.colorModel)) return;
         o.colorModel = FirstColorChoice(ColorChoices(m_adapters->Entries()));
         if (o.colorRestore != ColorRestoreMode::Always) return;
@@ -404,6 +406,10 @@ namespace winrt::SRUpscale::implementation
         ContrastRow().Visibility(paints && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
         ContrastSlider().IsEnabled(on);
         ContrastValueBox().IsEnabled(on);
+        // Film grain: what a photo drawn anew in black and white keeps of its own.
+        GrainRow().Visibility(kind == ColorKind::Painter && MakesBlackAndWhite(adapter->info) ? Visibility::Visible : Visibility::Collapsed);
+        GrainSlider().IsEnabled(on);
+        GrainValueBox().IsEnabled(on);
         // Colors: what a signal or a style is shown; no choice for a style that never sees a photo's colours.
         ColorInputRow().Visibility(kind == ColorKind::Painter && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
         ColorInputCombo().IsEnabled(on);
@@ -536,6 +542,8 @@ namespace winrt::SRUpscale::implementation
         KeepTintValueBox().Value(o.keepTint);
         ContrastSlider().Value(o.contrast);
         ContrastValueBox().Value(o.contrast);
+        GrainSlider().Value(o.filmGrain);
+        GrainValueBox().Value(o.filmGrain);
         ToneHighlightsSlider().Value(o.toneHighlights);
         ToneHighlightsValueBox().Value(o.toneHighlights);
         ToneShadowsSlider().Value(o.toneShadows);
@@ -588,6 +596,7 @@ namespace winrt::SRUpscale::implementation
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
         else if (slider == ContrastSlider()) o.contrast = SnapToStep(v, 0, 1, 0.05);
+        else if (slider == GrainSlider()) o.filmGrain = SnapToStep(v, 0, 1, 0.05);
         else if (slider == ToneHighlightsSlider()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
         else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
@@ -611,6 +620,7 @@ namespace winrt::SRUpscale::implementation
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
             else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
             else if (box == ContrastValueBox()) o.contrast = SnapToStep(v, 0, 1, 0.05);
+            else if (box == GrainValueBox()) o.filmGrain = SnapToStep(v, 0, 1, 0.05);
             else if (box == ToneHighlightsValueBox()) o.toneHighlights = SnapToStep(v, 0, 1.5, 0.05);
             else if (box == ToneShadowsValueBox()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         }

@@ -111,8 +111,9 @@ void hold_light(const float* before, double sigma, float* drawn, int w, int h);
 // `side`; 0 where they are sharp. Told by how much they lose when they are blurred a little more, so neither the photo's size
 // nor its contrast matter, and grain matters little.
 double edge_blur(const float* rgb, int width, int height, int side);
-// Of a photo blurred by `sigma` (pixels), what is finer than half of that goes, and so do faint marks up to twice as wide:
-// specks, grain, paper. What has contrast stays, edges and letters. share: 0..1, how much of it is done. In place.
-void take_faint_marks(float* rgb, int width, int height, double sigma, double share);
+// In a photo blurred by `sigma` (pixels) nothing of what was photographed is finer than that. What is, single specks and
+// scratches that stand out of the grain, gets the colour around it: the median. Grain and paper stay. share: 0..1, how much
+// of it is done. In place.
+void take_specks(float* rgb, int width, int height, double sigma, double share);
 
 }  // namespace srup

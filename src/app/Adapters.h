@@ -97,6 +97,8 @@ namespace srup_app
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries);
     // The choice of a new installation: the latest version of the first look that colours; "" with no entry.
     std::string FirstColorChoice(std::vector<ColorChoice> const& choices);
+    // The signal or style `id`; when it is not here, the latest version of the same look that is ("signal-bw-1": "signal-bw-2"), else `id`.
+    std::string InstalledVersion(std::vector<Adapters::Entry> const& entries, std::string const& id);
     // " (4B)", " (2B)".
     char const* ModelMark(int32_t variant);
     // Whether look `a` (name and id) comes before `b` in such a list.
