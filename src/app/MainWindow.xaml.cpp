@@ -1107,7 +1107,7 @@ namespace winrt::SRUpscale::implementation
         }
         m_settingsOpen = false;
         if (!failure.empty()) ShowMessage(failure, InfoBarSeverity::Error);
-        Ctx().Save();
+        SaveSettingsOrSay();
         RefreshModelList();
         UpdateResizeUi(); // the summary of Auto (training buckets) names the settings of Settings > Advanced
         SyncValueControls(); // Fidelity is shown or hidden
@@ -1164,5 +1164,11 @@ namespace winrt::SRUpscale::implementation
         MessageBar().Message(text);
         MessageBar().Content(nullptr);
         MessageBar().IsOpen(true);
+    }
+
+    // For a choice the user has just made; the settings saved in passing (at closing, say) are not worth a message.
+    void MainWindow::SaveSettingsOrSay()
+    {
+        if (!Ctx().Save()) ShowMessage(StrF(L"MsgSettingsNotSaved", {Ctx().settingsPath}), InfoBarSeverity::Warning);
     }
 }
