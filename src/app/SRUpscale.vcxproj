@@ -190,6 +190,7 @@
     <ClInclude Include="TouchRules.h" />
     <ClInclude Include="TouchView.h" />
     <ClInclude Include="TouchPanel.h" />
+    <ClInclude Include="TouchPaneHost.h" />
     <ClInclude Include="EditSteps.h" />
     <ClInclude Include="PhotoEdits.h" />
     <ClInclude Include="ImageInfo.h" />

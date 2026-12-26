@@ -1,0 +1,48 @@
+// What the Touch-up panel (TouchPane.xaml) asks of the main window. The panel shows and changes the values it remembers (TouchPanel) and the sliders
+// of the whole photo; the window owns the photo, the history and the viewer. All on the UI thread.
+#pragma once
+
+#include "EditSteps.h" // StepName
+#include "TouchPanel.h"
+#include "TouchUp.h"
+#include "TouchView.h" // ViewTool
+
+#include <string>
+
+namespace srup_app
+{
+    struct TouchPaneHost
+    {
+        virtual TouchPanel& TouchValues() = 0; // the settings': the panel writes into it, then tells with one of the calls below
+        virtual void SaveTouchValues() = 0;    // into the settings file, a moment later
+
+        virtual void TouchUndo() = 0;
+        virtual void TouchRedo() = 0;
+        virtual void TouchReset() = 0;
+        virtual void TouchHintsShown() = 0; // the switch was moved: TouchValues().showHints
+
+        // Another tool is chosen, also the eyedropper (Pick) and the tool that comes back after it. `byPointer`: with the mouse, a pen or a finger;
+        // the window then gives the focus to the photo, so that the keys work there at once.
+        virtual void TouchToolChanged(ViewTool tool, bool byPointer) = 0;
+        virtual void TouchBrushChanged() = 0; // Size or Feather: the ring follows
+        // Another color; TouchValues().color has it. It is one of the last stroke too, as long as nothing else was done.
+        virtual void TouchColorChanged() = 0;
+        // Strength of the hint color, or of Dodge and Burn. Called for each move of the slider.
+        virtual void TouchStrengthChanged() = 0;
+        // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
+        virtual void TouchTonesChanged(ToneSliders const& tones, StepName slider, bool atOnce) = 0;
+
+    protected:
+        ~TouchPaneHost() = default;
+    };
+
+    // What the window tells the panel: only when something in it is another.
+    struct TouchPaneState
+    {
+        bool contents = false; // it can be used; else all of it is dimmed
+        bool undo = false, redo = false, reset = false;
+        std::wstring undoName, redoName; // for screen readers: "Undo: brush stroke"
+        ToneSliders tones;               // of the photo shown
+        bool operator==(TouchPaneState const&) const = default;
+    };
+}
