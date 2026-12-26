@@ -49,6 +49,7 @@ public:
 
     const Grid& grid() const { return grid_; }
     const srup_job_settings& settings() const { return set_; }
+    float timestep() const;  // that its tiles are made with: the settings' own, or that of creativity
     const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY)
 
     bool has(int i) const;

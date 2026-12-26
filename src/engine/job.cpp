@@ -11,6 +11,7 @@
 
 #include "api_internal.h"
 #include "area_plan.h"
+#include "model_info.h"
 #include "parallel.h"
 #include "seam_texture.h"
 #include "upscale_kernels.h"
@@ -158,6 +159,11 @@ int window_table_mismatches() {
     for (int i = 0; i < kTileOut; ++i)
         if (std::memcmp(&gpu[i], &window_table()[i], 4) != 0) ++bad;
     return bad;
+}
+
+float Job::timestep() const {
+    if (set_.timestep > 0.0f) return set_.timestep;
+    return (set_.gentle ? gentle_timesteps(set_.scale) : creativity_timesteps(set_.scale)).at(set_.creativity);
 }
 
 Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s) {

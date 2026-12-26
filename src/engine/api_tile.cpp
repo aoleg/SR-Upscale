@@ -12,7 +12,6 @@
 #include "api_objects.h"
 #include "hash.h"
 #include "job.h"
-#include "model_info.h"
 #include "parallel.h"
 
 namespace srup {
@@ -29,7 +28,7 @@ std::string make_key(const Job& job, int i) {
     const srup_job_settings& s = job.settings();
     const Rect in = g.input_rect(i), &out = g.output_rect(i);
     for (const int v : {static_cast<int>(g.tiling), g.W, g.H, g.scale, i, in.x, in.y, in.w, in.h, out.x, out.y, out.w, out.h}) put(v);
-    put(s.timestep > 0.0f ? s.timestep : creativity_timesteps(s.scale).at(s.creativity));
+    put(job.timestep());
     put(static_cast<int>(s.attention));
     put(static_cast<int>(s.exact_input != 0));
     put(s.seed);
