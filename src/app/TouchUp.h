@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ForEach.h"
 #include "ImageOps.h" // ImagePlace
 #include "Sizes.h"
 
@@ -46,6 +47,8 @@ namespace srup_app
         bool autoLevels = false;
         int32_t brightness = 0, contrast = 0, highlights = 0, shadows = 0; // before the coloring pass
         int32_t warmth = 0, tint = 0;                                      // after it
+        bool Before() const { return autoLevels || brightness || contrast || highlights || shadows; }
+        bool After() const { return warmth || tint; }
         bool operator==(ToneSliders const&) const = default;
     };
 
@@ -149,8 +152,8 @@ namespace srup_app
 
         // Draws what is missing and takes back what is no longer there. Gives the blocks, cut to the input, whose values may have changed. At
         // another place everything is drawn anew, and all blocks that there are now are given. A stroke that is being drawn is dropped.
-        // After an exception, here or in a stroke, the next Set draws everything anew and gives the whole input.
-        std::vector<PixelRect> Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place);
+        // After an exception, here or in a stroke, and after one that was told to stop, the next Set draws everything anew and gives the whole input.
+        std::vector<PixelRect> Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
         // A stroke while the mouse is down, on top of what Set has drawn: Begin with the tool, its color, strength, feather and radius (one
         // that is still open is dropped without telling where: End or Drop it first); Extend
@@ -175,6 +178,32 @@ namespace srup_app
     private:
         struct State;
         std::unique_ptr<State> m_state;
+    };
+
+    // Of the hints, what the steps after the upscale have to know to leave them as the user chose them: at each pixel of the job's input the
+    // weight, and how much of its color keeps its strength when Recolor strength pales the signal's (srup_contrast_apply_kept). It does not
+    // change, and has none of the layers: 4 bytes for a pixel, in blocks where there are hints.
+    class TouchHints
+    {
+    public:
+        struct Block
+        {
+            PixelRect at;                 // in the job's input
+            std::vector<uint16_t> weight; // 0..65535 for 0..1
+            std::vector<int16_t> kept;    // in 1/16000, -1 to 2; empty: 0
+        };
+        // `color` as in TouchDrawn::Block; `kept`: at.w x at.h values, or none.
+        static Block Pack(PixelRect const& at, float const* color, float const* kept);
+        TouchHints(PixelSize input, std::vector<Block> blocks);
+        // Both as TouchDrawn::HintWeights.
+        bool Weights(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
+        bool Kept(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
+        size_t Bytes() const;
+
+    private:
+        PixelSize m_input;
+        std::vector<Block> m_blocks;
+        std::vector<PixelRect> m_where;
     };
 
     // The steps that can be undone, of one photo. S: the settings of the left pane, which all photos have in common.

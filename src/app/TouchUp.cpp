@@ -4,14 +4,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
 #include <iterator>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <new>
 #include <optional>
-#include <thread>
 
 namespace srup_app
 {
@@ -19,41 +16,6 @@ namespace srup_app
     {
         constexpr int32_t kFarthest = 1 << 22; // of a point, in quarter pixels, and of a radius, in 1/64
         constexpr int32_t kMostColor = 12800;
-
-        // Calls fn(i, scratch) for i in [0, n) on several threads, each with a scratch of its own, in any order. The first exception goes to
-        // the caller, when all threads have ended.
-        template <typename Scratch, typename F>
-        void ForEach(size_t n, F const& fn)
-        {
-            size_t const count = std::min<size_t>(n, std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
-            std::atomic<size_t> next{0};
-            std::exception_ptr first;
-            std::mutex m;
-            auto const run = [&] {
-                try
-                {
-                    Scratch scratch;
-                    for (size_t i; (i = next.fetch_add(1)) < n;) fn(i, scratch);
-                }
-                catch (...)
-                {
-                    std::lock_guard lock(m);
-                    if (!first) first = std::current_exception();
-                    next.store(n);
-                }
-            };
-            std::vector<std::thread> threads;
-            try
-            {
-                for (size_t k = 1; k < count; ++k) threads.emplace_back(run);
-            }
-            catch (...) // fewer threads do as well
-            {
-            }
-            run();
-            for (auto& t : threads) t.join();
-            if (first) std::rethrow_exception(first);
-        }
 
         bool IsStroke(TouchTool t) { return t != TouchTool::Fill; }
         bool Known(TouchTool t) { return t >= TouchTool::Brush && t <= TouchTool::Fill; }
@@ -253,13 +215,13 @@ namespace srup_app
     {
         TouchKey k;
         ToneSliders const& s = t.tones;
-        if (s.autoLevels || s.brightness || s.contrast || s.highlights || s.shadows)
+        if (s.Before())
         {
             std::vector<uint8_t> b{s.autoLevels};
             for (int32_t const v : {s.brightness, s.contrast, s.highlights, s.shadows}) PutSigned(b, v);
             k.tones = std::max<uint64_t>(Hash(b), 1);
         }
-        if (s.warmth || s.tint)
+        if (s.After())
         {
             std::vector<uint8_t> b;
             PutSigned(b, s.warmth), PutSigned(b, s.tint);
@@ -590,13 +552,17 @@ namespace srup_app
         }
 
         // The blocks an action may touch, in rising order.
-        std::vector<uint32_t> BlocksOf(Drawn const& d, Lattice const& at)
+        std::vector<uint32_t> BlocksOf(Drawn const& d, Lattice const& at, StopAsked const& stop)
         {
             std::vector<uint8_t> hit(at.Count());
             if (IsStroke(d.action->tool))
             {
                 auto const& p = *d.action->points;
-                for (size_t i = 0; i < p.size(); ++i) BlocksAlong(p[i ? i - 1 : 0], p[i], d.edge.outer, at, [&](size_t b) { hit[b] = 1; });
+                for (size_t i = 0; i < p.size(); ++i)
+                {
+                    if (i % 1024 == 1023 && Stopped(stop)) return {};
+                    BlocksAlong(p[i ? i - 1 : 0], p[i], d.edge.outer, at, [&](size_t b) { hit[b] = 1; });
+                }
             }
             else
             {
@@ -609,9 +575,9 @@ namespace srup_app
         }
 
         // Draws the action into a block. false when it covers nothing there. own() gives the block, to be changed, and is not called when that
-        // is clear beforehand.
+        // is clear beforehand. When it is told to stop, what it leaves is of no use.
         template <typename F>
-        bool Draw(Drawn const& d, Lattice const& at, size_t index, F const& own, std::vector<float>& squared)
+        bool Draw(Drawn const& d, Lattice const& at, size_t index, F const& own, std::vector<float>& squared, StopAsked const& stop)
         {
             PixelRect const block = at.Block(index);
             TouchAction const& a = *d.action;
@@ -622,6 +588,7 @@ namespace srup_app
                 squared.assign(static_cast<size_t>(block.w) * block.h, kNever);
                 for (size_t i = 0; i < p.size(); ++i) // the first point alone, and then from each to the next: as it is drawn by hand
                 {
+                    if (i % 64 == 63 && Stopped(stop)) return false;
                     Piece const piece = PieceOf(p[i ? i - 1 : 0], p[i], d.edge.outer, at, block);
                     if (piece.reach.Empty()) continue;
                     Nearer(piece, squared.data(), block.w, at);
@@ -743,7 +710,7 @@ namespace srup_app
     TouchLayers::TouchLayers(TouchLayers&&) noexcept = default;
     TouchLayers& TouchLayers::operator=(TouchLayers&&) noexcept = default;
 
-    std::vector<PixelRect> TouchLayers::Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place)
+    std::vector<PixelRect> TouchLayers::Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
     {
         State& s = *m_state;
         std::vector<uint8_t> changed;
@@ -783,8 +750,9 @@ namespace srup_app
                 std::copy_if(s.done[k].blocks.begin(), s.done[k].blocks.end(), std::back_inserter(in[k]), [&](uint32_t i) { return anew[i] != 0; });
             if (k < keep && in[k].empty()) return;
             drawn[k].Prepare(*actions[k], s.at);
-            if (k >= keep) in[k] = BlocksOf(drawn[k], s.at);
-        });
+            if (k >= keep) in[k] = BlocksOf(drawn[k], s.at, stop);
+        }, stop);
+        if (Stopped(stop)) return {};
         std::vector<std::vector<uint32_t>> of(s.at.Count()); // the actions of each block, in their order
         for (size_t k = 0; k < actions.size(); ++k)
             for (uint32_t const i : in[k]) of[i].push_back(static_cast<uint32_t>(k));
@@ -798,12 +766,14 @@ namespace srup_app
             bool any = false;
             for (uint32_t const k : of[i])
             {
-                if (!Draw(drawn[k], s.at, i, [&]() -> BlockData& { return s.Own(i); }, squared)) continue;
+                if (Stopped(stop)) return;
+                if (!Draw(drawn[k], s.at, i, [&]() -> BlockData& { return s.Own(i); }, squared, stop)) continue;
                 any = true;
                 if (k >= keep) covers[j].push_back(k);
             }
             if (any || (s.blocks[i] && s.blocks[i]->Empty())) s.Tidy(i);
-        });
+        }, stop);
+        if (Stopped(stop)) return {}; // (`lost` stays)
         s.done.reserve(actions.size());
         for (size_t k = keep; k < actions.size(); ++k) s.done.push_back({actions[k], {}});
         for (size_t j = 0; j < work.size(); ++j)
@@ -969,63 +939,140 @@ namespace srup_app
         return std::any_of(blocks.begin(), blocks.end(), [](auto const& b) { return b && !b->color.empty(); });
     }
 
+    namespace
+    {
+        // Values of the input's pixels that are kept in blocks, 0 where none is, at the pixels of a picture of another size that shows the
+        // same. `blocks`: where they are; row(i, y, x0, n, to): of the i-th, n values from the input's pixel x0, y on. false when all are 0.
+        template <typename F>
+        bool Sample(PixelSize input, std::vector<PixelRect> const& blocks, F const& row, ImagePlace const& place, int32_t w, int32_t h, float* out)
+        {
+            if (w <= 0 || h <= 0) return false;
+            std::fill_n(out, static_cast<size_t>(w) * h, 0.0f);
+            if (!input.w || !input.h || blocks.empty()) return false;
+            Taps const across(place.x, w, place.fullWidth ? place.fullWidth : w, static_cast<int32_t>(input.w)),
+                down(place.y, h, place.fullHeight ? place.fullHeight : h, static_cast<int32_t>(input.h));
+            PixelRect const seen{across.from.front(), down.from.front(), across.from.back() + across.each - across.from.front(), down.from.back() + down.each - down.from.front()};
+            std::vector<size_t> hit;
+            for (size_t i = 0; i < blocks.size(); ++i)
+                if (PixelRect const& r = blocks[i]; r.x < seen.x + seen.w && r.y < seen.y + seen.h && r.x + r.w > seen.x && r.y + r.h > seen.y) hit.push_back(i);
+            if (hit.empty()) return false;
+
+            struct Lines // rows of the input, brought to the width of the picture
+            {
+                std::vector<float> row, lines;
+                std::vector<int32_t> held;
+            };
+            std::atomic<bool> any{false};
+            constexpr int32_t kBand = 64;
+            ForEach<Lines>(static_cast<size_t>((h + kBand - 1) / kBand), [&](size_t band, Lines& l) {
+                l.row.resize(seen.w), l.lines.resize(static_cast<size_t>(w) * down.each), l.held.assign(down.each, -1);
+                auto const line = [&](int32_t y) {
+                    size_t const slot = static_cast<size_t>(y % down.each);
+                    float* const to = &l.lines[slot * w];
+                    if (std::exchange(l.held[slot], y) == y) return to;
+                    std::fill(l.row.begin(), l.row.end(), 0.0f);
+                    bool some = false;
+                    for (size_t const i : hit)
+                    {
+                        PixelRect const& r = blocks[i];
+                        if (y < r.y || y >= r.y + r.h) continue;
+                        some = true;
+                        int32_t const x0 = std::max(seen.x, r.x), x1 = std::min(seen.x + seen.w, r.x + r.w);
+                        row(i, y, x0, x1 - x0, &l.row[x0 - seen.x]);
+                    }
+                    std::fill_n(to, w, 0.0f);
+                    for (int32_t x = 0; some && x < w; ++x)
+                    {
+                        float const *from = &l.row[across.from[x] - seen.x], *share = &across.share[static_cast<size_t>(x) * across.each];
+                        for (int32_t k = 0; k < across.each; ++k) to[x] += share[k] * from[k];
+                    }
+                    return to;
+                };
+                bool found = false;
+                for (int32_t y = static_cast<int32_t>(band) * kBand; y < std::min(h, static_cast<int32_t>(band + 1) * kBand); ++y)
+                {
+                    float* const to = out + static_cast<size_t>(y) * w;
+                    for (int32_t k = 0; k < down.each; ++k)
+                    {
+                        float const share = down.share[static_cast<size_t>(y) * down.each + k];
+                        if (share == 0) continue;
+                        float const* const from = line(down.from[y] + k);
+                        for (int32_t x = 0; x < w; ++x) to[x] += share * from[x];
+                    }
+                    for (int32_t x = 0; x < w; ++x) found |= to[x] != 0;
+                }
+                if (found) any = true;
+            });
+            return any;
+        }
+    }
+
     bool TouchDrawn::Data::Weights(ImagePlace const& place, int32_t w, int32_t h, float* out) const
     {
-        if (w <= 0 || h <= 0) return false;
-        std::fill_n(out, static_cast<size_t>(w) * h, 0.0f);
-        if (!at.Count()) return false;
-        Taps const across(place.x, w, place.fullWidth ? place.fullWidth : w, at.w), down(place.y, h, place.fullHeight ? place.fullHeight : h, at.h);
-        PixelRect const seen{across.from.front(), down.from.front(), across.from.back() + across.each - across.from.front(), down.from.back() + down.each - down.from.front()};
-        std::vector<Block> hints = In(seen);
+        std::vector<Block> hints = In({0, 0, at.w, at.h});
         std::erase_if(hints, [](Block const& b) { return !b.color; });
-        if (hints.empty()) return false;
-
-        struct Lines // rows of the input, brought to the width of the picture
-        {
-            std::vector<float> row, lines;
-            std::vector<int32_t> held;
-        };
-        std::atomic<bool> any{false};
-        constexpr int32_t kBand = 64;
-        ForEach<Lines>(static_cast<size_t>((h + kBand - 1) / kBand), [&](size_t band, Lines& l) {
-            l.row.resize(seen.w), l.lines.resize(static_cast<size_t>(w) * down.each), l.held.assign(down.each, -1);
-            auto const line = [&](int32_t y) {
-                size_t const slot = static_cast<size_t>(y % down.each);
-                float* const to = &l.lines[slot * w];
-                if (std::exchange(l.held[slot], y) == y) return to;
-                std::fill(l.row.begin(), l.row.end(), 0.0f);
-                bool some = false;
-                for (Block const& b : hints)
-                {
-                    if (y < b.at.y || y >= b.at.y + b.at.h) continue;
-                    some = true;
-                    float const* c = b.color + static_cast<size_t>(y - b.at.y) * b.at.w * 3;
-                    for (int32_t x = std::max(seen.x, b.at.x); x < std::min(seen.x + seen.w, b.at.x + b.at.w); ++x) l.row[x - seen.x] = c[3 * static_cast<size_t>(x - b.at.x) + 2];
-                }
-                std::fill_n(to, w, 0.0f);
-                for (int32_t x = 0; some && x < w; ++x)
-                {
-                    float const *from = &l.row[across.from[x] - seen.x], *share = &across.share[static_cast<size_t>(x) * across.each];
-                    for (int32_t k = 0; k < across.each; ++k) to[x] += share[k] * from[k];
-                }
-                return to;
-            };
-            bool found = false;
-            for (int32_t y = static_cast<int32_t>(band) * kBand; y < std::min(h, static_cast<int32_t>(band + 1) * kBand); ++y)
-            {
-                float* const to = out + static_cast<size_t>(y) * w;
-                for (int32_t k = 0; k < down.each; ++k)
-                {
-                    float const share = down.share[static_cast<size_t>(y) * down.each + k];
-                    if (share == 0) continue;
-                    float const* const from = line(down.from[y] + k);
-                    for (int32_t x = 0; x < w; ++x) to[x] += share * from[x];
-                }
-                for (int32_t x = 0; x < w; ++x) to[x] = std::min(to[x], 1.0f), found |= to[x] > 0;
-            }
-            if (found) any = true;
-        });
+        std::vector<PixelRect> where;
+        for (Block const& b : hints) where.push_back(b.at);
+        bool const any = Sample(at.place.input, where, [&](size_t i, int32_t y, int32_t x0, int32_t n, float* to) {
+            PixelRect const& r = hints[i].at;
+            float const* c = hints[i].color + (static_cast<size_t>(y - r.y) * r.w + (x0 - r.x)) * 3 + 2;
+            for (int32_t x = 0; x < n; ++x) to[x] = c[3 * static_cast<size_t>(x)];
+        }, place, w, h, out);
+        if (any)
+            for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) out[i] = std::min(out[i], 1.0f);
         return any;
+    }
+
+    // ---- what the steps after the upscale need of the hints ----
+
+    namespace
+    {
+        constexpr float kWeightSteps = 65535, kKeptSteps = 16000; // to 1
+    }
+
+    TouchHints::TouchHints(PixelSize input, std::vector<Block> blocks) : m_input(input), m_blocks(std::move(blocks))
+    {
+        for (Block const& b : m_blocks) m_where.push_back(b.at);
+    }
+
+    TouchHints::Block TouchHints::Pack(PixelRect const& at, float const* color, float const* kept)
+    {
+        size_t const n = static_cast<size_t>(at.w) * at.h;
+        Block b;
+        b.at = at;
+        b.weight.resize(n);
+        for (size_t i = 0; i < n; ++i) // (never 0 where there is a little)
+            if (float const w = color[3 * i + 2]; w > 0) b.weight[i] = static_cast<uint16_t>(std::max(1.0f, std::min(w, 1.0f) * kWeightSteps + 0.5f));
+        if (!kept) return b;
+        b.kept.resize(n);
+        for (size_t i = 0; i < n; ++i) b.kept[i] = static_cast<int16_t>(std::lround(std::clamp(kept[i], -1.0f, 2.0f) * kKeptSteps));
+        return b;
+    }
+
+    bool TouchHints::Weights(ImagePlace const& place, int32_t w, int32_t h, float* out) const
+    {
+        return Sample(m_input, m_where, [&](size_t i, int32_t y, int32_t x0, int32_t n, float* to) {
+            Block const& b = m_blocks[i];
+            uint16_t const* v = &b.weight[static_cast<size_t>(y - b.at.y) * b.at.w + (x0 - b.at.x)];
+            for (int32_t x = 0; x < n; ++x) to[x] = v[x] / kWeightSteps;
+        }, place, w, h, out);
+    }
+
+    bool TouchHints::Kept(ImagePlace const& place, int32_t w, int32_t h, float* out) const
+    {
+        return Sample(m_input, m_where, [&](size_t i, int32_t y, int32_t x0, int32_t n, float* to) {
+            Block const& b = m_blocks[i];
+            if (b.kept.empty()) return; // (0)
+            int16_t const* v = &b.kept[static_cast<size_t>(y - b.at.y) * b.at.w + (x0 - b.at.x)];
+            for (int32_t x = 0; x < n; ++x) to[x] = v[x] / kKeptSteps;
+        }, place, w, h, out);
+    }
+
+    size_t TouchHints::Bytes() const
+    {
+        size_t n = 0;
+        for (Block const& b : m_blocks) n += b.weight.capacity() * 2 + b.kept.capacity() * 2;
+        return n;
     }
 
     size_t TouchDrawn::Data::Memory() const
