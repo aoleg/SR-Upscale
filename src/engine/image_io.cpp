@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "common.h"
+#include "image_write.h"
 #include "metadata.h"
 #include "parallel.h"
 
@@ -489,7 +490,10 @@ OpenFrame open_frame(const uint8_t* data, size_t size, const std::string& name);
 std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path, uint64_t max_bytes) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE) throw FileError(GetLastError(), "cannot open " + utf8_from_wide(path.wstring()));
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        throw FileError(e, "cannot open " + utf8_from_wide(path.wstring()) + why_failed(e));
+    }
     LARGE_INTEGER size{};
     std::vector<uint8_t> data;
     bool ok = GetFileSizeEx(h, &size) != 0 && size.QuadPart >= 0 && size.QuadPart < (1ll << 40);
@@ -504,13 +508,14 @@ std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path, uint64_t
         while (ok && done < data.size()) {
             DWORD got = 0;
             const DWORD want = static_cast<DWORD>(std::min<size_t>(data.size() - done, 1u << 30));
-            ok = ReadFile(h, data.data() + done, want, &got, nullptr) != 0 && got > 0;
+            ok = ReadFile(h, data.data() + done, want, &got, nullptr) != 0;
+            if (ok && got == 0) ok = false, SetLastError(ERROR_HANDLE_EOF);  // it has become shorter
             done += got;
         }
     }
     const DWORD err = GetLastError();
     CloseHandle(h);
-    if (!ok) throw FileError(err, "cannot read " + utf8_from_wide(path.wstring()));
+    if (!ok) throw FileError(err, "cannot read " + utf8_from_wide(path.wstring()) + why_failed(err));
     return data;
 }
 
