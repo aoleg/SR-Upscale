@@ -58,6 +58,7 @@ public:
     const ColorHold* held() const { return hold_.get(); }
 
     float signal_share = 1.0f;  // how much of its signal the tiles run with (a LoRA always whole); not changed after the first tile
+    bool signal_light = false;  // and with which of its numbers: those for the lightness (AdapterInfo::light)
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};

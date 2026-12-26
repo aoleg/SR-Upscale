@@ -699,7 +699,8 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     res.encode_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job), job.signal_share);
+    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job), job.signal_share,
+                                 job.signal_light);
     dit_correct(e.buf.d_lq.as<float>(), e.buf.d_pred.as<float>(), t, e.buf.d_corr.as<float>(), lat_elems, s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.predict_ms = 1e3 * sw.seconds();
@@ -769,7 +770,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         const Size z = size(n);
         SRUP_CUDA(cudaStreamWaitEvent(A, ev[1], 0));
         SRUP_CUDA(cudaEventRecord(ev[2], A));
-        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job), job.signal_share);
+        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job), job.signal_share, job.signal_light);
         dit_correct(b.d_lq.as<float>(), b.d_pred.as<float>(), t, b.d_corr.as<float>(), z.lat_elems, A);
         SRUP_CUDA(cudaEventRecord(ev[3], A));
     };

@@ -166,6 +166,20 @@ Plane box(const Plane& in, int r) {
 }
 Plane soft(const Plane& in, int r) { return box(box(box(in, r), r), r); }
 
+// The highest value within r pixels, across and down.
+Plane widest(const Plane& in, int r) {
+    Plane mid(in.w, in.h), out(in.w, in.h);
+    rows(in.h, [&](int y) {
+        for (int x = 0; x < in.w; ++x) mid.row(y)[x] = *std::max_element(in.row(y) + std::max(0, x - r), in.row(y) + std::min(in.w, x + r + 1));
+    });
+    rows(in.h, [&](int y) {
+        double* d = out.row(y);
+        for (int k = std::max(0, y - r); k <= std::min(in.h - 1, y + r); ++k)
+            for (int x = 0; x < in.w; ++x) d[x] = std::max(d[x], mid.row(k)[x]);
+    });
+    return out;
+}
+
 Plane product(const Plane& p, const Plane& q) {
     Plane o(p.w, p.h);
     each(p.w, p.h, [&](size_t i) { o.v[i] = p.v[i] * q.v[i]; });
@@ -897,6 +911,50 @@ void hold_mean_light(const float* before, float* drawn, int w, int h) {
             lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
             srgb_from_lab(std::clamp(fy + off, 16.0f / 116.0f, 1.0f), a, b, p);
         }
+    });
+}
+
+void without_colours(std::vector<uint8_t>& px, int w, int h) {
+    rows(h, [&](int y) {
+        uint8_t* p = px.data() + static_cast<size_t>(y) * w * 3;
+        for (int x = 0; x < w; ++x, p += 3) {
+            float fy, a, b, grey[3];
+            lab_from_srgb(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, fy, a, b);
+            srgb_from_lab(fy, 0.0f, 0.0f, grey);
+            for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(unit(grey[c]) * 255.0f + 0.5f);
+        }
+    });
+}
+
+void take_lines(float* light, float* drawn, int w, int h) {
+    constexpr double kTones = 24;                    // what is broader than this stays as `drawn` has it
+    constexpr int kNear = 16, kReach = 28;           // where they disagree is told in this neighbourhood, and taken with this much around it
+    constexpr double kAgree = 5.5, kDisagree = 7.5;  // L*, the mean difference there: skin stays below, letters are above
+    constexpr int kColour = 12, kBorder = 6;
+    constexpr double kSoft = 30, kFrom = 2, kTo = 7;  // L*
+    hold_light(drawn, kTones, light, w, h);
+    Lab own = lab_of(drawn, w, h);
+    Plane to(w, h), off(w, h);
+    each(w, h, [&](size_t i) {
+        float fy, a, b;
+        lab_from_srgb(unit(light[i * 3]), unit(light[i * 3 + 1]), unit(light[i * 3 + 2]), fy, a, b);
+        to.v[i] = 116.0 * fy - 16.0, off.v[i] = std::abs(to.v[i] - own.l.v[i]);
+    });
+    Plane share = box(off, kNear);
+    each(w, h, [&](size_t i) { share.v[i] = fade(share.v[i], kAgree, kDisagree); });
+    if (*std::max_element(share.v.begin(), share.v.end()) <= 0) return;  // they agree
+    share = box(widest(share, kReach), kReach / 2);
+    // Two drawings of one blur do not put every border at the same place. Where their lightness differs, a colour goes with the
+    // lightness it had: in every neighbourhood a line through both (solve), read at the new lightness.
+    off = box(off, kBorder);
+    for (Plane* c : {&own.a, &own.b}) {
+        const Line l = solve(own.l, *c, kColour, kSoft);
+        each(w, h, [&](size_t i) { c->v[i] += share.v[i] * fade(off.v[i], kFrom, kTo) * (l.a.v[i] * to.v[i] + l.b.v[i] - c->v[i]); });
+    }
+    each(w, h, [&](size_t i) {
+        if (!(share.v[i] > 0)) return;  // stays as it is, bit for bit
+        const double l = own.l.v[i] + share.v[i] * (to.v[i] - own.l.v[i]);
+        srgb_from_lab(static_cast<float>((l + 16.0) / 116.0), static_cast<float>(own.a.v[i]), static_cast<float>(own.b.v[i]), drawn + i * 3);
     });
 }
 

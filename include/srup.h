@@ -774,8 +774,9 @@ typedef struct srup_adapter_info {
     /* What the adapter is for (srup_adapter_kind, told by its recipe) and the recipe's other numbers, for
        srup_adapter_make_fields (API version 6). SRUP_ADAPTER_TONE: changes.from, .to, .radius, lay.radius, color.from,
        color.to; SRUP_ADAPTER_RESTORE: curve.steps, guide.radius, .eps, .remainder, saturation; SRUP_ADAPTER_GUIDED and
-       SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] = 1: the photo is drawn anew
-       (srup_engine_draw_photo), [2]: tones.share, [3] = 1: the result is black-and-white, [4]: tones.sigma, [5]: draw.scale,
+       SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] > 0: the photo is drawn anew
+       (srup_engine_draw_photo; 2: the signal has numbers of its own for the lightness of a blurred print), [2]: tones.share,
+       [3] = 1: the result is black-and-white, [4]: tones.sigma, [5]: draw.scale,
        [6]: draw.least, [7]: draw.most; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
        rest 0. */
     int32_t kind;
@@ -980,7 +981,8 @@ typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
 /* Draws a photo anew with an adapter whose numbers[1] says so, enlarged and in tiles, and gives it back in its own size.
    A blurred print is first reduced to what it can show, where its grain is taken out, and then drawn once, at four times that
    size: as freely as the model can, whatever creativity is, and *gentle is 1 then, for the settings of its upscale (NULL: not
-   wanted); or, made black-and-white, with half of the adapter's strength. Of the others, one that gets colours (not numbers[3])
+   wanted); or, made black-and-white, with half of the adapter's strength. With numbers[1] = 2 it is drawn once more, from a grey
+   copy, and where the two disagree, at letters and badges, the lightness is that one's. Of the others, one that gets colours (not numbers[3])
    is drawn twice: numbers[5] times its size, the long side from numbers[6] to numbers[7], and then at about its own; one made
    black-and-white is drawn once, never smaller than it is. The broad tones stay, and the drawing makes the colours no stronger than they were painted.
    rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK. creativity: 0..8, how freely. The engine

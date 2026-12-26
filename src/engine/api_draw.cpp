@@ -71,9 +71,10 @@ struct Close {
 };
 
 // Draws the picture (8 bits, w x h) anew in tiles, freely as `timestep` says, with the part `strength` of the adapter. Its colours get
-// no stronger than those of `light`, and it stays as light: place by place (broad), or over all.
+// no stronger than those of `light`, and it stays as light: place by place (broad), or over all. lines: with the numbers that draw
+// the lightness alone.
 srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vector<uint8_t>& px, const std::vector<uint8_t>& light, int w, int h,
-                      float timestep, float strength, bool broad, Steps& steps, srup_cancel* cancel, std::vector<float>& drawn) {
+                      float timestep, float strength, bool broad, Steps& steps, srup_cancel* cancel, std::vector<float>& drawn, bool lines = false) {
     srup_job_settings s;
     srup_job_settings_init(&s);
     s.scale = 1;
@@ -90,7 +91,7 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
         job.reset(j);
     }
     image.reset();
-    job->job->signal_share = strength;
+    job->job->signal_share = strength, job->job->signal_light = lines;
     srup_run_options run;
     srup_run_options_init(&run);
     run.on_tile = on_tile, run.user = &steps;
@@ -107,7 +108,7 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
     for (size_t k = 0; k < before.size(); ++k) before[k] = light[k] / 255.0f;
     if (broad) hold_light(before.data(), i.numbers[4] * std::max(w, h) / i.first_long_side, drawn.data(), w, h);
     else hold_mean_light(before.data(), drawn.data(), w, h);
-    if (!(i.numbers[3] > 0)) hold_strength(before.data(), drawn.data(), w, h);
+    if (!(i.numbers[3] > 0) && !lines) hold_strength(before.data(), drawn.data(), w, h);
     return SRUP_OK;
 }
 
@@ -146,8 +147,17 @@ srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info
             for (size_t k = 0; k < small.size(); ++k) photo[k] = small[k] / 255.0f;
             resize_photo(photo.data(), w, h, 4 * w, 4 * h, px);
             w *= 4, h *= 4;
-            steps.total = tiles(w, h);
+            // Letters and badges: where they are blurred, the model takes their colours for something to draw and makes an emblem
+            // of a "C". Of a grey copy it draws what is there, so where the two drawings disagree the lightness is that one's.
+            const bool apart = !grey && i.numbers[1] > 1;
+            steps.total = tiles(w, h) * (apart ? 2 : 1);
             st = draw_once(e, i, px, px, w, h, times.at(grey ? 5 + creativity / 4 : 8), grey ? 0.5f : 1.0f, false, steps, cancel, drawn);
+            if (st == SRUP_OK && apart) {
+                without_colours(px, w, h);
+                std::vector<float> light;
+                st = draw_once(e, i, px, px, w, h, times.at(8), 1.0f, false, steps, cancel, light, true);
+                if (st == SRUP_OK) take_lines(light.data(), drawn.data(), w, h);
+            }
         } else {
             const double side = std::clamp(longest * i.numbers[5], double(i.numbers[6]), double(i.numbers[7]));
             size_at(width, height, grey ? std::max(side, longest) : side, w, h);

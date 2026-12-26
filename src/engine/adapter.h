@@ -91,6 +91,7 @@ struct AdapterInfo {
     AdapterForm form = AdapterForm::Lora;
     std::map<std::string, double> alphas;  // Lora: layer name -> alpha
     AdapterRecipe recipe;
+    bool light = false;                    // Signal: it brings the numbers for the lightness (kSignalLightModulation)
 };
 
 // The file is an adapter of a format, base model or recipe this version does not know or run (a file that is not an adapter,
@@ -103,9 +104,13 @@ public:
 // The two tensors of a signal, a row for each block.
 inline constexpr const char* kSignalModulation = "visual_modulation_table";
 inline constexpr const char* kSignalBias = "xattn_bias_table";
+// A signal that draws photos anew may bring two more: other numbers, for drawing the lightness of a blurred print from a grey
+// copy of it (api_draw.cpp). Everything else runs with the first two.
+inline constexpr const char* kSignalLightModulation = "light.visual_modulation_table";
+inline constexpr const char* kSignalLightBias = "light.xattn_bias_table";
 
 // Reads and checks the header: the form, the format, the base model, the recipe with every number in it, and that the
-// tensors are exactly the two halves of each layer in `alphas`, or a signal's two. Shapes are checked against the
+// tensors are exactly the two halves of each layer in `alphas`, or a signal's two (or four). Shapes are checked against the
 // transformer when the adapter is put beside it.
 AdapterInfo read_adapter_info(const SafeTensors& st);
 
