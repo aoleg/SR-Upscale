@@ -177,7 +177,7 @@ namespace srup_app
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
-        double overlap = 0.10;      // MinOverlap(tiling)..0.75, step 0.05; "tile_overlap" in the file (before 0.5.0 "overlap", 0.25 by default)
+        double overlap = 0.10;      // MinOverlap(tiling)..0.75, step 0.05; "tile_overlap" in the file (before 0.4.1 "overlap", 0.25 by default)
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
         // CPU threads for the work beside the GPU: the colour estimates of a picture (one model per thread) and the
         // viewer's redraw after a change of the operations (one tile per thread). Not in the dialog or the settings
