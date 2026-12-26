@@ -97,7 +97,7 @@ Tip: upscaled pictures embed the upscaling parameters, in all three output forma
 
 ## The knobs and buttons
 
-![The Upscale settings, with Restore colors on Auto](img/restore-colors.png)
+![The settings for stills, with Restore colors on Auto](img/restore-colors.png)
 
 - **Model:** the checkpoints found in the models folder, plus the commands Choose folder... and Download... at the bottom of the list. The line under it says what is loaded and how much GPU memory it takes.
 - **Eject** (top row): unloads the model and frees GPU and system memory. Press it again, or press Upscale, to load the model back. By default the model loads when you open the first picture, video or folder, not when the program starts, so that starting it leaves a busy graphics card alone. Settings > Advanced > Load the model on demand turns that off.
@@ -160,7 +160,7 @@ The gear at the top right.
 
 ![Settings, Models](img/settings-models.png)
 
-The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found, and a Download button for each official file that is missing, with the GPU memory it needs. TAEF1 is listed once it is in the VAE folder, or while Fast VAE is on and it is not. Scan again picks up files copied in while the app runs. Choose adapters lists the signals and styles you can download (see [Signals and styles](#signals-and-styles)).
+The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found. Download has the official files that are still missing, with the GPU memory each of them needs. TAEF1 is listed once it is in the VAE folder, or while Fast VAE is on and it is not. Scan again picks up files copied in while the app runs. Choose adapters lists the signals and styles you can download (see [Signals and styles](#signals-and-styles)).
 
 ### Output
 
