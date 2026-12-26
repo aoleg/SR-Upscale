@@ -19,6 +19,7 @@ namespace srup_app
         TouchUp touch;
         TouchKey key;
         std::wstring text, tones; // the key's: of all of it, and of its part that a coloring pass sees ("": nothing)
+        std::wstring whole;       // and of the sliders, which change the photo everywhere
     };
     using TouchStatePtr = std::shared_ptr<TouchState const>; // nullptr: nothing is done to the photo
     TouchStatePtr StateOf(TouchUp touch);
@@ -31,8 +32,11 @@ namespace srup_app
     public:
         // `input`: the engine's input before any edit, always the same one. Takes 12 bytes for each of its pixels while it measures.
         std::shared_ptr<srup_touch_measure const> Of(EngineApi const& api, srup_image const& input, EngineError& error);
+        // The same of the photo in float, 0..1, for the viewer before there is an input.
+        std::shared_ptr<srup_touch_measure const> Of(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error);
 
     private:
+        void Measure(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error);
         std::mutex m_lock;
         std::shared_ptr<srup_touch_measure const> m_measure;
     };

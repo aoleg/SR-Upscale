@@ -14,6 +14,7 @@ namespace srup_app
         auto s = std::make_shared<TouchState>();
         s->key = KeyOf(touch);
         s->text = s->key.Text();
+        s->whole = TouchKey{s->key.tones, s->key.colors, 0}.Text();
         if (s->key.tones) s->tones = TouchKey{s->key.tones, 0, 0}.Text().substr(0, 16);
         s->touch = std::move(touch);
         return s;
@@ -29,10 +30,22 @@ namespace srup_app
         uint8_t const* const bytes = api.srup_image_rgb8(&input);
         std::vector<float> rgb(size_t(w) * h * 3);
         for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = bytes[i] / 255.0f;
-        srup_touch_measure* made = nullptr;
-        error = CaptureError(api, api.srup_touch_measure_create(rgb.data(), w, h, &made));
-        if (error.Ok()) m_measure = {made, [destroy = api.srup_touch_measure_destroy](srup_touch_measure const* m) { destroy(const_cast<srup_touch_measure*>(m)); }};
+        Measure(api, rgb.data(), w, h, error);
         return m_measure;
+    }
+
+    std::shared_ptr<srup_touch_measure const> PhotoLight::Of(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        if (!m_measure) Measure(api, rgb, w, h, error);
+        return m_measure;
+    }
+
+    void PhotoLight::Measure(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error)
+    {
+        srup_touch_measure* made = nullptr;
+        error = CaptureError(api, api.srup_touch_measure_create(rgb, w, h, &made));
+        if (error.Ok()) m_measure = {made, [destroy = api.srup_touch_measure_destroy](srup_touch_measure const* m) { destroy(const_cast<srup_touch_measure*>(m)); }};
     }
 
     EngineError ApplyTouchTones(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& tones, float* rgb, int32_t w, int32_t h, ImagePlace const& place)

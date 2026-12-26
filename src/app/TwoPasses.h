@@ -29,7 +29,8 @@ namespace srup_app
 
     // The second pass's job, for a first pass that has every tile. `transformer`: the model's file; one without
     // kSecondTimestep takes Creativity 0. `view`, when given, gets the first result as the viewer shows it. Of an edited photo
-    // (EngineJob::Edited) the first result stays in float until the second pass's input is made of it.
+    // (EngineJob::Edited) the first result stays in float until the second pass's input is made of it. `like`: the second pass before a change
+    // of the photo's touch-up; it keeps that one's tiling, so that it can have its tiles (TileStore.h).
     std::shared_ptr<EngineJob> MakeSecondPass(std::shared_ptr<EngineJob> const& first, std::wstring const& transformer,
-                                              std::shared_ptr<ImagePyramid>* view, EngineError& error);
+                                              std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like = nullptr);
 }

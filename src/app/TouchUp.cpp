@@ -1075,6 +1075,23 @@ namespace srup_app
         return n;
     }
 
+    std::vector<PixelRect> HintsApart(TouchHints const* a, TouchHints const* b)
+    {
+        std::vector<PixelRect> apart;
+        bool const comparable = a && b && a->Input().w == b->Input().w && a->Input().h == b->Input().h;
+        auto const add = [&](TouchHints const* of, TouchHints const* other) {
+            if (!of) return;
+            for (TouchHints::Block const& one : of->Blocks())
+                if (!comparable || std::none_of(other->Blocks().begin(), other->Blocks().end(), [&](TouchHints::Block const& o) {
+                        return o.at == one.at && o.weight == one.weight && o.kept == one.kept;
+                    }))
+                    apart.push_back(one.at);
+        };
+        add(a, b);
+        add(b, a);
+        return apart;
+    }
+
     size_t TouchDrawn::Data::Memory() const
     {
         size_t n = 0;

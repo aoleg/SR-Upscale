@@ -72,11 +72,12 @@ namespace srup_app
     {
     public:
         // `first`: for the second pass of 16x (TwoPasses.h), the job whose result `image` was made of. `chooser`: says the
-        // tiling, instead of the settings.
+        // tiling, instead of the settings. `keepTiling`: not this time; it is to have the tiles of a job that was made before (TileStore.h).
         static std::shared_ptr<EngineJob> Create(EngineApi const& api, EngineImage image, srup_job_settings settings, EngineError& error,
-                                                 std::shared_ptr<EngineJob> first = nullptr, std::shared_ptr<TileChooser const> chooser = nullptr);
-        // The second pass until there is a first result to make it of: its grid, and no tile.
-        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error);
+                                                 std::shared_ptr<EngineJob> first = nullptr, std::shared_ptr<TileChooser const> chooser = nullptr,
+                                                 bool keepTiling = false);
+        // The second pass until there is a first result to make it of: its grid, and no tile. `like`: with the tiling of this one.
+        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr);
         ~EngineJob();
         EngineJob(EngineJob const&) = delete;
         EngineJob& operator=(EngineJob const&) = delete;
@@ -95,6 +96,12 @@ namespace srup_app
         bool Crowded() const { return m_crowded; }
         bool TileDone(int32_t index) const;
         int32_t TilesDone() const;
+        // A finished tile for another job, which holds the same memory; nullptr: not there. And one of another job, into a job that nobody
+        // uses yet: false when it is not the one that a run would make here.
+        std::shared_ptr<srup_tile const> ShareTile(int32_t index) const;
+        bool TakeTile(int32_t index, srup_tile const& tile);
+        uint64_t TileBytes(int32_t index) const;
+        uint64_t Id() const { return m_id; } // a number of its own: an address may come again
         EngineError Blend(srup_blend_options const& options, srup_cancel* cancel = nullptr) const;
         // The id of the adapter its tiles run with, "" without one. And the colours the result's are held at (srup_job_hold_colors),
         // for a painted picture: set right after Create. `tiles`: that adapter's, whose numbers say how; nullptr without one.
@@ -105,13 +112,14 @@ namespace srup_app
         // right after Create too; Hints: the ones set, or nullptr.
         EngineError HoldHints(std::shared_ptr<TouchHints const> hints);
         std::shared_ptr<TouchHints const> const& Hints() const { return m_hints; }
+        int32_t HoldReach() const { return m_holdReach; } // so many pixels around it a tile changes the colors held (srup_job_hold_colors); 0: none are
         // Whether something of the left pane changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
         // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
         bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
         void SetEdited(bool edited) { m_edited = edited; }
 
     private:
-        EngineJob(EngineApi const& api) : m_api(api) {}
+        EngineJob(EngineApi const& api);
         EngineApi const& m_api;
         EngineImage m_image; // the job copied it; kept for the PNG's metadata and the record's hash
         srup_job* m_job = nullptr;
@@ -123,6 +131,8 @@ namespace srup_app
         bool m_edited = false;
         std::string m_upscaleAdapter;
         std::shared_ptr<TouchHints const> m_hints;
+        int32_t m_holdReach = 0;
+        uint64_t m_id;
     };
 
     // The order of a preview run, changed while the run takes tiles from it (UI design 6.2: the engine asks for the

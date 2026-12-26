@@ -208,6 +208,9 @@ namespace srup_app
         std::vector<PixelRect> m_where;
     };
 
+    // Where the two are not the same: the places, in the job's input, of the blocks that only one of them has. nullptr: no hints.
+    std::vector<PixelRect> HintsApart(TouchHints const* a, TouchHints const* b);
+
     // The steps that can be undone, of one photo. S: the settings of the left pane, which all photos have in common.
     template <typename S>
     class TouchHistory

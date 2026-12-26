@@ -141,7 +141,7 @@ namespace srup_app
     }
 
     std::shared_ptr<EngineJob> MakeSecondPass(std::shared_ptr<EngineJob> const& first, std::wstring const& transformer,
-                                              std::shared_ptr<ImagePyramid>* view, EngineError& error)
+                                              std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like)
     {
         EngineApi const& api = first->Api();
         try
@@ -154,6 +154,7 @@ namespace srup_app
             js.creativity = 0;
             js.upscale_adapter[0] = 0; // a painted photo has its colours by now
             js.timestep = SecondTimestep(api, transformer);
+            if (like) js.tiling = like->Grid().tiling;
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             std::vector<uint8_t> rgb;
             // As the engine blends it: Color fix, Fidelity and Sharpen come once, at the end.
@@ -178,7 +179,7 @@ namespace srup_app
             }
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
             std::vector<uint8_t>().swap(rgb);
-            std::shared_ptr<EngineJob> job = input ? EngineJob::Create(api, input, js, error, first, first->Chooser()) : nullptr;
+            std::shared_ptr<EngineJob> job = input ? EngineJob::Create(api, input, js, error, first, first->Chooser(), like != nullptr) : nullptr;
             if (job) error = job->HoldHints(first->Hints()); // the first result has their colors; this pass may weaken them again
             return error.Ok() ? job : nullptr;
         }

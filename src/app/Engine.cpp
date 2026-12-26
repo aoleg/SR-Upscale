@@ -132,14 +132,21 @@ namespace srup_app
         Forget();
     }
 
+    EngineJob::EngineJob(EngineApi const& api) : m_api(api)
+    {
+        static std::atomic<uint64_t> last{0};
+        m_id = ++last;
+    }
+
     std::shared_ptr<EngineJob> EngineJob::Create(EngineApi const& api, EngineImage image, srup_job_settings settings, EngineError& error,
-                                                 std::shared_ptr<EngineJob> first, std::shared_ptr<TileChooser const> chooser)
+                                                 std::shared_ptr<EngineJob> first, std::shared_ptr<TileChooser const> chooser, bool keepTiling)
     {
         std::shared_ptr<EngineJob> job(new EngineJob(api));
         if (chooser)
         {
             job->m_decided = chooser->Decisions(); // before it is asked
-            settings.tiling = chooser->Choose(api.srup_image_width(image.get()), api.srup_image_height(image.get()), settings.scale, SRUP_TILING_AREA, &job->m_crowded);
+            if (!keepTiling)
+                settings.tiling = chooser->Choose(api.srup_image_width(image.get()), api.srup_image_height(image.get()), settings.scale, SRUP_TILING_AREA, &job->m_crowded);
         }
         error = CaptureError(api, api.srup_job_create(image.get(), &settings, &job->m_job));
         if (!error.Ok()) return {};
@@ -153,13 +160,13 @@ namespace srup_app
         return job;
     }
 
-    std::shared_ptr<EngineJob> EngineJob::Planned(std::shared_ptr<EngineJob> const& first, EngineError& error)
+    std::shared_ptr<EngineJob> EngineJob::Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like)
     {
         std::shared_ptr<EngineJob> job(new EngineJob(first->m_api));
         srup_grid const& g = first->m_grid;
         job->m_first = first;
         job->m_chooser = first->m_chooser;
-        srup_tiling const tiling = job->m_chooser ? job->m_chooser->Choose(g.output_width, g.output_height, 4) : g.tiling;
+        srup_tiling const tiling = like ? like->m_grid.tiling : job->m_chooser ? job->m_chooser->Choose(g.output_width, g.output_height, 4) : g.tiling;
         job->m_grid.size = sizeof(srup_grid);
         error = CaptureError(first->m_api, first->m_api.srup_grid_compute_ex(g.output_width, g.output_height, 4, g.overlap, tiling, &job->m_grid));
         return error.Ok() ? job : nullptr;
@@ -173,7 +180,9 @@ namespace srup_app
         hold.width = paint.width;
         hold.height = paint.height;
         if (tiles) hold.sigma = tiles->numbers[0], hold.gain = tiles->numbers[1];
-        return CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
+        EngineError const e = CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
+        if (e.Ok()) m_holdReach = int32_t(std::ceil(2.5f * hold.sigma)) + 32;
+        return e;
     }
 
     EngineError EngineJob::HoldHints(std::shared_ptr<TouchHints const> hints)
@@ -210,6 +219,23 @@ namespace srup_app
 
     bool EngineJob::TileDone(int32_t index) const { return m_job && m_api.srup_job_tile_done(m_job, index) != 0; }
     int32_t EngineJob::TilesDone() const { return m_job ? m_api.srup_job_tiles_done(m_job) : 0; }
+
+    std::shared_ptr<srup_tile const> EngineJob::ShareTile(int32_t index) const
+    {
+        srup_tile* tile = nullptr;
+        if (!TileDone(index) || m_api.srup_job_share_tile(m_job, index, &tile) != SRUP_OK) return nullptr;
+        return {tile, [destroy = m_api.srup_tile_destroy](srup_tile const* t) { destroy(const_cast<srup_tile*>(t)); }};
+    }
+
+    bool EngineJob::TakeTile(int32_t index, srup_tile const& tile) { return m_job && m_api.srup_job_take_tile(m_job, index, &tile) == SRUP_OK; }
+
+    uint64_t EngineJob::TileBytes(int32_t index) const
+    {
+        srup_tile_info info{};
+        info.size = sizeof(info);
+        if (m_api.srup_grid_tile(&m_grid, index, 0, &info) != SRUP_OK) return 0;
+        return uint64_t(info.output.width) * uint64_t(info.output.height) * 6;
+    }
 
     EngineError EngineJob::Blend(srup_blend_options const& options, srup_cancel* cancel) const
     {

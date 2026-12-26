@@ -26,6 +26,7 @@ namespace srup_app
         std::vector<uint8_t> bgra;           // w * h * 4
         std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
         bool due = false;                    // one of those that make the picture whole (MainWindow: m_patchesDue)
+        bool over = false;                   // where it has nothing (alpha 0), what is on screen stays
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the
@@ -34,6 +35,10 @@ namespace srup_app
     EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out,
                              srup_cancel* cancel = nullptr, bool withPlain = false);
 
+    // The union of `first` and `then` in rectangles that do not overlap, none with a side above `most`: what lies in `first` before the rest,
+    // each from the top down.
+    std::vector<srup_rect> Apart(std::vector<srup_rect> const& first, std::vector<srup_rect> const& then, int32_t most);
+
     // `out` (its x, y, w and h set by the caller) from a patch's `plain` pixels (w * h BGRA, rows `stride` bytes
     // apart): Restore colors applied, Sharpen not. The viewer's instant answer to a change of the colour settings,
     // at the size shown (fullWidth x fullHeight: the whole picture's, for a colorizer's chroma); the exact patches follow.
@@ -41,8 +46,18 @@ namespace srup_app
 
     // The part `region` of a source picture in `color`, whose chroma lies over that part: what the viewer shows where no
     // tile is computed yet. At the source's own size (a very large one at a reduced level's), with its reduced levels.
-    // `placed` is where the region lies in the picture returned; nullptr when it does not fit in memory.
-    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed);
+    // `placed` is where the region lies in the picture returned; nullptr when it does not fit in memory. `touch`: the photo's touch-up, laid on
+    // in the order of EditedInput (PhotoEdits.h), at the size of the picture returned; nullptr also when that is told to stop, or fails.
+    struct SourceTouch
+    {
+        EngineApi const* api = nullptr;
+        TouchStatePtr state;               // nullptr: none
+        std::shared_ptr<PhotoLight> light; // for its tones, ...
+        EngineImage input;                 // ... measured on this, the engine's input; nullptr, before there is one: on the source itself
+        StopAsked stop;
+    };
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed,
+                                              SourceTouch const& touch = {});
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.

@@ -187,6 +187,74 @@ namespace srup_app
         }
     }
 
+    std::vector<srup_rect> Apart(std::vector<srup_rect> const& first, std::vector<srup_rect> const& then, int32_t most)
+    {
+        std::vector<int32_t> xs, ys;
+        for (auto const* const group : {&first, &then})
+            for (srup_rect const& r : *group)
+                if (r.width > 0 && r.height > 0) xs.insert(xs.end(), {r.x, r.x + r.width}), ys.insert(ys.end(), {r.y, r.y + r.height});
+        for (auto* const at : {&xs, &ys})
+        {
+            std::sort(at->begin(), at->end());
+            at->erase(std::unique(at->begin(), at->end()), at->end());
+        }
+        if (xs.empty()) return {};
+        size_t const across = xs.size() - 1, down = ys.size() - 1;
+        auto const place = [](std::vector<int32_t> const& at, int32_t v) { return size_t(std::lower_bound(at.begin(), at.end(), v) - at.begin()); };
+        std::vector<uint8_t> group(across * down, 0); // 1: in `first`, 2: only in `then`
+        auto const mark = [&](std::vector<srup_rect> const& rects, uint8_t as) {
+            for (srup_rect const& r : rects)
+            {
+                if (r.width <= 0 || r.height <= 0) continue;
+                size_t const x0 = place(xs, r.x), x1 = place(xs, r.x + r.width), y1 = place(ys, r.y + r.height);
+                for (size_t y = place(ys, r.y); y < y1; ++y) std::fill(group.begin() + ptrdiff_t(y * across + x0), group.begin() + ptrdiff_t(y * across + x1), as);
+            }
+        };
+        mark(then, 2);
+        mark(first, 1);
+        std::vector<srup_rect> parts;
+        for (uint8_t const as : {uint8_t(1), uint8_t(2)})
+        {
+            std::vector<srup_rect> whole;
+            size_t above = 0; // the first of those that end where this row begins
+            for (size_t y = 0; y < down; ++y)
+            {
+                size_t const row = whole.size();
+                std::vector<srup_rect> going; // grown by this row
+                for (size_t x = 0; x < across; ++x)
+                {
+                    if (group[y * across + x] != as) continue;
+                    size_t const x0 = x;
+                    while (x + 1 < across && group[y * across + x + 1] == as) ++x;
+                    srup_rect r{xs[x0], ys[y], xs[x + 1] - xs[x0], ys[y + 1] - ys[y]};
+                    for (size_t i = above; i < row; ++i)
+                        if (whole[i].height > 0 && whole[i].x == r.x && whole[i].width == r.width && whole[i].y + whole[i].height == r.y)
+                        {
+                            r.y = whole[i].y;
+                            r.height += whole[i].height;
+                            whole[i].height = 0;
+                        }
+                    going.push_back(r);
+                }
+                whole.insert(whole.end(), going.begin(), going.end());
+                above = row;
+            }
+            for (srup_rect const& r : whole)
+            {
+                if (r.height <= 0) continue;
+                int32_t const nx = (r.width + most - 1) / most, ny = (r.height + most - 1) / most;
+                for (int32_t j = 0; j < ny; ++j)
+                    for (int32_t i = 0; i < nx; ++i)
+                    {
+                        auto const cut = [](int32_t n, int32_t of, int32_t at) { return int32_t(int64_t(n) * at / of); };
+                        int32_t const x0 = cut(r.width, nx, i), y0 = cut(r.height, ny, j);
+                        parts.push_back({r.x + x0, r.y + y0, cut(r.width, nx, i + 1) - x0, cut(r.height, ny, j + 1) - y0});
+                    }
+            }
+        }
+        return parts;
+    }
+
     EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& given, double reduction, AfterPatch& out, srup_cancel* cancel,
                              bool withPlain)
     {
@@ -290,7 +358,44 @@ namespace srup_app
         }
     }
 
-    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed)
+    namespace
+    {
+        // The touch-up and the color step on the photo, whole, as EditedInput has them: Recover tones, the touch-up's tones, the colors, the
+        // touch-up's colors; then Skin tones, which leaves its hints alone. false: told to stop, or it failed.
+        bool TouchPhoto(FloatImage& photo, ColorStep const& color, SourceTouch const& touch, TouchPlace const& at)
+        {
+            EngineApi const& api = *touch.api;
+            TouchUp const& t = touch.state->touch;
+            ImagePlace const all{0, 0, photo.w, photo.h};
+            EngineError error;
+            std::shared_ptr<srup_touch_measure const> light;
+            if (t.tones.Before())
+            {
+                light = touch.input ? touch.light->Of(api, *touch.input, error) : touch.light->Of(api, photo.px.data(), photo.w, photo.h, error);
+                if (!error.Ok()) return false;
+            }
+            if (Stopped(touch.stop)) return false; // while a slider moves, one after the other is asked for
+            ApplyToneStep(color.tone, photo.px.data(), photo.w, photo.h, all);
+            if (Stopped(touch.stop)) return false;
+            if (light) error = ApplyTouchTones(api, *light, t.tones, photo.px.data(), photo.w, photo.h);
+            if (!error.Ok() || Stopped(touch.stop)) return false;
+            ColorStep colors = color, skin;
+            colors.tone = {};
+            colors.skin = {};
+            ApplyColorStep(colors, photo.px.data(), photo.w, photo.h, all);
+            skin.skin = color.skin;
+            if (t.tones.After() || !t.actions.empty())
+            {
+                TouchedPicture made; // (Recolor strength is in the colors already)
+                if (!ApplyTouchColors(api, t, at, nullptr, 1, photo, made, touch.stop).Ok()) return false;
+                skin.hints = made.hints;
+            }
+            ApplyColorStep(skin, photo.px.data(), photo.w, photo.h, all);
+            return !Stopped(touch.stop);
+        }
+    }
+
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed, SourceTouch const& touch)
     {
         if (source.levels.empty() || region.w <= 0 || region.h <= 0) return nullptr;
         size_t level = 0;
@@ -306,6 +411,24 @@ namespace srup_app
             auto out = std::make_shared<ImagePyramid>();
             HostImage& d = out->levels.emplace_back();
             if (!d.Allocate(x1 - x0, y1 - y0)) return nullptr;
+            FloatImage touched;
+            if (touch.state)
+            {
+                touched.w = int32_t(d.w);
+                touched.h = int32_t(d.h);
+                touched.px.resize(size_t(d.w) * d.h * 3);
+                ParallelFor(touched.h, [&](int32_t from, int32_t to) {
+                    for (int32_t y = from; y < to; ++y)
+                    {
+                        uint8_t const* p = s.Row(y0 + uint32_t(y)) + size_t(x0) * 4;
+                        float* r = touched.Row(y);
+                        for (uint32_t x = 0; x < d.w; ++x)
+                            for (int c = 0; c < 3; ++c) r[x * 3 + c] = p[x * 4 + 2 - c] / 255.0f;
+                    }
+                });
+                TouchPlace const at{{x0 / fx, y0 / fy, d.w / fx, d.h / fy}, {source.Width(), source.Height()}, {d.w, d.h}};
+                if (!TouchPhoto(touched, color, touch, at)) return nullptr;
+            }
             constexpr uint32_t kBand = 512;
             for (uint32_t y = 0; y < d.h; y += kBand)
             {
@@ -313,16 +436,17 @@ namespace srup_app
                 band.y = y;
                 band.w = d.w;
                 band.h = std::min(kBand, d.h - y);
-                RecolorPlain(color, s.Row(y0 + y) + size_t(x0) * 4, s.stride, int32_t(d.w), int32_t(d.h), band);
+                if (!touch.state) RecolorPlain(color, s.Row(y0 + y) + size_t(x0) * 4, s.stride, int32_t(d.w), int32_t(d.h), band);
                 for (uint32_t i = 0; i < band.h; ++i)
                 {
                     uint8_t const* from = s.Row(y0 + y + i) + size_t(x0) * 4;
-                    uint8_t const* colored = band.bgra.data() + size_t(i) * d.w * 4;
+                    uint8_t const* colored = touch.state ? nullptr : band.bgra.data() + size_t(i) * d.w * 4;
+                    float const* rgb = touch.state ? touched.Row(int32_t(y + i)) : nullptr;
                     uint8_t* to = d.Row(y + i);
                     for (uint32_t x = 0; x < d.w; ++x)
                     {
                         uint8_t const a = from[x * 4 + 3]; // as transparent as the source
-                        for (int c = 0; c < 3; ++c) to[x * 4 + c] = std::min(colored[x * 4 + c], a);
+                        for (int c = 0; c < 3; ++c) to[x * 4 + c] = std::min(rgb ? ToByte(rgb[x * 3 + 2 - c]) : colored[x * 4 + c], a);
                         to[x * 4 + 3] = a;
                     }
                 }
