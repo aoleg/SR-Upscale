@@ -63,6 +63,7 @@ namespace winrt::SRUpscale::implementation
         StartEngine();
         StartForwarding();
         WatchTouchTest();
+        SetupTouchPanel();
     }
 
     void MainWindow::SetupWindow()
@@ -77,10 +78,11 @@ namespace winrt::SRUpscale::implementation
         if (auto presenter = m_appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
         {
             // Effective pixels; the presenter scales them with the monitor's DPI.
-            presenter.PreferredMinimumWidth(900);
+            presenter.PreferredMinimumWidth(kLeastWindow);
             presenter.PreferredMinimumHeight(600);
         }
         m_closingToken = m_appWindow.Closing([this](auto const&, auto const&) {
+            EndEdits();
             RememberPlacement();
             Ctx().Save();
         });
@@ -118,19 +120,18 @@ namespace winrt::SRUpscale::implementation
         for (NumberBox const& box : {FidelityValueBox(), SharpenValueBox(), KeepTintValueBox(), ContrastValueBox(), GrainValueBox(), ToneHighlightsValueBox(), ToneShadowsValueBox()})
             box.NumberFormatter(MakeValueFormatter(2));
 
-        // The divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
-        // interface; without it the divider still works with the ordinary arrow.
-        if (auto prot = PaneSplitter().try_as<IUIElementProtected>())
-            prot.ProtectedCursor(Microsoft::UI::Input::InputSystemCursor::Create(Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
-        // The Thumb marks pointer presses as handled, so the divider's own handlers listen for handled events too.
-        PaneSplitter().AddHandler(UIElement::PointerPressedEvent(),
-                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterPressed}), true);
-        PaneSplitter().AddHandler(UIElement::PointerMovedEvent(),
-                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterMoved}), true);
-        PaneSplitter().AddHandler(UIElement::PointerReleasedEvent(),
-                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterReleased}), true);
-        PaneSplitter().AddHandler(UIElement::PointerCaptureLostEvent(),
-                                  box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterCaptureLost}), true);
+        for (Primitives::Thumb const& splitter : {PaneSplitter(), TouchSplitter()})
+        {
+            // A divider shows the left-right resize cursor. ProtectedCursor is reachable through the element's protected
+            // interface; without it the divider still works with the ordinary arrow.
+            if (auto prot = splitter.try_as<IUIElementProtected>())
+                prot.ProtectedCursor(Microsoft::UI::Input::InputSystemCursor::Create(Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+            // The Thumb marks pointer presses as handled, so the divider's own handlers listen for handled events too.
+            splitter.AddHandler(UIElement::PointerPressedEvent(), box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterPressed}), true);
+            splitter.AddHandler(UIElement::PointerMovedEvent(), box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterMoved}), true);
+            splitter.AddHandler(UIElement::PointerReleasedEvent(), box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterReleased}), true);
+            splitter.AddHandler(UIElement::PointerCaptureLostEvent(), box_value(Input::PointerEventHandler{this, &MainWindow::OnSplitterCaptureLost}), true);
+        }
         OptionsPane().Loaded([weak = get_weak()](auto const&, auto const&) {
             if (auto self = weak.get()) self->ComputePaneMinimum();
         });
@@ -275,6 +276,12 @@ namespace winrt::SRUpscale::implementation
     // this once: a small model hardly changed a good colour photo, a signal repaints it.
     void MainWindow::RenewColorChoice()
     {
+        SettleSteps();
+        struct Renewed // nobody chose it: no step
+        {
+            MainWindow& w;
+            ~Renewed() { w.m_steps.Renew(w.CurrentStep()); }
+        } const renewed{*this};
         auto& o = Ctx().settings.options;
         o.colorModel = InstalledVersion(m_adapters->Entries(), o.colorModel);
         if (kOldColor || IsSignalOrStyle(o.colorModel)) return;
@@ -635,7 +642,7 @@ namespace winrt::SRUpscale::implementation
         else OnPostOptionsChanged();
     }
 
-    // ---- divider between the options pane and the viewer ----------------------------------------------------------
+    // ---- the dividers beside the viewer: of the options pane and of the Touch-up panel ------------------------------
 
     // The narrowest pane at which every drop-down in it shows its longest entry in full: the pane's width minus the
     // drop-down's width is the space around it, and the drop-down needs its longest text plus its own padding and arrow.
@@ -671,101 +678,110 @@ namespace winrt::SRUpscale::implementation
             double const comboNeed = widest + 12.0 + 38.0 + 2.0 + 4.0;
             need = std::max(need, pane - comboWidth + comboNeed);
         }
-        m_paneMin = std::max(300.0, std::ceil(need));
-        ApplyPaneWidth();
+        m_paneMin = std::max(kLeastPane, std::ceil(need));
+        ApplyPaneWidth(PaneOf(PaneSplitter()));
     }
 
-    double MainWindow::PaneMaximum()
+    MainWindow::SidePane MainWindow::PaneOf(IInspectable const& splitter)
     {
-        return std::max(m_paneMin, std::floor(0.30 * BodyGrid().ActualWidth()));
+        auto& s = Ctx().settings;
+        if (splitter == TouchSplitter()) return {TouchColumn(), TouchSplitter(), TouchSplitterLine(), PaneSide::Right, kLeastPane, &s.touch.paneWidth};
+        return {OptionsColumn(), PaneSplitter(), SplitterLine(), PaneSide::Left, m_paneMin, &s.optionsPaneWidth};
     }
+
+    double MainWindow::PaneMaximum(SidePane const& pane) { return MostPane(pane.least, BodyGrid().ActualWidth()); }
 
     // Applies the remembered width (0 = the default, which is the minimum), held between the minimum and 30 % of the
     // window. The remembered value itself is kept, so a window made larger again gets the wider pane back.
-    void MainWindow::ApplyPaneWidth()
+    void MainWindow::ApplyPaneWidth(SidePane const& pane)
     {
-        if (m_paneMin <= 0.0) return;
-        double const requested = Ctx().settings.optionsPaneWidth;
-        double const w = requested <= 0.0 ? m_paneMin : std::clamp(requested, m_paneMin, PaneMaximum());
-        if (std::fabs(OptionsColumn().Width().Value - w) > 0.25) OptionsColumn().Width(GridLengthHelper::FromPixels(w));
+        if (pane.least <= 0.0) return;
+        double const w = pane.side == PaneSide::Right && !TouchPanelOpen() ? 0.0 : PaneWidth(*pane.kept, pane.least, BodyGrid().ActualWidth());
+        if (std::fabs(pane.column.Width().Value - w) > 0.25) pane.column.Width(GridLengthHelper::FromPixels(w));
     }
 
-    void MainWindow::SetPaneWidth(double requested)
+    void MainWindow::SetPaneWidth(SidePane const& pane, double requested)
     {
-        double const w = std::clamp(requested, m_paneMin, PaneMaximum());
-        Ctx().settings.optionsPaneWidth = w <= m_paneMin + 0.5 ? 0.0 : w;
-        ApplyPaneWidth();
+        *pane.kept = PaneToKeep(requested, pane.least, BodyGrid().ActualWidth());
+        ApplyPaneWidth(pane);
     }
 
     void MainWindow::OnBodySizeChanged(IInspectable const&, SizeChangedEventArgs const&)
     {
-        ApplyPaneWidth();
+        for (auto const& splitter : {PaneSplitter(), TouchSplitter()}) ApplyPaneWidth(PaneOf(splitter));
+        // The buttons above just fit into the narrowest window since Touch-up is among them: the longest of their texts
+        // gives way there (its name and its tooltip have it).
+        DownloadModelsText().Visibility(!kOldColor && BodyGrid().ActualWidth() < kLeastWindow ? Visibility::Collapsed : Visibility::Visible);
     }
 
-    void MainWindow::OnSplitterPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    void MainWindow::OnSplitterPressed(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)
     {
         auto point = e.GetCurrentPoint(BodyGrid());
         if (!point.Properties().IsLeftButtonPressed()) return;
-        PaneSplitter().CapturePointer(e.Pointer()); // the Thumb has normally captured it already
+        SidePane const pane = PaneOf(sender);
+        pane.splitter.CapturePointer(e.Pointer()); // the Thumb has normally captured it already
         m_splitDragging = true;
         m_splitStartX = point.Position().X;
-        m_splitStartWidth = OptionsColumn().ActualWidth();
-        SplitterLine().Width(3);
-        PaneSplitter().Focus(FocusState::Pointer);
+        m_splitStartWidth = pane.column.ActualWidth();
+        pane.line.Width(3);
+        pane.splitter.Focus(FocusState::Pointer);
         e.Handled(true);
     }
 
-    void MainWindow::OnSplitterMoved(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    void MainWindow::OnSplitterMoved(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)
     {
         if (!m_splitDragging) return;
         double const x = e.GetCurrentPoint(BodyGrid()).Position().X;
-        SetPaneWidth(m_splitStartWidth + (x - m_splitStartX));
+        SidePane const pane = PaneOf(sender);
+        SetPaneWidth(pane, PaneMoved(pane.side, m_splitStartWidth, x - m_splitStartX));
         e.Handled(true);
     }
 
-    void MainWindow::OnSplitterReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    void MainWindow::OnSplitterReleased(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)
     {
         if (!m_splitDragging) return;
-        PaneSplitter().ReleasePointerCapture(e.Pointer());
+        PaneOf(sender).splitter.ReleasePointerCapture(e.Pointer());
         m_splitDragging = false;
         e.Handled(true);
     }
 
-    void MainWindow::OnSplitterCaptureLost(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    void MainWindow::OnSplitterCaptureLost(IInspectable const& sender, Input::PointerRoutedEventArgs const&)
     {
         m_splitDragging = false;
-        SplitterLine().Width(1);
+        PaneOf(sender).line.Width(1);
     }
 
-    void MainWindow::OnSplitterEntered(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    void MainWindow::OnSplitterEntered(IInspectable const& sender, Input::PointerRoutedEventArgs const&)
     {
-        SplitterLine().Width(3);
+        PaneOf(sender).line.Width(3);
     }
 
-    void MainWindow::OnSplitterExited(IInspectable const&, Input::PointerRoutedEventArgs const&)
+    void MainWindow::OnSplitterExited(IInspectable const& sender, Input::PointerRoutedEventArgs const&)
     {
-        if (!m_splitDragging) SplitterLine().Width(1);
+        if (!m_splitDragging) PaneOf(sender).line.Width(1);
     }
 
     // Left and Right move the divider by 16 effective pixels, Home and End go to the narrowest and widest pane.
-    void MainWindow::OnSplitterKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
+    void MainWindow::OnSplitterKeyDown(IInspectable const& sender, Input::KeyRoutedEventArgs const& e)
     {
         using Windows::System::VirtualKey;
-        double const w = OptionsColumn().ActualWidth();
+        SidePane const pane = PaneOf(sender);
+        double const w = pane.column.ActualWidth();
         switch (e.Key())
         {
-        case VirtualKey::Left: SetPaneWidth(w - 16.0); break;
-        case VirtualKey::Right: SetPaneWidth(w + 16.0); break;
-        case VirtualKey::Home: SetPaneWidth(m_paneMin); break;
-        case VirtualKey::End: SetPaneWidth(PaneMaximum()); break;
+        case VirtualKey::Left: SetPaneWidth(pane, PaneMoved(pane.side, w, -kPaneStep)); break;
+        case VirtualKey::Right: SetPaneWidth(pane, PaneMoved(pane.side, w, kPaneStep)); break;
+        case VirtualKey::Home: SetPaneWidth(pane, pane.least); break;
+        case VirtualKey::End: SetPaneWidth(pane, PaneMaximum(pane)); break;
         default: return;
         }
         e.Handled(true);
     }
 
-    void MainWindow::OnSplitterDoubleTapped(IInspectable const&, Input::DoubleTappedRoutedEventArgs const& e)
+    void MainWindow::OnSplitterDoubleTapped(IInspectable const& sender, Input::DoubleTappedRoutedEventArgs const& e)
     {
-        SetPaneWidth(m_paneMin);
+        SidePane const pane = PaneOf(sender);
+        SetPaneWidth(pane, pane.least);
         e.Handled(true);
     }
 
@@ -962,6 +978,7 @@ namespace winrt::SRUpscale::implementation
     winrt::fire_and_forget MainWindow::OpenSettings(bool downloads, bool video, std::optional<PageGroup> wanted)
     {
         if (m_settingsOpen) co_return;
+        EndEdits();
         m_settingsOpen = true;
         auto strong = get_strong();
         hstring failure;

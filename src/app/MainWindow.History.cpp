@@ -1,0 +1,242 @@
+// Undo and redo (Ctrl+Z, Ctrl+Y, the buttons of Touch-up): one list of steps for each photo (EditSteps.h), with the strokes and sliders of its
+// touch-up, and with the settings of the left pane among them as long as it is shown. All changes of a touch-up by the user come through here.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    namespace
+    {
+        bool LeftButtonDown() { return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0; }
+    }
+
+    SettingsStep MainWindow::CurrentStep() const
+    {
+        auto const& s = Ctx().settings;
+        return {s.options, s.overlap, s.tiling, s.model, s.vaePrecision, s.fastVae, s.flashAttention, s.int8Attention, s.int8Fused};
+    }
+
+    bool MainWindow::StepsHere()
+    {
+        QueueItem const* item = m_queue.Find(m_current);
+        return item && item->kind == ItemKind::Picture && !item->viewOnly;
+    }
+
+    // Another file is shown, or the same one again.
+    void MainWindow::OpenHistory(uint64_t id)
+    {
+        if (!m_steps.Show(id, StepsHere(), CurrentStep())) return;
+        if (m_stepTimer) m_stepTimer.Stop();
+        DropVersions();
+        UpdateTouchUi();
+    }
+
+    // The settings changed: a step of their own once they have been left alone for a moment, so that a drag of a slider is one.
+    void MainWindow::NoteStep()
+    {
+        if (m_closing) return;
+        if (m_steps.Note(CurrentStep())) StartStepTimer();
+        UpdateTouchUi(); // Undo is there at once, not half a second later
+    }
+
+    void MainWindow::StartStepTimer()
+    {
+        if (!m_stepTimer)
+        {
+            m_stepTimer = DispatcherQueue().CreateTimer();
+            m_stepTimer.Interval(std::chrono::milliseconds(500));
+            m_stepTimer.IsRepeating(false);
+            m_stepTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                auto self = weak.get();
+                if (!self) return;
+                if (LeftButtonDown()) self->StartStepTimer(); // a slider held still is still on its way
+                else self->SettleSteps();
+            });
+        }
+        m_stepTimer.Stop();
+        m_stepTimer.Start();
+    }
+
+    void MainWindow::SettleSteps()
+    {
+        SettleMoving();
+        if (m_stepTimer) m_stepTimer.Stop();
+        if (m_closing) return;
+        m_steps.Settle(CurrentStep());
+        UpdateTouchUi();
+    }
+
+    // One step back (-1) or forward (1).
+    void MainWindow::TakeStep(int32_t by)
+    {
+        if (m_gesture.Drawing()) // what was done last is the stroke under the pointer
+        {
+            if (by < 0) DropStroke();
+            return;
+        }
+        if (EditsOff() || m_settingsOpen) return;
+        SettleMoving();
+        EditSteps::Step const* const next = m_steps.Look(by, CurrentStep());
+        if (!next || (next->settings && m_scanPending)) return UpdateTouchUi(); // a model cannot be found during a scan
+        EditSteps::Step const step = *next;                                     // the list may change under it
+        if (step.settings) ApplyStep(by < 0 ? step.from : step.to);
+        else
+        {
+            PausePreview(TouchChange::Stroke);
+            if (!SetTouch(m_current, StateOf(by < 0 ? step.touchFrom : step.touchTo))) return;
+        }
+        m_steps.Took(by, CurrentStep()); // as they could be set: a model may be gone by now
+        UpdateTouchUi();
+    }
+
+    void MainWindow::ApplyStep(SettingsStep const step)
+    {
+        auto& s = Ctx().settings;
+        s.options = step.options;
+        if (!s.showFidelity) s.options.fidelity = 0; // hidden since
+        s.overlap = step.overlap;
+        s.tiling = step.tiling;
+        s.vaePrecision = step.vaePrecision;
+        s.fastVae = step.fastVae;
+        s.flashAttention = step.flashAttention;
+        s.int8Attention = step.int8Attention;
+        s.int8Fused = step.int8Fused;
+        LoadOptionsToUi();
+        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
+            if (SamePath(m_catalog.transformers[i].path, step.model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
+        CheckScaleForModel();
+        UpdateScaleButtons();
+        // Another VAE or precision: loaded again (nothing happens when the model is loaded as it is wanted).
+        if (!m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
+        Ctx().Save();
+        ReleaseColorizer();
+        UpdateViewerGeometry();
+        UpdateSizesText();
+        DropStaleJobs();
+        OnColorStepsChanged();
+        OnJobOptionsChanged();
+    }
+
+    // ---- changes of the touch-up -------------------------------------------------------------------------------
+
+    // Of the photo shown, as the user sees it: with a slider that is on its way.
+    TouchUp MainWindow::TouchSeen() const
+    {
+        if (m_touchMoving && m_touchMoving->item == m_current) return m_touchMoving->state ? m_touchMoving->state->touch : TouchUp{};
+        TouchStatePtr const now = TouchOf(m_current);
+        return now ? now->touch : TouchUp{};
+    }
+
+    // The one door for a change. `slider`: one that is still on its way, whose moves are one step; else a step at once. false: nothing has changed, or
+    // it may not.
+    bool MainWindow::EditTouch(TouchUp next, std::optional<StepName> slider)
+    {
+        if (EditsOff() || !StepsHere() || !FitsRecord(next.actions)) return false;
+        TouchStatePtr const before = TouchOf(m_current);
+        TouchUp const from = before ? before->touch : TouchUp{};
+        if (from == next) return false;
+        PausePreview(slider ? TouchChange::Slider : TouchChange::Stroke);
+        if (!SetTouch(m_current, StateOf(next))) return false;
+        if (slider)
+        {
+            m_steps.Moves(*slider, from, std::move(next), CurrentStep());
+            StartStepTimer();
+        }
+        else m_steps.Did(from, std::move(next), CurrentStep());
+        UpdateTouchUi();
+        return true;
+    }
+
+    // A slider moves: what it does is shown at once and on a small copy of the photo (ShowTouch). The upscale hears of it a moment after the last move.
+    void MainWindow::MoveTouch(TouchUp next, StepName slider)
+    {
+        if (EditsOff() || !StepsHere()) return;
+        if (m_touchMoving && (m_touchMoving->slider != slider || m_touchMoving->item != m_current)) SettleMoving();
+        if (slider != StepName::LastStrength) m_steps.CloseLast();
+        m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider};
+        ShowTouch();
+        if (!m_movingTimer)
+        {
+            m_movingTimer = DispatcherQueue().CreateTimer();
+            m_movingTimer.Interval(std::chrono::milliseconds(250));
+            m_movingTimer.IsRepeating(false);
+            m_movingTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                if (auto self = weak.get()) self->SettleMoving();
+            });
+        }
+        m_movingTimer.Stop();
+        m_movingTimer.Start();
+    }
+
+    void MainWindow::SettleMoving()
+    {
+        if (!m_touchMoving) return;
+        if (m_movingTimer) m_movingTimer.Stop();
+        MovingTouch const moved = *std::exchange(m_touchMoving, std::nullopt);
+        if (moved.item == m_current && EditTouch(moved.state ? moved.state->touch : TouchUp{}, moved.slider)) return;
+        ShowTouch(); // moved back to where it was
+    }
+
+    // The color or the strength of the last stroke, as long as nothing else was done. `moving`: by a slider.
+    bool MainWindow::ChangeLastTouch(LastChange const& change, bool moving)
+    {
+        if (!moving || (m_touchMoving && m_touchMoving->slider != StepName::LastStrength)) SettleMoving();
+        if (EditsOff() || !m_steps.LastOpen()) return false;
+        std::optional<TouchUp> next = ChangeLast(TouchSeen(), change);
+        if (!next) return false;
+        if (!moving) return EditTouch(std::move(*next));
+        MoveTouch(std::move(*next), StepName::LastStrength);
+        return true;
+    }
+
+    // Before a run, a dialog or the end: what the user has in hand is finished.
+    void MainWindow::EndEdits()
+    {
+        LeaveStroke();
+        SettleSteps();
+        m_steps.CloseLast();
+    }
+
+    // The photo is removed, or another picture is to have its number.
+    void MainWindow::ForgetTouch(uint64_t id)
+    {
+        if (m_stroke && m_stroke->item == id) DropStroke();
+        if (m_touchMoving && m_touchMoving->item == id) m_touchMoving.reset();
+        m_touchUps.erase(id);
+        m_touchResults.erase(id);
+        m_steps.Forget(id);
+    }
+
+    void MainWindow::ForgetTouches()
+    {
+        DropStroke();
+        m_touchMoving.reset();
+        m_touchUps.clear();
+        m_touchResults.clear();
+        m_steps.ForgetAll();
+    }
+
+    // ---- the keys ----------------------------------------------------------------------------------------------
+
+    // Text being edited keeps its own undo and redo.
+    void MainWindow::OnAcceleratorUndo(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
+        e.Handled(true);
+        TakeStep(-1);
+    }
+
+    void MainWindow::OnAcceleratorRedo(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
+        e.Handled(true);
+        TakeStep(1);
+    }
+}

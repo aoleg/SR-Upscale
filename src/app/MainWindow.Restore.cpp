@@ -96,7 +96,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             StopColoring();
             m_work.clear();
-            m_touchUps.clear();
+            ForgetTouches();
             m_sizeById.clear();
             m_current = 0;
         }
@@ -178,6 +178,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;
 
+        SettleSteps(); // a change made just before is a step of its own
         m_restoreUndo = CurrentStep();
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
@@ -359,7 +360,7 @@ namespace winrt::SRUpscale::implementation
         item->tileDone = item->tileCount = 0;
         StopColoringOf(id);
         m_work.erase(id);
-        m_touchUps.erase(id);
+        ForgetTouch(id);
         m_sizeById.erase(id);
         if (id == m_previewItem) StopPreview();
         // The row keeps its id but not its picture: the viewer decodes the new source instead of keeping the original.
@@ -371,7 +372,6 @@ namespace winrt::SRUpscale::implementation
         MessageBar().IsOpen(false);
         m_rowById.erase(id); // a new row, with the new file's name and folder
         RefreshQueueRows();
-        m_stepsItem = 0; // another picture under the same id: undo starts anew
         NewPicture();
         ShowItem(id);
         UpdateQueueSummary();

@@ -14,6 +14,7 @@
 #include "TouchTest.h"
 
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -79,17 +80,17 @@ namespace winrt::SRUpscale::implementation
 
     namespace
     {
-        // Both sides as the viewer has them, for a comparison with the saved result: width, height, then BGRA; 0 x 0: none.
-        void WriteViews(std::filesystem::path const& request, std::initializer_list<ImagePyramid const*> views)
+        // The viewer's pictures, for a comparison with the saved result: width, height, then BGRA; 0 x 0: none.
+        void WriteViews(std::filesystem::path const& request, std::initializer_list<HostImage const*> views)
         {
             std::string path;
             std::getline(std::ifstream(request), path);
             std::ofstream out(std::filesystem::path(path + ".new"), std::ios::binary);
-            for (ImagePyramid const* view : views)
+            for (HostImage const* view : views)
             {
-                uint32_t const size[2] = {view ? view->Width() : 0, view ? view->Height() : 0};
+                uint32_t const size[2] = {view ? view->w : 0, view ? view->h : 0};
                 out.write(reinterpret_cast<char const*>(size), sizeof(size));
-                for (uint32_t y = 0; y < size[1]; ++y) out.write(reinterpret_cast<char const*>(view->levels[0].Row(y)), std::streamsize(size[0]) * 4);
+                for (uint32_t y = 0; y < size[1]; ++y) out.write(reinterpret_cast<char const*>(view->Row(y)), std::streamsize(size[0]) * 4);
             }
             out.close();
             std::error_code none;
@@ -110,18 +111,57 @@ namespace winrt::SRUpscale::implementation
             std::error_code error;
             if (std::filesystem::path const request = std::filesystem::path(TouchTestPath()) += L".view"; self && std::filesystem::exists(request, error))
             {
-                WriteViews(request, {self->m_after.get(), self->m_standIn.lock().get()});
+                // Two as they are kept, After and StandIn, then all three as they are drawn, with the strokes that are laid over them.
+                auto const kept = [](auto const& picture) { return picture ? &picture->levels[0] : nullptr; };
+                auto const drawn = [&](ViewLayer layer, auto const& picture, SourceRect const& fills) {
+                    HostImage out;
+                    if (!picture) return out;
+                    HostImage const& from = picture->levels[0];
+                    if (!out.Allocate(from.w, from.h)) return HostImage();
+                    for (uint32_t y = 0; y < from.h; y += 256)
+                    {
+                        uint32_t const rows = std::min(256u, from.h - y);
+                        if (!self->PaintTouch(layer, *picture, fills, 0, {0, int32_t(y), int32_t(from.w), int32_t(rows)}, out.Row(y), out.stride))
+                            for (uint32_t r = y; r < y + rows; ++r) std::memcpy(out.Row(r), from.Row(r), out.stride);
+                    }
+                    return out;
+                };
+                SourceRect const all = self->m_after ? SourceRect{0, 0, double(self->m_after->levels[0].w), double(self->m_after->levels[0].h)} : SourceRect{};
+                HostImage const before = drawn(ViewLayer::Before, self->m_image, self->m_shownRegion), standIn = drawn(ViewLayer::StandIn, self->m_standIn, self->m_standInRegion),
+                                after = drawn(ViewLayer::After, self->m_after, all);
+                WriteViews(request, {kept(self->m_after), kept(self->m_standIn), &before, &standIn, &after});
                 TouchNote("the viewer's pictures are written");
             }
             auto const now = std::filesystem::last_write_time(TouchTestPath(), error);
-            if (!self || self->m_closing || error || now == written || self->InFlight(self->m_current)) return;
+            if (!self || error || now == written || self->EditsOff()) return;
             written = now;
             self->m_touchUps.insert_or_assign(self->m_current, self->TouchOf(self->m_current)); // from here on without the file's text
             TestText() = ReadTestFile();
             TouchNote("another touch-up");
-            self->SetTouch(self->m_current, self->TestTouch(self->m_current));
+            TouchStatePtr const touch = self->TestTouch(self->m_current);
+            self->EditTouch(touch ? touch->touch : TouchUp{});
         });
         m_touchTestTimer.Start();
+    }
+
+    // WinUI does not listen to mouse messages that a program posts to the window. In a test they reach the tools, as the pointer does.
+    bool MainWindow::TestPointer(UINT msg, WPARAM keys, POINT screen)
+    {
+        if (TouchTestPath().empty() || !m_image) return false;
+        auto const point = XamlPointFromScreen(screen);
+        auto const origin = ViewerPanel().TransformToVisual(nullptr).TransformPoint({0, 0});
+        PointerNow p;
+        p.id = 1;
+        p.at = {(point.X - origin.X) * ViewerPanel().CompositionScaleX(), (point.Y - origin.Y) * ViewerPanel().CompositionScaleY()};
+        p.left = (keys & MK_LBUTTON) && msg != WM_LBUTTONUP;
+        p.ctrl = (keys & MK_CONTROL) != 0;
+        p.ms = GetTickCount64();
+        bool taken = false;
+        if (msg == WM_LBUTTONDOWN) taken = ToolPressed(p) == ToolGesture::Do::Nothing;
+        else if (msg == WM_LBUTTONUP) taken = ToolReleased(p);
+        else taken = ToolMoved(p);
+        UpdateToolPointer();
+        return taken;
     }
 
     // How the picture follows a change of the touch-up, for tests of the window: into the log, with the time.
@@ -143,9 +183,8 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The touch-up's part of a job's key.
-    std::wstring MainWindow::TouchPart(uint64_t id, UpscaleOptions const& o) const
+    std::wstring MainWindow::TouchPart(TouchStatePtr const& touch, UpscaleOptions const& o) const
     {
-        TouchStatePtr const touch = TouchOf(id);
         if (!touch) return {};
         std::wstring key = L"|touch " + touch->text;
         if (int32_t const strength = StrengthInside(touch, o); strength >= 0) key += L"," + std::to_wstring(strength);
@@ -162,13 +201,23 @@ namespace winrt::SRUpscale::implementation
         w.key = w.base + TouchPart(id, o);
     }
 
-    // The user has made a stroke, moved a slider, or taken something back (nullptr: all of it). Not while the photo is in a run.
-    void MainWindow::SetTouch(uint64_t id, TouchStatePtr touch)
+    // The user has made a stroke, moved a slider, or taken something back (nullptr: all of it): from EditTouch and TakeStep alone, which keep the
+    // steps. Not during a run.
+    bool MainWindow::SetTouch(uint64_t id, TouchStatePtr touch)
     {
-        if (kOldColor || m_closing || InFlight(id)) return;
+        if (kOldColor || EditsOff()) return false;
         bool const same = SameTouch(TouchOf(id), touch);
         m_touchUps.insert_or_assign(id, std::move(touch));
         if (!same) TouchChanged(id);
+        return true;
+    }
+
+    // Whether the photo's last result has another touch-up than it has now: then Upscale takes it up again by itself.
+    bool MainWindow::TouchToRun(QueueItem const& item) const
+    {
+        if (item.kind != ItemKind::Picture || item.viewOnly) return false;
+        auto const it = m_touchResults.find(item.id);
+        return !SameTouch(TouchOf(item.id), it == m_touchResults.end() ? nullptr : it->second.last);
     }
 
     // Another touch-up, with the settings as they are. The upscale there is stays, and does not become an earlier version: HealJob makes a job

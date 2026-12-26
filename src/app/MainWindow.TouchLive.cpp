@@ -1,0 +1,414 @@
+// Touch-up in the viewer: what the user draws is on screen at once, and stays there until the upscale has it.
+//
+// The pictures in the viewer (the photo, the edited photo where no tile is there yet, the upscale) are never written into. TouchShow knows which
+// strokes each of them has in its pixels already and which it is to show; the difference is laid on when a part of a picture goes to the graphics
+// card (ViewRenderer::SetPaint). So a tile brings its pixels and what was drawn into them in one go, and nothing is ever seen twice.
+//
+//   The stroke under the pointer: drawn on the UI thread, once for each frame, for the part in view at the resolution of the screen (m_live).
+//   All strokes, exactly: on one worker thread, at the size of the job's input (DrawLayers); the job takes them from there (LayersFor).
+//   A slider of the whole photo: the photo is shown instead of the upscale, small while the slider moves (SyncAfterSource, ShowTouch).
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+
+#include <cmath>
+
+using namespace winrt;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    namespace
+    {
+        // (The viewer has no picture without a level.)
+        PixelSize SizeOf(ImagePyramid const& picture) { return {picture.levels[0].w, picture.levels[0].h}; }
+        SourceRect AllOf(ImagePyramid const& picture) { return {0, 0, double(picture.levels[0].w), double(picture.levels[0].h)}; }
+        bool SameRect(SourceRect const& a, SourceRect const& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+    }
+
+    // ---- the pictures ------------------------------------------------------------------------------------------
+
+    void MainWindow::SetupTouchView()
+    {
+        m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
+            return PaintTouch(layer, picture, fills, level, at, to, stride);
+        });
+        m_layersWorker = std::make_unique<SerialWorker>();
+        m_touchShow.Hints(Ctx().settings.touch.showHints);
+    }
+
+    // For the renderer, during a drawing, on several of its threads: nothing here changes meanwhile.
+    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) const
+    {
+        if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
+        HostImage const& from = picture.levels[size_t(level)];
+        PixelSize const photo = SizeOf(*m_image);
+        // Where a hint is taken away its place gets the color of the photo, or of the edited photo, which has a signal's.
+        ImagePyramid const& plain = m_standIn && !m_standInFirst ? *m_standIn : *m_image;
+        SourceRect const& plainFills = m_standIn && !m_standInFirst ? m_standInRegion : m_shownRegion;
+        auto const under = [&](TouchPlace const& place, PixelRect const& r, std::vector<uint8_t>& bgra) {
+            return PictureAt(plain, plainFills, m_shownRegion, photo, place, r, bgra);
+        };
+        return m_touchShow.Paint(layer, LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), {from.w, from.h}), at,
+                                 {from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride}, to, stride, under);
+    }
+
+    // Something else is to be drawn on this part of the photo.
+    void MainWindow::RepaintTouch(SourceRect const& changed)
+    {
+        if (changed.w <= 0 || changed.h <= 0 || !m_image || !m_renderer) return;
+        PixelSize const photo = SizeOf(*m_image);
+        auto const repaint = [&](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills) {
+            m_renderer->Repaint(layer, PixelsAt(LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), SizeOf(picture)), changed));
+        };
+        repaint(ViewLayer::Before, *m_image, m_shownRegion);
+        if (m_standIn) repaint(ViewLayer::StandIn, *m_standIn, m_standInRegion);
+        if (m_after) repaint(ViewLayer::After, *m_after, AllOf(*m_after));
+        RequestRender();
+    }
+
+    // Another photo, or none.
+    void MainWindow::ClearTouchView()
+    {
+        m_touchShow.Clear();
+        m_shownRegion = {};
+        m_inputPixel = 1;
+        if (m_afterSourceStop) *m_afterSourceStop = true;
+        m_afterSourceKey.clear();
+        m_afterSourcePlace.clear();
+        m_smallStandIns.Drop();
+        SetStandIn(nullptr, {});
+        if (m_layersAsked.stop) *m_layersAsked.stop = true;
+        uint64_t const number = m_layersAsked.number;
+        m_layersAsked = {};
+        m_layersAsked.number = *m_layersNewest = number + 1;
+        if (m_layersWorker) m_layersWorker->Post([layers = m_layers] { *layers = TouchLayers(); }); // the memory
+    }
+
+    // The part of the photo that is in the viewer, and how large a pixel of the job's input is on it.
+    void MainWindow::PlaceTouch(SourceRect const& region, PixelSize input)
+    {
+        m_shownRegion = region;
+        m_inputPixel = input.w && input.h && region.w > 0 && region.h > 0 ? std::sqrt(region.w * region.h / (double(input.w) * input.h)) : 1;
+        if (m_image) m_touchShow.Place(region, SizeOf(*m_image)); // (all of it is drawn anew in any case: ViewRenderer::SetGeometry)
+    }
+
+    ViewPlace MainWindow::PhotoPlace() const { return {m_shownRegion, m_inputPixel, m_view}; }
+
+    // What the "after" side shows where the upscale has nothing. `tones`: the sliders of the touch-up in it. `first`: it is the result of a first
+    // pass, which has the strokes already.
+    void MainWindow::SetStandIn(std::shared_ptr<ImagePyramid const> picture, SourceRect const& region, std::wstring tones, bool first)
+    {
+        if (!m_renderer) return;
+        m_standInTones = std::move(tones);
+        if (picture == m_standIn && first == m_standInFirst && (!picture || SameRect(region, m_standInRegion))) return;
+        m_standIn = std::move(picture);
+        m_standInRegion = region;
+        m_standInFirst = first;
+        auto const work = m_work.find(m_current);
+        m_touchShow.StandInIs(first && work != m_work.end() ? DrawnIn(work->second) : TouchDrawn{});
+        m_renderer->SetAfterSource(m_standIn, region);
+        UpdateShowAfter();
+        RequestRender();
+    }
+
+    // The strokes in the tiles of a version.
+    TouchDrawn MainWindow::DrawnIn(Version const& v) { return v.touchPicture ? v.touchPicture->drawn : TouchDrawn{}; }
+
+    // Once every tile is there and on screen, the upscaled side is of one state of the strokes: exactly that of its job.
+    void MainWindow::AfterSettles()
+    {
+        if (!m_after || m_patchesDue != 0 || !m_afterStale.empty()) return;
+        auto const it = m_work.find(m_current);
+        if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
+        EngineJob const& job = *it->second.job;
+        if (job.Id() != m_afterJobId || job.Id() == m_afterSettled || job.TilesDone() != job.Grid().tile_count) return;
+        m_afterSettled = job.Id();
+        m_touchShow.AfterIs(DrawnIn(it->second), SizeOf(*m_after));
+    }
+
+    // The upscaled side is hidden for as long as its photo had other sliders than are set now; from the moment on when there is something else to
+    // show.
+    void MainWindow::UpdateShowAfter()
+    {
+        if (!m_renderer) return;
+        TouchStatePtr const touch = ShownTouch();
+        bool const show = !m_after || m_afterTones == (touch ? touch->whole : std::wstring()) || m_standInTones == m_afterTones;
+        if (show == m_afterShown) return;
+        m_afterShown = show;
+        m_renderer->ShowAfter(show);
+        RequestRender();
+    }
+
+    // ---- the exact strokes -------------------------------------------------------------------------------------
+
+    // The touch-up on screen: with a slider that is on its way.
+    TouchStatePtr MainWindow::ShownTouch() const { return m_touchMoving && m_touchMoving->item == m_current ? m_touchMoving->state : TouchOf(m_current); }
+
+    // Where the job's input lies on the photo; also before there is a job. (In Auto the photo's measure can change the size.)
+    TouchPlace MainWindow::InputPlace() const
+    {
+        EngineApi const& api = Ctx().engine;
+        if (auto const it = m_work.find(m_current); it != m_work.end() && it->second.input && it->second.source && it->second.base == JobKeyBase(m_current))
+        {
+            ItemWork const& w = it->second;
+            return PlaceOf(api, SourceOf(api, w.source, w.input, w.options, w.measures, w.alpha));
+        }
+        PixelSize const photo = SizeOf(*m_image);
+        InputPlan const plan = PlanInput(photo, StillOptions(m_current));
+        if (plan.input.w && plan.input.h) return {plan.region, photo, plan.input};
+        return {AllOf(*m_image), photo, photo}; // too small for Auto: it is only looked at
+    }
+
+    // Has the strokes of the photo shown drawn, unless they are, or are being drawn. Asked at every refresh.
+    void MainWindow::DrawLayers()
+    {
+        if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return; // TouchShow has nothing then
+        TouchStatePtr const touch = ShownTouch();
+        uint64_t const local = touch ? touch->key.local : 0, strokes = m_touchShow.LastStroke();
+        bool const known = m_layersAsked.item == m_current && m_layersAsked.local == local && m_layersAsked.strokes == strokes;
+        if (known && !local) return;
+        TouchPlace const place = local ? InputPlace() : TouchPlace{};
+        if (known && place == m_layersAsked.place) return;
+
+        // Never stopped because another stroke has come: after that all of them would have to be drawn anew.
+        bool const elsewhere = m_layersAsked.item != m_current || !(m_layersAsked.place == place);
+        if (elsewhere && local && m_layersAsked.stop) *m_layersAsked.stop = true;
+        LayersAsked next;
+        next.item = m_current;
+        next.number = m_layersAsked.number + 1;
+        next.strokes = strokes;
+        next.local = local;
+        next.place = place;
+        *m_layersNewest = next.number;
+        if (!local)
+        {
+            next.stop = m_layersAsked.stop;
+            next.place = m_layersAsked.place;
+            m_layersAsked = std::move(next);
+            RepaintTouch(m_touchShow.Now({}, strokes));
+            return;
+        }
+        next.stop = elsewhere || !m_layersAsked.stop ? std::make_shared<std::atomic<bool>>(false) : m_layersAsked.stop;
+        next.needed = std::make_shared<std::atomic<bool>>(false);
+        auto const promise = std::make_shared<std::promise<TouchDrawn>>();
+        next.drawn = promise->get_future().share();
+        m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), layers = m_layers, newest = m_layersNewest, id = m_current, number = next.number,
+                              strokes, touch, place, stop = next.stop, needed = next.needed, promise] {
+            // (Who waits for one that is left out hears of it from the promise.)
+            if (*stop || (newest->load() != number && !*needed)) return;
+            try
+            {
+                layers->Set(touch->touch.actions, place, [stop] { return stop->load(); });
+                if (*stop) return;
+                TouchDrawn const drawn = layers->Now();
+                // First the viewer, then the job: no tile of it is on screen before this.
+                dispatcher.TryEnqueue([weak, id, number, strokes, drawn] {
+                    if (auto self = weak.get()) self->OnLayersDrawn(id, number, strokes, drawn);
+                });
+                promise->set_value(drawn);
+            }
+            catch (std::bad_alloc const&) // the photo is shown without them; the job tells of it
+            {
+            }
+        });
+        m_layersAsked = std::move(next);
+    }
+
+    void MainWindow::OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, TouchDrawn const& drawn)
+    {
+        if (m_closing || id != m_current || m_layersAsked.item != id || m_layersAsked.number != number) return;
+        RepaintTouch(m_touchShow.Now(drawn, strokes));
+        TouchNote("the strokes are drawn exactly");
+    }
+
+    // The strokes of `touch` for its job, when they are those of the viewer.
+    std::shared_future<TouchDrawn> MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch)
+    {
+        if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.needed) return {};
+        *m_layersAsked.needed = true;
+        return m_layersAsked.drawn;
+    }
+
+    // ---- a slider on its way -----------------------------------------------------------------------------------
+
+    void MainWindow::ShowTouch()
+    {
+        DrawLayers(); // the strength of the last stroke
+        SyncAfterSource();
+        UpdateShowAfter();
+        UpdateTouchUi();
+    }
+
+    // ---- the stroke under the pointer --------------------------------------------------------------------------
+
+    // The part in view, two pixels of the screen more on each side, as fine as the screen; finer than the job's input would be of no use.
+    TouchPlace MainWindow::LivePlace() const
+    {
+        ViewPlace const p = PhotoPlace();
+        SourceRect const& all = p.region;
+        ViewPoint const a = PhotoAt(p, {-2, -2}), b = PhotoAt(p, {m_view.viewW + 2, m_view.viewH + 2});
+        double const x0 = std::clamp(a.x, all.x, all.x + all.w), x1 = std::clamp(b.x, all.x, all.x + all.w);
+        double const y0 = std::clamp(a.y, all.y, all.y + all.h), y1 = std::clamp(b.y, all.y, all.y + all.h);
+        double const fine = std::min({1 / p.inputPixel, p.Across(), p.Down()});
+        auto const pixels = [&](double length) { return uint32_t(std::max(1.0, std::ceil(length * fine))); };
+        return {{x0, y0, std::max(x1 - x0, 1e-3), std::max(y1 - y0, 1e-3)}, SizeOf(*m_image), {pixels(x1 - x0), pixels(y1 - y0)}};
+    }
+
+    void MainWindow::BeginStroke(ViewPoint at)
+    {
+        ViewTool const tool = ActiveTool();
+        ViewPlace const place = PhotoPlace();
+        if (!Draws(tool) || !m_image || !place.Ok()) return;
+        SettleMoving();
+        StopPreview(); // the tiles it has stay
+        TouchPanel const& values = Ctx().settings.touch;
+        bool const tones = tool == ViewTool::Dodge || tool == ViewTool::Burn;
+        StrokeNow s;
+        s.item = m_current;
+        s.style.tool = tool == ViewTool::Brush ? TouchTool::Brush : tool == ViewTool::Eraser ? TouchTool::Eraser : tool == ViewTool::Dodge ? TouchTool::Dodge : TouchTool::Burn;
+        if (tool == ViewTool::Brush) s.style.a = values.color.a, s.style.b = values.color.b;
+        s.style.strength = uint8_t(tones ? values.toneStrength : tool == ViewTool::Brush ? values.strength : 100);
+        s.style.feather = uint8_t(tones ? values.toneFeather : values.feather);
+        s.style.radius = RadiusFor(place, values.size, ViewerPanel().CompositionScaleX());
+        m_stroke = std::move(s);
+        AddStrokePoint(at);
+    }
+
+    void MainWindow::AddStrokePoint(ViewPoint at)
+    {
+        if (!m_stroke) return;
+        TouchPoint const p = TouchPointAt(PhotoPlace(), at);
+        if (!m_stroke->points.empty() && m_stroke->points.back() == p) return;
+        m_stroke->points.push_back(p);
+        m_stroke->last = at;
+        RequestRender(); // all that have come by then are drawn together
+    }
+
+    // Before each frame.
+    void MainWindow::DrawStroke()
+    {
+        if (!m_stroke) return;
+        StrokeNow& s = *m_stroke;
+        try
+        {
+            TouchPlace const place = LivePlace();
+            bool const anew = !m_live.Drawing() || !(place == s.place);
+            if (anew)
+            {
+                m_live = TouchLayers();
+                m_live.Set({}, place);
+                TouchAction style = s.style;
+                if (style.tool == TouchTool::Eraser) style.tool = TouchTool::Brush, style.a = style.b = 0; // on nothing: how much it takes away (TouchLive.h)
+                m_live.Begin(style);
+                s.place = place;
+                s.drawn = 0;
+            }
+            if (s.drawn == s.points.size()) return;
+            PixelRect changed;
+            for (; s.drawn < s.points.size(); ++s.drawn)
+            {
+                PixelRect const r = m_live.Extend(s.points[s.drawn]);
+                if (r.w <= 0 || r.h <= 0) continue;
+                if (changed.w <= 0)
+                {
+                    changed = r;
+                    continue;
+                }
+                int32_t const x1 = std::max(changed.x + changed.w, r.x + r.w), y1 = std::max(changed.y + changed.h, r.y + r.h);
+                changed.x = std::min(changed.x, r.x);
+                changed.y = std::min(changed.y, r.y);
+                changed.w = x1 - changed.x;
+                changed.h = y1 - changed.y;
+            }
+            if (changed.w > 0 || anew) RepaintTouch(m_touchShow.Stroke(m_live.Now(), s.style.tool, anew ? PixelRect{} : changed));
+        }
+        catch (std::bad_alloc const&)
+        {
+            DropStroke();
+        }
+    }
+
+    // The pointer has gone up, or something else ends the stroke: it is one more action of the photo.
+    void MainWindow::EndStroke()
+    {
+        DrawStroke(); // the points that no frame has shown yet
+        if (!m_stroke) return;
+        StrokeNow s = std::move(*m_stroke);
+        m_stroke.reset();
+        TouchActionPtr const thinned = m_live.Drawing() ? m_live.End() : nullptr; // without the points that say nothing new
+        m_live = TouchLayers();
+        TouchActionPtr action;
+        if (thinned)
+        {
+            s.style.points = thinned->points;
+            action = MakeAction(std::move(s.style));
+        }
+        m_touchShow.StrokeEnds(); // it stays on top until it is drawn exactly
+        TouchNote("a stroke has ended");
+        if (action && s.item == m_current)
+        {
+            // Its tiles first, from the pointer on.
+            double const z = m_view.zoom * m_shownReduction;
+            m_previewFocusX = (s.last.x - m_view.ox) / z;
+            m_previewFocusY = (s.last.y - m_view.oy) / z;
+            m_previewFocusSet = true;
+            TouchUp next = TouchSeen();
+            next.actions.push_back(action);
+            bool const fits = FitsRecord(next.actions);
+            if (EditTouch(std::move(next)))
+            {
+                UpdateToolPointer();
+                return;
+            }
+            if (!fits) ShowMessage(Str(L"MsgTouchUpFull"), Microsoft::UI::Xaml::Controls::InfoBarSeverity::Warning);
+        }
+        DrawLayers(); // without it
+        RequestPreview();
+        UpdateToolPointer();
+    }
+
+    // It is taken back: no step, as if it had not been.
+    void MainWindow::DropStroke()
+    {
+        m_gesture.Escape();
+        if (!m_stroke) return;
+        m_stroke.reset();
+        m_live = TouchLayers();
+        RepaintTouch(m_touchShow.StrokeDropped());
+        RequestPreview();
+        UpdateToolPointer();
+    }
+
+    // The photo, the view or the run is to be another: it ends here, as if the pointer had gone up.
+    void MainWindow::LeaveStroke()
+    {
+        if (m_gesture.Leave().first == ToolGesture::Do::End || m_stroke) EndStroke();
+    }
+
+    // ---- the pause before the tiles ----------------------------------------------------------------------------
+
+    // After a change of the touch-up the tiles wait a moment: another one may follow.
+    void MainWindow::PausePreview(TouchChange how)
+    {
+        srup_grid grid{}, first{};
+        grid.size = sizeof(grid);
+        bool const onePass = CurrentGrid(grid, &first) && (first.tile_count ? first : grid).tiling == SRUP_TILING_WHOLE;
+        m_previewNotBefore = std::chrono::steady_clock::now() + TouchPause(how, onePass);
+    }
+
+    // Asked when there are tiles to compute: true when they are to wait. Then they are asked for again by themselves.
+    bool MainWindow::PreviewPaused()
+    {
+        if (!m_gesture.Drawing())
+        {
+            auto const left = TimeLeft(std::chrono::steady_clock::now(), m_previewNotBefore);
+            if (left.count() <= 0) return false;
+            StopPreview();
+            StartPreviewTimer(left);
+        }
+        m_previewDue = true;
+        return true;
+    }
+}

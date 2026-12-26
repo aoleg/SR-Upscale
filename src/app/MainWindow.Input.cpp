@@ -81,6 +81,15 @@ namespace winrt::SRUpscale::implementation
             if (self->LegacyWheel(screen, GET_WHEEL_DELTA_WPARAM(wp), msg == WM_MOUSEHWHEEL)) return 0;
             break;
         }
+        case WM_LBUTTONDOWN:
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONUP:
+        {
+            POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hwnd, &screen);
+            if (self->TestPointer(msg, wp, screen)) return 0;
+            break;
+        }
         case WM_RBUTTONUP:
         {
             POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};

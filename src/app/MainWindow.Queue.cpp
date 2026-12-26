@@ -235,7 +235,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             StopColoring();
             m_work.clear(); // the tiles of the files replaced
-            m_touchUps.clear();
+            ForgetTouches();
             m_sizeById.clear();
             m_current = 0;
         }
@@ -536,7 +536,7 @@ namespace winrt::SRUpscale::implementation
                 if (id == m_previewItem) StopPreview();
                 StopColoringOf(id);
                 m_work.erase(id);
-                m_touchUps.erase(id);
+                ForgetTouch(id);
                 if (id == m_playerItem) ClosePlayer();
                 m_videoSources.erase(id);
             }
@@ -560,7 +560,7 @@ namespace winrt::SRUpscale::implementation
         if (id == m_previewItem) StopPreview();
         StopColoringOf(id);
         m_work.erase(id);
-        m_touchUps.erase(id);
+        ForgetTouch(id);
         if (id == m_playerItem) ClosePlayer();
         m_videoSources.erase(id);
         if (m_current == id)
@@ -592,22 +592,30 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ShowItem(uint64_t id)
     {
         uint64_t const previous = m_current;
+        if (previous != id) // a stroke or a slider that is still under way belongs to the photo before
+        {
+            LeaveStroke();
+            SettleMoving();
+        }
         m_current = id;
         if (previous != id)
         {
             if (previous == m_previewItem) StopPreview();
+            ClearTouchView();
             StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
             ReleaseWork(previous);
         }
-        ResetHistory(id);
+        OpenHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
+        UpdateTouchUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)
         {
             m_current = 0;
             UpdateSizesText();
             LoadViewerImage(0);
+            UpdateTouchUi();
             return;
         }
         if (auto row = m_rowById.find(id); row != m_rowById.end() && QueueList().SelectedItem() != row->second)

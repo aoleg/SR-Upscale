@@ -40,6 +40,8 @@ namespace winrt::SRUpscale::implementation
         m_cursorOpen = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_OPEN), m_hwnd);
         m_cursorClosed = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_CLOSED), m_hwnd);
         m_cursorZoom = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_ZOOM_IN), m_hwnd);
+        m_cursorCross = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_CROSS), m_hwnd);
+        m_cursorPick = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_PICK), m_hwnd);
 
         auto panel = ViewerPanel();
         panel.SizeChanged([this](auto const&, auto const&) { OnViewerSizeChanged(); });
@@ -47,10 +49,18 @@ namespace winrt::SRUpscale::implementation
         panel.PointerPressed({this, &MainWindow::OnViewerPointerPressed});
         panel.PointerMoved({this, &MainWindow::OnViewerPointerMoved});
         panel.PointerReleased({this, &MainWindow::OnViewerPointerReleased});
-        panel.PointerCanceled({this, &MainWindow::OnViewerPointerCanceled});
-        panel.PointerCaptureLost({this, &MainWindow::OnViewerPointerCanceled});
+        panel.PointerCanceled([this](IInspectable const& sender, Input::PointerRoutedEventArgs const& e) {
+            ToolLost(e.Pointer().PointerId(), true);
+            OnViewerPointerCanceled(sender, e);
+        });
+        panel.PointerCaptureLost([this](IInspectable const& sender, Input::PointerRoutedEventArgs const& e) {
+            ToolLost(e.Pointer().PointerId(), false);
+            OnViewerPointerCanceled(sender, e);
+        });
         panel.PointerExited([this](auto const&, auto const&) {
-            if (!m_viewPressed) SetViewerCursor(ViewCursor::Arrow);
+            m_pointerOver = false;
+            UpdateToolPointer(); // the ring
+            if (!m_viewPressed && !m_gesture.Drawing()) SetViewerCursor(ViewCursor::Arrow);
         });
         panel.PointerWheelChanged({this, &MainWindow::OnViewerWheel});
         panel.KeyDown({this, &MainWindow::OnViewerKeyDown});
@@ -74,6 +84,11 @@ namespace winrt::SRUpscale::implementation
         divider.Visibility(Visibility::Collapsed);
         ViewerHost().Children().InsertAt(1, divider);
         m_divider->Moved = [this](double) { RequestRender(); };
+        if (!kOldColor)
+        {
+            SetupTouchView();
+            SetupTools();
+        }
         // A right-click shows the upscaled side alone, the next one both again. The release answers it wherever the mouse moved
         // meanwhile, as in the queue; a long touch comes through ContextRequested.
         for (UIElement const& part : std::initializer_list<UIElement>{panel, divider, BeforeLabel(), AfterLabel()})
@@ -111,6 +126,7 @@ namespace winrt::SRUpscale::implementation
             ++*m_decodeGeneration; // a decode still running stops
             ClosePlayer();
             m_renderer.reset();
+            m_layersWorker.reset();
         });
     }
 
@@ -134,6 +150,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RenderViewer()
     {
+        DrawStroke(); // (what it asks to be drawn is drawn now: this frame is still the one to come)
         Media::CompositionTarget::Rendering(m_renderingToken);
         m_renderPending = false;
         if (!m_renderer) return;
@@ -166,10 +183,13 @@ namespace winrt::SRUpscale::implementation
         if (!m_renderer) return;
         if (id != 0 && id == m_imageId && m_image) return;
         uint64_t const generation = ++*m_decodeGeneration;
+        ClearTouchView();
         m_image = nullptr;
         m_imageId = 0;
+        m_imageFailed = false;
         m_renderer->SetSource(nullptr);
         UpdateViewerGeometry();
+        UpdateTouchUi();
         QueueItem* item = m_queue.Find(id);
         if (!item)
         {
@@ -211,8 +231,11 @@ namespace winrt::SRUpscale::implementation
             if (m_divider) m_divider->Position(0.5); // each picture starts with the divider in the middle
             m_previewFocusSet = false;
             RequestPreview();
+            UpdateTouchUi();
             return;
         }
+        m_imageFailed = true;
+        UpdateTouchUi();
         if (result == DecodeResult::Unreadable)
         {
             m_sizeById[id] = {};
@@ -233,6 +256,7 @@ namespace winrt::SRUpscale::implementation
             HostImage const& before = *m_player->Current().before.image;
             HostImage const& after = *m_player->Current().after.image;
             m_shownReduction = 1;
+            PlaceTouch({}, {});
             m_renderer->SetGeometry({0, 0, double(before.w), double(before.h)}, after.w, after.h);
             if (after.w != m_view.imageW || after.h != m_view.imageH) SetImage(m_view, after.w, after.h);
             ShowSides(true);
@@ -248,13 +272,16 @@ namespace winrt::SRUpscale::implementation
             PixelSize const src{m_image->Width(), m_image->Height()};
             // A result shown on its own is not upscaled again: it is displayed at its own size (UI design 6.2).
             SourceRect region{0, 0, double(src.w), double(src.h)};
-            PixelSize out = src;
+            PixelSize out = src, input;
             double limit = 1.0;
+            bool automatic = false;
             if (!viewOnly)
             {
                 InputPlan const plan = PlanInput(src, o);
                 region = plan.region;
                 out = plan.modelOutput;
+                input = plan.input;
+                automatic = plan.automatic;
                 if (plan.automatic)
                 {
                     // Auto (training buckets): "before" is the crop; "after" is shown at the bucket's size, the size of
@@ -287,12 +314,26 @@ namespace winrt::SRUpscale::implementation
             }
             m_shownReduction = std::min({1.0, kMaxShown / std::max(out.w, out.h), limit});
             double const dw = std::max(1.0, std::round(out.w * m_shownReduction)), dh = std::max(1.0, std::round(out.h * m_shownReduction));
+            bool const samePart = region.x == m_shownRegion.x && region.y == m_shownRegion.y && region.w == m_shownRegion.w && region.h == m_shownRegion.h;
+            bool const sameSize = dw == m_view.imageW && dh == m_view.imageH;
+            if (!samePart || !sameSize) LeaveStroke(); // its points are of the view before
+            PlaceTouch(region, input);
             m_renderer->SetGeometry(region, dw, dh);
-            if (dw != m_view.imageW || dh != m_view.imageH) SetImage(m_view, dw, dh);
+            // In Auto the job's size can be a pixel off the planned one: that is no reason to show all of the picture again.
+            if (automatic && samePart && !sameSize && std::abs(dw - m_view.imageW) <= 2 && std::abs(dh - m_view.imageH) <= 2)
+            {
+                m_view.imageW = dw;
+                m_view.imageH = dh;
+                if (m_view.fit) SetFit(m_view);
+                else Clamp(m_view);
+            }
+            else if (!sameSize) SetImage(m_view, dw, dh);
         }
         else
         {
             m_shownReduction = 1;
+            LeaveStroke();
+            PlaceTouch({}, {});
             SetImage(m_view, 0, 0);
         }
         // Without an original the divider is inactive and the pane is a viewer.
@@ -330,7 +371,7 @@ namespace winrt::SRUpscale::implementation
     // Not a setting: a new picture starts with both sides (NewPicture), another one of the queue keeps the view.
     void MainWindow::ToggleAfterOnly()
     {
-        if (GetTickCount64() - m_afterOnlyAt < 250 || !m_twoSides) return; // the same click, told a second time
+        if (GetTickCount64() - m_afterOnlyAt < 250 || !m_twoSides || m_gesture.Drawing()) return; // the same click, told a second time
         m_afterOnlyAt = GetTickCount64();
         m_afterOnly = !m_afterOnly;
         ShowSides(m_twoSides);
@@ -367,11 +408,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnZoomModeClick(IInspectable const& sender, RoutedEventArgs const&)
     {
         bool const fit = unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) == L"fit";
-        if (fit) SetFit(m_view);
-        else ZoomAt(m_view, 1, m_view.viewW / 2, m_view.viewH / 2);
-        UpdateZoomUi();
-        RequestRender();
-        RequestPreview();
+        ChangeView([&](ViewState& v) {
+            if (fit) SetFit(v);
+            else ZoomAt(v, 1, v.viewW / 2, v.viewH / 2);
+        });
     }
 
     // ---- input -------------------------------------------------------------------------------------------------
@@ -390,13 +430,17 @@ namespace winrt::SRUpscale::implementation
         if (kind == ViewCursor::Zoom) cursor = m_cursorZoom;
         else if (kind == ViewCursor::Open) cursor = m_cursorOpen;
         else if (kind == ViewCursor::Closed) cursor = m_cursorClosed;
+        else if (kind == ViewCursor::Cross) cursor = m_cursorCross;
+        else if (kind == ViewCursor::Pick) cursor = m_cursorPick;
         m_viewCursor = cursor;
         SetCursor(cursor ? cursor : LoadCursorW(nullptr, IDC_ARROW));
     }
 
     // Magnifier at fit (a click zooms), open hand over a zoomed image, closed hand while dragging it.
+    // With a tool of Touch-up its ring, or the hands while the photo is moved.
     void MainWindow::UpdateViewerCursor(Windows::Foundation::Point at)
     {
+        if (UpdateToolPointer()) return;
         if (m_viewDragging)
         {
             SetViewerCursor(ViewCursor::Closed);
@@ -414,12 +458,26 @@ namespace winrt::SRUpscale::implementation
     {
         auto const point = e.GetCurrentPoint(ViewerPanel());
         bool const touch = e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Touch;
-        if (!touch && !point.Properties().IsLeftButtonPressed()) return;
-        ViewerPanel().Focus(FocusState::Pointer);
         auto const at = ViewerPoint(e);
+        if (touch) m_touches[e.Pointer().PointerId()] = at;
+        using Do = ToolGesture::Do;
+        bool const ctrl = (e.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) == Windows::System::VirtualKeyModifiers::Control;
+        // A second finger that finds no stroke under way is for the viewer, whatever the first one has done: they pinch.
+        bool const pinches = m_pinching || (touch && m_touches.size() > 1 && !m_gesture.Drawing());
+        Do const what = pinches || m_viewPressed ? Do::Viewer : ToolPressed(PointerOf(point, ctrl));
+        if (what == Do::Nothing) // the tool has it
+        {
+            ViewerPanel().Focus(FocusState::Pointer);
+            if (m_gesture.Drawing() && !ViewerPanel().CapturePointer(e.Pointer())) ToolLost(e.Pointer().PointerId(), false);
+            UpdateToolPointer();
+            e.Handled(true);
+            return;
+        }
+        bool const pan = what == Do::Pan; // the middle button, or with Space: never a click
+        if (!touch && !pan && !point.Properties().IsLeftButtonPressed()) return;
+        ViewerPanel().Focus(FocusState::Pointer);
         if (touch)
         {
-            m_touches[e.Pointer().PointerId()] = at;
             if (m_touches.size() == 2)
             {
                 // Pinch: the zoom follows the distance between the two fingers, around their midpoint.
@@ -437,18 +495,27 @@ namespace winrt::SRUpscale::implementation
         }
         if (m_pinching) return;
         m_viewPressed = true;
-        m_viewMoved = false;
-        m_viewDragging = false;
+        m_viewMoved = pan;
+        m_viewDragging = pan && !m_view.fit;
         m_pressAt = at;
         m_pressOx = m_view.ox;
         m_pressOy = m_view.oy;
         ViewerPanel().CapturePointer(e.Pointer());
+        UpdateToolPointer();
         e.Handled(true);
     }
 
     void MainWindow::OnViewerPointerMoved(IInspectable const&, Input::PointerRoutedEventArgs const& e)
     {
         auto const at = ViewerPoint(e);
+        m_pointerAt = {at.X, at.Y};
+        m_pointerOver = e.Pointer().PointerDeviceType() != Microsoft::UI::Input::PointerDeviceType::Touch;
+        if (!m_pinching && !m_viewPressed && ToolMoved(e))
+        {
+            UpdateToolPointer();
+            e.Handled(true);
+            return;
+        }
         if (m_pinching)
         {
             auto it = m_touches.find(e.Pointer().PointerId());
@@ -489,6 +556,14 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnViewerPointerReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e)
     {
         auto const at = ViewerPoint(e);
+        if (ToolReleased(PointerOf(e.GetCurrentPoint(ViewerPanel()), false)))
+        {
+            m_touches.erase(e.Pointer().PointerId());
+            ViewerPanel().ReleasePointerCapture(e.Pointer());
+            UpdateToolPointer();
+            e.Handled(true);
+            return;
+        }
         if (m_touches.erase(e.Pointer().PointerId()) && m_pinching)
         {
             if (m_touches.empty()) m_pinching = false; // the finger left last starts nothing
@@ -522,7 +597,7 @@ namespace winrt::SRUpscale::implementation
         if (m_touches.empty()) m_pinching = false;
         m_viewPressed = false;
         m_viewDragging = false;
-        SetViewerCursor(ViewCursor::Arrow);
+        if (!UpdateToolPointer()) SetViewerCursor(ViewCursor::Arrow);
     }
 
     void MainWindow::OnViewerWheel(IInspectable const&, Input::PointerRoutedEventArgs const& e)
@@ -530,11 +605,9 @@ namespace winrt::SRUpscale::implementation
         auto const props = e.GetCurrentPoint(ViewerPanel()).Properties();
         if (props.IsHorizontalMouseWheel() || !ViewerHasPicture()) return;
         auto const at = ViewerPoint(e);
-        WheelZoom(m_view, props.MouseWheelDelta() / double(WHEEL_DELTA), at.X, at.Y);
-        UpdateZoomUi();
+        m_pointerAt = {at.X, at.Y};
+        ChangeView([&](ViewState& v) { WheelZoom(v, props.MouseWheelDelta() / double(WHEEL_DELTA), at.X, at.Y); });
         UpdateViewerCursor(at);
-        RequestRender();
-        RequestPreview();
         e.Handled(true);
     }
 
@@ -547,10 +620,7 @@ namespace winrt::SRUpscale::implementation
         auto origin = panel.TransformToVisual(nullptr).TransformPoint({0, 0});
         float const x = windowPoint.X - origin.X, y = windowPoint.Y - origin.Y;
         if (x < 0 || y < 0 || x >= panel.ActualWidth() || y >= panel.ActualHeight()) return false;
-        WheelZoom(m_view, delta / double(WHEEL_DELTA), x * panel.CompositionScaleX(), y * panel.CompositionScaleY());
-        UpdateZoomUi();
-        RequestRender();
-        RequestPreview();
+        ChangeView([&](ViewState& v) { WheelZoom(v, delta / double(WHEEL_DELTA), x * panel.CompositionScaleX(), y * panel.CompositionScaleY()); });
         return true;
     }
 
@@ -564,25 +634,24 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         if (!ViewerHasPicture()) return;
-        double const cx = m_view.viewW / 2, cy = m_view.viewH / 2;
-        double const stepX = m_view.viewW / 10, stepY = m_view.viewH / 10;
+        ViewState view = m_view;
+        double const cx = view.viewW / 2, cy = view.viewH / 2;
+        double const stepX = view.viewW / 10, stepY = view.viewH / 10;
         switch (static_cast<int>(e.Key()))
         {
         case VK_RETURN:
-        case VK_SPACE: ToggleZoomAt(m_view, cx, cy); break;
-        case VK_LEFT: PanBy(m_view, stepX, 0); break;
-        case VK_RIGHT: PanBy(m_view, -stepX, 0); break;
-        case VK_UP: PanBy(m_view, 0, stepY); break;
-        case VK_DOWN: PanBy(m_view, 0, -stepY); break;
+        case VK_SPACE: ToggleZoomAt(view, cx, cy); break;
+        case VK_LEFT: PanBy(view, stepX, 0); break;
+        case VK_RIGHT: PanBy(view, -stepX, 0); break;
+        case VK_UP: PanBy(view, 0, stepY); break;
+        case VK_DOWN: PanBy(view, 0, -stepY); break;
         case VK_ADD:
-        case VK_OEM_PLUS: WheelZoom(m_view, 1, cx, cy); break;
+        case VK_OEM_PLUS: WheelZoom(view, 1, cx, cy); break;
         case VK_SUBTRACT:
-        case VK_OEM_MINUS: WheelZoom(m_view, -1, cx, cy); break;
+        case VK_OEM_MINUS: WheelZoom(view, -1, cx, cy); break;
         default: return;
         }
-        UpdateZoomUi();
-        RequestRender();
-        RequestPreview();
+        ChangeView([&](ViewState& v) { v = view; });
         e.Handled(true);
     }
 }

@@ -439,7 +439,9 @@ namespace winrt::SRUpscale::implementation
         if (m_running || !m_videoBackend) return;
         if (!m_videoRunning)
         {
+            EndEdits();
             m_videoRunning = true;
+            UpdateTouchUi();
             DropVersions(); // the memory is the videos'
             m_runNote.clear(); // the videos say how they went
             m_videoTried.clear();

@@ -1,8 +1,7 @@
 // Earlier versions of the picture shown, for a quick comparison (Settings.h: earlierVersions): the upscale made with other
 // settings stays in host memory with the tiles it has and its colours, finished or as far as they came, and is there again,
-// at once, when the settings come back to it. And undo and redo of the settings (Ctrl+Z, Ctrl+Y), which step through them.
-// Only for the picture shown: all of it goes with another file, a video or a run over several files. Videos and their
-// stills have none.
+// at once, when the settings come back to it, also by undo and redo (MainWindow.History.cpp). Only for the picture shown: all of
+// it goes with another file, a video or a run over several files. Videos and their stills have none.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -238,12 +237,14 @@ namespace winrt::SRUpscale::implementation
         m_afterSignature = signature;
         m_afterPlace = place;
         m_afterBase = base;
-        m_afterJobId = w.job->Id();
+        m_afterTones = w.touch ? w.touch->whole : std::wstring();
+        m_afterJobId = m_afterSettled = w.job->Id();
         m_plainKey = std::move(side.plainKey);
         m_sharpKey = std::move(side.sharpKey);
         m_afterWhole = true;
         m_afterJob = w.job;
         m_afterPart = side.part;
+        m_touchShow.AfterIs(DrawnIn(w), {m_after->Width(), m_after->Height()});
         m_renderer->SetAfter(m_after);
         RequestRender();
         return true;
@@ -356,123 +357,5 @@ namespace winrt::SRUpscale::implementation
             });
         }
         if (!m_versionTimer.IsRunning()) m_versionTimer.Start();
-    }
-
-    // ---- undo and redo -----------------------------------------------------------------------------------------
-
-    MainWindow::SettingsStep MainWindow::CurrentStep() const
-    {
-        auto const& s = Ctx().settings;
-        return {s.options, s.overlap, s.tiling, s.model, s.vaePrecision, s.fastVae, s.flashAttention, s.int8Attention, s.int8Fused};
-    }
-
-    // Another file is shown (or the same one again): with another one, everything here starts anew.
-    void MainWindow::ResetHistory(uint64_t id)
-    {
-        if (m_stepsItem == id) return;
-        m_stepsItem = id;
-        DropVersions();
-        if (m_stepTimer) m_stepTimer.Stop();
-        m_steps.clear();
-        m_step = 0;
-        CommitStep();
-    }
-
-    // The settings changed: a step of their own once they have been left alone for a moment, so that a drag of a slider is one.
-    void MainWindow::NoteStep()
-    {
-        if (m_closing || !StepsHere()) return;
-        if (!m_stepTimer)
-        {
-            m_stepTimer = DispatcherQueue().CreateTimer();
-            m_stepTimer.Interval(std::chrono::milliseconds(500));
-            m_stepTimer.IsRepeating(false);
-            m_stepTimer.Tick([weak = get_weak()](auto const&, auto const&) {
-                if (auto self = weak.get()) self->CommitStep();
-            });
-        }
-        m_stepTimer.Stop();
-        m_stepTimer.Start();
-    }
-
-    bool MainWindow::StepsHere()
-    {
-        QueueItem const* item = m_queue.Find(m_current);
-        return Ctx().settings.earlierVersions > 0 && item && item->kind == ItemKind::Picture && !item->viewOnly;
-    }
-
-    void MainWindow::CommitStep()
-    {
-        if (m_stepTimer) m_stepTimer.Stop();
-        if (m_closing || !StepsHere())
-        {
-            m_steps.clear();
-            m_step = 0;
-            return;
-        }
-        SettingsStep now = CurrentStep();
-        if (!m_steps.empty())
-        {
-            if (now == m_steps[m_step]) return;
-            m_steps.resize(m_step + 1); // what was undone is replaced
-        }
-        m_steps.push_back(std::move(now));
-        size_t const most = size_t(Ctx().settings.earlierVersions) + 1;
-        if (m_steps.size() > most) m_steps.erase(m_steps.begin(), m_steps.end() - std::ptrdiff_t(most));
-        m_step = m_steps.size() - 1;
-    }
-
-    // One step back (-1) or forward (1) through the settings of the picture shown.
-    void MainWindow::StepSettings(int32_t by)
-    {
-        if (m_closing || m_settingsOpen || m_running || m_videoRunning || m_scanPending || !StepsHere()) return;
-        CommitStep(); // a change not yet a step of its own
-        if (by < 0 ? m_step == 0 : m_step + 1 >= m_steps.size()) return;
-        m_step = by < 0 ? m_step - 1 : m_step + 1;
-        ApplyStep(m_steps[m_step]);
-        m_steps[m_step] = CurrentStep(); // as they could be set: a model may be gone by now
-    }
-
-    void MainWindow::ApplyStep(SettingsStep const step)
-    {
-        auto& s = Ctx().settings;
-        s.options = step.options;
-        if (!s.showFidelity) s.options.fidelity = 0; // hidden since
-        s.overlap = step.overlap;
-        s.tiling = step.tiling;
-        s.vaePrecision = step.vaePrecision;
-        s.fastVae = step.fastVae;
-        s.flashAttention = step.flashAttention;
-        s.int8Attention = step.int8Attention;
-        s.int8Fused = step.int8Fused;
-        LoadOptionsToUi();
-        for (size_t i = 0; i < m_catalog.transformers.size(); ++i)
-            if (SamePath(m_catalog.transformers[i].path, step.model) && int32_t(i) != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(int32_t(i));
-        CheckScaleForModel();
-        UpdateScaleButtons();
-        // Another VAE or precision: loaded again (nothing happens when the model is loaded as it is wanted).
-        if (!m_ejected && (m_modelState == ModelState::Loaded || m_modelState == ModelState::Loading)) LoadSelectedModel();
-        Ctx().Save();
-        ReleaseColorizer();
-        UpdateViewerGeometry();
-        UpdateSizesText();
-        DropStaleJobs();
-        OnColorStepsChanged();
-        OnJobOptionsChanged();
-    }
-
-    // Text being edited keeps its own undo and redo.
-    void MainWindow::OnAcceleratorUndo(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
-    {
-        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
-        e.Handled(true);
-        StepSettings(-1);
-    }
-
-    void MainWindow::OnAcceleratorRedo(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
-    {
-        if (Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>()) return;
-        e.Handled(true);
-        StepSettings(1);
     }
 }

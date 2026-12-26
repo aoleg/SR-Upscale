@@ -8,6 +8,7 @@
 #include "Buckets.h"
 #include "Divider.h"
 #include "Downloader.h"
+#include "EditSteps.h"
 #include "Grey.h"
 #include "Engine.h"
 #include "Gpus.h"
@@ -16,6 +17,7 @@
 #include "ModelPage.h"
 #include "ModelsHost.h"
 #include "OldColor.h"
+#include "PaneLayout.h"
 #include "PhotoEdits.h"
 #include "Restore.h"
 #include "RunPipeline.h"
@@ -25,19 +27,27 @@
 #include "SkinTones.h"
 #include "TestSources.h"
 #include "TileStore.h"
+#include "TouchLive.h"
+#include "TouchPaneHost.h"
+#include "TouchRules.h"
+#include "TouchShow.h"
+#include "TouchView.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
 #include "VideoPlayer.h"
 #include "ViewMath.h"
 #include "ViewRenderer.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
 #include <set>
 #include <ShObjIdl_core.h>
+#include <future>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace winrt::SRUpscale::implementation
@@ -68,6 +78,7 @@ namespace winrt::SRUpscale::implementation
         void OnSaveAsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTouchUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         Windows::Foundation::IAsyncAction OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         // Opens Settings; `downloads`: at Models, with the download choice focused ("Download models...").
         winrt::fire_and_forget OpenSettings(bool downloads, bool video = false, std::optional<srup_app::PageGroup> wanted = {}); // `wanted`: the list of adapters opened there
@@ -92,7 +103,7 @@ namespace winrt::SRUpscale::implementation
         void OnSliderChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnValueBoxChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
 
-        // Divider between the options pane and the viewer
+        // The dividers beside the viewer: of the options pane and of the Touch-up panel
         void OnBodySizeChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::SizeChangedEventArgs const&);
         void OnSplitterPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
         void OnSplitterMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
@@ -215,9 +226,25 @@ namespace winrt::SRUpscale::implementation
         void LoadOptionsToUi();
         void SyncValueControls();
         void ComputePaneMinimum();
-        void ApplyPaneWidth();
-        double PaneMaximum();
-        void SetPaneWidth(double requested);
+        // A pane at the side of the window, for the functions that both have in common.
+        struct SidePane
+        {
+            Microsoft::UI::Xaml::Controls::ColumnDefinition column{nullptr};
+            Microsoft::UI::Xaml::Controls::Primitives::Thumb splitter{nullptr};
+            Microsoft::UI::Xaml::Shapes::Rectangle line{nullptr};
+            srup_app::PaneSide side = srup_app::PaneSide::Left;
+            double least = 0;        // 0: not measured yet
+            double* kept = nullptr;  // its setting
+        };
+        SidePane PaneOf(Windows::Foundation::IInspectable const& splitter);
+        void ApplyPaneWidth(SidePane const& pane);
+        double PaneMaximum(SidePane const& pane);
+        void SetPaneWidth(SidePane const& pane, double requested);
+        // The Touch-up panel's place in the window (MainWindow.TouchPanel.cpp).
+        void SetupTouchPanel();
+        void ShowTouchPanel(bool open); // does not touch the setting
+        bool TouchPanelOpen() const { return m_touchPanelOpen; }
+        void KeepWindowWide();
         void UpdateScaleButtons();
         void UpdateResizeUi();
         void RefreshModelList();
@@ -393,11 +420,13 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr TouchOf(uint64_t id) const;
         srup_app::TouchStatePtr TestTouch(uint64_t id) const;
         int32_t StrengthInside(srup_app::TouchStatePtr const& touch, srup_app::UpscaleOptions const& o) const;
-        std::wstring TouchPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKey
-        void SetTouch(uint64_t id, srup_app::TouchStatePtr touch);
+        std::wstring TouchPart(uint64_t id, srup_app::UpscaleOptions const& o) const { return TouchPart(TouchOf(id), o); } // of JobKey
+        std::wstring TouchPart(srup_app::TouchStatePtr const& touch, srup_app::UpscaleOptions const& o) const;
+        bool SetTouch(uint64_t id, srup_app::TouchStatePtr touch);
         void TouchChanged(uint64_t id);
         void TakeTouch(uint64_t id, ItemWork& w);
         void WatchTouchTest();
+        bool TestPointer(UINT msg, WPARAM keys, POINT screen);
         static void TouchNote(std::string const& text);
         static void LimitPasses(ItemWork& w, srup_app::Engine::Fields const& made);
         // 16x: whether a file is made in two passes with the settings as they are, and the options that say so (off for a
@@ -636,7 +665,7 @@ namespace winrt::SRUpscale::implementation
         void RecolorPart(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, std::function<void()> then = {});
         // The shown file once every tile is there: what the patches so far could not have is composed now.
         void ResyncComplete(uint64_t id);
-        void ShowSavedResult(uint64_t id, std::wstring const& path);
+        void ShowSavedResult(uint64_t id, std::wstring const& path, srup_app::TouchStatePtr saved);
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed, bool over = false); // several tiles at once
         void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
@@ -688,7 +717,7 @@ namespace winrt::SRUpscale::implementation
         winrt::hstring StateText(srup_app::QueueItem const& item) const;
 
         // Viewer (milestone 3)
-        enum class ViewCursor { None, Arrow, Zoom, Open, Closed };
+        enum class ViewCursor { None, Arrow, Zoom, Open, Closed, Cross, Pick };
         void SetupViewer();
         void RequestRender();
         void RenderViewer();
@@ -819,6 +848,15 @@ namespace winrt::SRUpscale::implementation
         std::unordered_map<uint64_t, ItemWork> m_work;
         // By item too, but the user's own work: it stays when the memory of `m_work` is given back, and goes with the photo.
         mutable std::unordered_map<uint64_t, srup_app::TouchStatePtr> m_touchUps;
+        // The touch-up in the photo's last result (`known`: there is one from this session), and in the last one that was written to a file.
+        struct TouchResult
+        {
+            bool known = false;
+            srup_app::TouchStatePtr last, saved;
+        };
+        std::unordered_map<uint64_t, TouchResult> m_touchResults;
+        std::unordered_map<uint64_t, srup_app::TouchStatePtr> m_touchWriting; // of the results being written, by the number of the write
+        bool TouchToRun(srup_app::QueueItem const& item) const;
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.
         std::shared_ptr<srup_app::TileStore> m_undoTiles = std::make_shared<srup_app::TileStore>();
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_touchTestTimer{nullptr};
@@ -845,28 +883,136 @@ namespace winrt::SRUpscale::implementation
         bool ComposedTogether(uint64_t id);
         uint64_t HostMemoryToCome() const;
         static uint64_t MemoryToCome(Version const& v); // what one upscale can still take, to its saved result
-        // The settings an upscale of a still and its operations are made with: all that JobKey has, and the operations.
-        struct SettingsStep
-        {
-            srup_app::UpscaleOptions options;
-            double overlap = 0.10;
-            srup_app::Tiling tiling = srup_app::Tiling::Fitted;
-            std::wstring model;
-            srup_app::VaePrecision vaePrecision = srup_app::VaePrecision::Fp16;
-            bool fastVae = false, flashAttention = true, int8Attention = false, int8Fused = true;
-            bool operator==(SettingsStep const&) const = default;
-        };
-        SettingsStep CurrentStep() const;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_versionTimer{nullptr};
+
+        // Undo and redo, and every change of a touch-up (MainWindow.History.cpp).
+        srup_app::SettingsStep CurrentStep() const;
         bool StepsHere(); // the picture shown has undo
-        void ResetHistory(uint64_t id);
+        bool EditsOff() const { return m_closing || m_running || m_videoRunning; }
+        void OpenHistory(uint64_t id);
         void NoteStep();
-        void CommitStep();
-        void StepSettings(int32_t by);
-        void ApplyStep(SettingsStep const step);
-        std::vector<SettingsStep> m_steps; // of the picture `m_stepsItem`; the settings are those of m_steps[m_step]
-        size_t m_step = 0;
-        uint64_t m_stepsItem = 0;
-        Microsoft::UI::Dispatching::DispatcherQueueTimer m_stepTimer{nullptr}, m_versionTimer{nullptr};
+        void StartStepTimer();
+        void SettleSteps();
+        void TakeStep(int32_t by);
+        void ApplyStep(srup_app::SettingsStep const step);
+        srup_app::TouchUp TouchSeen() const;
+        bool EditTouch(srup_app::TouchUp next, std::optional<srup_app::StepName> slider = {});
+        void MoveTouch(srup_app::TouchUp next, srup_app::StepName slider);
+        void SettleMoving();
+        bool ChangeLastTouch(srup_app::LastChange const& change, bool moving);
+        void EndEdits();
+        void ForgetTouch(uint64_t id);
+        void ForgetTouches();
+        srup_app::EditSteps m_steps;
+        struct MovingTouch
+        {
+            uint64_t item = 0;
+            srup_app::TouchStatePtr state;
+            srup_app::StepName slider{};
+        };
+        std::optional<MovingTouch> m_touchMoving; // a slider on its way: the photo's touch-up (TouchOf) has it once it settles
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_stepTimer{nullptr}, m_movingTimer{nullptr};
+
+        // Touch-up in the viewer (MainWindow.TouchLive.cpp).
+        void SetupTouchView();
+        bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
+                        uint8_t* to, size_t stride) const;
+        void RepaintTouch(srup_app::SourceRect const& changed);
+        void ClearTouchView();
+        void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);
+        srup_app::ViewPlace PhotoPlace() const;
+        void SetStandIn(std::shared_ptr<srup_app::ImagePyramid const> picture, srup_app::SourceRect const& region, std::wstring tones = {}, bool first = false);
+        static srup_app::TouchDrawn DrawnIn(Version const& v);
+        void AfterSettles();
+        void UpdateShowAfter();
+        srup_app::TouchStatePtr ShownTouch() const;
+        srup_app::TouchPlace InputPlace() const;
+        void DrawLayers();
+        void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::TouchDrawn const& drawn);
+        std::shared_future<srup_app::TouchDrawn> LayersFor(uint64_t id, srup_app::TouchStatePtr const& touch);
+        void ShowTouch();
+        srup_app::TouchPlace LivePlace() const;
+        void BeginStroke(srup_app::ViewPoint at);
+        void AddStrokePoint(srup_app::ViewPoint at);
+        void DrawStroke();
+        void EndStroke();
+        void DropStroke();
+        void LeaveStroke();
+        void PausePreview(srup_app::TouchChange how);
+        bool PreviewPaused();
+        void StartPreviewTimer(std::chrono::milliseconds wait);
+        srup_app::TouchShow m_touchShow;
+        srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
+        double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
+        std::unique_ptr<srup_app::SerialWorker> m_layersWorker;
+        std::shared_ptr<srup_app::TouchLayers> m_layers = std::make_shared<srup_app::TouchLayers>(); // of that thread
+        std::shared_ptr<std::atomic<uint64_t>> m_layersNewest = std::make_shared<std::atomic<uint64_t>>(0);
+        struct LayersAsked // the last strokes that were to be drawn exactly
+        {
+            uint64_t item = 0, number = 0, strokes = 0, local = 0;
+            srup_app::TouchPlace place;
+            std::shared_ptr<std::atomic<bool>> stop, needed; // needed: a job waits for them, they are not left out for newer ones
+            std::shared_future<srup_app::TouchDrawn> drawn;
+        } m_layersAsked;
+        struct StrokeNow // the one under the pointer
+        {
+            uint64_t item = 0;
+            srup_app::TouchAction style;
+            std::vector<srup_app::TouchPoint> points;
+            size_t drawn = 0;           // so many of them are in m_live
+            srup_app::TouchPlace place; // of m_live
+            srup_app::ViewPoint last;
+        };
+        std::optional<StrokeNow> m_stroke;
+        srup_app::TouchLayers m_live;
+        std::chrono::steady_clock::time_point m_previewNotBefore{}; // no tile before then: the user may go on
+        bool m_previewDue = false;                                  // the timer runs for that, and there are tiles to compute
+        uint64_t m_touchLineJob = 0;                                // of this job tiles were taken over from the one before, ...
+        std::wstring m_touchLineView;                               // ... and in this view of it (PreviewView) so many were not
+        int32_t m_touchLineChanged = 0;
+
+        // The panel (MainWindow.TouchPanel.cpp).
+        struct TouchHost;
+        std::shared_ptr<TouchHost> m_touchHost; // (a shared one knows how to delete what is not known here)
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_touchSave{nullptr}; // the values it remembers, into the settings file
+        void ShowTouchLook(srup_app::TouchLook const& look, srup_app::TouchBlock why);
+        void ShowTouchState(srup_app::TouchPaneState state, srup_app::StepName back, srup_app::StepName again);
+        void StepBrush(int32_t by, bool feather);
+        void TakeTypedValue();
+        void GivePickedColor(srup_app::HintColor color);
+        void LeavePicker();
+
+        // The tools, and the state of the panel (MainWindow.TouchTools.cpp).
+        srup_app::TouchBlock TouchBlocked();
+        void UpdateTouchUi();
+        srup_app::ViewTool ActiveTool() const;
+        void ToolChosen(srup_app::ViewTool tool, bool byPointer);
+        void SetupTools();
+        bool TextHasFocus() const;
+        bool SpaceMovesPhoto();
+        srup_app::PointerNow PointerOf(Microsoft::UI::Input::PointerPoint const& point, bool ctrl);
+        srup_app::ToolGesture::Do Act(srup_app::ToolGesture::Answer const& answer, srup_app::ViewPoint at);
+        srup_app::ToolGesture::Do ToolPressed(srup_app::PointerNow const& p);
+        bool ToolMoved(srup_app::PointerNow const& p);
+        bool ToolMoved(Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        bool ToolReleased(srup_app::PointerNow const& p);
+        void ToolLost(uint32_t id, bool canceled);
+        bool UpdateToolPointer();
+        void PlaceRing(srup_app::RingSize const& size);
+        void ChangeView(std::function<void(srup_app::ViewState&)> const& change);
+        std::optional<srup_app::Rgb8> ColorAt(srup_app::ViewPoint at) const;
+        void PickColor(srup_app::ViewPoint at);
+        srup_app::ToolGesture m_gesture;
+        srup_app::ViewTool m_tool = srup_app::ViewTool::Move, m_toolBefore = srup_app::ViewTool::Move; // before: the last one that was no eyedropper
+        std::optional<srup_app::TouchLook> m_touchLook; // the panel as it is
+        srup_app::TouchBlock m_touchWhy{};
+        bool m_imageFailed = false; // the photo shown could not be decoded, or is too large
+        srup_app::ViewPoint m_pointerAt;
+        bool m_pointerOver = false, m_panKey = false; // the pointer is over the viewer; Space is held
+        Microsoft::UI::Xaml::Controls::Canvas m_ringHost{nullptr};
+        Microsoft::UI::Xaml::Media::TranslateTransform m_ringAt{nullptr};
+        std::array<Microsoft::UI::Xaml::Shapes::Ellipse, 4> m_ring{nullptr, nullptr, nullptr, nullptr}; // twice the brush, twice where its feather begins
+        srup_app::RingSize m_ringSize;
         std::vector<uint64_t> m_runIds;
         srup_app::RunPipeline m_pipeline;   // the order of decoding, GPU and writing (files in parallel)
         std::set<uint64_t> m_runWrites;     // files of this run whose PNG is being written
@@ -891,7 +1037,7 @@ namespace winrt::SRUpscale::implementation
         winrt::com_ptr<ITaskbarList3> m_taskbar;
         std::unordered_map<uint64_t, DroppedResult> m_dropped; // rows made from a dropped result, with its record
         uint64_t m_restoreAfterScan = 0; // a dropped result whose settings wait for the model list (0 = none)
-        std::optional<SettingsStep> m_restoreUndo;
+        std::optional<srup_app::SettingsStep> m_restoreUndo;
         std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
@@ -900,6 +1046,11 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_afterPlace; // the picture and its size on screen
         std::wstring m_afterBase; // its part before the operations: same file, same job but for its strokes, same displayed size
         uint64_t m_afterJobId = 0; // and the job (EngineJob::Id)
+        std::wstring m_afterTones;    // the touch-up's sliders in its pixels (TouchState::whole): with others set it is hidden, ...
+        bool m_afterShown = true;     // ... and this is false
+        uint64_t m_afterSettled = 0;  // the job whose strokes are in all of it (AfterSettles)
+        void SyncAfterTiles();
+        bool SavedShows(srup_app::QueueItem const& item, srup_app::TouchStatePtr* saved = nullptr) const;
         // The step from one job to that of another touch-up: the tiles whose place on screen is not the same.
         struct AfterStep
         {
@@ -928,7 +1079,27 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<std::atomic<bool>> m_afterSourceStop; // set when the one being made is no longer wanted
         std::shared_ptr<srup_app::PhotoLight> m_sourceLight;  // of the photo itself, for its touch-up until there is an input, ...
         std::wstring m_sourceLightOf;                                // ... and which one that is, and which part of it
-        std::weak_ptr<srup_app::ImagePyramid const> m_standIn;       // the edited photo that is shown where no tile is there yet, for tests of the window
+        // What is on screen of it (SetStandIn), and which part of it lies over the photo's; `first`: it is the result of 16x's first pass.
+        std::shared_ptr<srup_app::ImagePyramid const> m_standIn;
+        srup_app::SourceRect m_standInRegion;
+        bool m_standInFirst = false;
+        struct StandInWork
+        {
+            std::shared_ptr<srup_app::ImagePyramid const> source;
+            srup_app::SourceRect region;
+            srup_app::ColorStep color;
+            srup_app::SourceTouch touch;
+            std::wstring place;
+            std::wstring tones; // the touch-up's sliders in it
+            uint64_t number = 0;
+            bool moving = false; // for a slider on its way: a small one
+            bool first = false; // of the first pass's result
+        };
+        void MakeStandIn(StandInWork work);
+        void StartStandIn(StandInWork work);
+        std::wstring m_standInTones; // of the one on screen
+        srup_app::Newest<StandInWork> m_smallStandIns;
+        uint64_t m_standInAsked = 0, m_standInShown = 0; // numbers of these
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         std::wstring m_sharpKey; // the Sharpen the "after" side shows
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
@@ -947,6 +1118,7 @@ namespace winrt::SRUpscale::implementation
         bool m_splitDragging = false;
         double m_splitStartX = 0.0;
         double m_splitStartWidth = 0.0;
+        bool m_touchPanelOpen = false;
 
         srup_app::Queue m_queue;
         srup_app::ExtensionSet m_extensions;      // what Windows can decode, read once at start
@@ -1047,7 +1219,7 @@ namespace winrt::SRUpscale::implementation
         double m_pinchDistance = 1, m_pinchZoom = 1;
         Windows::Foundation::Point m_pinchMid{};
         ViewCursor m_cursorKind = ViewCursor::None;
-        HCURSOR m_cursorZoom = nullptr, m_cursorOpen = nullptr, m_cursorClosed = nullptr;
+        HCURSOR m_cursorZoom = nullptr, m_cursorOpen = nullptr, m_cursorClosed = nullptr, m_cursorCross = nullptr, m_cursorPick = nullptr;
     public:
         HCURSOR m_viewCursor = nullptr;           // the viewer's own cursor while the pointer is over it (nullptr: WinUI's)
     private:

@@ -673,6 +673,13 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::OnAcceleratorCancel(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
+        if (m_gesture.Drawing() || ActiveTool() == ViewTool::Pick) // the stroke under the pointer, or the eyedropper, and nothing else
+        {
+            e.Handled(true);
+            if (m_gesture.Drawing()) DropStroke();
+            else LeavePicker();
+            return;
+        }
         bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
         if (!m_running && !m_videoRunning && m_colorings.empty() && !preview) return;
         e.Handled(true);
@@ -689,12 +696,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::StartRun()
     {
         if (m_videoRunning) return;
+        EndEdits(); // before anything asks which photos are to run
         // Videos run after the pictures (MainWindow.Video.cpp); with no picture waiting, at once.
-        bool const picturesWaiting = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& item) {
-            return !item.viewOnly && item.kind == ItemKind::Picture &&
-                   (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed ||
-                    item.state == ItemState::Decoded || item.state == ItemState::Skipped);
-        });
+        auto const waits = [this](QueueItem const& item) { return WaitsForRun(item, TouchToRun(item)); };
+        bool const picturesWaiting = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), waits);
         if (!picturesWaiting && AnyVideoToRun())
         {
             StartVideoRun();
@@ -713,10 +718,7 @@ namespace winrt::SRUpscale::implementation
         }
         std::vector<uint64_t> ids;
         for (auto const& item : m_queue.Items())
-            if (!item.viewOnly && item.kind == ItemKind::Picture &&
-                (item.state == ItemState::Waiting || item.state == ItemState::Cancelled || item.state == ItemState::Failed || item.state == ItemState::Decoded ||
-                 item.state == ItemState::Skipped))
-                ids.push_back(item.id);
+            if (waits(item)) ids.push_back(item.id);
         // Not while its result is still being written (after a Cancel): the two writes would go to the same file.
         if (QueueItem const* current = m_queue.Find(m_current); ids.empty() && current && !CurrentViewOnly() && current->kind == ItemKind::Picture &&
                                                                 current->state != ItemState::Saving)
@@ -819,7 +821,10 @@ namespace winrt::SRUpscale::implementation
         }
         m_treeSources = std::make_unique<FolderFiles>(m_extensions);
         FolderFiles targets;
-        std::vector<TreeCopyStep> const steps = PlanTreeCopy(m_queue.Items(), ids, s, *m_treeSources, targets);
+        std::set<uint64_t> again; // their results there have another touch-up
+        for (uint64_t id : ids)
+            if (QueueItem const* item = m_queue.Find(id); item && TouchToRun(*item)) again.insert(id);
+        std::vector<TreeCopyStep> const steps = PlanTreeCopy(m_queue.Items(), ids, s, *m_treeSources, targets, again);
         std::set<uint64_t> notRun;
         std::vector<std::pair<uint64_t, std::vector<std::wstring>>> fill;
         size_t done = 0, taken = 0;
@@ -862,7 +867,7 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
-    // Where an automatic save goes: the copy of the folder tree (never numbered), or beside the image or in the
+    // Where an automatic save goes: the copy of the folder tree (not numbered), or beside the image or in the
     // output folder (numbered, never over an existing file).
     std::wstring MainWindow::ResultPathFor(QueueItem const& item, std::set<std::wstring>& reserved) const
     {
@@ -1109,7 +1114,8 @@ namespace winrt::SRUpscale::implementation
                                        std::move(callbacks));
     }
 
-    // Every tile of a job, nearest the middle of the view first when its file is shown, else the middle of the picture.
+    // Every tile of a job, nearest the middle of the view first when its file is shown, or the place in it that was clicked or drawn on last; else the
+    // middle of the picture.
     std::vector<int32_t> MainWindow::TilesNearView(uint64_t id, EngineJob const& job, int32_t of) const
     {
         srup_grid const& g = job.Grid();
@@ -1117,8 +1123,15 @@ namespace winrt::SRUpscale::implementation
         int32_t fx = g.output_width / 2, fy = g.output_height / 2;
         if (id == m_current && HasImage(m_view) && m_shownReduction > 0)
         {
-            fx = int32_t(((m_view.viewW / 2 - m_view.ox) / m_view.zoom) / m_shownReduction / of);
-            fy = int32_t(((m_view.viewH / 2 - m_view.oy) / m_view.zoom) / m_shownReduction / of);
+            double const z = m_view.zoom * m_shownReduction;
+            double x = (m_view.viewW / 2 - m_view.ox) / z, y = (m_view.viewH / 2 - m_view.oy) / z;
+            if (m_previewFocusSet)
+            {
+                x = std::clamp(m_previewFocusX, -m_view.ox / z, (m_view.viewW - m_view.ox) / z);
+                y = std::clamp(m_previewFocusY, -m_view.oy / z, (m_view.viewH - m_view.oy) / z);
+            }
+            fx = int32_t(x / of);
+            fy = int32_t(y / of);
         }
         Ctx().engine.srup_grid_order_nearest(&g, std::clamp(fx, 0, g.output_width - 1), std::clamp(fy, 0, g.output_height - 1), order.data(), g.tile_count);
         return order;
@@ -1180,6 +1193,7 @@ namespace winrt::SRUpscale::implementation
             if (result.Ok())
             {
                 if (w.before && id == m_current) StepAfter(*w.job, *w.before, *job, taken.before);
+                if (id == m_current) m_touchLineJob = taken.before.empty() && taken.kept.empty() ? 0 : job->Id();
                 w.job = job;
                 w.firstView = view;
                 if (w.before && id == m_current) m_undoTiles->Replace(*w.before, taken, SecondTiles(w.base));
@@ -1198,7 +1212,7 @@ namespace winrt::SRUpscale::implementation
         {
             SyncAfter();
             UpdatePreview();
-            if (!m_previewRequest) ResyncComplete(id); // no tile is to come: all from undo, or no model
+            if (!m_previewRequest && !m_previewDue) ResyncComplete(id); // no tile is to come: all from undo, or no model
         }
         UpdateRunEstimate();
         UpdateUpscaleUi();
@@ -1217,6 +1231,7 @@ namespace winrt::SRUpscale::implementation
             MakeSecond(id); // then UpdatePreview
             return;
         }
+        if (PreviewPaused()) return UpdateRunEstimate();
         RunPreview(id, w.first, std::move(wanted));
     }
 
@@ -1726,9 +1741,21 @@ namespace winrt::SRUpscale::implementation
         int32_t const inView = TilesUnderView(nullptr, &done);
         ProgressFile f = PreviewProgress(w.first ? w.first->Grid().tile_count : 0, w.first ? w.first->TilesDone() : 0, inView, done, m_previewLeftOut);
         if (f.tiles <= 0) return false;
+        // After a stroke most tiles are there already: "2 of 6 tiles changed".
+        bool const changed = m_touchLineChanged > 0 && m_touchLineChanged < inView && m_touchLineView == PreviewView();
+        if (changed)
+        {
+            f.tiles = m_touchLineChanged;
+            f.tilesDone = std::max(0, done - (inView - m_touchLineChanged));
+        }
         f.tileWeight = TileAreaFactor(w.job->Grid());
         ProgressCount const p = CountProgress({f}, false);
         ShowProgress(p.done, p.total, f.tiles > 1 || f.tilesDone > 0);
+        if (changed)
+        {
+            RunStatusText().Text(StrF(L"PreviewTilesChanged", {std::to_wstring(m_touchLineChanged), std::to_wstring(inView)}));
+            return true;
+        }
         double const spt = SecondsPerTile(JobScale(m_current));
         RunStatusText().Text(TilesText(ShortenMiddle(FileNameOf(item->path), kStatusName), int32_t(f.tilesDone), int32_t(f.tiles),
                                        spt > 0 && p.tilesLeft > 0 ? Duration(SecondsLeft(p, spt, 0)) : std::wstring()));
@@ -1817,6 +1844,7 @@ namespace winrt::SRUpscale::implementation
         bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly && q.kind == ItemKind::Picture; });
         UpscaleButton().IsEnabled(m_running || m_videoRunning || waited || (m_engine && anyToRun) || AnyVideoToRun());
         SaveAsButton().IsEnabled(CanSaveCurrent());
+        UpdateTouchUi();
     }
 
     void MainWindow::RefreshRow(uint64_t id)
@@ -1854,12 +1882,22 @@ namespace winrt::SRUpscale::implementation
         {
             item->state = ItemState::Finished;
             item->resultKey = w.key;
+            TouchResult& result = m_touchResults[id];
+            result.known = true;
+            result.last = w.touch;
             RefreshRow(id);
             UpdateRunProgress();
             UpdateUpscaleUi();
             return false;
         }
-        std::wstring const path = ResultPathFor(*item, m_reserved);
+        std::wstring path = ResultPathFor(*item, m_reserved);
+        // In the copy of the folder tree a photo is upscaled again only for another touch-up. The result there stays, and the names of the others are theirs.
+        if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted && FileExists(path))
+            path = FreeResultName(path, [&](std::wstring const& name) {
+                return FileExists(name) || std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [&](QueueItem const& other) {
+                           return other.kind == ItemKind::Picture && !other.viewOnly && !other.pasted && SamePath(TreeCopyTarget(other, Ctx().settings), name);
+                       });
+            }, m_reserved);
         item->state = ItemState::Saving;
         if (m_running) m_runWrites.insert(id);
         m_writeStarted[id] = std::chrono::steady_clock::now();
@@ -1953,6 +1991,7 @@ namespace winrt::SRUpscale::implementation
         }
         uint64_t const pendingId = ++m_writeCounter;
         m_writesPending.insert(pendingId);
+        m_touchWriting[pendingId] = w.touch; // the user may draw on while it is written
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
@@ -2079,8 +2118,15 @@ namespace winrt::SRUpscale::implementation
                                      SidecarCopy const& sidecars)
     {
         m_writesPending.erase(pendingId);
+        auto const written = m_touchWriting.extract(pendingId);
         if (m_closing) return;
         QueueItem* item = m_queue.Find(id);
+        if (item && e.Ok() && !written.empty())
+        {
+            TouchResult& result = m_touchResults[id];
+            result.known = true;
+            result.last = result.saved = written.mapped();
+        }
         auto work = m_work.find(id);
         bool const uncolored = e.Ok() && work != m_work.end() && work->second.colorizeFailed;
         if (saveAs)
@@ -2452,16 +2498,39 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the viewer's "after" side -----------------------------------------------------------------------------
 
-    // Rebuilds the "after" side when what it shows has changed: another file, another job, other operations.
+    // Rebuilds the "after" side when what it shows has changed: another file, another job, other operations, other strokes.
     void MainWindow::SyncAfter()
     {
         if (!m_renderer || m_closing) return;
+        DrawLayers(); // first: a job takes them from there
+        SyncAfterTiles();
+        AfterSettles();
+        UpdateShowAfter();
+    }
+
+    // Whether the photo's saved file is its upscale as the settings are now, but perhaps for strokes: the viewer lays these over it. `saved`: the
+    // touch-up that is in the file.
+    bool MainWindow::SavedShows(QueueItem const& item, TouchStatePtr* saved) const
+    {
+        if (item.state != ItemState::Saved || item.outputPath.empty()) return false;
+        TouchStatePtr const now = TouchOf(item.id);
+        auto const known = m_touchResults.find(item.id);
+        TouchStatePtr was = item.resultKey == JobKey(item.id) ? now : known != m_touchResults.end() ? known->second.saved : nullptr;
+        auto const sliders = [](TouchStatePtr const& t) { return t ? t->whole : std::wstring(); };
+        if (sliders(was) != sliders(now) || item.resultKey != JobKeyBase(item.id) + TouchPart(was, Ctx().settings.options)) return false;
+        if (saved) *saved = std::move(was);
+        return true;
+    }
+
+    void MainWindow::SyncAfterTiles()
+    {
         SkinStep const skin = SkinShown(m_current, PostBeforeSkin(m_current, false));
         UpdateSkinNote();
         SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
-        std::wstring signature, place, base, colors;
-        bool whole = false;
+        std::wstring signature, place, base, colors, operationsNow;
+        std::wstring tones;                   // the sliders of the touch-up in the pixels to come
+        bool whole = false, fromFile = false; // fromFile: what is on screen is the saved file, the same picture but for strokes
         ItemWork* work = nullptr;
         uint64_t jobId = 0;
         double sharpen = o.sharpen;
@@ -2473,23 +2542,31 @@ namespace winrt::SRUpscale::implementation
             place = signature;
             // A stroke makes another job but the same base: what is on screen stays until the tiles it has changed are there. A slider of the
             // touch-up changes all of the photo: another base, as with Recover tones.
-            if (work) signature += work->base + L"|" + std::to_wstring(work->family) + L"|" + (work->touch ? work->touch->whole : std::wstring());
-            else if (item->state == ItemState::Saved && item->resultKey == JobKey()) signature += L"saved|" + item->outputPath;
+            TouchStatePtr const touch = TouchOf(m_current);
+            tones = touch ? touch->whole : std::wstring();
+            if (SavedShows(*item))
+            {
+                std::wstring const file = signature + L"saved|" + item->outputPath;
+                fromFile = m_after && m_afterBase == file;
+                if (!work) signature = file;
+            }
+            if (work) signature += work->base + L"|" + std::to_wstring(work->family) + L"|" + tones;
             base = signature;
             if (work) signature += L"|" + std::to_wstring(jobId = work->job->Id());
             // Its own job is still being made: soon, or after an adapter's pass, and until then only a stroke leaves the picture as it is.
-            if (work && JobWaits(*work) && m_after && place == m_afterPlace && (base == m_afterBase || (InputsReady(m_current, *work) && !work->healFailed)))
+            if (work && JobWaits(*work) && m_after && place == m_afterPlace && (base == m_afterBase || fromFile || (InputsReady(m_current, *work) && !work->healFailed)))
             {
                 m_afterWhole = false;
                 return;
             }
             // Another version of the same picture with every tile there: the one shown stays until its patches replace it.
-            whole = work && !JobWaits(*work) && m_after && place == m_afterPlace && work->job->TilesDone() == work->job->Grid().tile_count;
+            whole = work && !JobWaits(*work) && m_after && place == m_afterPlace && m_afterTones == tones && work->job->TilesDone() == work->job->Grid().tile_count;
             if (work && ColorsToCome(m_current, *work)) sharpen = 0; // as PostFor
-            signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
-                         std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
-                         std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
-                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength) + L"," + std::to_wstring(o.filmGrain);
+            operationsNow = L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
+                            std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
+                            std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
+                            std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength) + L"," + std::to_wstring(o.filmGrain);
+            signature += operationsNow;
             if (work) signature += colors = ColorState(m_current, *work);
             if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
@@ -2530,6 +2607,26 @@ namespace winrt::SRUpscale::implementation
             m_afterWhole = false;
             return ComposeStale(m_current);
         }
+        // The first stroke on a photo whose tiles were given back: the file stays on screen, and every tile takes its place as it comes.
+        if (fromFile && work && !whole && !work->first && m_patchesDue == 0 && o.colorFix != ColorFix::AdaIN && (colors.empty() || colors == L",c") &&
+            m_afterSignature == m_afterBase + operationsNow)
+        {
+            AfterIsWhole(false);
+            for (int32_t i = 0; i < work->job->Grid().tile_count; ++i) m_afterStale.insert(i);
+            m_afterStep = {};
+            m_afterStats = std::make_shared<ColorStats>();
+            m_afterStatsTiles = 0;
+            m_afterPlain = nullptr;
+            m_plainKey.clear();
+            m_sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
+            m_afterPart = 0;
+            m_afterSignature = signature;
+            m_afterPlace = place;
+            m_afterBase = base;
+            m_afterJobId = jobId;
+            m_afterWhole = false;
+            return ComposeStale(m_current);
+        }
         if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
         // The same while an adapter's pass is to come, a fraction of a second.
         if (keep && m_after && PassOf(m_current)) return;
@@ -2550,6 +2647,7 @@ namespace winrt::SRUpscale::implementation
         m_afterSignature = signature;
         m_afterPlace = place;
         m_afterBase = base;
+        m_afterTones = tones;
         m_afterJobId = jobId;
         // An adapter's colours before they are finished: recoloured at once and no more, for its tiles come next.
         if (colorsOnly && sharpen <= 0 && m_patchesDue == 0 && !colors.empty() && colors != L",c")
@@ -2576,6 +2674,8 @@ namespace winrt::SRUpscale::implementation
         {
             m_after = nullptr;
             m_afterPlain = nullptr;
+            m_afterSettled = 0;
+            m_touchShow.AfterIs({}, {});
             if (m_renderer) m_renderer->SetAfter(nullptr);
             RequestRender();
         }
@@ -2612,7 +2712,7 @@ namespace winrt::SRUpscale::implementation
             ComposeAfter(m_current, std::move(changed), keepShown); // what stays, stays where a tile is still missing
             return;
         }
-        if (item->state == ItemState::Saved && item->resultKey == JobKey() && !item->outputPath.empty()) ShowSavedResult(m_current, item->outputPath);
+        if (TouchStatePtr saved; SavedShows(*item, &saved)) ShowSavedResult(m_current, item->outputPath, saved);
     }
 
     // AdaIN's statistics are measured at the first tile composed and kept while tiles arrive, so that every tile gets
@@ -2795,13 +2895,16 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
-    // A finished file whose tiles were given back is shown from its saved PNG.
-    void MainWindow::ShowSavedResult(uint64_t id, std::wstring const& path)
+    // A finished file whose tiles were given back is shown from its saved PNG. `saved`: its touch-up, whose strokes the viewer has to know, to
+    // lay what was drawn since over the picture.
+    void MainWindow::ShowSavedResult(uint64_t id, std::wstring const& path, TouchStatePtr saved)
     {
         uint64_t const generation = m_afterGeneration->load();
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        bool const strokes = saved && saved->key.local && m_image && m_imageId == id;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::wstring path, uint64_t id, uint64_t generation,
-           std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h) -> fire_and_forget {
+           std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h, TouchStatePtr saved, TouchPlace place,
+           std::shared_future<TouchDrawn> layers) -> fire_and_forget {
             co_await resume_background();
             auto cancelled = [current, generation] { return current->load() != generation; };
             auto pyramid = std::make_shared<ImagePyramid>();
@@ -2821,14 +2924,39 @@ namespace winrt::SRUpscale::implementation
             if (!BuildPyramid(*pyramid, 512, cancelled)) co_return;
             while (!pyramid->levels.empty() && pyramid->levels[0].w > w + 1) pyramid->levels.erase(pyramid->levels.begin());
             if (pyramid->levels.empty()) co_return;
+            TouchDrawn drawn;
+            if (saved)
+                try
+                {
+                    try
+                    {
+                        if (layers.valid()) drawn = layers.get();
+                    }
+                    catch (std::future_error const&) // they were left out
+                    {
+                    }
+                    if (!(drawn.Place() == place))
+                    {
+                        TouchLayers all;
+                        all.Set(saved->touch.actions, place, cancelled);
+                        drawn = all.Now();
+                    }
+                }
+                catch (std::bad_alloc const&) // then it is not shown from the file
+                {
+                    co_return;
+                }
             dispatcher.TryEnqueue([=] {
                 auto self = weak.get();
                 if (!self || self->m_afterGeneration->load() != generation || self->m_current != id || !self->m_renderer) return;
                 self->m_after = pyramid;
+                self->m_touchShow.AfterIs(drawn, {pyramid->Width(), pyramid->Height()});
                 self->m_renderer->SetAfter(pyramid);
+                self->UpdateShowAfter();
                 self->RequestRender();
             });
-        }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h);
+        }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h, strokes ? saved : nullptr, strokes ? InputPlace() : TouchPlace{},
+          strokes ? LayersFor(id, saved) : std::shared_future<TouchDrawn>());
     }
 
     // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.
@@ -2852,7 +2980,7 @@ namespace winrt::SRUpscale::implementation
         bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while there are colours to change
         m_patchesDue += int64_t(changed.size());
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
-                          generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over]() mutable {
+                          generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over, touched = DrawnIn(it->second)]() mutable {
             if (current->load() != generation) return;
             if (post.colorFix == ColorFix::AdaIN)
             {
@@ -2869,6 +2997,7 @@ namespace winrt::SRUpscale::implementation
                     if (!ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok() || current->load() != generation) continue;
                     patch->due = true;
                     patch->over = over;
+                    patch->touched = touched;
                     dispatcher.TryEnqueue([weak, patch, generation] {
                         if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
                     });
@@ -2891,6 +3020,7 @@ namespace winrt::SRUpscale::implementation
             if (!AllocatePyramid(*pyramid, w, h, 512)) return;
             m_after = pyramid;
             m_afterPlain = nullptr;
+            m_touchShow.AfterIs({}, {w, h});
             m_renderer->SetAfter(m_after);
         }
         else if (std::any_of(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.after == m_after; }))
@@ -2921,6 +3051,11 @@ namespace winrt::SRUpscale::implementation
             }
         };
         lay(level, patch.bgra);
+        if (!patch.tiles.empty()) // (without any it is recolored from pixels that were there)
+        {
+            m_touchShow.AfterGot(patch.tiles, patch.touched);
+            m_afterSettled = 0;
+        }
         if (patch.due) --m_patchesDue;
         if (!patch.plain.empty())
         {
@@ -2936,6 +3071,8 @@ namespace winrt::SRUpscale::implementation
         RequestRender();
         if (patch.due && m_patchesDue == 0) TouchNote("the tiles there are on screen");
         if (m_patchesDue == 0 && std::exchange(m_recolorAll, false)) PostRecolor(true);
+        AfterSettles();
+        UpdateShowAfter();
     }
 
     // Operations changed (Fidelity, Color fix, Sharpen, Restore colors): reapplied at once to the tiles held, with no GPU pass;
@@ -2988,23 +3125,31 @@ namespace winrt::SRUpscale::implementation
     // Asked a moment after the view settles, so a drag or a wheel turn does not ask at every step.
     void MainWindow::RequestPreview()
     {
-        if (m_closing) return;
+        if (!m_closing) StartPreviewTimer(std::chrono::milliseconds(300));
+    }
+
+    void MainWindow::StartPreviewTimer(std::chrono::milliseconds wait)
+    {
         if (!m_previewTimer)
         {
             m_previewTimer = DispatcherQueue().CreateTimer();
-            m_previewTimer.Interval(std::chrono::milliseconds(300));
             m_previewTimer.IsRepeating(false);
             m_previewTimer.Tick([weak = get_weak()](auto const&, auto const&) {
-                if (auto self = weak.get()) self->UpdatePreview();
+                auto self = weak.get();
+                if (!self) return;
+                self->m_previewDue = false;
+                self->UpdatePreview();
             });
         }
         m_previewTimer.Stop();
+        m_previewTimer.Interval(wait);
         m_previewTimer.Start();
     }
 
     void MainWindow::StopPreview()
     {
         if (m_previewTimer) m_previewTimer.Stop();
+        m_previewDue = false;
         if (m_previewRequest && m_engine) m_engine->Cancel(m_previewRequest);
         bool const ran = std::exchange(m_previewRequest, 0) != 0;
         if (m_previewOrder) m_previewOrder->Set({});
@@ -3018,6 +3163,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_running || m_videoRunning) return false;
         if (m_previewRequest) return m_previewItem == m_current;
+        if (m_previewDue) return true; // in a moment (PreviewPaused)
         auto const it = m_work.find(m_current);
         return m_previewHeld.empty() && !m_ejected && m_modelState == ModelState::Loaded && it != m_work.end() && (it->second.healing || it->second.second);
     }
@@ -3118,6 +3264,8 @@ namespace winrt::SRUpscale::implementation
             UpdateRunEstimate();
             return;
         }
+        if (std::exchange(m_touchLineJob, 0) == it->second.job->Id()) m_touchLineChanged = int32_t(wanted.size()), m_touchLineView = PreviewView();
+        if (PreviewPaused()) return UpdateRunEstimate();
         RunPreview(id, it->second.job, std::move(wanted));
     }
 
