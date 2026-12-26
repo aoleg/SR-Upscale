@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 // Strengths and radii below are first choices, to be judged by eye (UI design 3.3, "Open, on Sharpen": the amount
@@ -357,14 +359,35 @@ namespace srup_app
             return;
         }
         int32_t const per = (n + int32_t(threads) - 1) / int32_t(threads);
+        std::mutex lock;
+        std::exception_ptr thrown;
+        auto const work = [&](int32_t a, int32_t b) {
+            try
+            {
+                fn(a, b);
+            }
+            catch (...) // for the caller: leaving a thread it would end the program
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                if (!thrown) thrown = std::current_exception();
+            }
+        };
         std::vector<std::thread> workers;
-        for (unsigned t = 0; t < threads; ++t)
+        workers.reserve(threads);
+        for (int32_t a = 0; a < n; a += per)
         {
-            int32_t const a = int32_t(t) * per, b = std::min(n, a + per);
-            if (a >= b) break;
-            workers.emplace_back([&fn, a, b] { fn(a, b); });
+            int32_t const b = std::min(n, a + per);
+            try
+            {
+                workers.emplace_back([&work, a, b] { work(a, b); });
+            }
+            catch (...) // no more threads: this part here
+            {
+                work(a, b);
+            }
         }
         for (auto& w : workers) w.join();
+        if (thrown) std::rethrow_exception(thrown);
     }
 
     int32_t OperationsMargin(PostOptions const& post)
