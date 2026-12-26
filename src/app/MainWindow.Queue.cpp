@@ -729,6 +729,7 @@ namespace winrt::SRUpscale::implementation
             m_redrawnShown = nullptr; // of the "after" side, which is another now
             m_laid.clear();
             ReleaseWork(previous);
+            FreeUnseenWork();
         }
         OpenHistory(id);
         QueueItem* item = m_queue.Find(id);

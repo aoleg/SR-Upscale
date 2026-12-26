@@ -4011,6 +4011,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<int32_t> wanted;
         TilesUnderView(&wanted);
         TilesForRedraw(id, wanted);
+        FreeUnseenWork();
         TrimVersions(); // the earlier versions go before any of these is left out
         {
             EngineJob const& job = *it->second.job;
