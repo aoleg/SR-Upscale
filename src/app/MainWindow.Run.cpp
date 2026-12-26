@@ -2357,8 +2357,17 @@ namespace winrt::SRUpscale::implementation
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse) -> fire_and_forget {
-            co_await resume_background();
+           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse, std::shared_ptr<std::atomic<int>> writers) -> fire_and_forget {
+            ++*writers;
+            try
+            {
+                co_await resume_background();
+            }
+            catch (...)
+            {
+                --*writers;
+                throw;
+            }
             EngineApi const& api = Ctx().engine;
             // Out of memory here (a large result while other files are prepared) fails this file only: the window
             // always hears of the write, so the run goes on.
@@ -2475,6 +2484,7 @@ namespace winrt::SRUpscale::implementation
                 e.message = ToUtf8(ex.message());
             }
             if (record) api.srup_record_destroy(record);
+            --*writers;
             dispatcher.TryEnqueue([=] {
                 auto self = weak.get();
                 if (!self) return;
@@ -2483,7 +2493,7 @@ namespace winrt::SRUpscale::implementation
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse);
+          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse, m_writers);
     }
 
     // The soft parts could not be laid on the result: it is written without any, once the faces are there that lay in them. That is no failure of the file
