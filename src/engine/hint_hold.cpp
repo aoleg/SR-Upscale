@@ -25,7 +25,7 @@ struct Between {
 };
 
 // exp(-x / kLike) from a table, straight between its places: the same on every processor, and an exp for each pair of cells takes long. Its end is
-// far below the 1e-6 that a hint without an inside counts with.
+// far below the 1e-3 that a hint without an inside counts with.
 struct Likeness {
     static constexpr int kPer = 128, kTo = 40;
     std::vector<float> v;
@@ -153,7 +153,7 @@ HintHold::HintHold(int map_w, int map_h, const std::vector<Part>& parts, const G
                 float m = 1;
                 for (const auto& r : near_by) m = std::min({m, r[c - 1], r[c], r[c + 1]});
                 const size_t at = static_cast<size_t>(cy - cy0) * kSide + (cx - cx0);
-                (*share)[at] = m * m * m * m + 1e-6f * w;
+                (*share)[at] = m * m * m * m + 1e-3f * w;
                 ++open;
                 double a = 0, b = 0;
                 const int x0 = cx * k / g.scale, x1 = std::min(g.W, (cx * k + k + g.scale - 1) / g.scale);

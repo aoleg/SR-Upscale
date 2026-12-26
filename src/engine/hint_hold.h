@@ -1,7 +1,8 @@
 // The colors laid on by hand in the photo before its upscale (srup.h, srup_job_hold_hints), held at what they were there. The model lets a
 // small patch of color fade or spread, and the hold on the broad colors (color_hold.h) averages over 128 pixels, so mostly over what is not
 // the patch. This one follows it and averages over the hints alone. On cells of 4 x 4 pixels of the result, of 2 x 2 for less than 4x, with
-//   w  the hint's mean weight, m its lowest in 3 x 3 cells, u = m^4 + 1e-6 w: the inside counts, the border next to nothing,
+//   w  the hint's mean weight, m its lowest in 3 x 3 cells, u = m^4 + 1e-3 w: the inside counts, the border next to nothing,
+//      but a thin line, which has no inside, still more than the unlike colors of a wide hint beside it (r),
 //   t  the mean a*, b* of the job's own input there, which is what the model was given, and x that of the blend after the other hold,
 //   e = sum(g r u (t - x)) / sum(g r u),  first across, then down, over the cells with a hint,
 //   g  a Gaussian of the distance with sigma 32 pixels, r = exp(-|t - t'|^2 / 200): hints of another color do not count,
