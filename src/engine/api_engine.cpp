@@ -1656,7 +1656,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                                "whole-picture tiling: the picture is beyond Flash's published limits (input sides up "
                                "to 2048, result sides up to 8192)");
         }
-        const float t = s.timestep > 0.0f ? s.timestep : creativity_timesteps(s.scale).at(s.creativity);
+        const float t = s.timestep > 0.0f ? s.timestep : (s.gentle ? gentle_timesteps(s.scale) : creativity_timesteps(s.scale)).at(s.creativity);
         try {
             e->slots[0]->up->transformer()->timestep_index(t);
         } catch (const std::exception& ex) {

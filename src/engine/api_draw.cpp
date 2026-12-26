@@ -116,7 +116,7 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
 extern "C" {
 
 srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
-                                   int32_t creativity, srup_step_fn on_step, void* user, srup_cancel* cancel) {
+                                   int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel) {
     return api_guard([&] {
         const srup_adapter_info i = drawing(info);
         if (!e || !rgb || width < 1 || height < 1 || creativity < 0 || creativity > 8)
@@ -132,10 +132,11 @@ srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info
         if (blurred > 0) {
             // Drawn as large as it is, such a print gets its grain and the mottle of the paper drawn as skin and cloth. What it can
             // show fits a much smaller picture, without them, and the model does with that what it was made for: four times the
-            // size. Half of the signal: all of it makes emblems of letters. The light is held only over all: beside a border that
-            // was blurred and is sharp now, a broad hold leaves a bright rim.
+            // size. Always as freely as it can: drawn with less, the marks that are left are not replaced but sharpened, into
+            // spots and threads. (An adapter for black-and-white was not taught blur: all of it would keep that, half of it
+            // leaves enough of the model's own drawing.) The light is held only over all: beside a border that was blurred and
+            // is sharp now, a broad hold leaves a bright rim.
             constexpr double kSharp = 1.0, kGrain = 5;  // the blur that is left, in pixels; the grain that goes, in levels
-            constexpr float kStrength = 0.5f;
             size_at(width, height, std::min({longest, kSharp * kSeen / blur, i.numbers[7] / 4.0}), w, h);
             take_specks(photo.data(), width, height, blur * longest / kSeen, blurred);
             std::vector<uint8_t> small;
@@ -146,7 +147,7 @@ srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info
             resize_photo(photo.data(), w, h, 4 * w, 4 * h, px);
             w *= 4, h *= 4;
             steps.total = tiles(w, h);
-            st = draw_once(e, i, px, px, w, h, times.at(5 + creativity / 4), kStrength, false, steps, cancel, drawn);
+            st = draw_once(e, i, px, px, w, h, times.at(grey ? 5 + creativity / 4 : 8), grey ? 0.5f : 1.0f, false, steps, cancel, drawn);
         } else {
             const double side = std::clamp(longest * i.numbers[5], double(i.numbers[6]), double(i.numbers[7]));
             size_at(width, height, grey ? std::max(side, longest) : side, w, h);
@@ -177,6 +178,7 @@ srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info
         if (st != SRUP_OK) return st;
         resize_photo(drawn.data(), w, h, width, height, px);
         for (size_t k = 0; k < px.size(); ++k) rgb[k] = px[k] / 255.0f;
+        if (gentle) *gentle = blurred > 0 && !grey;
         return SRUP_OK;
     });
 }

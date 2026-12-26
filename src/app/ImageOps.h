@@ -75,6 +75,7 @@ namespace srup_app
         std::string sha256;         // the adapter file's, for the record
         // From an adapter that draws photos anew (RedrawsPhoto): the photo so drawn, at its own size, of which the upscale is made.
         std::shared_ptr<srup_image const> drawn;
+        int32_t gentle = 0; // srup_job_settings.gentle of that upscale: 1 for a blurred print
         // And the grain it had, from one that makes it black-and-white (srup_make_grain): of the photo's size in its file, if that is larger.
         std::vector<int8_t> grain;
         int32_t grainWidth = 0, grainHeight = 0;

@@ -336,6 +336,9 @@ typedef struct srup_job_settings {
     /* The id of the adapter the tiles run with (API version 9): the engine must hold it then
        (srup_engine_set_upscale_adapter). Default "": without, whatever the engine holds. */
     char upscale_adapter[64];
+    /* 1: creativity goes over a gentler range (API version 12), for a picture that srup_engine_draw_photo said it of: its
+       detail was drawn already, and the presets would sharpen that. No effect at scale 1, or with a timestep. Default 0. */
+    int32_t gentle;
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
@@ -976,14 +979,15 @@ SRUP_API srup_status srup_paint_apply(const srup_adapter_info* info, const float
 typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
 /* Draws a photo anew with an adapter whose numbers[1] says so, enlarged and in tiles, and gives it back in its own size.
    A blurred print is first reduced to what it can show, where its grain is taken out, and then drawn once, at four times that
-   size, with half of the adapter's strength. Of the others, one that gets colours (not numbers[3]) is drawn twice: numbers[5]
-   times its size, the long side from numbers[6] to numbers[7], and then at about its own; one made black-and-white is drawn
-   once, never smaller than it is. The broad tones stay, and the drawing makes the colours no stronger than they were painted.
+   size: as freely as the model can, whatever creativity is, and *gentle is 1 then, for the settings of its upscale (NULL: not
+   wanted); or, made black-and-white, with half of the adapter's strength. Of the others, one that gets colours (not numbers[3])
+   is drawn twice: numbers[5] times its size, the long side from numbers[6] to numbers[7], and then at about its own; one made
+   black-and-white is drawn once, never smaller than it is. The broad tones stay, and the drawing makes the colours no stronger than they were painted.
    rgb: interleaved float RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK. creativity: 0..8, how freely. The engine
    must hold the adapter as its upscale adapter (srup_engine_set_upscale_adapter). on_step may be NULL: on the calling
    thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */
 SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
-                                            int32_t creativity, srup_step_fn on_step, void* user, srup_cancel* cancel);
+                                            int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel);
 
 /* The film grain that the drawing took away: photo and drawn, interleaved float RGB (sRGB, 0..1), are what
    srup_engine_draw_photo was given and what it gave. Of a photo that was made smaller for the drawing, `photo` is better the

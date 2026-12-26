@@ -766,6 +766,7 @@ struct SourceChroma {
     srup_restore_curve curve{};
     float contrast = 0;  // how much of the curve
     std::vector<int8_t> grain;  // --film-grain: what the drawing took away, at the photo's size
+    int32_t gentle = 0;         // srup_job_settings.gentle, as the drawing said
     int grain_w = 0, grain_h = 0;
     float film_grain = 0;
     bool draws() const { return info.kind == SRUP_ADAPTER_PAINT && info.numbers[1] > 0; }  // the photo is drawn anew
@@ -1188,6 +1189,7 @@ struct Prepared {
     std::unique_ptr<srup_image, void (*)(srup_image*)> healed{nullptr, srup_image_destroy};  // --tone: what is upscaled instead
     std::unique_ptr<srup_job, srup_status (*)(srup_job*)> job{nullptr, srup_job_destroy};
     int W0 = 0, H0 = 0;
+    bool gentle = false;  // srup_job_settings.gentle of the job
     double t_load = 0;
 };
 
@@ -1228,11 +1230,12 @@ std::unique_ptr<srup_image, void (*)(srup_image*)> image_of(const std::vector<fl
 }
 
 // The picture's job made anew, of `rgb` in place of the photo.
-void remake_job(Prepared& p, const std::vector<float>& rgb) {
+void remake_job(Prepared& p, const std::vector<float>& rgb, bool gentle = false) {
     p.healed = image_of(rgb, p.W0, p.H0);
     srup_job_settings js{};
     js.size = sizeof js;
     api_check(srup_job_get_settings(p.job.get(), &js), "settings");
+    js.gentle = p.gentle = gentle;
     srup_job* job = nullptr;
     api_check(srup_job_create(p.healed.get(), &js, &job), "job");
     p.job.reset(job);
@@ -1253,15 +1256,15 @@ void draw_photo(SourceChroma& c, srup_engine* eng, const std::string& file, int 
     api_check(srup_engine_set_upscale_adapter(eng, upath(file).wstring().c_str(), g_ctrl_c), "load the signal for the tiles");
     int tiles = 0;
     const std::vector<float> photo = c.film_grain > 0 ? rgb : std::vector<float>();
-    api_check(srup_engine_draw_photo(eng, &c.info, rgb.data(), W, H, creativity,
+    api_check(srup_engine_draw_photo(eng, &c.info, rgb.data(), W, H, creativity, &c.gentle,
                                      [](void* n, int32_t, int32_t total) { *static_cast<int*>(n) = total; }, &tiles, g_ctrl_c),
               "draw the photo");
     if (!photo.empty()) {
         c.grain.resize(static_cast<size_t>(W) * H), c.grain_w = W, c.grain_h = H;
         api_check(srup_make_grain(photo.data(), W, H, rgb.data(), W, H, c.grain.data()), "film grain");
     }
-    std::printf("redraw: %s, creativity %d, %d x %d in %s; %.2f s\n", c.info.name, creativity, W, H,
-                (std::to_string(tiles) + (tiles == 1 ? " tile" : " tiles")).c_str(), sw.seconds());
+    std::printf("redraw: %s, creativity %d, %d x %d in %s%s; %.2f s\n", c.info.name, creativity, W, H,
+                (std::to_string(tiles) + (tiles == 1 ? " tile" : " tiles")).c_str(), c.gentle ? ", a blurred print" : "", sw.seconds());
     std::fflush(stdout);
 }
 
@@ -1282,7 +1285,7 @@ void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info*
         srup_colorize_apply_options_init(&ao);
         api_check(srup_colorize_apply(c.first_ab.data(), c.first_w, c.first_h, &ao, rgb.data(), p.W0, p.H0), "colorize apply");
     }
-    remake_job(p, rgb);
+    remake_job(p, rgb, c.gentle != 0);
     srup_color_hold h;
     srup_color_hold_init(&h);
     h.ab = c.first_ab.data(), h.width = c.first_w, h.height = c.first_h;
@@ -1573,7 +1576,7 @@ void print_upscale_report(const Opts& o, const UpscaleSetup& s, const Prepared& 
                           const UpscaleResult& r, const SourceChroma& chroma, double total_s) {
     const srup_job_settings& js = s.js;
     const TileTotals& tt = r.tt;
-    const float t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
+    const float t = js.timestep > 0 ? js.timestep : (p.gentle ? gentle_timesteps(js.scale) : creativity_timesteps(js.scale)).at(js.creativity);
     if (r.whole)
         std::printf("%dx%d -> %dx%d, x%d, t=%f, the whole picture at once\n", p.W0, p.H0, r.W, r.H, js.scale, t);
     else

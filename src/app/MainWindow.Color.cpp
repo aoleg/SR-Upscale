@@ -722,6 +722,7 @@ namespace winrt::SRUpscale::implementation
                 if (e.Ok() && grey && !inputStands) healed = GreyImage(api, healed, e);
                 if (e.Ok() && paint && !inputStands) healed = paint->drawn ? paint->drawn : PaintedImage(api, healed, *paint, e);
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
+                js.gentle = paint ? paint->gentle : 0;
                 if (e.Ok()) job = EngineJob::Create(api, healed, js, e, nullptr, healing->job->Chooser());
                 if (e.Ok() && paint) e = job->HoldColors(*paint, tiles ? &*tiles : nullptr);
             }
