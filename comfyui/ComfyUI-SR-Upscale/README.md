@@ -10,8 +10,8 @@ real ComfyUI.
 
 - ComfyUI running natively on Windows. WSL and Linux do not work.
 - SR Upscale, installed, with at least one model downloaded in the app. The nodes run with engine API versions 7
-  (SR Upscale 0.4.0), 8 and 11 (0.4.1). They refuse a newer engine until its version is added to `API_VERSIONS` in
-  `api.py`, after the structs there got its new fields.
+  (SR Upscale 0.4.0), 8, 11 (0.4.1) and 12 (the version after it). They refuse a newer engine until its version is
+  added to `API_VERSIONS` in `api.py`, after the structs there got its new fields.
 - A GeForce RTX 30-series card or newer.
 
 ## Install
@@ -67,15 +67,15 @@ ComfyUI, then pick your picture and your model.
 Download adapters in the app: Settings > Models > Choose adapters (0.4.0: Choose adapters and color models, which has the
 color models too). Then restart ComfyUI or refresh the page. Tone adapters and the Kandinsky color adapters need the 4B model, not Flash.
 
-## Engine 11 (SR Upscale 0.4.1)
+## Engine 11 and 12 (SR Upscale 0.4.1 and later)
 
-It replaced the earlier color methods with signals. Its normal build does not have DDColor (Colorize (fast)), the
-Kandinsky color adapters or the earlier tone adapters, and the nodes work like this with it:
+Engine 11 replaced the earlier color methods with signals. The normal builds since then do not have DDColor (Colorize
+(fast)), the Kandinsky color adapters or the earlier tone adapters, and the nodes work like this with it:
 
 - **Recover Tones** runs the tone signal that comes with the app (`res/signals`). A workflow that names one of the
   earlier tone adapters is refused: set `adapter` to `latest`.
 - **Restore Colors** offers only the Restore (fast) models, which restore faded colors. The nodes cannot colorize
-  black-and-white pictures with this version, and they do not run the new color signals: use the app for that.
+  black-and-white pictures with these versions, and they do not run the new color signals: use the app for that.
 - A workflow that names a color model of an earlier method is refused with a message that says so.
 
 A build of the engine with the earlier color methods (the app's `old-color` build) offers them as before.
@@ -124,6 +124,7 @@ workflow runs out of memory, turn it off.
 - The app's parameter record in saved files, so the app cannot restore settings from them.
 - One pass for the whole picture: with a Flash model the app can do that instead of tiles, so its result can differ.
 - Tile overlap (the app's default for the tiling is used), the 1024 grid and the INT8 variants.
-- The color signals and styles, and Skin tones (engine 11).
+- The color signals and styles and Skin tones (engine 11 and later), the signals that redraw a photo and film grain
+  (engine 12).
 - Saving black-and-white pictures as greyscale files, and copying the source file's EXIF data.
 - The app's output folders and file name suffixes. Use `filename_prefix`.

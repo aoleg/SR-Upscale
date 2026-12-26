@@ -1,4 +1,4 @@
-"""ctypes mirror of include/srup.h (API versions 7, 8 and 11): only what the nodes use.
+"""ctypes mirror of include/srup.h (API versions 7, 8, 11 and 12): only what the nodes use.
 
 srup_device_release is deliberately not bound: it calls cudaDeviceReset, which would destroy PyTorch's CUDA context.
 """
@@ -7,9 +7,9 @@ import os
 import threading
 
 # Later versions add fields at the end of structs. Those must be here: the engine's _init functions write the whole struct.
-# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1.
+# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1, 12 the version after it.
 # A new version goes here once the structs below have its fields; until then the nodes refuse it.
-API_VERSIONS = 7, 8, 11
+API_VERSIONS = 7, 8, 11, 12
 AREA_VERSION = 11  # from here on tiles fitted by area are the default, with _OVERLAP_AREA (engine.py)
 
 OK, CANCELLED, E_DEVICE_OUT_OF_MEMORY, E_DEVICE_LOST = 0, 1, 14, 16
@@ -67,7 +67,8 @@ srup_device_info = _struct(
     ("cc_minor", i32), ("total_bytes", u64), ("luid", C.c_uint8 * 8), ("supported", i32), ("uuid", C.c_uint8 * 16))
 srup_job_settings = _struct(
     "srup_job_settings", ("size", u32), ("scale", i32), ("creativity", i32), ("timestep", f32), ("overlap", f64),
-    ("attention", i32), ("exact_input", i32), ("seed", i64), ("tiling", i32), ("upscale_adapter", C.c_char * 64))
+    ("attention", i32), ("exact_input", i32), ("seed", i64), ("tiling", i32), ("upscale_adapter", C.c_char * 64),
+    ("gentle", i32))  # version 12; it takes what was padding, so the size is the same
 srup_blend_options = _struct(
     "srup_blend_options", ("size", u32), ("region", srup_rect), ("mode", i32), ("layer", i32), ("format", i32),
     ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t))

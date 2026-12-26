@@ -47,10 +47,13 @@ def gcc(*args):
 class LayoutTest(unittest.TestCase):
     def test_structs_match_the_header(self):
         lines, expected = [], []
+        header = (INCLUDE / "srup.h").read_text("utf-8")
         for s in api.STRUCTS:
             lines.append(f'printf("{s.__name__} size %zu\\n", sizeof({s.__name__}));')
             expected.append(f"{s.__name__} size {C.sizeof(s)}")
             for name, *_ in s._fields_:
+                if name == "gentle" and "int32_t gentle;" not in header:  # before version 12
+                    continue
                 lines.append(f'printf("{s.__name__} {name} %zu\\n", offsetof({s.__name__}, {name}));')
                 expected.append(f"{s.__name__} {name} {getattr(s, name).offset}")
         self.assertEqual(len(api.STRUCTS), 18)
@@ -204,7 +207,7 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(signals, ["signal-tones-2"] if area else [])
 
     def test_other_engine_versions_are_refused(self):
-        for version in (6, 10, 110, 112):
+        for version in (6, 10, 13, 112):
             with self.subTest(version=version):
                 with self.assertRaisesRegex(api.SRUpError, f"engine API version {version}"):
                     self.engine_like(version)
