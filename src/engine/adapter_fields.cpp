@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "cielab.h"
+#include "color_hold.h"
 #include "parallel.h"
 
 namespace srup {
@@ -280,14 +281,19 @@ float unit(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 }  // namespace
 
-void adapter_pass_input(const float* rgb, int width, int height, int w, int h, SeenAs as, float* out) {
+void resize_photo(const float* rgb, int width, int height, int w, int h, std::vector<uint8_t>& px) {
     if (width < 1 || height < 1 || w < 1 || h < 1) throw std::invalid_argument("adapter pass: empty picture");
-    std::vector<uint8_t> px(static_cast<size_t>(width) * height * 3);
+    px.resize(static_cast<size_t>(width) * height * 3);
     rows(height, [&](int y) {
         const size_t a = static_cast<size_t>(y) * width * 3;
         for (size_t i = a; i < a + static_cast<size_t>(width) * 3; ++i) px[i] = static_cast<uint8_t>(unit(rgb[i]) * 255.0f + 0.5f);
     });
     px = resize8(px, width, height, w, h, std::max(width, height) < std::max(w, h));
+}
+
+void adapter_pass_input(const float* rgb, int width, int height, int w, int h, SeenAs as, float* out) {
+    std::vector<uint8_t> px;
+    resize_photo(rgb, width, height, w, h, px);
     each(w, h, [&](size_t i) {
         const uint8_t* p = px.data() + i * 3;
         float* o = out + i * 3;
@@ -476,46 +482,126 @@ void guided_fields(int curve_steps, const float* seen, const float* made, int w,
     for (size_t i = 0; i < n; ++i) fields[i] = static_cast<float>(m.a.v[i]), fields[n + i] = static_cast<float>(m.b.v[i]);
 }
 
-void whole_light(const float* seen, const float* made, int w, int h, float* light) {
-    const size_t n = static_cast<size_t>(w) * h;
+void broad_light(const float* seen, const float* made, int w, int h, const RestoreCurve& curve, double sigma, float* light) {
+    hold::Plane p(w, h);
     each(w, h, [&](size_t i) {
         const float m = (seen[i * 3] + seen[i * 3 + 1] + seen[i * 3 + 2]) / 3.0f;
         float fy, a, b;
         lab_from_srgb(made[i * 3], made[i * 3 + 1], made[i * 3 + 2], fy, a, b);
-        light[i] = 116.0f * fy - 16.0f;
-        light[n + i] = 116.0f * lab_f(srgb_lin(m)) - 16.0f;
+        p.v[i] = 116.0f * (fy - curve_fy(curve, lab_f(srgb_lin(m))));
+    });
+    hold::blur_cells(p, sigma, 1);
+    std::copy(p.v.begin(), p.v.end(), light);
+}
+
+void paint_tones(const float* light, int fw, int fh, const RestoreCurve& curve, float from, float to, float* rgb, const FieldRect& r) {
+    if (from == to) return;
+    // back to the photo's own lightness: the share's curve with its points' two numbers exchanged
+    RestoreCurve back = curve.share(from);
+    std::swap(back.x, back.y);
+    lay<1>(light, fw, fh, rgb, r, [&](float* p, const float* f) {
+        float fy, a, b;
+        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        float l = 116.0f * fy - 16.0f;
+        if (from > 0.0f) l = on_curve(back, l - from * f[0]);
+        l = std::clamp(l + to * (on_curve(curve, l) - l + f[0]), 0.0f, 100.0f);
+        fy = (l + 16.0f) / 116.0f;
+        if (p[0] == p[1] && p[1] == p[2]) p[0] = p[1] = p[2] = unit(lin_srgb(lab_finv(fy)));  // neutral to the last bit
+        else srgb_from_lab(fy, a, b, p);
     });
 }
 
-void lay_light(const float* light, int w, int h, float detail, float* rgb, int width, int height) {
-    if (width < 1 || height < 1) return;
-    const size_t n = static_cast<size_t>(w) * h;
-    const std::vector<Window> wx = windows(w, width, width >= w), wy = windows(h, height, height >= h);
-    constexpr float unit = 1.0f / (1 << kBits);
-    // the width first, for both planes, then the height row by row
-    std::vector<float> wide(static_cast<size_t>(2) * width * h);
-    rows(2 * h, [&](int r) {
-        const float* s = light + (r >= h ? n : 0) + static_cast<size_t>(r % h) * w;
-        float* d = wide.data() + static_cast<size_t>(r) * width;
-        for (int x = 0; x < width; ++x) {
-            float v = 0.0f;
-            for (size_t i = 0; i < wx[x].k.size(); ++i) v += s[wx[x].first + i] * (wx[x].k[i] * unit);
-            d[x] = v;
+void hold_light(const float* before, double sigma, float* drawn, int w, int h) {
+    const int k = hold::cell_side(sigma), cw = (w + k - 1) / k, ch = (h + k - 1) / k;
+    auto light = [](const float* p) {
+        float fy, a, b;
+        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        return 116.0f * fy;
+    };
+    hold::Plane off(cw, ch);
+    rows(ch, [&](int cy) {
+        for (int cx = 0; cx < cw; ++cx) {
+            double sum = 0;
+            int n = 0;
+            for (int y = cy * k; y < std::min(h, (cy + 1) * k); ++y)
+                for (int x = cx * k; x < std::min(w, (cx + 1) * k); ++x, ++n) {
+                    const size_t i = (static_cast<size_t>(y) * w + x) * 3;
+                    sum += light(before + i) - light(drawn + i);
+                }
+            off.row(cy)[cx] = static_cast<float>(sum / n);
         }
     });
-    rows(height, [&](int y) {
-        std::vector<float> made(width, 0.0f), seen(width, 0.0f);
-        for (size_t i = 0; i < wy[y].k.size(); ++i) {
-            const float k = wy[y].k[i] * unit;
-            const float* a = wide.data() + static_cast<size_t>(wy[y].first + i) * width;
-            const float* b = a + static_cast<size_t>(h) * width;
-            for (int x = 0; x < width; ++x) made[x] += a[x] * k, seen[x] += b[x] * k;
+    hold::blur_cells(off, sigma, k);
+    lay<1>(off.v.data(), cw, ch, drawn, {0, 0, w, h, w, h}, [&](float* p, const float* f) {
+        float fy, a, b;
+        lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
+        srgb_from_lab(std::clamp(fy + f[0] / 116.0f, 16.0f / 116.0f, 1.0f), a, b, p);
+    });
+}
+
+double edge_blur(const float* rgb, int width, int height, int side) {
+    constexpr double kLess = 1.5, kMore = 3.0;  // sigmas of the two blurs, pixels
+    constexpr int kCell = 32, kBorder = 12;
+    const double scale = double(side) / std::max(width, height);
+    const int w = std::max(1, static_cast<int>(std::lround(width * scale))), h = std::max(1, static_cast<int>(std::lround(height * scale)));
+    const int cols = (w - 2 * kBorder) / kCell, lines = (h - 2 * kBorder) / kCell;
+    if (cols < 1 || lines < 1) return 0.0;
+    std::vector<uint8_t> px;
+    resize_photo(rgb, width, height, w, h, px);
+    hold::Plane blurred[2] = {{w, h}, {w, h}};
+    for (int k = 0; k < 2; ++k) {
+        rows(h, [&](int y) {
+            for (int x = 0; x < w; ++x) {
+                const uint8_t* p = px.data() + (static_cast<size_t>(y) * w + x) * 3;
+                blurred[k].row(y)[x] = (p[0] + p[1] + p[2]) / 3.0f;
+            }
+        });
+        hold::blur_cells(blurred[k], k ? kMore : kLess, 1);
+    }
+    auto steep = [&](int k, int x, int y) {
+        return std::hypot(blurred[k].row(y)[x + 1] - blurred[k].row(y)[x - 1], blurred[k].row(y + 1)[x] - blurred[k].row(y - 1)[x]) / 2;
+    };
+    struct Edge {
+        float less, more;
+    };
+    std::vector<Edge> edges(static_cast<size_t>(cols) * lines);  // the steepest place of every cell
+    rows(lines, [&](int cy) {
+        for (int cx = 0; cx < cols; ++cx) {
+            Edge& e = edges[static_cast<size_t>(cy) * cols + cx] = {-1, 0};
+            for (int y = kBorder + cy * kCell; y < kBorder + (cy + 1) * kCell; ++y)
+                for (int x = kBorder + cx * kCell; x < kBorder + (cx + 1) * kCell; ++x)
+                    if (const float s = steep(0, x, y); s > e.less) e = {s, steep(1, x, y)};
         }
+    });
+    std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.less > b.less; });
+    edges.resize(std::max<size_t>(1, edges.size() * 2 / 5));
+    while (!edges.empty() && edges.back().less < 1.5f) edges.pop_back();
+    if (edges.empty()) return 0.0;
+    std::vector<double> width_of;
+    for (const Edge& e : edges) {  // an edge of the width s has the steepness 1 / sqrt(s^2 + blur^2)
+        const double r = double(e.less) / std::max(e.more, 1e-6f), r2 = r * r;
+        width_of.push_back(std::sqrt(std::clamp((kMore * kMore - r2 * kLess * kLess) / std::max(r2 - 1.0, 1e-3), 0.0, 400.0)));
+    }
+    std::nth_element(width_of.begin(), width_of.begin() + width_of.size() / 2, width_of.end());
+    return width_of[width_of.size() / 2];
+}
+
+void take_faint_marks(float* rgb, int width, int height, double sigma, double share) {
+    constexpr float kFaint = 8.0f / 255.0f;
+    hold::Plane fine(width, height);
+    rows(height, [&](int y) {
+        const float* p = rgb + static_cast<size_t>(y) * width * 3;
+        for (int x = 0; x < width; ++x, p += 3) fine.row(y)[x] = (p[0] + p[1] + p[2]) / 3.0f;
+    });
+    hold::Plane broad = fine;
+    hold::blur_cells(fine, 0.5 * sigma, 1);
+    hold::blur_cells(broad, 2.0 * sigma, 1);
+    rows(height, [&](int y) {
         float* p = rgb + static_cast<size_t>(y) * width * 3;
         for (int x = 0; x < width; ++x, p += 3) {
-            const float own = 116.0f * lab_f(srgb_lin(std::clamp((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f))) - 16.0f;
-            const float l = std::clamp(made[x] + detail * (own - seen[x]), 0.0f, 100.0f);
-            p[0] = p[1] = p[2] = std::clamp(lin_srgb(lab_finv((l + 16.0f) / 116.0f)), 0.0f, 1.0f);
+            const float mean = (p[0] + p[1] + p[2]) / 3.0f, d = fine.row(y)[x] - broad.row(y)[x];
+            const float by = static_cast<float>(share) * (broad.row(y)[x] + d * d * d / (d * d + kFaint * kFaint) - mean);
+            for (int c = 0; c < 3; ++c) p[c] = unit(p[c] + by);
         }
     });
 }

@@ -43,7 +43,8 @@ extern "C" {
                                  an overlap of 0.10: a caller that needs an older plan names it, and the overlap with it;
                                  LoRA adapters that paint (srup_adapter_info.variant, .pass_input);
                               11: skin tones (srup_skin_model_load, srup_skin_find, srup_skin_measure, srup_skin_apply);
-                              12: adapters whose pass gives a photo its lightness too (srup_paint_apply) */
+                              12: adapters that draw a photo anew before its upscale (srup_engine_draw_photo, srup_paint_tones);
+                                 srup_paint_apply takes the curve */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
 #define SRUP_MAX_DEVICES 8
@@ -770,8 +771,9 @@ typedef struct srup_adapter_info {
     /* What the adapter is for (srup_adapter_kind, told by its recipe) and the recipe's other numbers, for
        srup_adapter_make_fields (API version 6). SRUP_ADAPTER_TONE: changes.from, .to, .radius, lay.radius, color.from,
        color.to; SRUP_ADAPTER_RESTORE: curve.steps, guide.radius, .eps, .remainder, saturation; SRUP_ADAPTER_GUIDED and
-       SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] = 1: the pass gives the photo
-       its lightness as well as its colours, [2]: take.detail, [3] = 1: the result is black-and-white; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
+       SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] = 1: the photo is drawn anew
+       (srup_engine_draw_photo), [2]: tones.share, [3] = 1: the result is black-and-white, [4]: tones.sigma, [5]: draw.scale,
+       [6]: draw.least, [7]: draw.most; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
        rest 0. */
     int32_t kind;
     float numbers[8];
@@ -964,10 +966,39 @@ SRUP_API srup_status srup_restore_apply(const float* fields, int32_t field_w, in
 
 /* What an adapter that paints (SRUP_ADAPTER_PAINT) made of a photo, laid on that photo before its upscale: `rgb`, interleaved
    float RGB (sRGB, 0..1), loses its colours (the mean of red, green and blue) and gets those of `fields`
-   (srup_adapter_make_fields); where the recipe says so, its lightness is the pass's too, with a share of the detail that is
-   finer than the pass. In place, no GPU. (API version 12) */
+   (srup_adapter_make_fields), or none where the result is black-and-white. For an adapter that draws photos anew
+   (numbers[1]) its lightness goes the share numbers[2] of the way to the pass's as well: this is what
+   srup_engine_draw_photo is given. curve: from srup_adapter_make_fields; may be NULL for the others. In place, no GPU.
+   (API version 12) */
 SRUP_API srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
-                                      float* rgb, int32_t width, int32_t height);
+                                      const srup_restore_curve* curve, float* rgb, int32_t width, int32_t height);
+
+/* The size at which srup_engine_draw_photo draws a photo of width x height: numbers[5] times its size, the long side no
+   less than numbers[6] and no more than numbers[7]; for a black-and-white result (numbers[3]) never less than the photo's.
+   No GPU. (API version 12) */
+SRUP_API srup_status srup_draw_size(const srup_adapter_info* info, int32_t width, int32_t height, int32_t* draw_width, int32_t* draw_height);
+typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
+/* Draws a photo anew with an adapter whose numbers[1] says so: enlarged to srup_draw_size, in tiles, and reduced to its own
+   size again, so that small things are drawn as large as the model needs them. Its broad tones stay. rgb: interleaved float
+   RGB, 0..1, from srup_paint_apply; replaced only on SRUP_OK. creativity: 0..8, how freely, as for an upscale x4. The engine
+   must hold the adapter as its upscale adapter (srup_engine_set_upscale_adapter). on_step may be NULL: on the calling
+   thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */
+SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
+                                            int32_t creativity, srup_step_fn on_step, void* user, srup_cancel* cancel);
+
+typedef struct srup_paint_tones_options {
+    uint32_t size;
+    float contrast;  /* 0..1: how far the lightness goes towards the pass's */
+    int32_t painted; /* 1: the picture comes from srup_paint_apply (drawn, upscaled, ...), so it has numbers[2] of that already;
+                        0: it has the photo's own lightness */
+    int32_t x, y, full_width, full_height; /* as srup_tone_apply_options */
+} srup_paint_tones_options;
+SRUP_API void srup_paint_tones_options_init(srup_paint_tones_options* o); /* 0, 0, the whole picture */
+/* The contrast of a photo that was drawn anew, on any picture of it, its upscale too: interleaved float RGB (sRGB, 0..1), in
+   place. With contrast = numbers[2] and painted = 1 the values stay as they are. No GPU. (API version 12) */
+SRUP_API srup_status srup_paint_tones(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
+                                      const srup_restore_curve* curve, const srup_paint_tones_options* o, float* rgb,
+                                      int32_t width, int32_t height);
 
 /* The contrast that the pass of an adapter that paints proposes, on a picture that has its colours already: the lightness of
    interleaved float RGB (sRGB, 0..1; values outside are clamped) goes the share `contrast` (0..1) of the way to the curve, its

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "Adapters.h"
 #include "Engine.h"
 
 namespace srup_app
@@ -95,7 +96,7 @@ namespace srup_app
     {
         int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
         std::vector<float> rgb = FloatPixels(api, picture.get());
-        error = CaptureError(api, api.srup_paint_apply(&paint.info, paint.planes.data(), paint.width, paint.height, rgb.data(), w, h));
+        error = CaptureError(api, api.srup_paint_apply(&paint.info, paint.planes.data(), paint.width, paint.height, &paint.curve, rgb.data(), w, h));
         if (!error.Ok()) return {};
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
@@ -773,6 +774,11 @@ namespace srup_app
                 try
                 {
                     result = PassOnWorker(request, token, *seen, *made, *fields);
+                    if (result.Ok() && RedrawsPhoto(request.info)) // the card is needed again: what lies between is done here too
+                    {
+                        result = FieldsFromPass(request, *seen, *made, *fields);
+                        if (result.Ok()) result = DrawOnWorker(request, token, *fields);
+                    }
                 }
                 catch (std::bad_alloc const&)
                 {
@@ -784,6 +790,7 @@ namespace srup_app
             }
             Unregister(id);
             if (!result.Ok()) return finish(result, nullptr);
+            if (fields->drawn) return finish(result, fields);
             if (m_fieldsWork.valid()) m_fieldsWork.wait();
             m_fieldsWork = std::async(std::launch::async, [this, request, fields, seen, made, finish]() mutable {
                 EngineError e;
@@ -828,6 +835,41 @@ namespace srup_app
         }
         return CaptureError(m_api, m_api.srup_engine_adapter_pass(m_engine, rgb.data(), w, h, request.grey ? 1 : 0, seen.data(), made.data(),
                                                                   seen.size(), token));
+    }
+
+    // The photo with its paint on it, drawn anew in tiles: what the upscale is made of.
+    EngineError Engine::DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields)
+    {
+        int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
+        std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
+        if (request.tone.valid())
+            if (Fields const tone = request.tone.get()) ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, rgb.data(), w, h, {});
+        EngineError e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, rgb.data(), w, h));
+        if (!e.Ok()) return e;
+        if (request.adapter != m_upscaleAdapter)
+        {
+            m_upscaleAdapter.clear();
+            e = CaptureError(m_api, m_api.srup_engine_set_upscale_adapter(m_engine, request.adapter.c_str(), token));
+            if (!e.Ok()) return e;
+            m_upscaleAdapter = request.adapter;
+        }
+        struct Context
+        {
+            Engine* self;
+            std::function<void(int32_t, int32_t)> const& step;
+        } context{this, request.step};
+        e = CaptureError(m_api, m_api.srup_engine_draw_photo(
+                                    m_engine, &fields.info, rgb.data(), w, h, request.creativity,
+                                    [](void* user, int32_t done, int32_t total) {
+                                        auto const& c = *static_cast<Context*>(user);
+                                        if (c.step) c.self->PostToUi([step = c.step, done, total] { step(done, total); });
+                                    },
+                                    &context, token));
+        if (!e.Ok()) return e;
+        std::vector<uint8_t> bytes(rgb.size());
+        for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
+        fields.drawn = EngineImageFromPixels(m_api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, e);
+        return e;
     }
 
     EngineError Engine::FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made,

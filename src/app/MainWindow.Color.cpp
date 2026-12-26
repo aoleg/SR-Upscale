@@ -246,8 +246,18 @@ namespace winrt::SRUpscale::implementation
     std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter)
     {
         Adapters::Entry const* const tone = TonePass(id);
-        return tone ? adapter + "@" + tone->info.id : adapter;
+        std::string key = tone ? adapter + "@" + tone->info.id : adapter;
+        Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(adapter) : nullptr;
+        auto const it = m_work.find(id);
+        if (!painter || !painter->Paints() || it == m_work.end()) return key;
+        UpscaleOptions const& o = it->second.job ? it->second.options : Ctx().settings.options;
+        if (o.colorInput != ColorInput::Auto) key += std::string("|") + ColorInputKey(o.colorInput);
+        if (RedrawsPhoto(painter->info)) // drawn as freely as Creativity says, of the photo healed as far as the sliders say
+            key += "|" + std::to_string(PassCreativity(o)) + (tone ? "|" + std::to_string(o.toneHighlights) + "," + std::to_string(o.toneShadows) : std::string());
+        return key;
     }
+
+    int32_t MainWindow::PassCreativity(UpscaleOptions const& o) { return o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity; }
 
     // What a pass on a file gave, or will give once the passes queued by now are done; not valid when there is neither.
     Engine::PendingFields MainWindow::FieldsToCome(uint64_t id, std::string const& key)
@@ -579,6 +589,15 @@ namespace winrt::SRUpscale::implementation
                                                                               : false;
             if (Adapters::Entry const* const tone = TonePass(id); tone && tone != pass.adapter) request.tone = FieldsToCome(id, tone->info.id);
             request.sha256 = [adapters = m_adapters, path = pass.adapter->path] { return adapters->Sha256(path); };
+            request.creativity = PassCreativity(w.options);
+            request.highlights = w.options.toneHighlights;
+            request.shadows = w.options.toneShadows;
+            request.step = [this, run](int32_t done, int32_t total) {
+                if (m_closing || std::find(m_colorings.begin(), m_colorings.end(), run) == m_colorings.end()) return;
+                run->done = done;
+                run->total = total;
+                UpdateColoringUi();
+            };
             m_colorings.push_back(run);
             run->request = m_engine->MakeFields(
                 std::move(request), [this, run](EngineError const& e, Engine::Fields const& fields) { OnPassDone(run, e, fields); }, &run->fields);
@@ -693,7 +712,7 @@ namespace winrt::SRUpscale::implementation
                 api.srup_job_settings_init(&js);
                 EngineImage healed = inputStands ? healing->job->Image() : fields ? HealedImage(api, input, fields, highlights, shadows, e) : input;
                 if (e.Ok() && grey && !inputStands) healed = GreyImage(api, healed, e);
-                if (e.Ok() && paint && !inputStands) healed = PaintedImage(api, healed, *paint, e);
+                if (e.Ok() && paint && !inputStands) healed = paint->drawn ? paint->drawn : PaintedImage(api, healed, *paint, e);
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
                 if (e.Ok()) job = EngineJob::Create(api, healed, js, e, nullptr, healing->job->Chooser());
                 if (e.Ok() && paint) e = job->HoldColors(*paint, tiles ? &*tiles : nullptr);
@@ -1112,6 +1131,8 @@ namespace winrt::SRUpscale::implementation
         if (c.pass)
         {
             Adapters::Entry const* const adapter = m_adapters->Find(c.adapter);
+            if (adapter && RedrawsPhoto(adapter->info))
+                return c.done < 1 ? StrF(L"RunStatusRedrawingFirst", {name}) : StrF(L"RunStatusRedrawing", {name, std::to_wstring(c.done), std::to_wstring(c.total)});
             return StrF(!adapter                                      ? L"RunStatusColoringFirst"
                         : adapter->info.kind == SRUP_ADAPTER_TONE    ? L"RunStatusTones"
                         : adapter->info.kind == SRUP_ADAPTER_RESTORE ? L"RunStatusRestoring"

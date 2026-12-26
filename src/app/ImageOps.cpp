@@ -470,6 +470,19 @@ namespace srup_app
     {
         if (!rgb || width < 1 || height < 1) return;
         ApplyToneStep(color.tone, rgb, width, height, place);
+        if (color.Tones())
+        {
+            AdapterFields const& f = *color.tones;
+            srup_paint_tones_options po{};
+            po.size = sizeof(po);
+            po.contrast = float(std::clamp(color.contrast, 0.0, 1.0));
+            po.painted = color.drawn ? 1 : 0;
+            po.x = place.x;
+            po.y = place.y;
+            po.full_width = place.fullWidth;
+            po.full_height = place.fullHeight;
+            color.toned(&f.info, f.planes.data(), f.width, f.height, &f.curve, &po, rgb, width, height);
+        }
         if (color.Colors()) ApplyColors(color, rgb, width, height, place);
         if (color.skin.Active())
             color.skin.apply(color.skin.map.get(), &color.skin.correction, rgb, width, height, place.x, place.y, place.fullWidth, place.fullHeight);

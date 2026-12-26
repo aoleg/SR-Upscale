@@ -69,9 +69,12 @@ struct AdapterRecipe {
     // Upscale too: what is broader than sigma (pixels) comes from the first pass
     double keep_sigma = 0.0, keep_gain = 0.0;
     int curve_steps = 0;        // Guided and Paint: of the tone curve
-    bool whole = false;         // Paint: the lightness is the pass's too, not only the colours
-    double detail = 0.0;        // with it: the share that is kept of what the photo has finer than the pass
-    bool neutral = false;       // with it: the result is black-and-white
+    // Paint, from version 2 on: the photo is drawn anew as well, in tiles of the photo enlarged, with the same adapter (api_draw.cpp).
+    bool draws = false;
+    double tone_share = 0.0;    // how far its lightness goes towards the pass's before that (paint_tones)
+    double tone_sigma = 0.0;    // what is broader than this (pixels of the pass) of the pass's lightness is taken beside the curve
+    int draw_scale = 0, draw_least = 0, draw_most = 0;  // the enlargement, and the long side it stays between
+    bool neutral = false;       // the result is black-and-white
     bool grey_only = false;     // Paint: taught with black-and-white photos only, so its pass never sees a photo's colours
     bool sees_own = false;      // Paint: taught with toned prints as they are, so its pass sees them with their tone
     std::vector<int> scales;    // Upscale: the scales it was made for
@@ -80,6 +83,7 @@ struct AdapterRecipe {
 
     bool two_passes() const { return kind == AdapterKind::Colorize || kind == AdapterKind::Guided; }
     bool whole_photo() const { return kind != AdapterKind::Upscale; }  // it has a pass over the whole photo
+    bool in_tiles() const { return kind == AdapterKind::Upscale || draws; }  // the tiles of a job can run with it
 };
 
 struct AdapterInfo {

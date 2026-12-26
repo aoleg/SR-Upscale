@@ -616,7 +616,7 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
     if (e.upscale && next.file_size && e.upscale->is(next)) return;
     SafeTensors st;
     next.info = open_adapter(path.c_str(), st);
-    if (next.info.recipe.whole_photo())
+    if (!next.info.recipe.in_tiles())
         throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for whole photos, not for the tiles of an upscale");
     {
         Sha256 h;
@@ -862,7 +862,8 @@ void check_upscale_adapter(const Job& J, const srup_engine& e) {
             throw ApiError(SRUP_E_NOT_FOUND, "the job runs with the adapter \"" + want + "\", and the engine has none (srup_engine_set_upscale_adapter)");
         const AdapterInfo& a = e.upscale->info;
         if (a.id != want) throw ApiError(SRUP_E_MISMATCH, "the job runs with the adapter \"" + want + "\", and the engine has \"" + a.id + "\"");
-        if (std::find(a.recipe.scales.begin(), a.recipe.scales.end(), J.grid().scale) == a.recipe.scales.end())
+        const std::vector<int>& scales = a.recipe.scales;
+        if (a.recipe.draws ? J.grid().scale != 1 : std::find(scales.begin(), scales.end(), J.grid().scale) == scales.end())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the adapter \"" + want + "\" is not made for x" + std::to_string(J.grid().scale));
     }
     std::lock_guard lk(J.binding_mutex);

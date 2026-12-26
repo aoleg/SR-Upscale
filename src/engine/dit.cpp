@@ -321,7 +321,7 @@ void Transformer::set_adapter(const SafeTensors& st, const AdapterInfo& info) {
 
 void Transformer::set_tile_adapter(const SafeTensors& st, const AdapterInfo& info) {
     clear_tile_adapter();
-    if (info.recipe.whole_photo()) throw AdapterUnsupported("adapter: it is for whole photos, not for the tiles of an upscale");
+    if (!info.recipe.in_tiles()) throw AdapterUnsupported("adapter: it is for whole photos, not for the tiles of an upscale");
     tiles_ = read_adapter(st, info);
 }
 

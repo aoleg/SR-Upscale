@@ -106,7 +106,7 @@ namespace srup_app
             return n ? name.substr(0, n) : name;
         };
         int const order = _stricmp(look(nameA).c_str(), look(nameB).c_str());
-        return order ? order < 0 : LaterVersion(idA, idB);
+        return order ? order < 0 : LaterVersion(idB, idA);
     }
 
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries)
@@ -120,11 +120,20 @@ namespace srup_app
             else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly(), RedrawsPhoto(e.info)});
         }
         std::sort(out.begin(), out.end(), [](ColorChoice const& a, ColorChoice const& b) {
-            if (a.style != b.style) return b.style;
-            return a.redraws != b.redraws ? b.redraws : LookBefore(a.name, a.id, b.name, b.id);
+            return a.style != b.style ? b.style : LookBefore(a.name, a.id, b.name, b.id);
         });
         for (auto& c : out)
             if (c.variant) c.name += ModelMark(c.variant);
         return out;
+    }
+
+    std::string FirstColorChoice(std::vector<ColorChoice> const& choices)
+    {
+        if (choices.empty()) return {};
+        auto const look = [](std::string const& id) { return id.substr(0, id.find_last_of('-')); }; // "signal-modern-2": without the version
+        ColorChoice const* first = nullptr;
+        for (ColorChoice const& c : choices) // sorted: later ones of the same look are later versions
+            if (!c.redraws && (!first || look(c.id) == look(first->id))) first = &c;
+        return first ? first->id : choices.front().id;
     }
 }

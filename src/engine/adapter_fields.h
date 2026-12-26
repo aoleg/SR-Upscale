@@ -10,6 +10,7 @@
 // "colorize-guided": the colours as they were painted, which tiles then fit to the borders, and the same rising curve.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "adapter.h"
@@ -24,6 +25,8 @@ enum class SeenAs {
     Lightness,  // its colours taken away, the lightness kept
     Mean        // the mean of red, green and blue, as what is upscaled
 };
+// The picture (interleaved, 0..1) at another size, in 8 bits as Pillow does it: bicubic to a larger one, Lanczos to a smaller.
+void resize_photo(const float* rgb, int width, int height, int w, int h, std::vector<uint8_t>& out);
 void adapter_pass_input(const float* rgb, int width, int height, int w, int h, SeenAs as, float* out);
 
 // ---- tone ----
@@ -93,13 +96,23 @@ constexpr int kGuidedFields = 2;  // a* and b* of what the model painted
 // gets the colours, to that of `made`.
 void guided_fields(int curve_steps, const float* seen, const float* made, int w, int h, float* fields, RestoreCurve& curve);
 
-// ---- a pass that gives the lightness too ("paint-photo", version 2) ----
+// ---- the tones of a photo that is drawn anew ("paint-photo", version 2) ----
 
-constexpr int kWholeFields = 4;  // a* and b* as above, then L* of what the model painted and L* of what it was shown
-// The last two planes; the first two are guided_fields'.
-void whole_light(const float* seen, const float* made, int w, int h, float* light);
-// The photo `rgb` (interleaved, width x height, its three values equal) gets the lightness of the pass, enlarged; detail: the
-// share that is kept of what the photo has beside what the model was shown, which is what is finer than the pass.
-void lay_light(const float* light, int w, int h, float detail, float* rgb, int width, int height);
+constexpr int kDrawnFields = 3;  // a* and b* as above, then what the pass did to the broad lightness beside the curve
+// The last plane; the first two and the curve are guided_fields'. sigma: of a Gaussian, pixels of the pass.
+void broad_light(const float* seen, const float* made, int w, int h, const RestoreCurve& curve, double sigma, float* light);
+// The lightness L* of `rgb` goes from the share `from` of the pass's to the share `to`: at a share s it is
+//   L + s * (curve(L) - L + broad)
+// with L the photo's own. The way back is exact, but for what was clipped at black or white. a* and b* stay.
+void paint_tones(const float* light, int fw, int fh, const RestoreCurve& curve, float from, float to, float* rgb, const FieldRect& r);
+// `drawn` (interleaved, w x h) keeps the broad lightness of `before`: sigma as above, but in pixels of this picture.
+void hold_light(const float* before, double sigma, float* drawn, int w, int h);
+// How blurred a photo is: the width of its strongest edges, as the sigma of a Gaussian in pixels of the photo at the long side
+// `side`; 0 where they are sharp. Told by how much they lose when they are blurred a little more, so neither the photo's size
+// nor its contrast matter, and grain matters little.
+double edge_blur(const float* rgb, int width, int height, int side);
+// Of a photo blurred by `sigma` (pixels), what is finer than half of that goes, and so do faint marks up to twice as wide:
+// specks, grain, paper. What has contrast stays, edges and letters. share: 0..1, how much of it is done. In place.
+void take_faint_marks(float* rgb, int width, int height, double sigma, double share);
 
 }  // namespace srup

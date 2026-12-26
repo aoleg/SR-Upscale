@@ -77,6 +77,12 @@ namespace srup_app
     char const* SkinTonesKey(SkinTones level);
     SkinTones SkinTonesFromKey(std::string_view key, SkinTones otherwise);
 
+    // Colors: whether the color model gets a photo with its own colours (MainWindow.Paint.cpp). Auto: as each photo and model need it.
+    enum class ColorInput { Auto = 0, BlackAndWhite = 1, AsIs = 2 };
+    // "auto", "black_and_white", "as_is": in the settings file and in the record.
+    char const* ColorInputKey(ColorInput input);
+    ColorInput ColorInputFromKey(std::string_view key, ColorInput otherwise);
+
     // Options that change pixels and travel in the parameter record (with the engine choices).
     struct UpscaleOptions
     {
@@ -90,6 +96,7 @@ namespace srup_app
         ColorFix colorFix = ColorFix::None;
         ColorRestoreMode colorRestore = ColorRestoreMode::Never;
         std::string colorModel;  // the id of the Color model list's entry ("signal-vintage-2"); empty = the first one found
+        ColorInput colorInput = ColorInput::Auto;
         double keepTint = 0.0;   // 0..1, step 0.05: share of the original's tint given back by the colour restoration
         double contrast = 0.5;   // 0..1, step 0.05: of a guided colorizer (Adapters.h): from the photo's own tones to those it proposes
         int32_t recolorStrength = 70; // 0..100 %: the colours of a photo painted from its own ones (MainWindow.Paint.cpp); Settings > Advanced

@@ -63,8 +63,12 @@ int curve_steps(const srup_adapter_info& i) {
     return static_cast<int>(i.numbers[0]);
 }
 
-// One whose lightness is taken as well as its colours.
-bool paints_whole(const srup_adapter_info& i) { return i.kind == SRUP_ADAPTER_PAINT && i.numbers[1] > 0; }
+// One that draws the photo anew: it has tones beside its colours.
+bool draws(const srup_adapter_info& i) {
+    if (i.kind != SRUP_ADAPTER_PAINT || !(i.numbers[1] > 0)) return false;
+    if (!between(i.numbers[2], 0, 0.95) || !between(i.numbers[4], 2, 256)) bad("info is not from srup_adapter_identify");
+    return true;
+}
 
 void first_size(const srup_adapter_info& i, int width, int height, int& w, int& h) {
     AdapterRecipe r;
@@ -133,7 +137,7 @@ srup_status srup_adapter_fields_size(const srup_adapter_info* info, int32_t w, i
         if (!field_w || !field_h || !planes || w < 1 || h < 1) bad("a size is null, or the picture is empty");
         const bool restore = i.kind == SRUP_ADAPTER_RESTORE;
         *field_w = restore ? restore_field_side(w) : w, *field_h = restore ? restore_field_side(h) : h;
-        *planes = restore ? kRestoreFields : i.kind == SRUP_ADAPTER_TONE ? kToneFields : paints_whole(i) ? kWholeFields : kGuidedFields;
+        *planes = restore ? kRestoreFields : i.kind == SRUP_ADAPTER_TONE ? kToneFields : draws(i) ? kDrawnFields : kGuidedFields;
         return SRUP_OK;
     });
 }
@@ -156,7 +160,7 @@ srup_status srup_adapter_make_fields(const srup_adapter_info* info, const float*
         RestoreCurve c;
         if (i.kind == SRUP_ADAPTER_GUIDED || i.kind == SRUP_ADAPTER_PAINT) guided_fields(curve_steps(i), seen, made, w, h, fields, c);
         else restore_fields(restore_numbers(i), seen, made, w, h, fields, c);
-        if (paints_whole(i)) whole_light(seen, made, w, h, fields + static_cast<size_t>(kGuidedFields) * w * h);
+        if (draws(i)) broad_light(seen, made, w, h, c, i.numbers[4], fields + static_cast<size_t>(kGuidedFields) * w * h);
         srup_restore_curve r;
         srup_restore_curve_init(&r);
         r.points = c.points;
@@ -244,8 +248,8 @@ srup_status srup_restore_apply(const float* fields, int32_t field_w, int32_t fie
     });
 }
 
-srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h, float* rgb,
-                             int32_t width, int32_t height) {
+srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
+                             const srup_restore_curve* curve, float* rgb, int32_t width, int32_t height) {
     return api_guard([&] {
         const srup_adapter_info i = checked(info, true);
         if (i.kind != SRUP_ADAPTER_PAINT) throw ApiError(SRUP_E_MISMATCH, "srup_paint_apply: the adapter does not paint");
@@ -255,11 +259,34 @@ srup_status srup_paint_apply(const srup_adapter_info* info, const float* fields,
             float* p = rgb + static_cast<size_t>(y) * width * 3;
             for (int x = 0; x < width; ++x, p += 3) p[0] = p[1] = p[2] = (p[0] + p[1] + p[2]) / 3.0f;
         });
-        if (paints_whole(i)) {
-            if (!between(i.numbers[2], 0, 1)) bad("info is not from srup_adapter_identify");
-            lay_light(fields + static_cast<size_t>(kGuidedFields) * field_w * field_h, field_w, field_h, i.numbers[2], rgb, width, height);
-        }
+        if (draws(i))
+            paint_tones(fields + static_cast<size_t>(kGuidedFields) * field_w * field_h, field_w, field_h, read_curve(curve, "srup_paint_apply"), 0.0f,
+                        i.numbers[2], rgb, {0, 0, width, height, width, height});
         colorize_apply(fields, field_w, field_h, i.numbers[3] > 0 ? 0.0f : 1.0f, rgb, width, height, 0, 0, width, height, nullptr);
+        return SRUP_OK;
+    });
+}
+
+void srup_paint_tones_options_init(srup_paint_tones_options* o) {
+    if (!o) return;
+    std::memset(o, 0, sizeof *o);
+    o->size = sizeof *o;
+}
+
+srup_status srup_paint_tones(const srup_adapter_info* info, const float* fields, int32_t field_w, int32_t field_h,
+                             const srup_restore_curve* curve, const srup_paint_tones_options* o, float* rgb, int32_t width, int32_t height) {
+    return api_guard([&] {
+        const srup_adapter_info i = checked(info, true);
+        if (!draws(i)) throw ApiError(SRUP_E_MISMATCH, "srup_paint_tones: the adapter does not draw photos anew");
+        check_buffers(fields, field_w, field_h, rgb, width, height, "srup_paint_tones");
+        srup_paint_tones_options d;
+        srup_paint_tones_options_init(&d);
+        const srup_paint_tones_options opt = read_struct(o, d);
+        const float from = opt.painted ? i.numbers[2] : 0.0f;
+        if (!between(opt.contrast, 0, 1)) bad("srup_paint_tones: contrast must be 0..1");
+        if (!width || !height) return SRUP_OK;
+        paint_tones(fields + static_cast<size_t>(kGuidedFields) * field_w * field_h, field_w, field_h, read_curve(curve, "srup_paint_tones"), from,
+                    opt.contrast, rgb, place(opt, width, height, "srup_paint_tones"));
         return SRUP_OK;
     });
 }
@@ -279,6 +306,7 @@ srup_status srup_contrast_apply(const srup_restore_curve* curve, float contrast,
                 float fy, a, b;
                 lab_from_srgb(unit(p[0]), unit(p[1]), unit(p[2]), fy, a, b);
                 srgb_from_lab(curved ? curve_fy(c, fy) : fy, a * strength, b * strength, p);
+                if (strength == 0.0f) p[0] = p[2] = p[1];  // neutral to the last bit
             }
         });
         return SRUP_OK;

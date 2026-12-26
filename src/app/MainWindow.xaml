@@ -448,6 +448,19 @@
                                                SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                                ValueChanged="OnValueBoxChanged" />
                                 </Grid>
+                                <Grid x:Name="ColorInputRow" x:Uid="ColorInputRow" ColumnSpacing="8" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="ColorInputLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ComboBox x:Name="ColorInputCombo" x:Uid="ColorInputCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="ColorInputAuto" />
+                                        <ComboBoxItem x:Uid="ColorInputGrey" />
+                                        <ComboBoxItem x:Uid="ColorInputAsIs" />
+                                    </ComboBox>
+                                </Grid>
                                 <Grid x:Name="ContrastRow" x:Uid="ContrastRow" ColumnSpacing="8" Visibility="Collapsed">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />

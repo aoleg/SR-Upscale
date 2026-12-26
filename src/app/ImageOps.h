@@ -73,6 +73,8 @@ namespace srup_app
         bool ownTint = false;       // a tone adapter on a black-and-white or toned photo: what was healed gets `tint`
         srup_tone_tint tint{};
         std::string sha256;         // the adapter file's, for the record
+        // From an adapter that draws photos anew (RedrawsPhoto): the photo so drawn, at its own size, of which the upscale is made.
+        std::shared_ptr<srup_image const> drawn;
     };
     // Recover tones: burnt-out highlights and blocked shadows, before the colours.
     struct ToneStep
@@ -109,6 +111,12 @@ namespace srup_app
         // Set instead of all of these for a photo painted before its upscale: the colours are there, and only the contrast that goes
         // with them (`curve`, `contrast`) and their strength are to come.
         decltype(&srup_contrast_apply) contrasted = nullptr;
+        // For a photo drawn anew before its upscale, before all other colours: its tones go the share `contrast` of the way to those the pass
+        // proposed (srup_paint_tones). `drawn`: the picture is the upscale, which has a share of them; else it is the photo.
+        decltype(&srup_paint_tones) toned = nullptr;
+        std::shared_ptr<AdapterFields const> tones;
+        bool drawn = false;
+        bool Tones() const { return toned && tones && (!drawn || float(contrast) != tones->info.numbers[2]); }
         double strength = 1;          // 0..1, of the painted colours, here and laid over the source (Recolor strength)
         double weight = 0;            // 0..1, as ColorWeight or ColorizeWeight gives it for the mode
         double keepTint = 0;          // 0..1 (Keep tone)
@@ -118,7 +126,7 @@ namespace srup_app
             if (contrasted) return (curve && contrast > 0) || strength != 1;
             return weight > 0 && (restore ? restored != nullptr : colorize ? chroma && chroma->width > 0 && chroma->height > 0 : apply != nullptr);
         }
-        bool Active() const { return tone.Active() || Colors() || skin.Active(); }
+        bool Active() const { return tone.Active() || Tones() || Colors() || skin.Active(); }
     };
 
     // Where an image being processed lies in the whole picture (a colorizer's chroma and an adapter's fields are stretched

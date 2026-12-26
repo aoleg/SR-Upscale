@@ -118,6 +118,9 @@
     X(srup_color_hold_init)                                                                                            \
     X(srup_job_hold_colors)                                                                                            \
     X(srup_paint_apply)                                                                                                \
+    X(srup_paint_tones_options_init)                                                                                   \
+    X(srup_paint_tones)                                                                                                \
+    X(srup_engine_draw_photo)                                                                                          \
     X(srup_contrast_apply)                                                                                             \
     X(srup_skin_model_load)                                                                                            \
     X(srup_skin_model_destroy)                                                                                         \

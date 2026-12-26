@@ -158,11 +158,17 @@ AdapterRecipe read_recipe(const std::string& text) {
     if (r.kind == AdapterKind::Paint) {
         read_curve(f, r);
         if (r.version >= 2) {
-            Fields take(f.get("take"), "recipe.take");
-            r.whole = true;
-            r.detail = take.number("detail", 0.0, 1.0);
-            r.neutral = take.whole("neutral", 0, 1) != 0;
-            take.done();
+            r.draws = true;
+            Fields tones(f.get("tones"), "recipe.tones");
+            r.tone_share = tones.number("share", 0.0, 0.95);
+            r.tone_sigma = tones.number("sigma", 2.0, 256.0);
+            tones.done();
+            Fields draw(f.get("draw"), "recipe.draw");
+            r.draw_scale = draw.whole("scale", 1, 4);
+            r.draw_least = draw.whole("least", 256, 1 << 13);
+            r.draw_most = draw.whole("most", r.draw_least, 1 << 13);
+            draw.done();
+            r.neutral = f.whole("neutral", 0, 1) != 0;
         }
         f.done();
         return r;

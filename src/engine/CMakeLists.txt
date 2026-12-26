@@ -51,6 +51,7 @@ add_library(srup_engine STATIC
     api_colorize.cpp
     colorize_apply.cpp
     api_adapter.cpp
+    api_draw.cpp
     color_restore.cpp
     color_restore_kernels.cu
     api_skin.cpp

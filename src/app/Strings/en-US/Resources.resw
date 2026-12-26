@@ -105,9 +105,19 @@
   <data name="GroupStyles" xml:space="preserve"><value>Styles</value></data>
   <data name="ColorDownloadKandinsky" xml:space="preserve"><value>Download adapters...</value></data>
   <data name="GuidedTip" xml:space="preserve"><value>For faded or tinted color photos: uses the colors that are left. Also colorizes black-and-white photos.</value></data>
+  <data name="ColorInputLabel.Text" xml:space="preserve"><value>Colors</value></data>
+  <data name="ColorInputRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Input to the color model. Auto: chosen for each photo and model. Black-and-white: colors and toning removed first. As is: original colors or toning kept.</value></data>
+  <data name="ColorInputCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Input to the color model. Auto: chosen for each photo and model. Black-and-white: colors and toning removed first. As is: original colors or toning kept.</value></data>
+  <data name="ColorInputCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Colors</value></data>
+  <data name="ColorInputAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="ColorInputAuto.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Chosen for each photo and model.</value></data>
+  <data name="ColorInputGrey.Content" xml:space="preserve"><value>Black-and-white</value></data>
+  <data name="ColorInputGrey.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Colors and toning removed first.</value></data>
+  <data name="ColorInputAsIs.Content" xml:space="preserve"><value>As is</value></data>
+  <data name="ColorInputAsIs.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Original colors or toning kept.</value></data>
   <data name="ContrastLabel.Text" xml:space="preserve"><value>Contrast</value></data>
-  <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>
-  <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0 keeps the photo's own contrast; 1 uses all the contrast the colorizer suggests.</value></data>
+  <data name="ContrastRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>0: original contrast. 1: full contrast suggested by the color model.</value></data>
+  <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>0: original contrast. 1: full contrast suggested by the color model.</value></data>
   <data name="ContrastSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast</value></data>
   <data name="ContrastValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Contrast value</value></data>
   <data name="ColorizerTip" xml:space="preserve"><value>{0} Uses DDColor.</value></data>
@@ -544,6 +554,8 @@
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
   <data name="RunStatusTones" xml:space="preserve"><value>{0}: recovering tones</value></data>
+  <data name="RunStatusRedrawing" xml:space="preserve"><value>{0}: redrawing, tile {1} of {2}</value></data>
+  <data name="RunStatusRedrawingFirst" xml:space="preserve"><value>{0}: redrawing</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>
