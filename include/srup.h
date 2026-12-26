@@ -47,7 +47,7 @@ extern "C" {
                                  srup_paint_apply takes the curve;
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
-                                 srup_contrast_apply_kept, srup_lab_from_rgb);
+                                 srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 
 /* Most devices one engine can use (srup_engine_options.devices). */
@@ -405,6 +405,29 @@ SRUP_API void srup_color_hold_init(srup_color_hold* h);
    tiles are not final: a region's are once every tile within 2.5 * sigma + 32 pixels of it is there. With all tiles the
    result does not depend on their order. SRUP_E_BUSY while a run or a blend uses the job. */
 SRUP_API srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold);
+
+/* For the job of a photo with colors laid on by hand (srup_touch_colors.color; API version 13): the model lets a small patch of color
+   fade or spread, and srup_job_hold_colors averages mostly over what is not the patch. With this the hints have again, on average over 32
+   pixels of the result and over hints of a like color, the a* and b* of the job's own input. It comes after srup_job_hold_colors, or
+   without it, and with any model. Pixels without a weight stay as they are to the last bit; the lightness stays everywhere. */
+typedef struct srup_hint_part {
+    srup_rect at;
+    const uint16_t* weight; /* at.width * at.height: the hint's weight, 0..65535 for 0..1 */
+} srup_hint_part;
+typedef struct srup_hint_hold {
+    uint32_t size;
+    int32_t width, height;       /* of the picture that the parts lie in, which covers the whole result: the size of the job's input, or
+                                    another up to that of the result (the input of the first of two passes) */
+    int32_t count;
+    const srup_hint_part* parts; /* they do not overlap; elsewhere the weight is 0; copied */
+} srup_hint_hold;
+SRUP_API void srup_hint_hold_init(srup_hint_hold* h);
+/* From now on every blend of the job's model layer has it (NULL: no longer). In either mode the colors near missing tiles are not final:
+   a region's are once every tile within 84 pixels of it is there, within 31 more with Flash, and within 2.5 * sigma + 32 more with
+   srup_job_hold_colors. With all tiles the result does not depend on their order. It is no part of a tile (srup_job_take_tile). About 16 bytes
+   of memory for each pixel of the job's input near a hint, and 2 for each of the weights there. SRUP_E_BUSY while a run or a blend uses the
+   job. */
+SRUP_API srup_status srup_job_hold_hints(srup_job* job, const srup_hint_hold* hold);
 
 /* Finished tiles in other jobs (API version 13), for a photo of which only a part has changed: a new job of the changed photo
    takes over every tile that would come out the same, and a run computes the rest. A tile is shared, not copied: the jobs and

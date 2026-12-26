@@ -734,6 +734,7 @@ namespace winrt::SRUpscale::implementation
                 if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser());
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
                 if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
+                if (e.Ok() && touched) e = job->HoldHints(touched->hints);
             }
             catch (std::bad_alloc const&)
             {

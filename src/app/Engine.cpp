@@ -176,6 +176,22 @@ namespace srup_app
         return CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
     }
 
+    EngineError EngineJob::HoldHints(std::shared_ptr<TouchHints const> hints)
+    {
+        if (!hints || hints->Blocks().empty()) return {};
+        std::vector<srup_hint_part> parts;
+        for (TouchHints::Block const& b : hints->Blocks()) parts.push_back({{b.at.x, b.at.y, b.at.w, b.at.h}, b.weight.data()});
+        srup_hint_hold hold{};
+        m_api.srup_hint_hold_init(&hold);
+        hold.width = int32_t(hints->Input().w);
+        hold.height = int32_t(hints->Input().h);
+        hold.count = int32_t(parts.size());
+        hold.parts = parts.data();
+        EngineError const e = CaptureError(m_api, m_api.srup_job_hold_hints(m_job, &hold));
+        if (e.Ok()) m_hints = std::move(hints);
+        return e;
+    }
+
     EngineJob::~EngineJob()
     {
         // No run can use the job here: a run holds a reference until it has returned.

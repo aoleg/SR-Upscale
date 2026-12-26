@@ -101,6 +101,10 @@ namespace srup_app
         std::string const& UpscaleAdapter() const { return m_upscaleAdapter; }
         // `held`: colors to hold them at instead of that paint's own, two planes of the same size (TouchedPicture).
         EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles, std::vector<float> const* held = nullptr);
+        // The colors laid on by hand (srup_job_hold_hints), after that: of the photo this job is made of, or the first of two passes. Set
+        // right after Create too; Hints: the ones set, or nullptr.
+        EngineError HoldHints(std::shared_ptr<TouchHints const> hints);
+        std::shared_ptr<TouchHints const> const& Hints() const { return m_hints; }
         // Whether something of the left pane changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
         // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
         bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
@@ -118,6 +122,7 @@ namespace srup_app
         bool m_crowded = false;
         bool m_edited = false;
         std::string m_upscaleAdapter;
+        std::shared_ptr<TouchHints const> m_hints;
     };
 
     // The order of a preview run, changed while the run takes tiles from it (UI design 6.2: the engine asks for the

@@ -26,6 +26,7 @@ add_library(srup_engine STATIC
     dit.cpp
     adapter.cpp
     color_hold.cpp
+    hint_hold.cpp
     adapter_pass.cpp
     adapter_fields.cpp
     film_grain.cpp

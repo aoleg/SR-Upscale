@@ -198,6 +198,8 @@ namespace srup_app
         // Both as TouchDrawn::HintWeights.
         bool Weights(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
         bool Kept(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
+        PixelSize Input() const { return m_input; }
+        std::vector<Block> const& Blocks() const { return m_blocks; }
         size_t Bytes() const;
 
     private:

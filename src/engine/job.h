@@ -13,6 +13,7 @@
 
 #include "color_hold.h"
 #include "common.h"
+#include "hint_hold.h"
 #include "srup.h"
 #include "tiling.h"
 
@@ -72,9 +73,14 @@ public:
     void blend(const srup_blend_options& o, CancelFlag cancel) const;
     // Holds the broad colour of the blend at the paint's (color_hold.h); nullptr: as the tiles have it. Not during a
     // blend.
-    void hold_colors(std::unique_ptr<ColorHold> h) { hold_ = std::move(h); }
+    void hold_colors(std::unique_ptr<ColorHold> h) {
+        hold_ = std::move(h);
+        if (hints_) hints_->forget();  // with Flash the blend that they are measured in depends on it
+    }
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
+    // After that, or alone: holds the colors laid on by hand (hint_hold.h); nullptr: no longer. Not during a blend.
+    void hold_hints(std::unique_ptr<HintHold> h) { hints_ = std::move(h); }
 
     // How much of its signal the tiles run with (a LoRA always whole), and with which of its numbers: those for the lightness
     // (AdapterInfo::light). Not changed after the first tile or key.
@@ -101,9 +107,9 @@ private:
     bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
     // The final blend of a Flash job's model layer (also a partial one with every tile present): the blend, then the
     // wavelet step (wavelet.h).
-    void blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const;
-    // Rows of the blend, as `o` wants them. alter(y, rgb, any): applied to each row first, or empty.
-    void blend_out(const srup_blend_options& o, const Rect& r, CancelFlag cancel,
+    void blend_wavelet(const Rect& r, bool partial, CancelFlag cancel, const RowSink& sink, bool texture = true) const;
+    // Rows of the blend, with the wavelet step or without, as `o` wants them. alter(y, rgb, any): applied to each row first, or empty.
+    void blend_out(const srup_blend_options& o, const Rect& r, bool wavelet, CancelFlag cancel,
                    const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const;
 
     Grid grid_;
@@ -121,6 +127,7 @@ private:
     std::vector<TileProfiles> weights_;  // per tile
     std::vector<Rect> seams_;  // Area: where two tiles or more weigh something, and kTextureReach around that; clipped to the result
     std::unique_ptr<ColorHold> hold_;
+    std::unique_ptr<HintHold> hints_;
     mutable std::shared_mutex m_;
     std::vector<TilePixels> tiles_;
     mutable std::once_flag keys_made_;

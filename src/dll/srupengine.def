@@ -41,6 +41,8 @@ EXPORTS
     srup_job_blend
     srup_color_hold_init
     srup_job_hold_colors
+    srup_hint_hold_init
+    srup_job_hold_hints
     srup_job_share_tile
     srup_job_take_tile
     srup_tile_destroy

@@ -2559,8 +2559,8 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The patches composed as the tiles finished have AdaIN's statistics of the tiles there by then, and Flash's colour
-    // correction only where the tiles around them were there too, as a painted photo's colours are held: with every tile, the
-    // picture is composed once more, so that it is the saved result.
+    // correction only where the tiles around them were there too, as a painted photo's colours are held, and those laid on by hand:
+    // with every tile, the picture is composed once more, so that it is the saved result.
     void MainWindow::ResyncComplete(uint64_t id)
     {
         auto it = m_work.find(id);
@@ -2574,7 +2574,8 @@ namespace winrt::SRUpscale::implementation
     {
         ModelFile const* model = SelectedModel();
         auto const it = m_work.find(id);
-        return OptionsFor(id).colorFix == ColorFix::AdaIN || (model && model->info.variant == SRUP_VARIANT_FLASH) || (it != m_work.end() && Painted(it->second));
+        return OptionsFor(id).colorFix == ColorFix::AdaIN || (model && model->info.variant == SRUP_VARIANT_FLASH) ||
+               (it != m_work.end() && (Painted(it->second) || (it->second.job && it->second.job->Hints())));
     }
 
     // The instant answer to a change of the colour settings: Restore colors applied to m_afterPlain at the size shown, over

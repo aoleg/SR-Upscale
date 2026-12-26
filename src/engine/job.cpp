@@ -11,6 +11,7 @@
 
 #include "api_internal.h"
 #include "area_plan.h"
+#include "cielab.h"
 #include "model_info.h"
 #include "parallel.h"
 #include "seam_texture.h"
@@ -296,38 +297,57 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
     // Before anything else is read: a tile stays once it is there, and the job is bound to its model before its first one, so
     // the steps below see the same tiles and the right model while others are being stored.
     if (!partial && !bicubic) need_tiles(r);
-    if (hold_ && !bicubic) {
-        std::vector<Rect> tiles(g.count());
-        for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);
-        hold_->measure(tiles, [this](int i) { return has(i); },
-                       [&](const Rect& part, const RowSink& sink) { blend_rows(part, true, false, cancel, sink, false); });
-        const std::shared_ptr<const ColorHold::Now> now = hold_->now();
-        blend_out(o, r, cancel, [&](int y, float* rgb, const uint8_t* any) { hold_->row(*now, y, r.x, r.w, any, rgb); });
-        return;
-    }
+    const bool any_tile = done() > 0;  // then the job is bound. Not yet: a tile that comes from now on may be of either model
     bool flash = false;
     {
         std::lock_guard lk(binding_mutex);
         flash = binding.bound && binding.transformer.variant == SRUP_VARIANT_FLASH;
     }
     // (a whole picture's one tile has had the wavelet step on the device: flash_pipeline.h)
-    if (flash && !bicubic && g.tiling != Tiling::Whole) {
-        // partial: only where every tile the step reads is present
+    const bool ends_with_wavelet = flash && !bicubic && !hold_ && g.tiling != Tiling::Whole;
+    bool wavelet = ends_with_wavelet;
+    if (wavelet && partial) {
+        // only where every tile the step reads is present
         const Rect reads = grown(r, kWaveletReach + (seams_.empty() ? 0 : kTextureReach));
-        bool complete = true;
-        for (int i = 0; partial && i < g.count(); ++i)
-            if (const Rect c = common(g.output_rect(i), reads); c.w > 0 && c.h > 0 && !has(i)) complete = false;
-        if (complete) {
-            blend_wavelet(o, r, cancel);
-            return;
-        }
+        for (int i = 0; i < g.count(); ++i)
+            if (const Rect c = common(g.output_rect(i), reads); c.w > 0 && c.h > 0 && !has(i)) wavelet = false;
     }
-    blend_out(o, r, cancel, {});
+    if (bicubic || (!hold_ && !hints_)) return blend_out(o, r, wavelet, cancel, {});
+
+    std::vector<Rect> tiles(g.count());
+    for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);
+    const auto there = [this](int i) { return has(i); };
+    std::shared_ptr<const ColorHold::Now> broad;
+    if (hold_) {
+        hold_->measure(tiles, there, [&](const Rect& part, const RowSink& sink) { blend_rows(part, true, false, cancel, sink, false); });
+        broad = hold_->now();
+    }
+    std::shared_ptr<const HintHold::Now> even;
+    if (hints_) {
+        // What is measured stays, so not before the model is known: the next blend does it then.
+        if (any_tile) hints_->measure(tiles, there, ends_with_wavelet ? kWaveletReach : 0, [&](const Rect& part, const RowSink& sink) {
+            if (ends_with_wavelet) blend_wavelet(part, true, cancel, sink, false);
+            else blend_rows(part, true, false, cancel, sink, false);
+        });
+        even = hints_->now(r, hold_.get(), broad);
+    }
+    blend_out(o, r, wavelet, cancel, [&](int y, float* rgb, const uint8_t* any) {
+        std::vector<float> more(even ? 2 * static_cast<size_t>(r.w) : 0);
+        const bool hinted = even && hints_->row(*even, y, r.x, r.w, more.data());
+        if (hold_) return hold_->row(*broad, y, r.x, r.w, any, rgb, hinted ? more.data() : nullptr);
+        for (int x = 0; hinted && x < r.w; ++x) {
+            if (!any[x] || (more[2 * x] == 0 && more[2 * x + 1] == 0)) continue;
+            float* const p = rgb + 3 * static_cast<size_t>(x);
+            float l, a, b;
+            lab_from_srgb(p[0], p[1], p[2], l, a, b);
+            srgb_from_lab(l, a + more[2 * x], b + more[2 * x + 1], p);
+        }
+    });
 }
 
-void Job::blend_out(const srup_blend_options& o, const Rect& r, CancelFlag cancel,
+void Job::blend_out(const srup_blend_options& o, const Rect& r, bool wavelet, CancelFlag cancel,
                     const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const {
-    blend_rows(r, o.mode == SRUP_BLEND_PARTIAL, o.layer == SRUP_LAYER_BICUBIC, cancel, [&](int y, const float* v, const uint8_t* any) {
+    const RowSink out = [&](int y, const float* v, const uint8_t* any) {
         std::vector<float> altered;
         if (alter) {
             altered.assign(v, v + static_cast<size_t>(3) * r.w);
@@ -344,18 +364,22 @@ void Job::blend_out(const srup_blend_options& o, const Rect& r, CancelFlag cance
             put_pixel(o.format, row, j, v[3 * j], v[3 * j + 1], v[3 * j + 2]);
             if (cov) cov[j] = 1;
         }
-    });
+    };
+    if (wavelet) blend_wavelet(r, false, cancel, out);
+    else blend_rows(r, o.mode == SRUP_BLEND_PARTIAL, o.layer == SRUP_LAYER_BICUBIC, cancel, out);
 }
 
 // Flash's final blend, and a partial one with every tile present: in bands of output rows, the blend of the band grown
 // by the wavelet step's reach (31 px, less at the picture's edges), the whole-picture bicubic enlargement of the same
-// rectangle, the wavelet step, and the band's own pixels written. Float until put_pixel.
-void Job::blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag cancel) const {
+// rectangle, the wavelet step, and the band's own pixels given out. `partial`: there may be tiles missing, and what lies as near
+// to them as that reach is of no use.
+void Job::blend_wavelet(const Rect& r, bool partial, CancelFlag cancel, const RowSink& sink, bool texture) const {
     const Grid& g = grid_;
     constexpr int kBand = 512;
     const int x0 = std::max(0, r.x - kWaveletReach), x1 = std::min(g.outW, r.x + r.w + kWaveletReach);
     const int w = x1 - x0;
     std::vector<float> sr, ref;
+    const std::vector<uint8_t> any(r.w, 1);
     for (int by = r.y; by < r.y + r.h; by += kBand) {
         check_cancel(cancel);
         const int by1 = std::min(r.y + r.h, by + kBand);
@@ -364,23 +388,20 @@ void Job::blend_wavelet(const srup_blend_options& o, const Rect& r, CancelFlag c
         const size_t plane = static_cast<size_t>(h) * w;
         sr.assign(3 * plane, 0.0f);
         ref.resize(3 * plane);
-        blend_rows(Rect{x0, y0, w, h}, false, false, cancel, [&](int y, const float* v, const uint8_t*) {
+        blend_rows(Rect{x0, y0, w, h}, partial, false, cancel, [&](int y, const float* v, const uint8_t*) {
             const size_t off = static_cast<size_t>(y - y0) * w;
             for (int j = 0; j < w; ++j)
                 for (int c = 0; c < 3; ++c) sr[c * plane + off + j] = v[3 * j + c];
-        });
+        }, texture);
         check_cancel(cancel);
         bicubic_region(padded_.data() + static_cast<size_t>(g.padY) * g.Wp + g.padX, g.Hp, g.Wp, g.H, g.W, g.scale, x0, y0, w, h, ref.data());
         wavelet_correct(sr.data(), ref.data(), w, h);
         parallel_for(by1 - by, [&](int k) {
             const int y = by + k;
-            uint8_t* row = static_cast<uint8_t*>(o.pixels) + static_cast<size_t>(y - r.y) * o.stride;
-            uint8_t* cov = o.coverage ? o.coverage + static_cast<size_t>(y - r.y) * o.coverage_stride : nullptr;
             const size_t off = static_cast<size_t>(y - y0) * w + (r.x - x0);
-            for (int j = 0; j < r.w; ++j) {
-                put_pixel(o.format, row, j, sr[off + j], sr[plane + off + j], sr[2 * plane + off + j]);
-                if (cov) cov[j] = 1;
-            }
+            std::vector<float> row(static_cast<size_t>(3) * r.w);
+            for (int j = 0; j < r.w; ++j) row[3 * j] = sr[off + j], row[3 * j + 1] = sr[plane + off + j], row[3 * j + 2] = sr[2 * plane + off + j];
+            sink(y, row.data(), any.data());
         });
     }
 }

@@ -1282,6 +1282,45 @@ srup_status srup_job_hold_colors(srup_job* job, const srup_color_hold* hold) {
     });
 }
 
+void srup_hint_hold_init(srup_hint_hold* h) {
+    if (!h) return;
+    std::memset(h, 0, sizeof *h);
+    h->size = sizeof *h;
+}
+
+srup_status srup_job_hold_hints(srup_job* job, const srup_hint_hold* hold) {
+    return api_guard([&] {
+        if (!job) throw ApiError(SRUP_E_INVALID_ARGUMENT, "job is null");
+        Job& J = *job->job;
+        BusyFlag jb(J.running, "the job");
+        if (J.users.load() > 0) throw ApiError(SRUP_E_BUSY, "the job is in use by another call");
+        if (!hold) {
+            J.hold_hints(nullptr);
+            return SRUP_OK;
+        }
+        srup_hint_hold d;
+        srup_hint_hold_init(&d);
+        const srup_hint_hold h = read_struct(hold, d);
+        const Grid& g = J.grid();
+        if (h.width < 1 || h.height < 1 || h.width > g.outW || h.height > g.outH || h.count < 0 || (h.count && !h.parts))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "the hints' picture is empty or larger than the result");
+        std::vector<HintHold::Part> parts;
+        for (int32_t i = 0; i < h.count; ++i) {
+            const srup_rect& r = h.parts[i].at;
+            if (r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1 || static_cast<int64_t>(r.x) + r.width > h.width ||
+                static_cast<int64_t>(r.y) + r.height > h.height || !h.parts[i].weight)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "a part of the hints is outside their picture, or has no weights");
+            parts.push_back({{r.x, r.y, r.width, r.height}, h.parts[i].weight});
+        }
+        // (seconds for hints all over a large picture: a blend may have begun by then)
+        auto made = std::make_unique<HintHold>(h.width, h.height, parts, g, J.padded().data() + static_cast<size_t>(g.padY) * g.Wp + g.padX,
+                                               static_cast<size_t>(g.Wp), static_cast<size_t>(g.Hp) * g.Wp);
+        if (J.users.load() > 0) throw ApiError(SRUP_E_BUSY, "the job is in use by another call");
+        J.hold_hints(std::move(made));
+        return SRUP_OK;
+    });
+}
+
 /* ---- engine ---- */
 
 void srup_engine_options_init(srup_engine_options* o) {

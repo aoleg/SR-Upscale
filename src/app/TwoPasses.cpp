@@ -178,7 +178,9 @@ namespace srup_app
             }
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
             std::vector<uint8_t>().swap(rgb);
-            return input ? EngineJob::Create(api, input, js, error, first, first->Chooser()) : nullptr;
+            std::shared_ptr<EngineJob> job = input ? EngineJob::Create(api, input, js, error, first, first->Chooser()) : nullptr;
+            if (job) error = job->HoldHints(first->Hints()); // the first result has their colors; this pass may weaken them again
+            return error.Ok() ? job : nullptr;
         }
         catch (std::bad_alloc const&)
         {
