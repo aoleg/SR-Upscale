@@ -95,11 +95,7 @@ namespace srup_app
     {
         int32_t const w = api.srup_image_width(picture.get()), h = api.srup_image_height(picture.get());
         std::vector<float> rgb = FloatPixels(api, picture.get());
-        for (size_t i = 0; i < rgb.size(); i += 3) rgb[i] = rgb[i + 1] = rgb[i + 2] = (rgb[i] + rgb[i + 1] + rgb[i + 2]) / 3.0f;
-        srup_colorize_apply_options co{};
-        co.size = sizeof(co);
-        co.strength = 1.0f;
-        error = CaptureError(api, api.srup_colorize_apply(paint.planes.data(), paint.width, paint.height, &co, rgb.data(), w, h));
+        error = CaptureError(api, api.srup_paint_apply(&paint.info, paint.planes.data(), paint.width, paint.height, rgb.data(), w, h));
         if (!error.Ok()) return {};
         std::vector<uint8_t> bytes(rgb.size());
         for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));

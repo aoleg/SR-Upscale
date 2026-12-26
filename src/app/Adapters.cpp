@@ -117,10 +117,11 @@ namespace srup_app
             if (!e.Paints()) continue;
             auto const same = std::find_if(out.begin(), out.end(), [&](ColorChoice const& c) { return !c.style && c.id == e.info.id; });
             if (e.Signal() && same != out.end()) same->variant = 0; // for the other model too
-            else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly()});
+            else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly(), RedrawsPhoto(e.info)});
         }
         std::sort(out.begin(), out.end(), [](ColorChoice const& a, ColorChoice const& b) {
-            return a.style != b.style ? b.style : LookBefore(a.name, a.id, b.name, b.id);
+            if (a.style != b.style) return b.style;
+            return a.redraws != b.redraws ? b.redraws : LookBefore(a.name, a.id, b.name, b.id);
         });
         for (auto& c : out)
             if (c.variant) c.name += ModelMark(c.variant);

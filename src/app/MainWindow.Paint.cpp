@@ -67,9 +67,10 @@ namespace winrt::SRUpscale::implementation
     }
 
     // What a painting adapter sees of a photo: such a one without its colours. A style that was taught with black-and-white photos only
-    // sees none in their colours.
+    // sees none in their colours; a signal that was taught with toned prints as they are sees them so.
     bool MainWindow::PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter)
     {
+        if (painter.pass_input == SRUP_PASS_INPUT_OWN) return false;
         return painter.pass_input == SRUP_PASS_INPUT_GREY || PaintedFromGrey(w);
     }
 
@@ -77,8 +78,10 @@ namespace winrt::SRUpscale::implementation
     // for the upscale, which has them.
     void MainWindow::AddPaint(ColorStep& color, ItemWork& w, Engine::Fields const& paint, ChromaMap const& overlay, UpscaleOptions const& o)
     {
+        // One that redraws the photo has put its contrast and its colours right; a black-and-white result stays neutral.
+        if (RedrawsPhoto(paint->info)) color.strength = MakesBlackAndWhite(paint->info) ? 0.0 : 1.0;
         // Shown a photo's own colours, a signal makes them stronger than they were; from a black-and-white copy it does not.
-        if (!PaintSeesGrey(w, paint->info))
+        else if (!PaintSeesGrey(w, paint->info))
         {
             if (o.contrast > 0) color.curve = paint, color.contrast = o.contrast;
             color.strength = o.recolorStrength / 100.0;

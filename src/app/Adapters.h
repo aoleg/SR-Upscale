@@ -32,6 +32,11 @@ namespace srup_app
     // Only for adapters of one kind and purpose; the same number: by the rest of the id, so that there is always one latest.
     bool LaterVersion(std::string_view a, std::string_view b);
 
+    // One that paints and whose pass gives the photo its lightness too (srup_adapter_info.numbers): a blurred print drawn anew, a
+    // black-and-white photo with its tones put right. Neither its colours nor its contrast are to be changed after that.
+    inline bool RedrawsPhoto(srup_adapter_info const& info) { return info.kind == SRUP_ADAPTER_PAINT && info.numbers[1] > 0; }
+    inline bool MakesBlackAndWhite(srup_adapter_info const& info) { return RedrawsPhoto(info) && info.numbers[3] > 0; }
+
     class Adapters
     {
     public:
@@ -84,6 +89,7 @@ namespace srup_app
         int32_t variant = 0; // the model it needs (srup_variant); 0: there is a file for each
         bool style = false;
         bool greyOnly = false;
+        bool redraws = false;     // gives the photo its lightness too (RedrawsPhoto): never the choice of a new installation, so it comes later in the list
         bool RunsOn(int32_t model) const { return !variant || variant == model; }
     };
     // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both by

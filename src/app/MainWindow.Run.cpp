@@ -1864,11 +1864,12 @@ namespace winrt::SRUpscale::implementation
                                                       w.toned != nullptr);
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         bool const colorized = post.color.Colors() && post.color.colorize;
-        bool const recolored = Painted(w) && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
+        bool const redrawn = Painted(w) && RedrawsPhoto(w.painted->info);
+        bool const recolored = Painted(w) && !redrawn && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
-                                         : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : 1.0, recolored ? &o.contrast : nullptr, w.toned != nullptr)
+                                         : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : redrawn && MakesBlackAndWhite(w.painted->info) ? 0.0 : 1.0, recolored ? &o.contrast : nullptr, w.toned != nullptr)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
