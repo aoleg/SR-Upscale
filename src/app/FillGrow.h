@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 
+#include "FillBorder.h"
 #include "TouchUp.h" // FillMap
 
 namespace srup_app
@@ -24,6 +25,8 @@ namespace srup_app
         float CellLight(size_t cell) const { return m_cells[cell].mean; } // of a cell of a fill's map
         float Range() const { return m_range; } // from the darkest to the lightest fiftieth of the photo without its border
         float Dark() const { return m_dark; }   // where that begins
+        PhotoBorder const& Border() const { return m_border; }
+        bool OnBorder(size_t cell) const { return !m_border.cells.empty() && m_border.cells[cell]; }
 
     private:
         friend class Growing;
@@ -34,6 +37,7 @@ namespace srup_app
         int32_t m_w = 0;
         float m_range = 0, m_dark = 0;
         std::vector<uint8_t> m_light;
+        PhotoBorder m_border;
         std::vector<Cell> m_cells;
         std::vector<int32_t> m_x, m_y; // where each cell begins, and the end
     };
