@@ -260,7 +260,10 @@ namespace winrt::SRUpscale::implementation
         auto const written = m_touchResults.find(id);
         if (w.fields.count(key) || written == m_touchResults.end() || !written->second.answer || written->second.answerKey != key) return;
         if (ShowsPlace(*written->second.answer, PlaceOf(Ctx().engine, SourceOf(Ctx().engine, w.source, w.input, w.options, w.measures, nullptr))))
+        {
             w.fields.emplace(key, written->second.answer);
+            if (!w.overlayInput) w.overlayInput = w.input; // as StartPasses does: the job of another part of the photo drops it then
+        }
     }
 
     // The job of `w`, whose settings are those of now, is to have the photo's touch-up as it is now. Until HealJob has made it, it waits (JobWaits).
@@ -275,8 +278,8 @@ namespace winrt::SRUpscale::implementation
         w.key = w.base + TouchPart(id, o);
     }
 
-    // The user has made a stroke, moved a slider, or taken something back (nullptr: all of it): from EditTouch and TakeStep alone, which keep the
-    // steps. Not during a run.
+    // The user has made a stroke, moved a slider, or taken something back (nullptr: all of it): from EditTouch and TakeStep, which keep the
+    // steps, and from RestoreTouch for a photo that is not shown, without one. Not during a run.
     bool MainWindow::SetTouch(uint64_t id, TouchStatePtr touch)
     {
         if (kOldColor || EditsOff()) return false;

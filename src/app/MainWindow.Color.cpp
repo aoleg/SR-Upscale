@@ -249,7 +249,7 @@ namespace winrt::SRUpscale::implementation
     // after the touch-up's sliders for the tones; what follows the pass it does not see.
     std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter)
     {
-        Adapters::Entry const* const tone = TonePass(id);
+        Adapters::Entry const* const tone = m_work.count(id) ? TonePass(id) : ToneAdapter(); // (without work it is shown from its saved file)
         std::string key = tone ? adapter + "@" + tone->info.id : adapter;
         Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(adapter) : nullptr;
         auto const it = m_work.find(id);
