@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "FaceRules.h"
+#include "Redraw.h"
 #include "Sizes.h"
 
 namespace srup_app
@@ -29,6 +30,11 @@ namespace srup_app
     // With what the second search has found: found[i] in the redrawn window i, in pixels of the input from the window's corner. Only heads that are small,
     // new, and lie wholly in a window. The windows stay the same ones.
     SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);
+
+    // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces.
+    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes);
+    // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit.
+    std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale);
 
     // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again.
     std::string SmallFacesJson(SmallFaces const& faces);

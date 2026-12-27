@@ -1,4 +1,5 @@
 #include "Redraw.h"
+#include "SmallFaces.h"
 
 #include "Buckets.h" // PillowResize
 
@@ -589,6 +590,7 @@ namespace srup_app
 
     std::optional<LayWindow> WindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, float const* normal, size_t stride)
     {
+        if (place.Found()) return FaceWindowOf(place, drawn, scale);
         LayWindow window;
         window.at = WindowAt(place, scale);
         window.sigma = place.sigma;

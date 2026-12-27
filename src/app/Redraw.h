@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "FaceRules.h"
 #include "ImageOps.h"
 #include "LayBack.h"
 #include "TouchUp.h"
@@ -157,14 +158,18 @@ namespace srup_app
     std::vector<RedrawWish> RedrawWishesOf(std::vector<TouchActionPtr> const& actions); // of a touch-up, in its order
     struct RedrawPlace // what is redrawn and laid back in one piece
     {
-        size_t wish = 0; // of which stroke
+        size_t wish = 0; // of which stroke; kFoundPlace: a window with small faces (SmallFaces.h)
         RedrawMethod method = RedrawMethod::Faithful;
         PixelRect cut;       // of the input; as it is redrawn
         RedrawMask mask;     // in pixels of the input
         double sigma = 0;    // LaySigma
         bool ask = false;    // it can come out soft, and is compared with the plain 4x tile, ...
         bool plain = false;  // ... which has to be drawn too: at 4x the upscale itself is that
+        std::vector<HeadBox> heads;    // of a window with faces, instead of the mask: only these are laid back, ...
+        std::vector<RedrawMask> above; // ... less what strokes of the Restore brush have there
+        bool Found() const { return !heads.empty(); }
     };
+    inline constexpr size_t kFoundPlace = SIZE_MAX;
     // In the order of the strokes, the ones first that are to be drawn first. A stroke on another gives way to nobody: the older one keeps what
     // is left of it. `tooLarge`: the strokes that want too much at once (PartsOf), and have no place here.
     std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge = nullptr);

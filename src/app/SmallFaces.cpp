@@ -77,6 +77,71 @@ namespace srup_app
         return faces;
     }
 
+    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes)
+    {
+        std::vector<RedrawPlace> out;
+        for (FaceWindow const& w : faces.windows)
+        {
+            if (w.heads.empty()) continue;
+            RedrawPlace p;
+            p.wish = kFoundPlace;
+            p.cut = w.at;
+            for (uint32_t const i : w.heads) p.heads.push_back(faces.heads[i]);
+            for (RedrawPlace const& s : strokes)
+                if (!s.Found() && !s.mask.Empty() && s.mask.at.x < w.at.x + w.at.w && w.at.x < s.mask.at.x + s.mask.at.w && s.mask.at.y < w.at.y + w.at.h &&
+                    w.at.y < s.mask.at.y + s.mask.at.h)
+                    p.above.push_back(s.mask);
+            out.push_back(std::move(p));
+        }
+        return out;
+    }
+
+    namespace
+    {
+        // `mask` with less weight where `above` has some: where that one is full, nothing is left. What it does not touch stays the ellipse.
+        void GiveWay(LayMask& mask, PixelRect const& window, LayMask const& above)
+        {
+            PixelRect at = mask.at;
+            if (!mask.plane)
+            {
+                int32_t const x0 = std::max(int32_t(std::floor(mask.cx - mask.rx * mask.none)), window.x), y0 = std::max(int32_t(std::floor(mask.cy - mask.ry * mask.none)), window.y);
+                at = {x0, y0, std::min(int32_t(std::ceil(mask.cx + mask.rx * mask.none)), window.x + window.w) - x0,
+                      std::min(int32_t(std::ceil(mask.cy + mask.ry * mask.none)), window.y + window.h) - y0};
+            }
+            if (at.w <= 0 || at.h <= 0 || at.x >= above.at.x + above.at.w || above.at.x >= at.x + at.w || at.y >= above.at.y + above.at.h || above.at.y >= at.y + at.h) return;
+            auto plane = std::make_shared<std::vector<float>>(size_t(at.w) * at.h);
+            for (int32_t y = 0; y < at.h; ++y)
+                for (int32_t x = 0; x < at.w; ++x)
+                {
+                    size_t const i = size_t(y) * at.w + x;
+                    double const dx = (at.x + x + 0.5 - mask.cx) / mask.rx, dy = (at.y + y + 0.5 - mask.cy) / mask.ry;
+                    double const own = mask.plane ? (*mask.plane)[i] : std::clamp((mask.none - std::sqrt(dx * dx + dy * dy)) / (mask.none - mask.full), 0.0, 1.0);
+                    int32_t const u = at.x + x - above.at.x, v = at.y + y - above.at.y;
+                    bool const there = u >= 0 && v >= 0 && u < above.at.w && v < above.at.h;
+                    (*plane)[i] = float(own * (there ? 1 - (*above.plane)[size_t(v) * above.at.w + u] : 1));
+                }
+            mask.at = at;
+            mask.plane = std::move(plane);
+        }
+    }
+
+    std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale)
+    {
+        PixelRect const at = WindowAt(place, scale);
+        if (!drawn || drawn->picture.w != at.w || drawn->picture.h != at.h) return std::nullopt;
+        FaceWindow window{place.cut, {}};
+        for (uint32_t i = 0; i < place.heads.size(); ++i) window.heads.push_back(i);
+        std::vector<LayWindow> out;
+        LayHeads(window, place.heads, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, out);
+        if (out.empty()) return std::nullopt;
+        for (RedrawMask const& s : place.above)
+        {
+            LayMask const above = LayMaskOf(s, scale);
+            for (LayMask& m : out[0].masks) GiveWay(m, at, above);
+        }
+        return std::move(out[0]);
+    }
+
     std::string SmallFacesJson(SmallFaces const& faces)
     {
         std::string s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"first\": " + std::to_string(faces.first) + ", \"width\": " +
