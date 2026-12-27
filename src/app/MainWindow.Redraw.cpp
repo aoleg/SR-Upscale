@@ -1,4 +1,4 @@
-// The Restore brush and "Rebuild small faces" in the main window: which places of a photo are drawn again, when, and how they get into the picture. What is
+// The Restore brush and "Small face fix" in the main window: which places of a photo are drawn again, when, and how they get into the picture. What is
 // redrawn lies on the upscale as a layer (RedrawLayer.h), which goes with the operations after the model: no tile is another for it, and undo needs no
 // graphics card. Three things are kept apart: what is wanted (RedrawWishOf), the layer for that (Version::redrawn, with the drawings there are), and the
 // passes on the card for those that are missing (RedrawRun.h). SyncRedraw goes from one to the next; everybody asks that.
@@ -315,7 +315,7 @@ namespace winrt::SRUpscale::implementation
             if (p.stroke) run->strokes.push_back(p.key);
             if (std::find(run->keys.begin(), run->keys.end(), p.key) != run->keys.end()) continue;
             run->keys.push_back(p.key);
-            request.places.push_back({p.place->cut, p.place->method, p.place->plain});
+            request.places.push_back({p.place->cut, p.place->method, p.place->Found()});
         }
         if (!run->strokes.empty()) request.signal = SignalFor(id, w);
         Redrawer::Callbacks callbacks; // (its end is told by a posted call, which can come when the window is gone)
@@ -566,8 +566,9 @@ namespace winrt::SRUpscale::implementation
         if (!layer || !layer->Whole()) return {};
         std::wstring out;
         auto const add = [&](hstring const& text) { out += (out.empty() ? L"" : L" ") + std::wstring(text); };
-        if (auto const faces = layer->FacesDrawn())
-            add(faces->heads.size() == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(faces->heads.size())}));
+        if (size_t const n = layer->FacesRebuilt()) add(n == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(n)}));
+        if (size_t const n = layer->FacesLeft()) add(n == 1 ? Str(L"SmallFacesLeftOne") : StrF(L"SmallFacesLeft", {std::to_wstring(n)}));
+        if (layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawBlurredOffOne") : StrF(L"RedrawBlurredOff", {std::to_wstring(off)}));
         return out;

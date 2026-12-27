@@ -1,4 +1,4 @@
-// "Rebuild small faces" in the main window: its switch, and the search for the faces. A photo is looked through once, beside its upscale; what is
+// "Small face fix" in the main window: its switch, and the search for the faces. A photo is looked through once, beside its upscale; what is
 // found chooses the windows that are drawn again (SmallFaces.h), and when they are there, they are looked through for the faces next to those: in
 // the photo they were too small to be found. MainWindow.Redraw.cpp has the drawing.
 #include "pch.h"
@@ -130,7 +130,7 @@ namespace winrt::SRUpscale::implementation
             size_t const count = windows.size();
             std::vector<size_t> drawn;
             for (size_t i = 0; i < count; ++i)
-                if (windows[i]) drawn.push_back(i);
+                if (windows[i] && !windows[i]->haze) drawn.push_back(i); // (where the upscale stays, nothing is looked for)
             try
             {
                 FaceSearch how;

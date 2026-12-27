@@ -88,6 +88,27 @@ namespace srup_app
         return out;
     }
 
+    size_t RedrawLayer::FacesRebuilt() const
+    {
+        size_t n = 0;
+        for (Piece const& p : m_pieces)
+            if (p.place->Found() && p.drawn && !p.drawn->haze) n += p.place->heads.size();
+        return n;
+    }
+
+    size_t RedrawLayer::FacesLeft() const
+    {
+        size_t n = 0;
+        for (Piece const& p : m_pieces)
+            if (p.place->Found() && p.drawn && p.drawn->haze) n += p.place->heads.size();
+        return n;
+    }
+
+    size_t RedrawLayer::PlacesOutOfFocus() const
+    {
+        return size_t(std::count_if(m_pieces.begin(), m_pieces.end(), [](Piece const& p) { return !p.place->Found() && p.drawn && p.drawn->haze; }));
+    }
+
     std::optional<SmallFaces> RedrawLayer::FacesDrawn() const
     {
         if (!m_of.faces) return std::nullopt;
@@ -221,7 +242,7 @@ namespace srup_app
         for (RedrawPlace& place : places)
         {
             RedrawLayer::Piece p;
-            p.key = KeyOf(job, {place.cut, place.method, place.plain}, ask.settings, ask.signal);
+            p.key = KeyOf(job, {place.cut, place.method, place.Found()}, ask.settings, ask.signal);
             p.stroke = place.Found() ? 0 : wishes[place.wish].stroke->hash;
             if (before)
                 for (RedrawLayer::Piece const& q : before->Pieces())

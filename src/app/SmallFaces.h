@@ -1,4 +1,4 @@
-// "Rebuild small faces" for one photo: which heads are drawn again, in which windows, and what the saved picture's record says of it. The finder is
+// "Small face fix" for one photo: which heads are drawn again, in which windows, and what the saved picture's record says of it. The finder is
 // FaceFinder.h, the rules are FaceRules.h. Plain C++, nothing remembered: the same finds give the same plan, in any order, on every computer.
 #pragma once
 
@@ -33,7 +33,7 @@ namespace srup_app
 
     // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces.
     std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes);
-    // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit.
+    // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit, or it is haze.
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale);
 
     // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again.

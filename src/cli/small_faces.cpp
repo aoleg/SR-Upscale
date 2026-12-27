@@ -24,9 +24,9 @@ std::filesystem::path beside_the_program(const wchar_t* name) {
     return std::filesystem::path(exe).parent_path() / name;
 }
 
-// One window drawn again, enlarged first, at the size of the result. `settings`: those of the upscale, for tiles of a cut-out.
+// One window drawn again, enlarged first, at the size of the result, as Redrawer (RedrawRun.h) does it. `settings`: those of the upscale, for tiles of a cut-out.
 srup_status draw_window(const SmallFacesJob& in, const srup_job_settings& settings, srup_app::PixelSize size, const srup_app::PixelRect& cut, int32_t scale,
-                        srup_app::FloatImage& out) {
+                        srup_app::RedrawnCut& out) {
     const srup_app::RedrawSteps steps = srup_app::StepsOf(srup_app::RedrawMethod::Faithful);
     const std::vector<uint8_t> px = srup_app::CutOut(srup_image_rgb8(in.input), size, cut, steps.enlarge);
     const int32_t w = cut.w * steps.enlarge, h = cut.h * steps.enlarge;
@@ -53,7 +53,8 @@ srup_status draw_window(const SmallFacesJob& in, const srup_job_settings& settin
     bo.pixels = large.px.data();
     bo.stride = static_cast<size_t>(large.w) * 12;
     if (const srup_status s = srup_job_blend(job, &bo, in.cancel); s != SRUP_OK) return s;
-    out = srup_app::Reduced(large, steps.canvas() / scale);
+    out.picture = srup_app::Reduced(large, steps.canvas() / scale);
+    out.haze = srup_app::FineShare(scale == 2 ? out.picture : srup_app::Reduced(large, steps.canvas() / 2)) < srup_app::kHazeShare;
     return SRUP_OK;
 }
 
@@ -103,7 +104,7 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     std::vector<std::shared_ptr<srup_app::RedrawnCut const>> drawn;
     for (const srup_app::FaceWindow& w : faces.windows) {
         auto cut = std::make_shared<srup_app::RedrawnCut>();
-        if (const srup_status s = draw_window(in, settings, size, w.at, scale, cut->picture); s != SRUP_OK) return s;
+        if (const srup_status s = draw_window(in, settings, size, w.at, scale, *cut); s != SRUP_OK) return s;
         drawn.push_back(std::move(cut));
     }
     const double t_tiles = sw.seconds();
@@ -111,21 +112,26 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     // The faces beside those, which show only now that they are drawn; on 3x of the photo again, as in the first search
     sw = srup::Stopwatch();
     std::vector<srup_app::FacePhoto> photos;
-    for (const auto& cut : drawn) photos.push_back(srup_app::PhotoOf(cut->picture));
+    for (const auto& cut : drawn)
+        if (!cut->haze) photos.push_back(srup_app::PhotoOf(cut->picture));  // (where the upscale stays, nothing is looked for)
     how.enlarged = 3.0 / scale;
-    std::vector<std::vector<srup_app::FaceBox>> found;
-    if (!g_net->FindAll(photos, how, found)) return SRUP_CANCELLED;
+    std::vector<std::vector<srup_app::FaceBox>> found, of(drawn.size());
+    if (!photos.empty() && !g_net->FindAll(photos, how, found)) return SRUP_CANCELLED;
     for (auto& boxes : found)
         for (srup_app::FaceBox& b : boxes)
             b.x0 /= scale, b.y0 /= scale, b.x1 /= scale, b.y1 /= scale;
-    faces = srup_app::WithMore(std::move(faces), found, scale);
+    for (size_t i = 0, n = 0; i < drawn.size(); ++i)
+        if (!drawn[i]->haze && n < found.size()) of[i] = std::move(found[n++]);
+    faces = srup_app::WithMore(std::move(faces), of, scale);
     const double t_second = sw.seconds();
 
     sw = srup::Stopwatch();
     const std::vector<srup_app::RedrawPlace> places = srup_app::PlacesOf(faces, {});  // one for each window, in their order
     std::vector<srup_app::LayWindow> windows;
+    size_t rebuilt = 0;
     for (size_t i = 0; i < places.size(); ++i)
         if (auto w = srup_app::FaceWindowOf(places[i], drawn.at(i), scale)) {
+            rebuilt += places[i].heads.size();
             w->whole = in.whole;
             windows.push_back(std::move(*w));
         }
@@ -134,9 +140,9 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     srup_app::LayBack(result, windows, {});
     rgb = std::move(result.px);
     json = srup_app::SmallFacesJson(faces);
-    std::printf("small faces: %zu rebuilt in %zu windows (%zu faces found, %zu of the small ones in the second search); "
+    std::printf("small faces: %zu rebuilt in %zu windows, %zu left as they are, out of focus (%zu faces found, %zu of the small ones in the second search); "
                 "search %.2f s, tiles %.2f s, second search %.2f s, laying back %.2f s%s\n",
-                faces.heads.size(), faces.windows.size(), faces.known.size(), faces.heads.size() - faces.first, t_search, t_tiles, t_second, sw.seconds(),
+                rebuilt, windows.size(), faces.heads.size() - rebuilt, faces.known.size(), faces.heads.size() - faces.first, t_search, t_tiles, t_second, sw.seconds(),
                 in.whole ? "; whole windows" : "");
     std::fflush(stdout);
     return SRUP_OK;

@@ -1,4 +1,4 @@
-// The rules of "Rebuild small faces", each a function of its own: the head around a face, whether it is too small to come out well, the windows
+// The rules of "Small face fix", each a function of its own: the head around a face, whether it is too small to come out well, the windows
 // that are drawn again for them, what is found twice, and which heads came out soft. No threads, no files, nothing remembered.
 #pragma once
 

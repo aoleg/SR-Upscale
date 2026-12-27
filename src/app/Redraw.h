@@ -33,7 +33,7 @@ namespace srup_app
         bool operator==(RedrawSteps const&) const = default;
     };
     RedrawSteps StepsOf(RedrawMethod method);
-    inline constexpr RedrawSteps kPlainTile{}; // the cut-out as it is at 4x: what a soft drawing is told by, and what takes its place
+    inline constexpr RedrawSteps kPlainTile{}; // the cut-out as it is at 4x: what a stroke gets where the enlarged one comes out as haze
 
     // ---- which parts of the photo ----------------------------------------------------------------------------------
 
@@ -91,15 +91,15 @@ namespace srup_app
 
     // ---- soft drawings ---------------------------------------------------------------------------------------------
 
-    // Of a photo that is itself a little blurred, the enlarged cut-out can come out softer than a plain 4x tile of the same cut-out, which would
-    // then take its place. Told by the fine detail, the picture without its blur of 1.5 pixels, with both brought back to the size of the photo.
-    // Off: the tile of a cut-out is itself softer than one of a whole photo, so the two lie close together. In 10 faces of a blurred photo the
-    // drawing had 0.87 to 0.96 of its detail, in the same 10 without the blur 0.94 to 1.08, and none looked better replaced.
-    inline constexpr bool kReplaceSoft = false;
-    inline constexpr double kSoftDetail = 0.86; // of the plain tile's
-    // How strong it is in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts; nullptr: all alike.
+    // Of a photo out of focus the enlarged cut-out comes out as haze, much softer than the upscale: the model takes it for a blurred thing. A stroke of
+    // the Restore brush then gets kPlainTile, and small faces keep the upscale. Told by the drawing alone, at twice the size of the photo: how strong
+    // its finest detail (without its blur of 1.5 pixels) is, for that of what is four times as broad. In 38 cut-outs it was 0.30 to 0.66 for those that
+    // were haze, and 0.75 to 1.74 for the others.
+    double FineShare(FloatImage const& twice);
+    inline constexpr double kHazeShare = 0.7;
+    inline bool CanBeHaze(RedrawMethod method) { return method == RedrawMethod::Faithful; }
+    // The finest detail in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts; nullptr: all alike.
     double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight);
-    inline bool CanBeSoft(RedrawMethod method, bool replace = kReplaceSoft) { return replace && method == RedrawMethod::Faithful; }
 
     // ---- what is kept ----------------------------------------------------------------------------------------------
 
@@ -107,8 +107,8 @@ namespace srup_app
     struct RedrawnCut
     {
         FloatImage picture; // 0..1
-        FloatImage plain;   // of the plain 4x tile, when it was asked for; else empty
-        size_t Bytes() const { return (picture.px.size() + plain.px.size()) * sizeof(float); }
+        bool haze = false;  // the enlarged cut-out was that; of a window with small faces nothing is laid back then
+        size_t Bytes() const { return picture.px.size() * sizeof(float); }
     };
     using RedrawnCutPtr = std::shared_ptr<RedrawnCut const>;
 
@@ -120,7 +120,7 @@ namespace srup_app
         bool operator==(RedrawKey const&) const = default;
     };
     // `settings`: all that the model's tiles depend on but for the photo (MainWindow::JobKeyBase). `cut` as it is used, after MovedCut.
-    RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, bool withPlain, std::wstring const& settings);
+    RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, std::wstring const& settings);
 
     // The drawings of the photos that were worked on: undo, redo and a stroke elsewhere need no graphics card. Those that somebody still uses do
     // not count and do not go: to forget them here would free nothing, and they would have to be drawn again. Thread-safe.
@@ -165,8 +165,6 @@ namespace srup_app
         PixelRect cut;       // of the input; as it is redrawn
         RedrawMask mask;     // in pixels of the input
         double sigma = 0;    // LaySigma
-        bool ask = false;    // it can come out soft, and is compared with the plain 4x tile, ...
-        bool plain = false;  // ... which has to be drawn too: at 4x the upscale itself is that
         PixelSize input;               // of a window with faces: the photo's, ...
         std::vector<HeadBox> heads;    // ... and the heads, instead of the mask: only these are laid back, ...
         std::vector<RedrawMask> above; // ... less what strokes of the Restore brush have there
@@ -176,8 +174,7 @@ namespace srup_app
     // In the order of the strokes, the ones first that are to be drawn first. A stroke on another gives way to nobody: the older one keeps what
     // is left of it. `tooLarge`: the strokes that want too much at once (PartsOf), and have no place here; those under them stay whole.
     std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge = nullptr);
-    // A drawn place, ready for LayBack.h. `normal`: the upscale under the whole of the window, whose rows are `stride` values apart. A drawing that came
-    // out soft: the plain tile instead, and at 4x nothing at all, for that is what is there.
+    // A drawn place, ready for LayBack.h. `normal`: the upscale under the whole of the window, whose rows are `stride` values apart.
     std::optional<LayWindow> WindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, float const* normal, size_t stride);
     PixelRect WindowAt(RedrawPlace const& place, int32_t scale); // where it will lie, before there is a drawing
 }
