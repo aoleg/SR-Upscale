@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <thread>
+#include <utility>
 
 #include "cielab.h"
 #include "parallel.h"
@@ -42,14 +44,26 @@ float quantile(const std::vector<int64_t>& bins, int64_t total, double share) {
 
 // ---- the surroundings: a guided filter of the reduced plane with itself ----
 
-using Plane = std::vector<double>;
+// One plane of doubles, not set to anything: it is filled by several threads at once, each its own part.
+struct Plane {
+    std::unique_ptr<double[]> v;
+    explicit Plane(size_t n) : v(std::make_unique_for_overwrite<double[]>(n)) {}
+    double* row(int y, int w) const { return v.get() + static_cast<size_t>(y) * w; }
+};
 
-// Mean over (2 r + 1)^2 cells; at the edges only those that exist count.
-Plane box(const Plane& in, int w, int h, int r) {
-    Plane mid(in.size()), out(in.size());
-    parallel_strided(h, threads(), [&](int y) {
-        const double* s = in.data() + static_cast<size_t>(y) * w;
-        double* d = mid.data() + static_cast<size_t>(y) * w;
+// The part of n that is thread k's of nt.
+std::pair<int, int> share(int n, int k, int nt) {
+    return {static_cast<int>(static_cast<int64_t>(n) * k / nt), static_cast<int>(static_cast<int64_t>(n) * (k + 1) / nt)};
+}
+
+// Mean over (2 r + 1)^2 cells, in place; at the edges only those that exist count. Called by every thread of a team; false: it has failed.
+template <typename Sync>
+bool box(const Plane& p, const Plane& mid, int w, int h, int r, int k, int nt, Sync&& sync) {
+    if (!sync()) return false;
+    const auto [y0, y1] = share(h, k, nt);
+    for (int y = y0; y < y1; ++y) {
+        const double* s = p.row(y, w);
+        double* d = mid.row(y, w);
         double sum = 0;
         for (int x = 0; x < std::min(r, w); ++x) sum += s[x];
         for (int x = 0; x < w; ++x) {
@@ -57,11 +71,13 @@ Plane box(const Plane& in, int w, int h, int r) {
             if (x - r - 1 >= 0) sum -= s[x - r - 1];
             d[x] = sum / (std::min(w - 1, x + r) - std::max(0, x - r) + 1);
         }
-    });
+    }
+    if (!sync()) return false;
     constexpr int kStrip = 64;
-    parallel_strided((w + kStrip - 1) / kStrip, threads(), [&](int i) {
+    const auto [i0, i1] = share((w + kStrip - 1) / kStrip, k, nt);
+    for (int i = i0; i < i1; ++i) {
         const int x0 = i * kStrip, n = std::min(kStrip, w - x0);
-        const auto row = [&](int y) { return mid.data() + static_cast<size_t>(y) * w + x0; };
+        const auto row = [&](int y) { return mid.row(y, w) + x0; };
         double sum[kStrip] = {};
         for (int y = 0; y < std::min(r, h); ++y)
             for (int x = 0; x < n; ++x) sum[x] += row(y)[x];
@@ -71,11 +87,11 @@ Plane box(const Plane& in, int w, int h, int r) {
             if (y - r - 1 >= 0)
                 for (int x = 0; x < n; ++x) sum[x] -= row(y - r - 1)[x];
             const double count = std::min(h - 1, y + r) - std::max(0, y - r) + 1;
-            double* d = out.data() + static_cast<size_t>(y) * w + x0;
+            double* d = p.row(y, w) + x0;
             for (int x = 0; x < n; ++x) d[x] = sum[x] / count;
         }
-    });
-    return out;
+    }
+    return true;
 }
 
 // The two cells between which a pixel lies, centers aligned; beyond the outer centers the outer cell alone.
@@ -166,19 +182,26 @@ float TouchCurve::operator()(float l) const {
 
 TouchSurroundings touch_surroundings(const TouchMeasure& m, const TouchCurve& curve) {
     constexpr double kEdge = 20;  // variance of L*: clearly less is smoothed, clearly more is an edge
-    const int r = std::max(1, static_cast<int>(std::lround(0.01 * std::max(m.w, m.h))));
+    const int w = m.w, h = m.h, r = std::max(1, static_cast<int>(std::lround(0.01 * std::max(w, h))));
     const size_t n = m.light.size();
-    Plane q(n), qq(n);
-    for (size_t i = 0; i < n; ++i) q[i] = curve(m.light[i]), qq[i] = q[i] * q[i];
-    const Plane mean = box(q, m.w, m.h, r), square = box(qq, m.w, m.h, r);
-    for (size_t i = 0; i < n; ++i) {
-        const double variance = std::max(0.0, square[i] - mean[i] * mean[i]);
-        q[i] = variance / (variance + kEdge);
-        qq[i] = mean[i] - q[i] * mean[i];
-    }
-    const Plane a = box(q, m.w, m.h, r), b = box(qq, m.w, m.h, r);
     TouchSurroundings s{std::vector<float>(n), std::vector<float>(n)};
-    for (size_t i = 0; i < n; ++i) s.a[i] = static_cast<float>(a[i]), s.b[i] = static_cast<float>(b[i]);
+    // A viewer asks for them at each move of a slider: one team for all the passes, for starting threads would take as long as they do.
+    const Plane q(n), qq(n), mid(n);
+    const int nt = std::min({threads(), 8, h});
+    parallel_team(nt, [&](int k, auto& sync) {
+        const auto [y0, y1] = share(h, k, nt);
+        const size_t from = static_cast<size_t>(y0) * w, to = static_cast<size_t>(y1) * w;
+        double *const a = q.v.get(), *const b = qq.v.get();
+        for (size_t i = from; i < to; ++i) a[i] = curve(m.light[i]), b[i] = a[i] * a[i];
+        if (!box(q, mid, w, h, r, k, nt, sync) || !box(qq, mid, w, h, r, k, nt, sync) || !sync()) return;
+        for (size_t i = from; i < to; ++i) {
+            const double mean = a[i], variance = std::max(0.0, b[i] - mean * mean);
+            a[i] = variance / (variance + kEdge);
+            b[i] = mean - a[i] * mean;
+        }
+        if (!box(q, mid, w, h, r, k, nt, sync) || !box(qq, mid, w, h, r, k, nt, sync) || !sync()) return;
+        for (size_t i = from; i < to; ++i) s.a[i] = static_cast<float>(a[i]), s.b[i] = static_cast<float>(b[i]);
+    });
     return s;
 }
 
