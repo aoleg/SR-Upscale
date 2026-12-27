@@ -498,6 +498,7 @@ namespace winrt::SRUpscale::implementation
         DrawStroke();   // the points that no frame has shown yet
         if (!m_stroke) return;
         StrokeNow s = std::move(*m_stroke);
+        TouchTool const tool = s.style.tool;
         m_stroke.reset();
         TouchActionPtr const thinned = m_live.Drawing() ? m_live.End() : nullptr; // without the points that say nothing new
         m_live = TouchLayers();
@@ -512,7 +513,7 @@ namespace winrt::SRUpscale::implementation
         }
         m_touchShow.StrokeEnds(); // it stays on top until it is drawn exactly
         m_veil.StrokeEnds();
-        if (s.style.tool == TouchTool::Redraw) RepaintTouch(m_veil.Everything()); // fainter from now on
+        if (tool == TouchTool::Redraw) RepaintTouch(m_veil.Everything()); // fainter from now on
         TouchNote("a stroke has ended");
         if (next)
         {
