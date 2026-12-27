@@ -151,6 +151,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RenderViewer()
     {
         TimeMove(MoveTime::Frame);
+        auto const begun = std::chrono::steady_clock::now();
+        bool const moves = PhotoMoves();
+        m_dragPace.Frame(moves, m_view.zoom);
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
         ShowSliders();
         TimeMove(MoveTime::Placed);
@@ -162,8 +165,11 @@ namespace winrt::SRUpscale::implementation
                            : m_afterOnly                 ? ViewRenderer::Sides::After
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
-        m_renderer->Moving(PhotoMoves());
+        m_renderer->Moving(moves, m_dragPace.Down());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
+        auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
+        if (moves) m_dragPace.Took(since(m_moveWaits.value_or(begun)), since(begun), m_renderer->LastStats().paintMs, m_renderer->LastStats().lighter ? 4 : 1);
+        m_moveWaits.reset();
         TimeMove(MoveTime::Shown);
         if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));
     }

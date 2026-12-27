@@ -178,6 +178,7 @@ namespace winrt::SRUpscale::implementation
         if (EditsOff() || !StepsHere()) return;
         if (m_touchMoving && (m_touchMoving->slider != slider || m_touchMoving->item != m_current)) SettleMoving();
         m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider};
+        if (!m_moveWaits) m_moveWaits = std::chrono::steady_clock::now();
         if (m_slider.held) SliderMoves();
         ShowTouch();
         if (!m_movingTimer)

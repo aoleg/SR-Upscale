@@ -7,6 +7,7 @@
 #include "Compose.h"
 #include "Buckets.h"
 #include "Divider.h"
+#include "DragPace.h"
 #include "Downloader.h"
 #include "EditSteps.h"
 #include "FillClicks.h"
@@ -1023,6 +1024,8 @@ namespace winrt::SRUpscale::implementation
         void PreviewAfterFrame();
         bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
+        srup_app::DragPace m_dragPace;
+        std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
         srup_app::LightOf m_sourceLight;                 // of the photo itself, until there is an input

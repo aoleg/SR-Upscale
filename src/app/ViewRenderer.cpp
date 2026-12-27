@@ -5,8 +5,6 @@
 
 #include <cfloat>
 
-#include "ForEach.h"
-
 namespace srup_app
 {
     namespace
@@ -16,7 +14,7 @@ namespace srup_app
         // The layers, bottom first: the top two bits of a cached tile's key.
         constexpr uint64_t kSourceLayer = uint64_t(ViewLayer::Before), kAfterSourceLayer = uint64_t(ViewLayer::StandIn), kAfterLayer = uint64_t(ViewLayer::After);
         constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
-        constexpr int32_t kRows = 128;   // of a tile that a thread paints at a time
+        constexpr int32_t kRows = 64;    // of a tile that a thread paints at a time
         constexpr size_t kCacheBudget = 256ull << 20;      // tiles kept on the graphics card
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
@@ -328,6 +326,7 @@ namespace srup_app
             if (here.w <= 0) continue;
             tile.dirty = Around(tile.dirty, here);
             tile.fresh = {};
+            m_repaint = true;
         }
     }
 
@@ -347,21 +346,11 @@ namespace srup_app
         return true;
     }
 
-    void ViewRenderer::MakeTiles(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
-                                 PixelRect const& seen)
+    void ViewRenderer::FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
+                                  PixelRect const& seen)
     {
-        struct Piece
-        {
-            uint64_t key;
-            PixelRect tile, at; // all of the tile, and the part to be uploaded
-            bool hidden = false; // but for a line at the edge of the picture: as it is will do
-            std::unique_ptr<uint8_t[]> px;
-            bool painted = false;
-        };
-        std::vector<Piece> pieces;
         HostImage const& lv = src.levels[size_t(level)];
         bool const moving = m_moving && m_paint;
-        size_t pixels = 0;
         for (uint32_t ty = ty0; ty <= ty1; ++ty)
             for (uint32_t tx = tx0; tx <= tx1; ++tx)
             {
@@ -383,10 +372,17 @@ namespace srup_app
                     hidden = layer == kAfterSourceLayer && AfterHides({at.x * fx - region.x / region.w, at.y * fy - region.y / region.h, at.w * fx, at.h * fy});
                     if (hidden && it != m_tiles.end()) continue;
                 }
-                pieces.push_back({key, all, at, hidden});
-                if (!hidden) pixels += size_t(at.w) * size_t(at.h);
+                m_pieces.push_back({&src, region, key, all, at, hidden});
             }
+    }
+
+    // What FindPieces has found goes to the graphics card.
+    void ViewRenderer::MakePieces()
+    {
+        std::vector<Piece> pieces = std::exchange(m_pieces, {});
         if (pieces.empty()) return;
+        auto const levelOf = [](Piece const& p) { return int((p.key >> 48) & 0x3FFF); };
+        auto const pictureOf = [&](Piece const& p) -> HostImage const& { return p.src->levels[size_t(levelOf(p))]; };
 
         // Painted all together, before the first of them goes to the graphics card.
         if (m_paint)
@@ -399,26 +395,29 @@ namespace srup_app
                 bool painted = false;
             };
             std::vector<Rows> rows;
+            size_t pixels = 0;
             for (Piece& p : pieces)
             {
                 if (p.hidden) continue;
+                pixels += size_t(p.at.w) * size_t(p.at.h);
                 p.px.reset(new (std::nothrow) uint8_t[size_t(p.at.w) * size_t(p.at.h) * 4]); // (filled by the threads: new memory takes its time)
                 if (!p.px) continue; // then without what is to be laid over it
                 for (int32_t y = 0; y < p.at.h; y += kRows) rows.push_back({&p, {p.at.x, p.at.y + y, p.at.w, std::min(kRows, p.at.h - y)}});
             }
             auto const to = [&](Rows const& r) { return r.of->px.get() + size_t(r.at.y - r.of->at.y) * size_t(r.at.w) * 4; };
-            auto const paint = [&](size_t i, char&) {
+            auto const paint = [&](size_t i) {
                 Rows& r = rows[i];
-                r.painted = m_paint(ViewLayer(layer), src, region, level, r.at, to(r), size_t(r.at.w) * 4);
+                Piece const& p = *r.of;
+                r.painted = m_paint(ViewLayer(p.key >> 62), *p.src, p.region, levelOf(p), r.at, to(r), size_t(r.at.w) * 4);
             };
-            char none = 0;
             if (pixels < kAlone)
-                for (size_t i = 0; i < rows.size(); ++i) paint(i, none);
-            else ForEach<char>(rows.size(), paint);
+                for (size_t i = 0; i < rows.size(); ++i) paint(i);
+            else m_painters.Run(rows.size(), paint);
             for (Rows const& r : rows) r.of->painted = r.of->painted || r.painted;
             for (Rows const& r : rows)
                 if (r.of->painted && !r.painted)
-                    for (int32_t y = 0; y < r.at.h; ++y) std::memcpy(to(r) + size_t(y) * size_t(r.at.w) * 4, lv.Row(uint32_t(r.at.y + y)) + size_t(r.at.x) * 4, size_t(r.at.w) * 4);
+                    for (int32_t y = 0; y < r.at.h; ++y)
+                        std::memcpy(to(r) + size_t(y) * size_t(r.at.w) * 4, pictureOf(*r.of).Row(uint32_t(r.at.y + y)) + size_t(r.at.x) * 4, size_t(r.at.w) * 4);
             m_stats.painted += pixels;
             m_stats.paintMs += Now() - t0;
         }
@@ -426,6 +425,7 @@ namespace srup_app
         double const t0 = Now();
         for (Piece const& p : pieces)
         {
+            HostImage const& lv = pictureOf(p);
             uint8_t const* const px = p.painted ? p.px.get() : lv.Row(uint32_t(p.at.y)) + size_t(p.at.x) * 4;
             UINT32 const stride = p.painted ? UINT32(p.at.w) * 4 : UINT32(lv.stride);
             ++m_stats.uploads;
@@ -479,6 +479,7 @@ namespace srup_app
         double const perSource = std::min(ax, ay) * targetScale;                 // target pixels per source pixel
         int level = LevelFor(perSource, src.levels.size());
         if (m_moving && size_t(level) + 1 < src.levels.size() && std::ldexp(perSource, level) < 0.7071) ++level;
+        if (m_moving && m_down && size_t(level) + 1 < src.levels.size() && std::ldexp(perSource, level) < 1.001) ++level, m_stats.lighter = true;
         HostImage const& lv = src.levels[level];
         double const lx = double(src.Width()) / lv.w, ly = double(src.Height()) / lv.h; // source pixels per level pixel
         D2D1_MATRIX_3X2_F const levelToTarget = D2D1::Matrix3x2F::Scale(float(lx), float(ly)) *
@@ -512,9 +513,10 @@ namespace srup_app
             // (As much around it as the filter reaches.)
             int32_t const x0 = int32_t(std::floor(std::min(a.x, b.x))) - int32_t(kBorder), y0 = int32_t(std::floor(std::min(a.y, b.y))) - int32_t(kBorder);
             int32_t const x1 = int32_t(std::ceil(std::max(a.x, b.x))) + int32_t(kBorder), y1 = int32_t(std::ceil(std::max(a.y, b.y))) + int32_t(kBorder);
-            MakeTiles(src, region, layer, level, tx0, ty0, tx1, ty1, {x0, y0, x1 - x0, y1 - y0});
+            FindPieces(src, region, layer, level, tx0, ty0, tx1, ty1, {x0, y0, x1 - x0, y1 - y0});
+            if (!m_finding) MakePieces();
             m_ctx->SetTransform(levelToTarget);
-            for (uint32_t ty = ty0; ty <= ty1; ++ty)
+            for (uint32_t ty = ty0; !m_finding && ty <= ty1; ++ty)
                 for (uint32_t tx = tx0; tx <= tx1; ++tx)
                 {
                     auto const tile = m_tiles.find(KeyOf(layer, level, tx, ty));
@@ -522,7 +524,7 @@ namespace srup_app
                     D2D1_RECT_F const core = D2D1::RectF(float(tx * kTile), float(ty * kTile), float(std::min(lv.w, (tx + 1) * kTile)),
                                                          float(std::min(lv.h, (ty + 1) * kTile)));
                     m_ctx->PushAxisAlignedClip(core, D2D1_ANTIALIAS_MODE_ALIASED);
-                    m_ctx->DrawBitmap(tile->second.bitmap.get(), &tile->second.bordered, 1.0f, perSource < 1 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : enlarge,
+                    m_ctx->DrawBitmap(tile->second.bitmap.get(), &tile->second.bordered, 1.0f, perSource < 1 || level > 0 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : enlarge,
                                       nullptr, nullptr);
                     m_ctx->PopAxisAlignedClip();
                     ++m_stats.tilesDrawn;
@@ -542,12 +544,27 @@ namespace srup_app
             DrawStream(displayToTarget, targetScale, afterPart);
             return;
         }
+        // First all that is to be painted, of every picture, for the threads to share: one picture after the other they would wait for the last of each.
+        if (!m_finding && m_paint && (m_moving || m_repaint))
+        {
+            m_repaint = false;
+            m_finding = true;
+            DrawBoth(displayToTarget, targetScale, targetVisible, afterPart);
+            m_finding = false;
+            MakePieces();
+        }
         bool const after = m_after && !m_after->levels.empty();
         bool const afterSource = m_afterSource && !m_afterSource->levels.empty() && m_afterSourceRegion.w > 0 && m_afterSourceRegion.h > 0;
         bool const two = (after || afterSource) && afterPart.left < afterPart.right;
         // Below the source with its colors to come the source itself is not needed, but for one pixel at the divider.
         D2D1_RECT_F rest = targetVisible;
-        if (two && afterSource)
+        auto const hidden = [&] { // nor is it below the upscale, where that is complete
+            D2D1_MATRIX_3X2_F inverse = displayToTarget;
+            if (!after || !D2D1InvertMatrix(&inverse)) return false;
+            D2D1_POINT_2F const a = Apply(inverse, afterPart.left, afterPart.top), b = Apply(inverse, afterPart.right, afterPart.bottom);
+            return AfterHides({a.x / m_displayW, a.y / m_displayH, (b.x - a.x) / m_displayW, (b.y - a.y) / m_displayH});
+        };
+        if (two && (afterSource || (m_moving && hidden())))
         {
             if (afterPart.left > targetVisible.left) rest.right = std::min(rest.right, afterPart.left + 1);
             else if (afterPart.right < targetVisible.right) rest.left = std::max(rest.left, afterPart.right - 1);
