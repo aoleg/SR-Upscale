@@ -47,8 +47,9 @@ namespace srup_app
         // What the "after" side shows where nothing is computed yet, in place of the source: the source with the colours to
         // come (`region` of it fills the displayed image). nullptr: the source.
         void SetAfterSource(std::shared_ptr<ImagePyramid const> source, SourceRect region);
-        // Level-0 pixels [x0, x1) x [y0, y1) of the "after" pyramid changed: its cached tiles there are uploaded again.
-        void InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
+        // Level-0 pixels [x0, x1) x [y0, y1) of the "after" pyramid changed: they go to the graphics card again. `later`: they may wait (More); until then
+        // what was there stays.
+        void InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, bool later = false);
         // What is laid over the pictures on their way to the graphics card (TouchShow.h): asked for each tile, and for the part of one that is to
         // change. `at` of `level` of the picture, of whose level 0 `fills` fills the displayed image. false: the picture's own pixels. Called on
         // several threads at once, during Render only.
@@ -76,7 +77,7 @@ namespace srup_app
         bool MostByProcessor() const { return m_beside; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
-        // What can wait is done in portions of a few ms a frame: the exact picture after a move, and what a move needs. More: there is
+        // What can wait is done in portions of a few ms a frame: the exact picture after a move, the new pixels of a finished tile, and what a move needs. More: there is
         // some left for the next frame. Rest: a slider is held; only what its moves need is done then, and that only then.
         bool More() const { return m_more; }
         void Rest(bool held)
@@ -192,6 +193,7 @@ namespace srup_app
         bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
         bool PrepareTiles(); // false: some are left
+        void Changed(Tile& tile, PixelRect const& here, bool later); // these pixels of it are to be made anew
         void DropPlain();
         void Free(Tile& tile, bool own); // `plain`, and `own` too
         void LeaveCard();

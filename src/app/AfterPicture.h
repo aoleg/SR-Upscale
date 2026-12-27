@@ -11,7 +11,8 @@
 namespace srup_app
 {
     // The patch's `pixels` (its bgra or its plain) into a picture of the size shown. With `over` what is there stays where they have nothing.
-    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels);
+    // Only its rows [y0, y1).
+    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels, uint32_t y0, uint32_t y1);
 
     // A copy with threads of the pool: only for a thread that may wait. nullptr: out of memory.
     std::shared_ptr<ImagePyramid> CopyOfPyramid(ImagePyramid const& from);

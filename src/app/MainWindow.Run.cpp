@@ -3036,12 +3036,9 @@ namespace winrt::SRUpscale::implementation
             }
             patch->laid = patch->next != nullptr;
             if (current->load() != generation) return;
-            dispatcher.TryEnqueue([weak, patch = std::move(patch), generation, then]() mutable {
+            dispatcher.TryEnqueue([weak, patch = std::move(patch), generation, then = std::move(then)]() mutable {
                 auto self = weak.get();
-                if (!self) return;
-                self->OnAfterPatch(generation, *patch);
-                GiveBack(std::move(patch));
-                if (then && generation == self->m_afterGeneration->load()) then();
+                if (self) self->OnAfterPatch(generation, std::move(patch), std::move(then));
             });
         };
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), generation, recolor = std::move(recolor)]() mutable {
@@ -3160,9 +3157,9 @@ namespace winrt::SRUpscale::implementation
             std::weak_ptr<ImagePyramid const> const copied = std::exchange(under, nullptr);
             auto const failed = [&] {
                 dispatcher.TryEnqueue([weak, generation] {
-                    AfterPatch none;
-                    none.due = none.failed = true;
-                    if (auto self = weak.get()) self->OnAfterPatch(generation, none);
+                    auto none = std::make_shared<AfterPatch>();
+                    none->due = none->failed = true;
+                    if (auto self = weak.get()) self->OnAfterPatch(generation, std::move(none));
                 });
             };
             if (post.colorFix == ColorFix::AdaIN)
@@ -3203,8 +3200,7 @@ namespace winrt::SRUpscale::implementation
                     patch->nextPlain = nextPlain;
                     patch->strengthInside = inside;
                     dispatcher.TryEnqueue([weak, patch = std::move(patch), generation]() mutable {
-                        if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
-                        GiveBack(std::move(patch));
+                        if (auto self = weak.get()) self->OnAfterPatch(generation, std::move(patch));
                     });
                 }
             };
@@ -3250,22 +3246,49 @@ namespace winrt::SRUpscale::implementation
         picture = nullptr;
     }
 
-    void MainWindow::OnAfterPatch(uint64_t generation, AfterPatch const& patch)
+    void MainWindow::OnAfterPatch(uint64_t generation, std::shared_ptr<AfterPatch> patch, std::function<void()> then)
     {
-        if (generation != m_afterGeneration->load() || !m_renderer) return;
-        if (patch.due) --m_patchesDue; // first of all, however this one ends: a count that stays above 0 would hold up all that waits for it
-        // Without this part what is on screen is not of these settings, and is not kept as theirs.
-        if (!LayAfterPatch(patch)) m_afterSignature.clear();
-        RequestRender();
-        if (patch.due && m_patchesDue == 0) TouchNote("the tiles there are on screen");
-        if (m_patchesDue == 0 && std::exchange(m_recolorAll, false)) PostRecolor(true);
-        if (!m_afterSignature.empty()) AfterSettles();
-        if (m_patchesDue == 0) ShowLaid();
+        m_partsToLay.push_back({generation, std::move(patch), std::move(then)});
+        if (m_partsToLay.size() == 1) LayParts(); // else it is on its way already
     }
 
-    bool MainWindow::LayAfterPatch(AfterPatch const& patch)
+    void MainWindow::LayParts()
     {
-        if (patch.w == 0) return !patch.failed;
+        auto const begun = std::chrono::steady_clock::now();
+        while (!m_partsToLay.empty())
+        {
+            PartToLay& next = m_partsToLay.front();
+            bool const wanted = m_renderer && !m_closing && next.generation == m_afterGeneration->load();
+            bool const fine = wanted && LayRows(*next.patch, next.y);
+            if (!fine || next.y >= next.patch->h)
+            {
+                PartToLay part = std::move(next);
+                m_partsToLay.pop_front();
+                bool const due = part.patch->due;
+                GiveBack(std::move(part.patch));
+                if (!wanted) continue;
+                if (due) --m_patchesDue; // however it ended: a count that stays above 0 would hold up all that waits for it
+                if (!fine) m_afterSignature.clear(); // what is on screen is not of these settings, and is not kept as theirs
+                RequestRender();
+                if (due && m_patchesDue == 0) TouchNote("the tiles there are on screen");
+                if (m_patchesDue == 0 && std::exchange(m_recolorAll, false)) PostRecolor(true);
+                if (!m_afterSignature.empty()) AfterSettles();
+                if (m_patchesDue == 0) ShowLaid();
+                if (part.then) part.then();
+            }
+            if (m_partsToLay.empty()) return;
+            if (std::chrono::steady_clock::now() - begun < std::chrono::milliseconds(4) && HIWORD(GetQueueStatus(QS_INPUT)) == 0) continue;
+            // (Low: the clicks and keys that have come meanwhile go first.)
+            if (DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()] {
+                    if (auto self = weak.get()) self->LayParts();
+                }))
+                return;
+        }
+    }
+
+    bool MainWindow::LayRows(AfterPatch const& patch, uint32_t& y)
+    {
+        if (patch.w == 0 || patch.h == 0) return !patch.failed;
         FrameTimes::Scope const laying(Frames(), FrameTimes::Kind::Lay);
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
         auto const fits = [](auto const& picture, uint32_t pw, uint32_t ph) { return picture && picture->Width() == pw && picture->Height() == ph; };
@@ -3279,7 +3302,7 @@ namespace winrt::SRUpscale::implementation
             m_touchShow.AfterIs({}, {w, h});
             m_renderer->SetAfter(m_after);
         }
-        else if (patch.laid && (patch.whole || patch.nextFor.lock() == m_after) && fits(patch.next, m_after->Width(), m_after->Height()))
+        else if (y == 0 && patch.laid && (patch.whole || patch.nextFor.lock() == m_after) && fits(patch.next, m_after->Width(), m_after->Height()))
         {
             TakeAfter(patch.next);
             laid = true;
@@ -3292,10 +3315,19 @@ namespace winrt::SRUpscale::implementation
         }
         HostImage& level = m_after->levels[0];
         if (patch.x + patch.w > level.w || patch.y + patch.h > level.h) return false;
-        if (!laid) LayPatch(level, patch, patch.bgra);
+        uint32_t const from = y, to = laid ? patch.h : std::min(patch.h, from + std::max(16u, 200'000u / patch.w));
+        y = to;
+        if (!laid) LayPatch(level, patch, patch.bgra, from, to);
         if (!patch.tiles.empty()) // (without any it is recolored from pixels that were there)
         {
-            m_touchShow.AfterGot(patch.tiles, patch.touched);
+            std::vector<PixelRect> tiles = patch.tiles;
+            if (to < patch.h) // the last rows tell of the whole tiles, in place of these
+                for (PixelRect& t : tiles)
+                {
+                    int32_t const y0 = std::max(t.y, int32_t(patch.y + from)), y1 = std::min(t.y + t.h, int32_t(patch.y + to));
+                    t.y = y0, t.h = std::max(0, y1 - y0);
+                }
+            m_touchShow.AfterGot(tiles, patch.touched);
             m_afterSettled = 0;
         }
         if (!patch.plain.empty() && patch.strengthInside == m_plainKey.ends_with(L"|s")) // (a late one may come from before that changed)
@@ -3309,11 +3341,12 @@ namespace winrt::SRUpscale::implementation
             if (m_afterPlain)
             {
                 std::lock_guard guard(*m_plainLock);
-                LayPatch(*m_afterPlain, patch, patch.plain);
+                LayPatch(*m_afterPlain, patch, patch.plain, from, to);
             }
         }
-        if (!laid) UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
-        m_renderer->InvalidateAfter(patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
+        if (!laid) UpdatePyramid(*m_after, patch.x, patch.y + from, patch.x + patch.w, patch.y + to);
+        m_renderer->InvalidateAfter(patch.x, patch.y + from, patch.x + patch.w, patch.y + to, patch.due);
+        RequestRender();
         return true;
     }
 

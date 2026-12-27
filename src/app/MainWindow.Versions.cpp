@@ -214,7 +214,7 @@ namespace winrt::SRUpscale::implementation
     // The "after" side on screen, before another state of the settings takes its place: kept when it is whole.
     void MainWindow::KeepSide()
     {
-        if (!m_afterWhole || !m_after || m_patchesDue != 0 || m_afterSignature.empty() || m_afterJob.expired() || !KeepsVersions(m_current)) return;
+        if (!m_afterWhole || !m_after || m_patchesDue != 0 || !m_partsToLay.empty() || m_afterSignature.empty() || m_afterJob.expired() || !KeepsVersions(m_current)) return;
         auto it = m_work.find(m_current);
         std::shared_ptr<EngineJob> const job = m_afterJob.lock();
         // of this picture, not of the one shown before it

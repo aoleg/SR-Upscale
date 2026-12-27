@@ -804,8 +804,18 @@ namespace winrt::SRUpscale::implementation
         void ShowSavedResult(uint64_t id, std::wstring const& path, srup_app::TouchStatePtr saved);
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed, bool over = false); // several tiles at once
-        void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
-        bool LayAfterPatch(srup_app::AfterPatch const& patch); // false: out of memory, or not of this size
+        // A finished part is laid some rows at a time, a few ms of them, and then what the user does has its turn (LayParts). `then`: once all of it is there.
+        void OnAfterPatch(uint64_t generation, std::shared_ptr<srup_app::AfterPatch> patch, std::function<void()> then = nullptr);
+        void LayParts();
+        bool LayRows(srup_app::AfterPatch const& patch, uint32_t& y); // the next ones, and where the rest begins. false: out of memory, or not of this size
+        struct PartToLay
+        {
+            uint64_t generation;
+            std::shared_ptr<srup_app::AfterPatch> patch;
+            std::function<void()> then;
+            uint32_t y = 0;
+        };
+        std::deque<PartToLay> m_partsToLay;
         void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();

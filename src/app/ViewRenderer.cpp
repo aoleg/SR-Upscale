@@ -62,6 +62,14 @@ namespace srup_app
             return a.w <= 0 || (b.w > 0 && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h);
         }
 
+        // Pixels of level 0 in another level, with one more on each side: a reduced one mixes several of level 0.
+        PixelRect InLevel(PixelRect const& part, HostImage const& all, HostImage const& lv)
+        {
+            double const fx = double(lv.w) / all.w, fy = double(lv.h) / all.h;
+            int32_t const x0 = int32_t(std::floor(part.x * fx)) - 1, y0 = int32_t(std::floor(part.y * fy)) - 1;
+            return {x0, y0, int32_t(std::ceil((double(part.x) + part.w) * fx)) + 1 - x0, int32_t(std::ceil((double(part.y) + part.h) * fy)) + 1 - y0};
+        }
+
         PixelRect Around(PixelRect const& a, PixelRect const& b) // the smallest that has both
         {
             if (a.w <= 0) return b;
@@ -308,29 +316,27 @@ namespace srup_app
         ++m_stats.tilesDrawn;
     }
 
-    void ViewRenderer::InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
+    void ViewRenderer::InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, bool later)
     {
-        for (auto it = m_tiles.begin(); it != m_tiles.end();)
+        if (!m_after || m_after->levels.empty() || x1 <= x0 || y1 <= y0) return;
+        for (auto& [key, tile] : m_tiles)
         {
-            uint64_t const key = it->first;
-            if (key >> 62 == kAfterLayer)
-            {
-                int const level = static_cast<int>((key >> 48) & 0x3FFF);
-                uint32_t const ty = static_cast<uint32_t>((key >> 24) & 0xFFFFFF), tx = static_cast<uint32_t>(key & 0xFFFFFF);
-                // The tile's bordered area in level-0 pixels.
-                uint64_t const f = 1ull << level;
-                uint64_t const lx0 = (uint64_t(tx) * kTile > kBorder ? uint64_t(tx) * kTile - kBorder : 0) * f;
-                uint64_t const ly0 = (uint64_t(ty) * kTile > kBorder ? uint64_t(ty) * kTile - kBorder : 0) * f;
-                uint64_t const lx1 = (uint64_t(tx + 1) * kTile + kBorder) * f, ly1 = (uint64_t(ty + 1) * kTile + kBorder) * f;
-                if (lx0 < x1 && x0 < lx1 && ly0 < y1 && y0 < ly1)
-                {
-                    m_cacheBytes -= it->second.bytes;
-                    it = m_tiles.erase(it);
-                    continue;
-                }
-            }
-            ++it;
+            if (key >> 62 != kAfterLayer || size_t(LevelOf(key)) >= m_after->levels.size()) continue;
+            HostImage const& lv = m_after->levels[size_t(LevelOf(key))];
+            PixelRect const here = Both(InLevel({int32_t(x0), int32_t(y0), int32_t(x1 - x0), int32_t(y1 - y0)}, m_after->levels[0], lv),
+                                        TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF)));
+            if (here.w <= 0) continue;
+            Free(tile, true); // (it is of the pixels before)
+            Changed(tile, here, later);
         }
+    }
+
+    void ViewRenderer::Changed(Tile& tile, PixelRect const& here, bool later)
+    {
+        tile.later = later && (tile.later || tile.dirty.w <= 0);
+        tile.dirty = Around(tile.dirty, here);
+        tile.fresh = {};
+        m_repaint = true;
     }
 
     void ViewRenderer::SetGeometry(SourceRect region, double displayW, double displayH)
@@ -352,16 +358,9 @@ namespace srup_app
             size_t const level = size_t((key >> 48) & 0x3FFF);
             if (level >= picture->levels.size()) continue;
             HostImage const& lv = picture->levels[level];
-            // One pixel of the level more on each side: a reduced one mixes several of level 0.
-            double const fx = double(lv.w) / picture->levels[0].w, fy = double(lv.h) / picture->levels[0].h;
-            int32_t const x0 = int32_t(std::floor(part.x * fx)) - 1, y0 = int32_t(std::floor(part.y * fy)) - 1;
-            PixelRect const changed{x0, y0, int32_t(std::ceil((double(part.x) + part.w) * fx)) + 1 - x0, int32_t(std::ceil((double(part.y) + part.h) * fy)) + 1 - y0};
-            PixelRect const here = Both(changed, TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF)));
+            PixelRect const here = Both(InLevel(part, picture->levels[0], lv), TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF)));
             if (here.w <= 0) continue;
-            tile.later = same && (tile.later || tile.dirty.w <= 0);
-            tile.dirty = Around(tile.dirty, here);
-            tile.fresh = {};
-            m_repaint = true;
+            Changed(tile, here, same);
         }
     }
 
@@ -422,7 +421,8 @@ namespace srup_app
 
     bool ViewRenderer::Spent()
     {
-        if (m_portionFrom) return Now() - m_portionFrom >= m_portion;
+        // (HIWORD: what waits in the queue now. A click must not wait for the rest of the portion.)
+        if (m_portionFrom) return Now() - m_portionFrom >= m_portion || HIWORD(GetQueueStatus(QS_INPUT)) != 0;
         m_portionFrom = Now(); // each frame does at least one thing
         return false;
     }

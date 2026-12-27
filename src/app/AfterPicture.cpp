@@ -20,9 +20,9 @@ namespace srup_app
         }
     }
 
-    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels)
+    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels, uint32_t y0, uint32_t y1)
     {
-        for (uint32_t y = 0; y < patch.h; ++y)
+        for (uint32_t y = y0; y < std::min(y1, patch.h); ++y)
         {
             uint8_t* const to = image.Row(patch.y + y) + size_t(patch.x) * 4;
             uint8_t const* const from = pixels.data() + size_t(y) * patch.w * 4;
@@ -79,7 +79,7 @@ namespace srup_app
         if (!under || under->Width() != w || under->Height() != h) return nullptr;
         auto copy = CopyOfPyramid(*under);
         if (!copy) return nullptr;
-        LayPatch(copy->levels[0], patch, patch.bgra);
+        LayPatch(copy->levels[0], patch, patch.bgra, 0, patch.h);
         UpdatePyramid(*copy, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         return copy;
     }
