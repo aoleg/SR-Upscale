@@ -126,6 +126,7 @@ EXPORTS
     srup_touch_position_destroy
     srup_touch_move_options_init
     srup_touch_move
+    srup_touch_move_numbers
     srup_stroke_wish_init
     srup_engine_color_strokes
     srup_skin_model_load
