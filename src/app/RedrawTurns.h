@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,9 +21,28 @@ namespace srup_app
     {
         uint64_t item = 0;
         std::shared_ptr<EngineJob> job; // the one whose places it waits for
+        std::wstring settings;          // and what that picture is made with, but for the touch-up: 4x and 16x have the same first pass
         bool ofRun = false;             // a file of the run; else a Save as or a Copy, which goes on when the run has ended
         std::function<void(EngineError const&)> then;
+
+        // Whether what it waits for is gone, with the picture as it is now. (The run sees to its own files.)
+        bool Gone(std::shared_ptr<EngineJob> const& now, std::wstring const& made) const { return !now || now != job || (!ofRun && made != settings); }
     };
+
+    // What StepRedraw tells whoever waits for a file.
+    enum class RedrawAnswer
+    {
+        Wait,
+        AllThere,
+        OtherModel // was chosen meanwhile, and what is missing cannot be drawn by it: never that all is there, or a file would be saved without a word of it
+    };
+    // `draws`: places are missing still, for the settings as they are; `thisModel`: the one chosen made its upscale; `works`: that one can redraw at all;
+    // `wants`: the file has strokes or small faces to redraw.
+    inline RedrawAnswer AnswerFor(bool draws, bool thisModel, bool works, bool wants)
+    {
+        if (!thisModel && (draws || (!works && wants))) return RedrawAnswer::OtherModel;
+        return draws ? RedrawAnswer::Wait : RedrawAnswer::AllThere;
+    }
 
     // Each is told once: by whoever takes it out.
     class RedrawWaiters

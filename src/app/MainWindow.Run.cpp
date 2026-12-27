@@ -1127,6 +1127,8 @@ namespace winrt::SRUpscale::implementation
         }
         // 16x: the first pass, then the second one's job, made of its result with what is redrawn of that; then here again.
         auto make = [this, id, generation] {
+            // Another model was chosen meanwhile, and what is redrawn needs the one before: the file is made again (OnRunDone), without a second pass first.
+            if (auto const w = m_work.find(id); w != m_work.end() && w->second.job && RedrawOfOtherModel(id, w->second)) return OnRunDone(id, generation, {});
             MakeSecond(id, [this, id, generation](EngineError const& e) {
                 if (!m_running || generation != m_runGeneration || m_runItem != id) return;
                 auto it = m_work.find(id);
