@@ -417,8 +417,6 @@ namespace srup_app
         return std::sqrt(std::max(0.0, square / n - mean * mean));
     }
 
-    bool CanBeSoft(RedrawMethod method, PixelRect const& place) { return method == RedrawMethod::Faithful && std::max(place.w, place.h) <= kSoftMost; }
-
     // ---- what is kept ----------------------------------------------------------------------------------------------
 
     RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, bool withPlain, std::wstring const& settings)
@@ -564,7 +562,7 @@ namespace srup_app
                 p.wish = i, p.method = wishes[i].method;
                 p.cut = MovedCut(part.cut, part.mask.at, attempt, input);
                 p.sigma = LaySigma(wishes[i].stroke->radius / 64.0, place, scale);
-                p.ask = CanBeSoft(p.method, part.mask.at);
+                p.ask = CanBeSoft(p.method);
                 p.plain = p.ask && scale < 4;
                 for (size_t above = i + 1; above < wishes.size(); ++above) GiveWay(part.mask, masks[above]);
                 if (part.mask.Empty()) continue;
@@ -587,18 +585,16 @@ namespace srup_app
         window.masks = {LayMaskOf(place.mask, scale)};
         if (place.ask)
         {
-            LayMask const& m = window.masks[0];
-            PixelRect const at{m.at.x - window.at.x, m.at.y - window.at.y, m.at.w, m.at.h}; // in the window
-            double plain = 0;
-            if (place.plain && !drawn->plain.px.empty()) plain = FineDetail(drawn->plain, at, m.plane->data());
-            else if (!place.plain)
+            RedrawMask const& m = place.mask;
+            PixelRect const at{m.at.x - place.cut.x, m.at.y - place.cut.y, m.at.w, m.at.h}; // in the cut-out
+            auto const detail = [&](FloatImage const& image) { return FineDetail(Reduced(image, scale), at, m.weight.data()); };
+            FloatImage under; // at 4x the upscale is the plain tile
+            if (!place.plain)
             {
-                FloatImage under;
                 under.w = window.at.w, under.h = window.at.h;
                 for (int32_t y = 0; y < under.h; ++y) under.px.insert(under.px.end(), normal + size_t(y) * stride, normal + size_t(y) * stride + size_t(under.w) * 3);
-                plain = FineDetail(under, at, m.plane->data());
             }
-            if (FineDetail(drawn->picture, at, m.plane->data()) < kSoftDetail * plain)
+            if (FloatImage const& plain = place.plain ? drawn->plain : under; plain.w == window.at.w && detail(drawn->picture) < kSoftDetail * detail(plain))
             {
                 if (!place.plain) return std::nullopt;
                 window.redrawn = std::shared_ptr<FloatImage const>(drawn, &drawn->plain);
