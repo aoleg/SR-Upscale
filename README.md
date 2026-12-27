@@ -246,6 +246,7 @@ The output's extension sets the file type: `.png`, `.jpg` or `.jpeg` (JPEG, 4:4:
 - `--vae-precision fp16|bf16`: the VAE's arithmetic. `fp16` (default) is faster; `bf16` gives the results of versions before the FP16 VAE. The `video` command takes it too.
 - `--tile-pipeline on|off`: overlap tile stages (see Overlap tile stages above), default `on`; the pixels are the same either way. The `video` command takes it too.
 - `--gpu 0|1|0,1|all`: the CUDA device(s) to use, numbered as `srupscale-cli gpu` lists them; default 0. With several, each loads the models and they share the tiles (see Graphics cards above), and the run ends with each card's tile count and time per tile.
+- `--small-faces`: Rebuild small faces. Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess. Off by default, unlike the app, so scripts keep getting the results they had. For photos, at 2x and 4x, with the 4B model; anywhere else it stops with an error. It works with `--out-dir`, too.
 - `--quality 1..100`: JPEG quality, default 95. Refused for PNG and WebP output.
 - `--metadata`: copy the source's metadata into the result: EXIF, XMP and text into a PNG, EXIF and XMP into a JPEG or WebP. Off by default, unlike the app.
 - `--no-record`: write the result without the parameter record.
