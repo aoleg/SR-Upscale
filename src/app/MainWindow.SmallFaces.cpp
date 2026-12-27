@@ -1,0 +1,169 @@
+// "Rebuild small faces" in the main window: its switch, and the search for the faces. A photo is looked through once, beside its upscale; what is
+// found chooses the windows that are drawn again (SmallFaces.h), and when they are there, they are looked through for the faces next to those: in
+// the photo they were too small to be found. MainWindow.Redraw.cpp has the drawing.
+#include "pch.h"
+#include "MainWindow.xaml.h"
+
+#include "AppContext.h"
+#include "FaceFinder.h"
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace srup_app;
+
+namespace winrt::SRUpscale::implementation
+{
+    // Off and dimmed, with the reason, while a video is shown; the setting is kept.
+    void MainWindow::UpdateSmallFacesUi()
+    {
+        bool const was = m_loading;
+        m_loading = true;
+        QueueItem const* const item = m_queue.Find(m_current);
+        bool const video = item && item->kind == ItemKind::Video;
+        SmallFacesSwitch().IsEnabled(!video);
+        SmallFacesSwitch().IsOn(!video && Ctx().settings.options.smallFaces);
+        hstring const note = video ? Str(L"SmallFacesNoteVideo") : hstring();
+        if (SmallFacesNote().Text() != note) SmallFacesNote().Text(note);
+        SmallFacesNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        m_loading = was;
+    }
+
+    void MainWindow::OnSmallFacesToggled(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        Ctx().settings.options.smallFaces = SmallFacesSwitch().IsOn();
+        OnPostOptionsChanged();
+    }
+
+    // The network that finds them, read when it is wanted first; any thread but this one. nullptr: its file is not there, or damaged.
+    std::shared_ptr<FaceNet const> MainWindow::FaceFile::Net()
+    {
+        std::scoped_lock const only(lock);
+        if (!net && !failed)
+        {
+            std::string error;
+            net = FaceNet::Load(path, error);
+            failed = !net;
+        }
+        return net;
+    }
+
+    // Whether this file's result is to have its small faces rebuilt.
+    bool MainWindow::WantsSmallFaces(uint64_t id)
+    {
+        QueueItem const* const item = m_queue.Find(id);
+        return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && RedrawWorks();
+    }
+
+    // The faces to rebuild in this photo, for the scale of its job. nullptr: none are wanted, or they are not known yet; then the search has begun, and
+    // SmallFacesChanged is told. After that they can become more once: SmallFacesDrawn.
+    std::shared_ptr<SmallFaces const> MainWindow::SmallFacesOf(uint64_t id)
+    {
+        auto const it = m_work.find(id);
+        if (it == m_work.end() || !it->second.input || !it->second.job || !WantsSmallFaces(id)) return nullptr;
+        ItemWork& w = it->second;
+        PhotoFaces& f = w.faces;
+        if (f.of.lock() != w.input) // another photo, or the same at another size
+        {
+            f = {};
+            f.of = w.input;
+        }
+        if (f.failed) return nullptr;
+        double const scale = FirstJob(w)->Grid().scale;
+        PixelSize const input{uint32_t(FirstJob(w)->Grid().width), uint32_t(FirstJob(w)->Grid().height)};
+        if (f.plan && f.scale == scale) return f.plan;
+        // A saved picture that was opened again has the faces it was made with, whatever would be found today.
+        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.settings.smallFaces)
+            if (RecordSettings const& r = made->second.settings; r.options.scale == scale && r.smallFaces->input == input)
+            {
+                f.search = nullptr;
+                f.scale = scale;
+                f.plan = r.smallFaces;
+                return f.plan;
+            }
+        if (f.found)
+        {
+            f.search = nullptr; // that in the windows of another scale
+            f.scale = scale;
+            f.plan = std::make_shared<SmallFaces const>(FacesOf(*f.found, input, scale));
+            return f.plan;
+        }
+        if (!f.search) LookForFaces(id, f, {}, 3.0);
+        return nullptr;
+    }
+
+    // Whether a file has to wait: more faces can still come.
+    bool MainWindow::SmallFacesWait(uint64_t id)
+    {
+        auto const faces = SmallFacesOf(id);
+        if (faces) return !faces->searched;
+        auto const it = m_work.find(id);
+        return it != m_work.end() && it->second.faces.search && WantsSmallFaces(id);
+    }
+
+    // All windows of SmallFacesOf are drawn, `windows` in their order: they are looked through, once.
+    void MainWindow::SmallFacesDrawn(uint64_t id, std::shared_ptr<SmallFaces const> const& of, std::vector<RedrawnCutPtr> windows)
+    {
+        auto const it = m_work.find(id);
+        if (it == m_work.end()) return;
+        PhotoFaces& f = it->second.faces;
+        if (!of || f.plan != of || of->searched || f.search || windows.size() != of->windows.size()) return;
+        LookForFaces(id, f, std::move(windows), 3.0 / f.scale);
+    }
+
+    void MainWindow::SmallFacesChanged(uint64_t id)
+    {
+        if (id == m_current) SyncAfter();
+    }
+
+    // In the photo, or in the windows when there are any.
+    void MainWindow::LookForFaces(uint64_t id, PhotoFaces& f, std::vector<RedrawnCutPtr> windows, double enlarged)
+    {
+        f.search = std::make_unique<FaceSearchUnderWay>();
+        if (!m_faceFile) m_faceFile = std::make_shared<FaceFile>(Ctx().exeDir + L"faces\\faces-1.safetensors");
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<std::atomic<bool>> stop,
+           std::shared_ptr<FaceFile> file, EngineImage photo, std::vector<RedrawnCutPtr> windows, double enlarged) -> fire_and_forget {
+            co_await resume_background();
+            std::vector<std::vector<FaceBox>> found;
+            bool ok = false;
+            try
+            {
+                FaceSearch how;
+                how.enlarged = enlarged;
+                how.stop = [stop] { return stop->load(); };
+                if (auto const net = file->Net())
+                {
+                    std::vector<FacePhoto> photos;
+                    EngineApi const& api = Ctx().engine;
+                    if (windows.empty())
+                        photos.push_back(PhotoOf(api.srup_image_rgb8(photo.get()), api.srup_image_width(photo.get()), api.srup_image_height(photo.get()),
+                                                 size_t(api.srup_image_width(photo.get())) * 3, 3, false));
+                    for (RedrawnCutPtr const& w : windows) photos.push_back(PhotoOf(w->picture));
+                    ok = net->FindAll(photos, how, found);
+                }
+            }
+            catch (std::bad_alloc const&)
+            {
+            }
+            dispatcher.TryEnqueue([weak, id, stop, ok, second = !windows.empty(), found = std::move(found)]() mutable {
+                auto self = weak.get();
+                if (!self || self->m_closing || *stop) return;
+                auto const it = self->m_work.find(id);
+                if (it == self->m_work.end() || !it->second.faces.search || it->second.faces.search->stop != stop) return;
+                PhotoFaces& f = it->second.faces;
+                f.search = nullptr;
+                if (second && f.plan)
+                {
+                    // Where that search is not possible, those of the first are all there are.
+                    if (!ok) found.assign(f.plan->windows.size(), {});
+                    for (auto& boxes : found) // from the pixels of the drawings to the photo's
+                        for (FaceBox& b : boxes) b = Scaled(b, 1 / f.scale);
+                    f.plan = std::make_shared<SmallFaces const>(WithMore(*f.plan, found, f.scale));
+                }
+                else if (!second && ok && found.size() == 1) f.found = std::move(found[0]);
+                else f.failed = true;
+                self->SmallFacesChanged(id);
+            });
+        }(get_weak(), DispatcherQueue(), id, f.search->stop, m_faceFile, m_work.at(id).input, std::move(windows), enlarged);
+    }
+}

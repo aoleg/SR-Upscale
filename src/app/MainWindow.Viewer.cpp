@@ -6,6 +6,7 @@
 #include "AppContext.h"
 #include "ContextMenu.h"
 #include "CursorIds.h"
+#include "FrameTimes.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -143,6 +144,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (m_renderPending || !m_renderer) return;
         m_renderPending = true;
+        m_frameAsked = std::chrono::steady_clock::now();
         m_renderingToken = Media::CompositionTarget::Rendering([weak = get_weak()](auto const&, auto const&) {
             if (auto self = weak.get()) self->RenderViewer();
         });
@@ -152,6 +154,8 @@ namespace winrt::SRUpscale::implementation
     {
         TimeMove(MoveTime::Frame);
         auto const begun = std::chrono::steady_clock::now();
+        Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
+        FrameTimes::Scope const drawing(Frames(), FrameTimes::Kind::Draw);
         bool const moves = PhotoMoves();
         m_dragPace.Frame(moves, m_view.zoom);
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
@@ -168,7 +172,10 @@ namespace winrt::SRUpscale::implementation
         m_renderer->Moving(moves, m_dragPace.Down());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
-        if (moves) m_dragPace.Took(since(m_moveWaits.value_or(begun)), since(begun), m_renderer->LastStats().paintMs, m_renderer->LastStats().lighter ? 4 : 1);
+        // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
+        auto const& s = m_renderer->LastStats();
+        double const card = 2 * s.onCard > s.painted ? s.cardMs : 0, frame = since(begun) + card;
+        if (moves) m_dragPace.Took(2 * s.onCard > s.painted ? frame : since(m_moveWaits.value_or(begun)), frame, s.paintMs + card, s.lighter ? 4 : 1);
         m_moveWaits.reset();
         TimeMove(MoveTime::Shown);
         if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));

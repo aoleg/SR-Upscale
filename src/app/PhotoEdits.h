@@ -30,7 +30,7 @@ namespace srup_app
         std::shared_ptr<PhotoLight> light;
         std::shared_ptr<AdapterFields const> strokes; // the colors that the model gave for its strokes and fills; none: they are laid on as they are
         std::shared_future<TouchDrawn> drawn; // all that is laid on, which another thread draws already; not valid, or another place's in the end: drawn here
-        bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || touch; }
+        bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || !SamePhoto(touch, nullptr); }
     };
 
     // Where its pixels come from: the file as it was read, and how that becomes the engine's input.

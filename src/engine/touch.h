@@ -35,6 +35,7 @@ public:
     bool same() const { return same_; }  // changes nothing
 
 private:
+    friend class TouchMove;  // gives its numbers to a shader
     float levels(float l) const;
 
     float power_ = 1, contrast_ = 0;
@@ -49,6 +50,7 @@ struct TouchSurroundings {
     std::vector<float> a, b;  // each of the reduced plane's size
 };
 TouchSurroundings touch_surroundings(const TouchMeasure& m, const TouchCurve& curve);
+int touch_reach(const TouchMeasure& m);  // so many cells to each side go into a mean of it
 
 // The place of a buffer in its picture. full_w x full_h may be another size than that measured (a reduced copy for the screen, the
 // file's own size): the tones are the same.

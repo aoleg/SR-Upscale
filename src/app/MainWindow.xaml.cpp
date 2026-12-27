@@ -220,6 +220,7 @@ namespace winrt::SRUpscale::implementation
         ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
         ColorInputCombo().SelectedIndex(static_cast<int32_t>(o.colorInput));
         SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
+        UpdateSmallFacesUi();
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);

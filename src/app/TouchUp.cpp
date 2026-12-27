@@ -18,7 +18,9 @@ namespace srup_app
         constexpr int32_t kMostColor = 12800;
 
         bool IsStroke(TouchTool t) { return t != TouchTool::Fill; }
-        bool Known(TouchTool t) { return t >= TouchTool::Brush && t <= TouchTool::Fill; }
+        bool Known(TouchTool t) { return t >= TouchTool::Brush && t <= TouchTool::Redraw; }
+        bool HasStrength(TouchTool t) { return t != TouchTool::Eraser && t != TouchTool::Redraw; }
+        bool OnLayers(TouchTool t) { return t != TouchTool::Redraw; }
 
         TouchPoint Held(TouchPoint p) { return {std::clamp(p.x, -kFarthest, kFarthest), std::clamp(p.y, -kFarthest, kFarthest)}; }
 
@@ -28,11 +30,12 @@ namespace srup_app
             TouchAction const d;
             a.a = HasColor(a.tool) ? std::clamp<int16_t>(a.a, -kMostColor, kMostColor) : d.a;
             a.b = HasColor(a.tool) ? std::clamp<int16_t>(a.b, -kMostColor, kMostColor) : d.b;
-            a.strength = a.tool == TouchTool::Eraser ? d.strength : std::min<uint8_t>(a.strength, 100);
+            a.strength = HasStrength(a.tool) ? std::min<uint8_t>(a.strength, 100) : d.strength;
             a.feather = IsStroke(a.tool) ? std::min<uint8_t>(a.feather, 100) : d.feather;
             a.radius = IsStroke(a.tool) ? std::clamp(a.radius, 1, kFarthest) : d.radius;
             a.area = IsStroke(a.tool) ? d.area : std::min<uint8_t>(a.area, 2);
             a.group = HasColor(a.tool) ? a.group : d.group;
+            a.method = a.tool == TouchTool::Redraw && a.method >= RedrawMethod::Faithful && a.method <= RedrawMethod::Blurred ? a.method : d.method;
         }
 
         // ---- bytes: whole numbers with 7 bits in each byte, the low ones first; signed ones with the sign in the lowest bit ----
@@ -50,7 +53,8 @@ namespace srup_app
         {
             out.push_back(static_cast<uint8_t>(a.tool));
             if (HasColor(a.tool)) PutSigned(out, a.a), PutSigned(out, a.b);
-            if (a.tool != TouchTool::Eraser) out.push_back(a.strength);
+            if (HasStrength(a.tool)) out.push_back(a.strength);
+            if (a.tool == TouchTool::Redraw) out.push_back(static_cast<uint8_t>(a.method));
             if (IsStroke(a.tool))
             {
                 out.push_back(a.feather);
@@ -119,12 +123,18 @@ namespace srup_app
         {
             TouchAction a;
             uint8_t tool = 0;
-            if (!in.Byte(tool, 5) || tool == 0) return nullptr;
+            if (!in.Byte(tool, 6) || tool == 0) return nullptr;
             a.tool = static_cast<TouchTool>(tool);
             int64_t ca = 0, cb = 0;
             if (HasColor(a.tool) && (!in.Signed(ca, kMostColor) || !in.Signed(cb, kMostColor))) return nullptr;
             a.a = static_cast<int16_t>(ca), a.b = static_cast<int16_t>(cb);
-            if (a.tool != TouchTool::Eraser && !in.Byte(a.strength, 100)) return nullptr;
+            if (HasStrength(a.tool) && !in.Byte(a.strength, 100)) return nullptr;
+            if (a.tool == TouchTool::Redraw)
+            {
+                uint8_t method = 0;
+                if (!in.Byte(method, 3) || method == 0) return nullptr;
+                a.method = static_cast<RedrawMethod>(method);
+            }
             uint64_t radius = 0, count = 1;
             if (IsStroke(a.tool))
             {
@@ -217,6 +227,10 @@ namespace srup_app
     }
 
     bool TouchUp::Empty() const { return actions.empty() && tones == ToneSliders{}; }
+    bool TouchUp::HasLayers() const
+    {
+        return std::any_of(actions.begin(), actions.end(), [](TouchActionPtr const& a) { return OnLayers(a->tool); });
+    }
     bool TouchUp::operator==(TouchUp const& o) const
     {
         return tones == o.tones && std::equal(actions.begin(), actions.end(), o.actions.begin(), o.actions.end(), Same);
@@ -239,24 +253,29 @@ namespace srup_app
             if (s.Scales()) PutSigned(b, s.saturation), PutSigned(b, s.vibrance); // (a touch-up without them has the key it had before there were any)
             k.colors = std::max<uint64_t>(Hash(b), 1);
         }
-        if (!t.actions.empty())
+        std::vector<uint8_t> local, redraw;
+        for (auto const& a : t.actions)
         {
-            std::vector<uint8_t> b;
-            for (auto const& a : t.actions)
+            auto const add = [&](std::vector<uint8_t>& b) {
                 for (int i = 0; i < 64; i += 8) b.push_back(static_cast<uint8_t>(a->hash >> i));
-            k.local = std::max<uint64_t>(Hash(b), 1);
+            };
+            if (OnLayers(a->tool)) add(local);
+            if (a->tool == TouchTool::Redraw || (a->tool == TouchTool::Eraser && !redraw.empty())) add(redraw); // the Eraser takes both away
         }
+        if (!local.empty()) k.local = std::max<uint64_t>(Hash(local), 1);
+        if (!redraw.empty()) k.redraw = std::max<uint64_t>(Hash(redraw), 1);
         return k;
     }
 
     std::wstring TouchKey::Text() const
     {
         std::wstring s;
-        for (uint64_t const v : {tones, colors, local})
-        {
+        auto const put = [&](uint64_t v) {
             if (!s.empty()) s += L'-';
             for (int i = 60; i >= 0; i -= 4) s += L"0123456789abcdef"[v >> i & 15];
-        }
+        };
+        put(tones), put(colors), put(local);
+        if (redraw) put(redraw);
         return s;
     }
 
@@ -703,6 +722,11 @@ namespace srup_app
             TouchPoint const last = s.points.empty() ? p : s.points.back();
             s.points.push_back(p);
             s.skipped.reset();
+            if (!OnLayers(s.style.tool))
+            {
+                lost = lostBefore;
+                return {};
+            }
             Range all; // in the input
             BlocksAlong(last, p, s.edge.outer, at, [&](size_t i) {
                 PixelRect const block = at.Block(i);
@@ -771,7 +795,7 @@ namespace srup_app
         ForEach<char>(actions.size(), [&](size_t k, char&) {
             if (k < keep)
                 std::copy_if(s.done[k].blocks.begin(), s.done[k].blocks.end(), std::back_inserter(in[k]), [&](uint32_t i) { return anew[i] != 0; });
-            if (k < keep && in[k].empty()) return;
+            if ((k < keep && in[k].empty()) || !OnLayers(actions[k]->tool)) return;
             drawn[k].Prepare(*actions[k], s.at);
             if (k >= keep) in[k] = BlocksOf(drawn[k], s.at, stop);
         }, stop);

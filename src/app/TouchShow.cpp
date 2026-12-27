@@ -414,9 +414,47 @@ namespace srup_app
                          float const* plain) const
     {
         if (SamePosition(was, now) || (was && !was->ready) || (now && !now->ready)) return;
-        SourceRect const p = PhotoRect(at, r);
-        SourceRect const on{(p.x - m_shown.x) / m_shown.w, (p.y - m_shown.y) / m_shown.h, p.w / m_shown.w, p.h / m_shown.h};
+        SourceRect const on = OnShown(at, r);
         if (!m_move(was ? was->ready.get() : nullptr, now ? now->ready.get() : nullptr, laid, on, rgb, r.w, r.h, plain)) throw std::bad_alloc();
+    }
+
+    SourceRect TouchShow::OnShown(TouchPlace const& at, PixelRect const& r) const
+    {
+        SourceRect const p = PhotoRect(at, r);
+        return {(p.x - m_shown.x) / m_shown.w, (p.y - m_shown.y) / m_shown.h, p.w / m_shown.w, p.h / m_shown.h};
+    }
+
+    CardMove TouchShow::ForCard(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const
+    {
+        if (r.w <= 0 || r.h <= 0) return {};
+        try
+        {
+            Here const here = At(layer, at, r);
+            if (!m_move || !here.strokes.empty() || Touches(*here.below, at, r)) return {};
+            TouchMade const& made = *here.cells[0].made;
+            for (Cell const& c : here.cells)
+                if (!SamePosition(c.made->sliders, made.sliders) || c.made->laid != made.laid || Touches(c.made->drawn, at, r)) return {};
+            auto const ready = [](SliderPositionPtr const& p) { return !p || p->ready; };
+            if (!ready(made.sliders) || !ready(here.sliders)) return {};
+            return {here.moved, made.sliders, here.sliders, made.laid};
+        }
+        catch (std::bad_alloc const&)
+        {
+            return {};
+        }
+    }
+
+    bool TouchShow::Plain(TouchPlace const& at, PixelRect const& r, UnderAt const& under, std::vector<float>& rgb) const
+    {
+        try
+        {
+            Bench bench;
+            return Below(at, r, under, nullptr, bench.Get(), rgb);
+        }
+        catch (...)
+        {
+            return false;
+        }
     }
 
     // The photo without strokes at these pixels, in linear light, as it is `with` a position. false: there is none.

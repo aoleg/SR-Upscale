@@ -30,6 +30,7 @@ namespace winrt::SRUpscale::implementation
             m_videoEngine->store(nullptr);
             SetTaskbarIdentity(false);
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
+            ++*m_afterGeneration; // what is being composed ends with the parts in hand
             m_composer.reset();
             m_engine.reset();
             m_fillWorker.reset();

@@ -23,6 +23,14 @@ struct TouchArea {
     double x = 0, y = 0, w = 1, h = 1;
 };
 
+// What a shader needs that moves the sliders as TouchMove does (srup_touch_numbers has the same, and says what they are).
+struct TouchNumbers {
+    float was[24] = {}, now[24] = {};
+    float steps[8] = {};
+    const TouchStep* back = nullptr;  // of the position before; good for as long as that is there
+    int back_count = 0;
+};
+
 // One position of the sliders, ready for any number of moves from it and to it. It never changes.
 class TouchPosition {
 public:
@@ -57,6 +65,7 @@ public:
     // result is the same but for its last bits.
     void apply(float* rgb, int stride, int w, int h, const TouchArea& at, const float* plain, bool eight = TouchMove::eight()) const;
     static bool eight();  // whether this processor can
+    TouchNumbers numbers() const;  // also of positions without their surroundings
 
 private:
     struct Around;

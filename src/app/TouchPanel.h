@@ -74,11 +74,14 @@ namespace srup_app
         int32_t feather = 50, strength = 100;        // Brush; the Eraser has its feather
         int32_t toneFeather = 70, toneStrength = 30; // Dodge, Burn
         int32_t area = 1;                            // Fill: 0 small, 1 medium, 2 large
+        int32_t redrawFeather = 30, method = 0;      // Restore; how: 0 faithful, 1 clean, 2 blurred
         bool colorsOpen = true, wholeOpen = true; // the two groups
         bool pickerHsl = false;                   // the numbers in the color picker: hue, saturation and lightness, else red, green and blue
         bool operator==(TouchPanel const&) const = default;
 
         void Normalize();
+        int32_t& FeatherOf(ViewTool t); // tools that do much the same share one
+        int32_t FeatherOf(ViewTool t) const { return const_cast<TouchPanel*>(this)->FeatherOf(t); }
         void Choose(PanelColor const& c);
         // Another saturation and value for the chosen color, as a PanelColor has them. Back at those of the color that was chosen, it is that one again.
         void Adjust(int32_t saturation, int32_t value);

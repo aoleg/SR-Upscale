@@ -30,6 +30,7 @@ namespace srup_app
     bool ParseJson(std::string_view text, JsonValue& out);
 
     // What a record says about the picture, in the application's terms.
+    struct SmallFaces;
     struct RecordSettings
     {
         UpscaleOptions options;                  // every field the record holds; the rest keep their defaults
@@ -58,6 +59,9 @@ namespace srup_app
         // is always at full strength. Of a result made black-and-white it is 0, which is not the setting (MainWindow.Restore.cpp).
         int32_t recolorStrength = -1;
         TouchRecord touch; // options.touch_up
+        // options.small_faces: the faces that were rebuilt, for the scale of `options`. Without them options.smallFaces is off: a picture made before
+        // there was such a thing comes out as it was.
+        std::shared_ptr<SmallFaces const> smallFaces;
     };
     // False when a required field is missing (the engine's reader has checked the rest).
     bool ReadRecordSettings(std::string_view json, RecordSettings& out);
