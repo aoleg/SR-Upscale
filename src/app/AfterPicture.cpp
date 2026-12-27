@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <new>
 
 namespace srup_app
 {
@@ -20,9 +21,9 @@ namespace srup_app
         }
     }
 
-    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels)
+    void LayPatch(HostImage& image, AfterPatch const& patch, std::vector<uint8_t> const& pixels, uint32_t y0, uint32_t y1)
     {
-        for (uint32_t y = 0; y < patch.h; ++y)
+        for (uint32_t y = y0; y < std::min(y1, patch.h); ++y)
         {
             uint8_t* const to = image.Row(patch.y + y) + size_t(patch.x) * 4;
             uint8_t const* const from = pixels.data() + size_t(y) * patch.w * 4;
@@ -49,6 +50,61 @@ namespace srup_app
             copy->levels.push_back(std::move(to));
         }
         return copy;
+    }
+
+    Laid Lay(Laying const& of)
+    {
+        AfterPatch const& patch = *of.patch;
+        Laid laid{false, false, of.on, of.plain};
+        if (patch.w == 0 || patch.h == 0)
+        {
+            laid.fine = !patch.failed;
+            return laid;
+        }
+        auto const fits = [](auto const& picture, uint32_t w, uint32_t h) { return picture && picture->Width() == w && picture->Height() == h; };
+        uint32_t const w = of.on ? of.on->Width() : of.w, h = of.on ? of.on->Height() : of.h;
+        if (patch.x + patch.w > w || patch.y + patch.h > h) return laid;
+        try
+        {
+            bool const next = fits(patch.next, w, h);
+            bool there = false; // the patch is in it
+            if (!of.on)
+            {
+                laid.picture = !patch.laid && next ? patch.next : std::make_shared<ImagePyramid>();
+                if (laid.picture != patch.next && !AllocatePyramid(*laid.picture, w, h, 512)) return laid;
+            }
+            else if (patch.laid && next && (patch.whole || patch.nextFor.lock() == of.on)) laid.picture = patch.next, there = true;
+            else if (of.kept)
+            {
+                laid.picture = !patch.laid && next && patch.nextFor.lock() == of.on ? patch.next : CopyOfPyramid(*of.on);
+                if (!laid.picture)
+                {
+                    laid.noCopy = true;
+                    return laid;
+                }
+            }
+            if (!there)
+            {
+                LayPatch(laid.picture->levels[0], patch, patch.bgra, 0, patch.h);
+                UpdatePyramid(*laid.picture, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
+            }
+            if (of.withPlain && !patch.plain.empty())
+            {
+                auto const is = [&](std::shared_ptr<HostImage> const& p) { return p && p->w == w && p->h == h; };
+                if (!is(laid.plain)) laid.plain = is(patch.nextPlain) ? patch.nextPlain : std::make_shared<HostImage>();
+                if (!is(laid.plain) && !laid.plain->AllocateClear(w, h)) laid.plain = nullptr;
+                for (uint32_t y = 0; laid.plain && y < patch.h; y += kRows)
+                {
+                    std::lock_guard guard(*of.plainLock);
+                    LayPatch(*laid.plain, patch, patch.plain, y, y + kRows);
+                }
+            }
+            laid.fine = true;
+        }
+        catch (std::bad_alloc const&)
+        {
+        }
+        return laid;
     }
 
     std::shared_ptr<ImagePyramid> WithPatch(ImagePyramid const* under, AfterPatch const& patch, uint32_t w, uint32_t h)
@@ -79,7 +135,7 @@ namespace srup_app
         if (!under || under->Width() != w || under->Height() != h) return nullptr;
         auto copy = CopyOfPyramid(*under);
         if (!copy) return nullptr;
-        LayPatch(copy->levels[0], patch, patch.bgra);
+        LayPatch(copy->levels[0], patch, patch.bgra, 0, patch.h);
         UpdatePyramid(*copy, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         return copy;
     }

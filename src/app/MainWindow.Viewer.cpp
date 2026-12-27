@@ -8,6 +8,10 @@
 #include "CursorIds.h"
 #include "FrameTimes.h"
 
+#include <timeapi.h>
+
+#pragma comment(lib, "winmm.lib")
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
@@ -37,6 +41,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupViewer()
     {
         m_renderer = std::make_unique<ViewRenderer>(ViewerPanel());
+        m_fineTimer.Use([] { return timeBeginPeriod(1) == TIMERR_NOERROR; }, [] { timeEndPeriod(1); });
         // Set through WM_SETCURSOR (MainWindow.Input.cpp): InputDesktopNamedResourceCursor does not find standard
         // cursor resources in this executable.
         m_cursorOpen = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_OPEN), m_hwnd);
@@ -125,6 +130,7 @@ namespace winrt::SRUpscale::implementation
             ++*m_decodeGeneration; // a decode still running stops
             ClosePlayer();
             m_renderer.reset();
+            m_fineTimer.Rests();
             if (m_layersAsked.stop) *m_layersAsked.stop = true; // its thread is waited for
             m_layersWorker.reset();
             if (m_fillWorker) m_fillWorker->Clear(); // it is waited for once the engine is gone: it may itself wait for a model that is being loaded
@@ -142,6 +148,12 @@ namespace winrt::SRUpscale::implementation
             PictureSpan(m_view, left, right);
             m_divider->Limits(left, right); // the divider stays on the picture
         }
+        Frames().Counts(FrameTimes::What::Asked);
+        AskFrame();
+    }
+
+    void MainWindow::AskFrame()
+    {
         if (m_renderPending || !m_renderer) return;
         m_renderPending = true;
         m_frameAsked = std::chrono::steady_clock::now();
@@ -157,10 +169,13 @@ namespace winrt::SRUpscale::implementation
         Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
         FrameTimes::Scope const drawing(Frames(), FrameTimes::Kind::Draw);
         bool const moves = PhotoMoves();
+        if (!moves) m_fineTimer.Rests(); // undone, or another photo came, with the pointer still down
         m_dragPace.Frame(moves, m_view.zoom);
+        if (m_renderer) m_renderer->Moving(moves, m_dragPace.Down()); // (first: what ends a move, and what changes after it, are two things)
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
         TellNewPaint();
         ShowSliders();
+        double const placed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
         TimeMove(MoveTime::Placed);
         Media::CompositionTarget::Rendering(m_renderingToken);
         m_renderPending = false;
@@ -170,16 +185,60 @@ namespace winrt::SRUpscale::implementation
                            : m_afterOnly                 ? ViewRenderer::Sides::After
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
-        m_renderer->Moving(moves, m_dragPace.Down());
+        m_renderer->Rest(m_slider.held);
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
+        else FrameAfter(m_renderer->Asks());
+        if (!moves) LayParts(); // those that waited for the end of a move
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
         // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
         auto const& s = m_renderer->LastStats();
+        Frames().Counts(FrameTimes::What::PixelsHere, s.here);
+        if (s.stateMs) Frames().Took(FrameTimes::Kind::State, s.stateMs);
+        Frames().Counts(FrameTimes::What::PixelsBeside, s.beside);
+        struct Took
+        {
+            ViewRenderer::Stats const& s;
+            double all, placed;
+            bool moves;
+        } const took{s, since(begun), placed, moves};
+        Frames().Slow(took.all, [](void const* of) {
+            auto const& t = *static_cast<Took const*>(of);
+            char text[280];
+            std::snprintf(text, sizeof text, " | slowest %.0f: %s, strokes and sliders %.0f, painting %.0f, to the card %.0f, all of the drawing %.0f (snapshot %.0f, sent %.0f, shown %.0f); %zuk of %zuk by the card, level %d", t.all,
+                          t.moves ? "a move" : "at rest", t.placed, t.s.paintMs, t.s.uploadMs, t.s.renderMs, t.s.snapMs, t.s.endMs, t.s.presentMs, t.s.onCard / 1000, t.s.painted / 1000, t.s.level);
+            return std::string(text);
+        }, &took);
         double const card = 2 * s.onCard > s.painted ? s.cardMs : 0, frame = since(begun) + card;
         if (moves) m_dragPace.Took(2 * s.onCard > s.painted ? frame : since(m_moveWaits.value_or(begun)), frame, s.paintMs + card, s.lighter ? 4 : 1);
         m_moveWaits.reset();
         TimeMove(MoveTime::Shown);
         if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));
+    }
+
+    // Nothing is drawn, nor looked at, while only other threads are at work.
+    void MainWindow::FrameAfter(ViewRenderer::Next next)
+    {
+        if (next == ViewRenderer::Next::Frame)
+        {
+            Frames().Counts(FrameTimes::What::More);
+            AskFrame();
+        }
+        if (next == ViewRenderer::Next::Soon || (next == ViewRenderer::Next::Arrival && m_renderer->StateWaits()))
+        {
+            if (!m_soonTimer)
+            {
+                m_soonTimer = DispatcherQueue().CreateTimer();
+                m_soonTimer.Interval(std::chrono::milliseconds(100));
+                m_soonTimer.IsRepeating(false);
+                m_soonTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing) return;
+                    Frames().Counts(FrameTimes::What::Soon);
+                    self->AskFrame();
+                });
+            }
+            if (!m_soonTimer.IsRunning()) m_soonTimer.Start();
+        }
     }
 
     void MainWindow::OnViewerSizeChanged()

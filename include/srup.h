@@ -1224,7 +1224,7 @@ SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* 
    full_height do not count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0, and some 50 once in a process
    for saturation or vibrance. rough: 1: for a frame that the next one replaces: how light it is around a place may then be less exact, in 1 to 2
    milliseconds; 2: how light it is around a place is found when the first srup_touch_move asks for it: for srup_touch_move_numbers; 3: both;
-   else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
+   6: as 2, but what srup_touch_move finds is as with 1, so that it never waits for long; else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
 typedef struct srup_touch_position srup_touch_position;
 SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors, int32_t rough,
                                                 srup_touch_position** out);

@@ -82,7 +82,7 @@ namespace srup_app
         return CaptureError(api, api.srup_touch_tones_apply(&light, &t, rgb, w, h));
     }
 
-    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough, bool later)
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough, bool later, bool soon)
     {
         error = {};
         if (sliders == ToneSliders{}) return nullptr;
@@ -95,11 +95,18 @@ namespace srup_app
         c.vibrance = float(sliders.vibrance);
         auto position = std::make_shared<SliderPosition>();
         position->sliders = sliders;
-        position->rough = rough && (sliders.highlights != 0 || sliders.shadows != 0);
+        position->rough = (rough || soon) && (sliders.highlights != 0 || sliders.shadows != 0);
         srup_touch_position* made = nullptr;
-        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, (rough ? 1 : 0) | (later ? 2 : 0), &made));
+        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, (rough ? 1 : 0) | (later ? 2 : 0) | (soon ? 4 : 0), &made));
         if (!error.Ok()) return nullptr;
         position->ready = {made, [destroy = api.srup_touch_position_destroy](srup_touch_position const* p) { destroy(const_cast<srup_touch_position*>(p)); }};
+        // (At rest: the thread that draws is not to wait for this one. "soon": it takes the rough surroundings, unless the others are there.)
+        if (later && !rough && !soon && (sliders.highlights != 0 || sliders.shadows != 0))
+        {
+            EngineError none; // then there is only the one
+            position->quick = PositionOf(api, light, sliders, none, false, true, true);
+            if (position->quick) position->exact = std::make_shared<std::atomic<bool>>(false);
+        }
         return position;
     }
 

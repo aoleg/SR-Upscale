@@ -29,8 +29,8 @@ struct Measured {
     // The plane that the surroundings of a position are made from. `quick`: the rough one, unless they are there.
     const TouchMeasure& plane(const TouchTones& t, bool quick) const {
         if (!quick || !t.local()) return measure;
-        std::lock_guard lk(m_);
-        return is(last_[0], t) || is(last_[1], t) ? measure : rough;
+        std::unique_lock lk(m_, std::try_to_lock); // (else they are being made, which would take far longer than the rough ones)
+        return lk && (is(last_[0], t) || is(last_[1], t)) ? measure : rough;
     }
     TouchPosition position(const TouchSliders& s, const TouchMeasure& by) const {
         if (!s.tones.local()) return TouchPosition(by, s, nullptr);
@@ -59,13 +59,14 @@ struct srup_touch_position {
     TouchSliders sliders;
     const TouchMeasure& by;
     const bool later;  // `position` is without its surroundings: made when srup_touch_move asks for them first
+    const bool soon;   // these are the rough ones then, unless the others are there
     TouchPosition position;
 
-    srup_touch_position(std::shared_ptr<const Measured> m, const TouchSliders& s, bool quick, bool wait)
-        : of(std::move(m)), sliders(s), by(of->plane(s.tones, quick)), later(wait && s.tones.local()), position(later ? TouchPosition(by, s, nullptr) : of->position(s, by)) {}
+    srup_touch_position(std::shared_ptr<const Measured> m, const TouchSliders& s, bool quick, bool wait, bool soon_)
+        : of(std::move(m)), sliders(s), by(of->plane(s.tones, quick)), later(wait && s.tones.local()), soon(soon_), position(later ? TouchPosition(by, s, nullptr) : of->position(s, by)) {}
     const TouchPosition& ready() const {
         if (!later) return position;
-        std::call_once(once_, [&] { made_ = std::make_unique<const TouchPosition>(of->position(sliders, by)); });
+        std::call_once(once_, [&] { made_ = std::make_unique<const TouchPosition>(of->position(sliders, soon ? of->plane(sliders.tones, true) : by)); });
         return *made_;
     }
 
@@ -171,7 +172,7 @@ srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_t
         if (!slider(c.saturation) || !slider(c.vibrance)) bad("srup_touch_position_create: saturation and vibrance go from -100 to 100");
         if (c.color || c.light) bad("srup_touch_position_create: color and light laid on by hand are no part of it");
         const TouchSliders s{read_tones(t, "srup_touch_position_create"), c.warmth, c.tint, c.saturation, c.vibrance};
-        *out = new srup_touch_position(m->of, s, (rough & 1) != 0, (rough & 2) != 0);
+        *out = new srup_touch_position(m->of, s, (rough & 1) != 0, (rough & 2) != 0, (rough & 4) != 0);
         return SRUP_OK;
     });
 }

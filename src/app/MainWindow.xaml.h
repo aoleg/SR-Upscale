@@ -8,6 +8,7 @@
 #include "Buckets.h"
 #include "Divider.h"
 #include "DragPace.h"
+#include "FineTimer.h"
 #include "Downloader.h"
 #include "EditSteps.h"
 #include "FillClicks.h"
@@ -46,6 +47,8 @@
 #include "VideoJob.h"
 #include "VideoPlayer.h"
 #include "ViewMath.h"
+#include "AfterPicture.h"
+#include "RecolorRun.h"
 #include "ViewRenderer.h"
 
 #include <array>
@@ -651,6 +654,7 @@ namespace winrt::SRUpscale::implementation
         double FarFromView(uint64_t id, srup_app::EngineJob const& job, srup_rect const& r) const;
         void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted) const;
         void ShowRedrawn();
+        void ShowRedrawnSoon(); // together with those that come within the next second
         void ShowLaid();
         std::wstring RedrawText(uint64_t id, std::wstring const& name);
         bool RedrawProgress();
@@ -665,6 +669,7 @@ namespace winrt::SRUpscale::implementation
         bool m_redrawNextDue = false;            // NextRedraw is on its way
         bool m_redrawOwed = false;               // the photo shown had to let another file go first
         std::shared_ptr<srup_app::RedrawLayer const> m_redrawnShown; // what the "after" side has of it, or gets from the patches under way
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_redrawnTimer{nullptr};
         std::vector<uint64_t> m_laid;                                // the strokes that need no mask on the "after" side
         std::set<uint64_t> m_tooLargeTold;                           // strokes: said once
         srup_app::Adapters::Entry const* ToneAdapter() const;
@@ -821,14 +826,25 @@ namespace winrt::SRUpscale::implementation
         void RefreshAfterStats(); // AdaIN: measured again when tiles have come since
         // The instant answer to other colours: the part in view, or with `all` the rest after it, band by band.
         void PostRecolor(bool all = false);
-        void RecolorRows(uint32_t y0);
+        void RecolorRows(uint64_t run, uint32_t y0);
         void RecolorPart(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, std::function<void()> then = {});
         // The shown file once every tile is there: what the patches so far could not have is composed now.
         void ResyncComplete(uint64_t id);
         void ShowSavedResult(uint64_t id, std::wstring const& path, srup_app::TouchStatePtr saved);
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed, bool over = false); // several tiles at once
-        void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
+        // A finished part is laid into the picture by a thread of its own, one after the other, and then told to the viewer (PartLaid). `then`: once it is there.
+        void OnAfterPatch(uint64_t generation, std::shared_ptr<srup_app::AfterPatch> patch, std::function<void()> then = nullptr);
+        void LayParts();
+        struct PartToLay
+        {
+            uint64_t generation;
+            std::shared_ptr<srup_app::AfterPatch> patch;
+            std::function<void()> then;
+        };
+        void PartLaid(srup_app::Laying const& of, srup_app::Laid const& laid);
+        bool m_laying = false; // the first of these is with the thread
+        std::deque<PartToLay> m_partsToLay;
         void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();
@@ -885,6 +901,9 @@ namespace winrt::SRUpscale::implementation
         enum class ViewCursor { None, Arrow, Zoom, Open, Closed, Cross, Pick, Busy };
         void SetupViewer();
         void RequestRender();
+        void AskFrame(); // the frame itself, not told by anything that has changed
+        void FrameAfter(srup_app::ViewRenderer::Next next);
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_soonTimer{nullptr};
         void RenderViewer();
         void OnViewerSizeChanged();
         void LoadViewerImage(uint64_t id);
@@ -1130,9 +1149,10 @@ namespace winrt::SRUpscale::implementation
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
-                        uint8_t* to, size_t stride, bool masks = true) const;
+                        uint8_t* to, size_t stride, bool masks = true, bool quick = false) const;
         srup_app::TouchShow::UnderAt UnderTouch() const;
-        void RepaintTouch(srup_app::SourceRect const& changed);
+        srup_app::ViewRenderer::LaterPaint PaintLater() const; // PaintTouch as it is now
+        void RepaintTouch(srup_app::SourceRect const& changed, bool same = false); // `same`: as in ViewRenderer::Repaint
         void ClearTouchView();
         void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);
         srup_app::ViewPlace PhotoPlace() const;
@@ -1186,6 +1206,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<std::atomic<bool>> stop;
         } m_masksAsked;
         srup_app::DragPace m_dragPace;
+        srup_app::FineTimer m_fineTimer; // while a pointer moves a slider (SliderMoves)
         std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
@@ -1360,15 +1381,16 @@ namespace winrt::SRUpscale::implementation
         // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
         std::shared_ptr<srup_app::HostImage> m_afterPlain;
         std::shared_ptr<std::mutex> m_plainLock = std::make_shared<std::mutex>(); // the compositor's thread reads it (RecolorPart)
+        srup_app::Beside m_partLayer{1}; // its thread lays the parts (LayParts)
         // Big copies are the compositor's thread's as well: the first task of a generation makes the one that is needed. A patch comes only when the
-        // tasks before its own have ended, so nobody reads the side any more when it is written to.
+        // tasks before its own have ended, so of these none reads the side any more when it is written to.
         uint64_t m_nextAsked = 0; // in this generation
         bool AfterKept() const;   // for its version: what changes goes into a copy
         std::shared_ptr<srup_app::ImagePyramid const> AskForNext(); // the side to copy, or nullptr
         void TakeAfter(std::shared_ptr<srup_app::ImagePyramid> next);
         static winrt::fire_and_forget GiveBack(std::shared_ptr<void const> picture); // to free a large one takes milliseconds: not on this thread
         int64_t m_patchesDue = 0; // patches still to come: at 0 it is complete, and the "after" side as well
-        bool m_recolorAll = false; // then its colours are brought up to date once (OnColorsChanged)
+        srup_app::RecolorRun m_recolor;
         bool m_afterWhole = false; // apart from those, the "after" side has all it is to show (SyncAfter): it can be kept
         std::weak_ptr<srup_app::EngineJob> m_afterJob; // then: whose it is
         uint64_t m_afterPart = 0; // the unfinished colours it shows, as AfterSide::part

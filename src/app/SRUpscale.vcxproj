@@ -217,9 +217,13 @@
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
+    <ClInclude Include="Beside.h" />
+    <ClInclude Include="LatePart.h" />
+    <ClInclude Include="RecolorRun.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="WorkPool.h" />
     <ClInclude Include="DragPace.h" />
+    <ClInclude Include="FineTimer.h" />
     <ClInclude Include="CardPace.h" />
     <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />

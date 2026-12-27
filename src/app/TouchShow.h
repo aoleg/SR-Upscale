@@ -2,6 +2,8 @@
 // that change it, and Paint while none of these runs, on any threads.
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -20,6 +22,10 @@ namespace srup_app
         ToneSliders sliders; // two with the same are the same
         std::shared_ptr<srup_touch_position const> ready; // nullptr: that could not be done, and no picture is moved from it or to it
         bool rough = false; // for a slider on its way: nearly right
+        // Where `ready` is still to be made, by the first who asks and while all others wait: `quick` is nearly the same and there at once, until `exact` says that it is made.
+        std::shared_ptr<SliderPosition const> quick;
+        std::shared_ptr<std::atomic<bool>> exact;
+        bool Waits() const { return quick && !exact->load(); }
     };
     using SliderPositionPtr = std::shared_ptr<SliderPosition const>;
     inline bool SamePosition(SliderPositionPtr const& a, SliderPositionPtr const& b) { return a == b || (a && b && a->sliders == b->sliders); }
@@ -55,6 +61,11 @@ namespace srup_app
         SliderPositionPtr was, now;
         bool laid = false;
         bool never = false; // the sliders are not for these pixels (Original)
+    };
+    struct CardPart
+    {
+        PixelRect at;
+        CardMove move;
     };
 
     // The pictures in the viewer, the lowest first (ViewRenderer): the photo, what the "after" side shows where no tile is there, and the tiles.
@@ -105,6 +116,11 @@ namespace srup_app
         uint64_t StrokeEnds();   // it stays on top until Now has it: its number, one more for each. Without a stroke: the last number
         Changed StrokeDropped();
         uint64_t LastStroke() const { return m_strokes; }
+        // They cannot be drawn exactly, up to this number: they stay as they are, until a later Now has them.
+        void GaveUp(uint64_t strokes) { m_gaveUp = strokes; }
+        // No stroke is on its way: nothing that a copy of this shares with it changes any more.
+        bool Rests() const { return !m_drawing && std::all_of(m_finished.begin(), m_finished.end(), [&](Finished const& f) { return f.number <= m_gaveUp; }); }
+        bool Nothing() const; // no picture has anything of a touch-up, nor is to have
 
         // What the pixels of "after" were made with. All of them:
         void AfterIs(TouchMade made, PixelSize level0);
@@ -121,10 +137,15 @@ namespace srup_app
         using UnderAt = std::function<bool(TouchPlace const& at, PixelRect const& r, std::vector<uint8_t>& bgra)>;
         // The position that the pixels of `under` were made with, and how: best none.
         void UnderIs(SliderPositionPtr sliders, bool laid) { m_under = {{}, std::move(sliders), laid}; }
-        bool Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under) const;
+        // `quick`: by a position that is there (SliderPosition::quick).
+        bool Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under, bool quick = false) const;
+        bool Waits() const { return m_sliders && m_sliders->Waits(); }
         // Whether the graphics card can do what Paint does for these pixels: there is something to do, no stroke lies in them or on them, and all of them were made
         // with one position. Else Paint has to. (Paint is one step of 8 bits from what the card gives, in a few pixels some more.)
         CardMove ForCard(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
+        // The same where some of them were made with one position and some with another, as while new tiles take the places of older ones: all that the card has to do. (`can` as in ForCard.)
+        // Empty: it can't.
+        std::vector<CardPart> CardParts(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
         // For a picture that was made with sliders: the photo without any at these pixels, in linear light. false: there is none, or no memory.
         bool Plain(TouchPlace const& at, PixelRect const& r, UnderAt const& under, std::vector<float>& rgb) const;
         // Where these pixels lie on the part of the photo in the viewer, which goes from 0 to 1.
@@ -152,7 +173,7 @@ namespace srup_app
         Here At(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
         void OnlyNew(TouchMade const& made, TouchPlace const& at, PixelRect const& r, TouchSample& was, TouchSample& now, TouchSample& work) const;
         void Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
-                  float const* plain) const;
+                  float const* plain, bool quick) const;
         bool Below(TouchPlace const& at, PixelRect const& r, UnderAt const& under, SliderPositionPtr const& with, Work& work, std::vector<float>& out) const;
         void PaintMoved(Here const& here, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under,
                         Work& work) const;
@@ -170,6 +191,6 @@ namespace srup_app
         TouchDrawn m_stroke;
         TouchTool m_tool = TouchTool::Brush;
         bool m_drawing = false, m_original = false;
-        uint64_t m_strokes = 0;
+        uint64_t m_strokes = 0, m_gaveUp = 0;
     };
 }

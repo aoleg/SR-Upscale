@@ -28,6 +28,7 @@ namespace srup_app
         std::vector<uint8_t> bgra;           // w * h * 4
         std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
         bool due = false;                    // one of those that make the picture whole (MainWindow: m_patchesDue)
+        bool failed = false;                 // no memory: there is nothing in it
         std::vector<PixelRect> tiles;        // where it has pixels of a tile, ...
         TouchMade touched;                   // ... and what these were made with, of the touch-up (TouchShow.h)
         bool over = false;                   // where it has nothing (alpha 0), what is on screen stays

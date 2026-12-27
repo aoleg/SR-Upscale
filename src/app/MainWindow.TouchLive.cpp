@@ -10,6 +10,7 @@
 //   held no tile is computed (SliderHeld); then the new ones take their places among those from before.
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "FrameTimes.h"
 
 #include "AppContext.h"
 
@@ -33,7 +34,16 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupTouchView()
     {
         m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
-            return PaintTouch(layer, picture, fills, level, at, to, stride);
+            return PaintTouch(layer, picture, fills, level, at, to, stride, true, m_renderer->Roughly());
+        }, [this] { return m_touchShow.Waits(); });
+        m_renderer->SetPaintLater([this] { return PaintLater(); });
+        m_renderer->SetWake([weak = get_weak(), dispatcher = DispatcherQueue()] {
+            dispatcher.TryEnqueue([weak] {
+                auto const self = weak.get();
+                if (!self || self->m_closing) return;
+                Frames().Counts(FrameTimes::What::Arrived);
+                self->AskFrame();
+            });
         });
         // The graphics card's way for the sliders goes by the same (ViewRenderer::OnCard).
         auto const place = [this](ImagePyramid const& picture, SourceRect const& fills, int level) {
@@ -44,6 +54,11 @@ namespace winrt::SRUpscale::implementation
             if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return CardMove{};
             TouchPlace const here = place(picture, fills, level);
             return m_veil.Lies(layer, here, at) ? CardMove{} : m_touchShow.ForCard(layer, here, at); // the masks of Restore are laid on by the processor
+        };
+        way.parts = [this, place](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) {
+            if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return std::vector<CardPart>();
+            TouchPlace const here = place(picture, fills, level);
+            return m_veil.Lies(layer, here, at) ? std::vector<CardPart>() : m_touchShow.CardParts(layer, here, at);
         };
         way.on = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) { return m_touchShow.OnShown(place(picture, fills, level), at); };
         way.plain = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb) {
@@ -58,13 +73,13 @@ namespace winrt::SRUpscale::implementation
 
     // For the renderer, during a drawing, on several of its threads: nothing here changes meanwhile.
     // `masks`: with those of Restore, which are no part of the picture.
-    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride, bool masks) const
+    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride, bool masks, bool quick) const
     {
         if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
         HostImage const& from = picture.levels[size_t(level)];
         TouchPlace const place = LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h});
         Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
-        bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch());
+        bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch(), quick);
         return (masks && m_veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride)) || painted; // on top
     }
 
@@ -77,13 +92,38 @@ namespace winrt::SRUpscale::implementation
         };
     }
 
+    // The same with copies of all it goes by (they share the drawings and the pictures, which do not change).
+    ViewRenderer::LaterPaint MainWindow::PaintLater() const
+    {
+        if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0 || !m_touchShow.Rests() || !m_veil.Rests()) return {};
+        if (m_touchShow.Nothing() && m_veil.Nothing()) return {nullptr, true};
+        struct Now
+        {
+            TouchShow show;
+            RedrawVeil veil;
+            std::shared_ptr<ImagePyramid const> photo, under;
+            SourceRect shown, underRegion;
+        };
+        bool const edited = m_standIn && !m_standInFirst; // UnderTouch
+        auto const now = std::make_shared<Now const>(Now{m_touchShow, m_veil, m_image, edited ? m_standIn : m_image, m_shownRegion, edited ? m_standInRegion : m_shownRegion});
+        return {[now](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
+            HostImage const& from = picture.levels[size_t(level)];
+            TouchPlace const place = LevelPlace(now->shown, SizeOf(*now->photo), fills, SizeOf(picture), {from.w, from.h});
+            Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
+            bool const painted = now->show.Paint(layer, place, at, own, to, stride, [&](TouchPlace const& of, PixelRect const& r, std::vector<uint8_t>& bgra) {
+                return PictureAt(*now->under, now->underRegion, now->shown, SizeOf(*now->photo), of, r, bgra);
+            });
+            return now->veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride) || painted;
+        }};
+    }
+
     // Something else is to be drawn on this part of the photo.
-    void MainWindow::RepaintTouch(SourceRect const& changed)
+    void MainWindow::RepaintTouch(SourceRect const& changed, bool same)
     {
         if (changed.w <= 0 || changed.h <= 0 || !m_image || !m_renderer) return;
         PixelSize const photo = SizeOf(*m_image);
         auto const repaint = [&](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills) {
-            m_renderer->Repaint(layer, PixelsAt(LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), SizeOf(picture)), changed));
+            m_renderer->Repaint(layer, PixelsAt(LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), SizeOf(picture)), changed), same);
         };
         repaint(ViewLayer::Before, *m_image, m_shownRegion);
         if (m_standIn) repaint(ViewLayer::StandIn, *m_standIn, m_standInRegion);
@@ -217,13 +257,14 @@ namespace winrt::SRUpscale::implementation
         }
         if (none) return;
         EngineError error;
-        // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes.)
+        // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes, and roughly. At rest it is left to the threads that
+        // paint: it can take a quarter of a second beside an upscale.)
         bool const card = moves && m_renderer->MovesOnCard();
-        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card);
+        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card || !moves, card);
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
         m_slidersLight = by;
-        RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now, or exact again
+        RepaintTouch(same ? AllOf(*m_image) : changed, same); // the same, by the light of the job's input now, or exact again
     }
 
     // A slider of the whole photo is on its way: only for these does the renderer draw less than it can (ViewRenderer::Moving).
@@ -252,6 +293,8 @@ namespace winrt::SRUpscale::implementation
     {
         m_slider.down.clear();
         m_slider.held = m_slider.mouse = false;
+        m_fineTimer.Rests();
+        RequestRender(); // what has rested meanwhile (ViewRenderer::Rest)
         if (!std::exchange(m_slider.moved, false)) return;
         SettleMoving(TouchChange::Release);
         SettleSteps();
@@ -262,6 +305,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SliderMoves()
     {
         if (!std::exchange(m_slider.moved, true)) StopPreview(); // the tiles it has stay
+        if (PhotoMoves()) m_fineTimer.Moves();
     }
 
     // ---- the exact strokes -------------------------------------------------------------------------------------
@@ -342,8 +386,14 @@ namespace winrt::SRUpscale::implementation
                 });
                 promise->set_value(drawn.result);
             }
-            catch (std::bad_alloc const&) // the photo is shown without them; the job tells of it
+            catch (std::bad_alloc const&) // they stay as they were painted; the job tells of it
             {
+                dispatcher.TryEnqueue([weak, id, number, strokes] {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing || id != self->m_current || self->m_layersAsked.item != id || self->m_layersAsked.number != number) return;
+                    self->m_touchShow.GaveUp(strokes); // or the viewer would wait for them for ever
+                    self->RequestRender();
+                });
             }
         });
         m_layersAsked = std::move(next);
@@ -388,6 +438,12 @@ namespace winrt::SRUpscale::implementation
             }
             catch (std::bad_alloc const&) // the stroke as it was painted stays
             {
+                dispatcher.TryEnqueue([weak, strokes, stop] {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing || *stop || self->m_masksAsked.stop != stop) return;
+                    self->m_veil.GaveUp(strokes);
+                    self->RequestRender();
+                });
             }
         });
     }

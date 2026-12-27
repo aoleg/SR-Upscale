@@ -33,6 +33,14 @@ namespace srup_app
         return head + Of(wait) + " | draw " + Of(draw) + " | parts " + Of(lay);
     }
 
+    std::string FrameTimes::Counted(uint64_t const (&n)[7], std::vector<double> const& states)
+    {
+        char text[200];
+        std::snprintf(text, sizeof text, " | asked: %llu, again %llu, arrived %llu, later %llu | parts back %llu | painted at rest: here %lluk, beside %lluk", n[0], n[1], n[2], n[3], n[4],
+                      n[5] / 1000, n[6] / 1000);
+        return text + (states.empty() ? std::string() : " | states " + Of(states));
+    }
+
     void FrameTimes::Open(std::wstring const& file)
     {
         std::ifstream in(file.c_str());
@@ -60,13 +68,16 @@ namespace srup_app
         if (!On()) return;
         double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_from).count();
         std::string const line = Line(seconds, m_compares, m_times[0], m_times[1], m_times[2]);
+        std::string const counts = Counted(m_counts, m_times[3]);
         for (auto& t : m_times) t.clear();
+        for (uint64_t& n : m_counts) n = 0;
         if (line.empty()) return;
         SYSTEMTIME t{};
         GetLocalTime(&t);
         char when[40];
         std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        std::ofstream(m_file.c_str(), std::ios::app) << when << line << "\n";
+        std::ofstream(m_file.c_str(), std::ios::app) << when << line << counts << m_slowestWas << "\n";
+        m_slowest = 0, m_slowestWas.clear();
     }
 
     FrameTimes& Frames()

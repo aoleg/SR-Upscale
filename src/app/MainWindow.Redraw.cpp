@@ -381,13 +381,17 @@ namespace winrt::SRUpscale::implementation
         if (m_closing || run != m_redrawRun) return;
         RedrawKey const& key = run->keys[place];
         std::erase(run->left, key);
-        std::erase(run->strokes, key);
+        bool const stroke = std::erase(run->strokes, key) != 0;
         if (auto const it = m_work.find(run->item); it != m_work.end() && it->second.redrawn)
         {
             auto layer = it->second.redrawn; // it can be another one than was asked for: its places are drawn all the same
             for (size_t i = 0; i < layer->Pieces().size(); ++i)
                 if (RedrawLayer::Piece const& p = layer->Pieces()[i]; !p.drawn && p.key == key) layer = std::make_shared<RedrawLayer const>(*layer, i, cut);
-            if (layer != it->second.redrawn) LayRedrawn(run->item, std::move(layer));
+            if (layer != it->second.redrawn)
+            {
+                it->second.redrawn = std::move(layer);
+                if (run->item == m_current) stroke || run->left.empty() ? ShowRedrawn() : ShowRedrawnSoon();
+            }
             TouchNote((cut ? "a place is redrawn, " : "a place cannot be redrawn, ") + std::to_string(run->left.size()) + " to come");
         }
         if (m_running) UpdateRunProgress();
@@ -531,6 +535,7 @@ namespace winrt::SRUpscale::implementation
         auto const it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         auto const now = it->second.first ? nullptr : it->second.redrawn;
+        if (m_redrawnTimer) m_redrawnTimer.Stop(); // with all there is by now
         if (now == m_redrawnShown) return;
         // One that is looked through or settled next, a moment away: composing it would keep that one waiting, and after a touch-up the faces of the second
         // search would go and come again.
@@ -544,6 +549,24 @@ namespace winrt::SRUpscale::implementation
         std::vector<srup_rect> changed = RedrawLayer::Differ(m_redrawnShown.get(), now.get(), *it->second.job);
         m_redrawnShown = now;
         ComposeAfter(m_current, std::move(changed), true);
+    }
+
+    // Small faces come several in a second, for many seconds. Each alone would have its surroundings composed and laid anew, where the next one lies too.
+    void MainWindow::ShowRedrawnSoon()
+    {
+        if (!m_redrawnTimer)
+        {
+            m_redrawnTimer = DispatcherQueue().CreateTimer();
+            m_redrawnTimer.Interval(std::chrono::seconds(1));
+            m_redrawnTimer.IsRepeating(false);
+            m_redrawnTimer.Tick([weak = get_weak()](auto const&, auto const&) {
+                auto const self = weak.get();
+                if (!self || self->m_closing) return;
+                if (self->m_slider.held || self->PhotoMoves()) self->ShowRedrawnSoon(); // not under a hand
+                else self->ShowRedrawn();
+            });
+        }
+        if (!m_redrawnTimer.IsRunning()) m_redrawnTimer.Start();
     }
 
     // Tells the viewer which strokes have their new detail on the "after" side: they need no mask there.
