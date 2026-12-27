@@ -211,6 +211,10 @@ class SessionTest(unittest.TestCase):
             with self.subTest(version=version):
                 with self.assertRaisesRegex(api.SRUpError, f"engine API version {version}"):
                     self.engine_like(version)
+                self.assertIn(f"engine API version {version}", catalog.engine_problem(self.app))
+                self.assertEqual(catalog.list_models(self.app), {})
+        self.fake.fake_set_version(self.header_version)
+        self.assertIsNone(catalog.engine_problem(self.app))
 
     def test_engine_without_the_earlier_color_methods(self):
         self.engine_like(old_color=False)

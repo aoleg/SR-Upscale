@@ -61,6 +61,16 @@ def _load_api(app):
         return None
 
 
+def engine_problem(app):
+    """Why the app's engine cannot be used (such as a version the nodes do not know), or None. Without the engine no model
+    is recognized, so this has to be said instead of "no model found"."""
+    try:
+        api.load(Path(app) / "res" / "srupengine.dll")
+    except (api.SRUpError, AttributeError, OSError) as e:
+        return str(e)
+    return None
+
+
 def _weight_files(folder, depth):
     """Weight files at most `depth` levels below `folder`: files by name, then folders by name; dot-folders skipped."""
     try:

@@ -137,7 +137,7 @@ class SRUpscaleModelLoader:
             models, vaes = [NOT_FOUND], [NOT_FOUND]
         else:
             found = _models(app)
-            models = list(found) or [NO_MODEL]
+            models = list(found) or [catalog.engine_problem(app) or NO_MODEL]
             default = _ini_model(app, found)
             if default:
                 model_opts["default"] = default
@@ -161,6 +161,9 @@ class SRUpscaleModelLoader:
         app = catalog.find_app_folder()
         if app is None:
             return NOT_FOUND
+        problem = catalog.engine_problem(app)
+        if problem:
+            return problem
         if model is not None and model not in _models(app):
             return f"SR Upscale model '{model}' was not found. Pick one from the list."
         if vae not in (None, "auto") and vae not in _vaes(app):
@@ -174,6 +177,9 @@ class SRUpscaleModelLoader:
 
     def load(self, model, vae, gpus, attention, vae_precision, keep_loaded, free_comfy_vram):
         app = _require_app()
+        problem = catalog.engine_problem(app)
+        if problem:
+            raise RuntimeError(problem)
         models, vaes = _models(app), _vaes(app)
         if model not in models:
             raise RuntimeError(NO_MODEL if not models else f"SR Upscale model '{model}' was not found.")

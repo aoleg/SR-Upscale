@@ -122,12 +122,13 @@ class NodeTests(unittest.TestCase):
         self.session = Session()
         self.ini = {"model": "models/b.safetensors"}  # relative, as the app stores its own
         self.pre_calls, self.timestep_args = [], None
-        self.old_color = True
+        self.old_color, self.problem = True, None
 
         api = module(f"{PACKAGE}.api", SRUpError=SRUpError, Cancelled=Cancelled, load=lambda path: ("api", path))
         catalog = module(
             f"{PACKAGE}.catalog",
             find_app_folder=lambda: self.app,
+            engine_problem=lambda app: self.problem,
             settings=lambda app: self.ini,
             list_models=lambda app, extra: {} if app is None else
                 {n: app / "models" / n for n in ("a.safetensors", "b.safetensors")},
@@ -272,6 +273,16 @@ class NodeTests(unittest.TestCase):
             colors().make("Auto", self.nodes.NOT_FOUND, 0.0)
         with self.assertRaisesRegex(RuntimeError, "SR_UPSCALE_DIR"):
             self.nodes.SRUpscaleRecoverTones().make(True, 1.0, 1.0, "latest")
+
+    def test_engine_that_cannot_be_used(self):
+        # Without the engine no model is recognized: the reason is said, not "no model found".
+        self.problem = "engine API version 99"
+        self.catalog.list_models = lambda app, extra: {}
+        loader = self.nodes.SRUpscaleModelLoader
+        self.assertEqual(loader.INPUT_TYPES()["required"]["model"][0], [self.problem])
+        self.assertEqual(loader.VALIDATE_INPUTS("a.safetensors", "auto"), self.problem)
+        with self.assertRaisesRegex(RuntimeError, self.problem):
+            self.model()
 
     def test_validate(self):
         loader = self.nodes.SRUpscaleModelLoader
