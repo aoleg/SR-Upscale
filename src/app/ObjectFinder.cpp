@@ -186,6 +186,7 @@ namespace srup_app
         if (m_seen && m_photo.lock() == photo && m_seenBy == where.file) return e;
         m_seen.reset();
         RgbPhoto const rgb = PhotoForFinder(*photo);
+        m_light = GrowPhoto(rgb.px.data(), rgb.w, rgb.h); // first: without memory for it the photo has not been seen yet
         // Without its tone, as the network was tested: a tone is no color of the things.
         bool const grey = IsBlackAndWhite(rgb.px.data(), rgb.w, rgb.h, size_t(rgb.w) * 3);
         srup_selection_photo* seen = nullptr;
@@ -194,7 +195,6 @@ namespace srup_app
         m_seen = {seen, m_api.srup_selection_photo_destroy};
         m_photo = photo;
         m_seenBy = where.file;
-        m_light = GrowPhoto(rgb.px.data(), rgb.w, rgb.h);
         return e;
     }
 

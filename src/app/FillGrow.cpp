@@ -41,6 +41,13 @@ namespace srup_app
 
         // How fast the sky may change from cell to cell. Among twigs one sees it badly: there it is held back.
         constexpr float kSlope = 2, kSlopeDown = 0.7f, kSlopeUp = 0.5f;
+        // And there it may get only so much darker or lighter than where it was seen clearly for the last time. A cell with a piece of wall and a
+        // piece of dark ground looks like sky with a twig: along such an edge it would come to be like the wall, and the whole wall would be sky.
+        constexpr float kFollowDown = 5, kFollowUp = 3;
+        // A piece left over that is a thing before the sky (a tower, a balloon) is smooth and this much lighter or darker; in a smaller one that
+        // is not to be told from twigs.
+        constexpr float kThing = 14;
+        constexpr size_t kThingCells = 16;
     }
 
     GrowPhoto::GrowPhoto(uint8_t const* rgb, int32_t w, int32_t h) : m_w(w)
@@ -216,24 +223,25 @@ namespace srup_app
                 std::vector<float> next = m_sky;
                 for (int32_t y = 0; y < n; ++y)
                     for (int32_t x = 0; x < n; ++x)
-                        if (m_state[At(x, y)] == Found && m_sky[At(x, y)] < 0) next[At(x, y)] = Around(x, y);
+                        if (m_state[At(x, y)] == Found && m_sky[At(x, y)] < 0) next[At(x, y)] = Around(m_sky, x, y);
                 m_sky.swap(next);
             }
+            m_clear = m_sky;
             for (size_t i = 0; i < kAll; ++i)
                 if (m_sky[i] < 0) m_state[i] = Out; // far from any such cell: what is found there stays, but tells nothing
             return true;
         }
 
-        // How light the sky is around a cell; below 0 where none is near.
-        float Around(int32_t x, int32_t y) const
+        // How light the sky is around a cell, by m_sky or m_clear; below 0 where none is near.
+        float Around(std::vector<float> const& light, int32_t x, int32_t y) const
         {
             float sum = 0, weight = 0;
             for (int32_t j = -2; j <= 2; ++j)
                 for (int32_t i = -2; i <= 2; ++i)
                 {
-                    if (!Inside(x + i, y + j) || !m_state[At(x + i, y + j)] || m_sky[At(x + i, y + j)] < 0) continue;
+                    if (!Inside(x + i, y + j) || !m_state[At(x + i, y + j)] || light[At(x + i, y + j)] < 0) continue;
                     float const w = 1.0f / float(i * i + j * j + 1);
-                    sum += w * m_sky[At(x + i, y + j)];
+                    sum += w * light[At(x + i, y + j)];
                     weight += w;
                 }
             return weight > 0 ? sum / weight : -1;
@@ -277,7 +285,7 @@ namespace srup_app
         // Takes a cell beside the area when sky is seen in it or around it. `unclear`: how little.
         bool Take(int32_t x, int32_t y, float& unclear)
         {
-            float const sky = Around(x, y);
+            float const sky = Around(m_sky, x, y);
             if (sky < 0) return false;
             float const dim = sky - m_dim - m_grain, wide = std::max(12.0f, 2.5f * m_grain);
             Pixels around; // with the cells next to it that are not taken either
@@ -285,7 +293,8 @@ namespace srup_app
                 for (int32_t i = -1; i <= 1; ++i)
                     if (Inside(x + i, y + j) && !m_state[At(x + i, y + j)]) Add(around, x + i, y + j);
             GrowPhoto::Cell const whole = around.Whole();
-            if (around.Part(0, sky - wide) < kFewDark || whole.deviation < kEven * m_grain + 1)
+            bool const clearly = around.Part(0, sky - wide) < kFewDark || whole.deviation < kEven * m_grain + 1;
+            if (clearly)
             {
                 float const off = whole.mean - sky;
                 if (off < -kDarker || off > kLighter) return false;
@@ -301,13 +310,15 @@ namespace srup_app
             if (smooth && std::abs(cell.mean - sky) > kOff + 0.5f * m_grain) return false;
             Pixels own;
             Add(own, x, y);
-            float here = sky;
+            float here = sky, clear = Around(m_clear, x, y);
             int32_t gap = 0;
             if (own.Part(dim, sky + wide) >= 0.15f)
             {
                 // Among twigs the lightest pixels are the sky, and their grain makes them lighter than it.
                 float const seen = smooth ? cell.mean : own.Quantile(0.92f) - 0.67f * m_grain;
                 here += std::clamp(0.5f * (seen - sky), smooth ? -kSlope : -kSlopeDown, smooth ? kSlope : kSlopeUp);
+                if (clearly && smooth) clear = here;
+                else here = std::clamp(here, std::min(sky, clear - kFollowDown), std::max(sky, clear + kFollowUp));
             }
             else
             {
@@ -318,6 +329,7 @@ namespace srup_app
             }
             m_state[At(x, y)] = Grown;
             m_sky[At(x, y)] = here;
+            m_clear[At(x, y)] = clear;
             m_gap[At(x, y)] = uint8_t(gap);
             return true;
         }
@@ -346,15 +358,27 @@ namespace srup_app
                         piece.push_back(At(x, y));
                     }
                 if (!grown || piece.size() > kPiece) continue;
-                sky.clear();
-                for (size_t const at : piece) sky.push_back(Around(int32_t(at % n), int32_t(at / n)));
-                for (size_t k = 0; k < piece.size(); ++k)
-                    if (sky[k] >= 0)
-                    {
-                        m_state[piece[k]] = Grown;
-                        m_sky[piece[k]] = sky[k];
-                        any = true;
-                    }
+                size_t other = 0;
+                for (size_t const at : piece)
+                {
+                    GrowPhoto::Cell const& cell = m_photo.m_cells[at];
+                    float const beside = Around(m_sky, int32_t(at % n), int32_t(at / n));
+                    other += beside >= 0 && cell.deviation < Smooth(m_grain) && std::abs(cell.mean - beside) > kThing + 0.5f * m_grain;
+                }
+                if (piece.size() >= kThingCells && 2 * other > piece.size()) continue;
+                for (bool more = true; more;) // from its edge to its middle
+                {
+                    more = false;
+                    sky.clear();
+                    for (size_t const at : piece) sky.push_back(m_state[at] ? -1 : Around(m_sky, int32_t(at % n), int32_t(at / n)));
+                    for (size_t k = 0; k < piece.size(); ++k)
+                        if (sky[k] >= 0)
+                        {
+                            m_state[piece[k]] = Grown;
+                            m_sky[piece[k]] = sky[k];
+                            any = more = true;
+                        }
+                }
             }
             return any;
         }
@@ -379,6 +403,7 @@ namespace srup_app
         float m_grain = 0, m_dim = 0;
         std::vector<uint8_t> m_state;
         std::vector<float> m_sky;   // how light the sky is there, also behind a branch
+        std::vector<float> m_clear; // how light it was where it was seen clearly for the last time
         std::vector<uint8_t> m_gap; // cells in a row without any
     };
 
