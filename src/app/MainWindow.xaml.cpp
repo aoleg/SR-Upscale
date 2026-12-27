@@ -519,6 +519,11 @@ namespace winrt::SRUpscale::implementation
         if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
         if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
         if (Adapters::Entry const* const strokes = StrokeSignal()) wanted.push_back(strokes->path); // at every stroke
+        if (TouchStatePtr const touch = TouchOf(m_current); touch && touch->key.redraw && BlurrySignal() &&
+                                                            std::any_of(touch->touch.actions.begin(), touch->touch.actions.end(), [](TouchActionPtr const& a) {
+                                                                return a->tool == TouchTool::Redraw && a->method == RedrawMethod::Blurred;
+                                                            }))
+            wanted.push_back(BlurrySignal()->path);
         if (m_engine) m_engine->KeepAdapters(std::move(wanted));
         if (auto w = m_work.find(m_current); w != m_work.end())
         {

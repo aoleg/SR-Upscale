@@ -347,6 +347,7 @@ namespace winrt::SRUpscale::implementation
         {
             ItemWork& w = it->second;
             if (m_previewItem == id) StopPreview(); // its tiles stay
+            if (RedrawWaited(id)) StopRedraw(id);   // a Save as was of the touch-up before
             auto const sliders = [&] { return w.touch ? w.touch->whole : std::wstring(); };
             std::wstring const before = sliders();
             TakeTouch(id, w);

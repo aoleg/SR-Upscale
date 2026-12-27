@@ -55,8 +55,8 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The faces to rebuild in this photo, for the scale of its job. nullptr: none are wanted, or they are not known yet; then the search has begun, and
-    // SmallFacesChanged is told. After that they can become more once: SmallFacesDrawn.
-    std::shared_ptr<SmallFaces const> MainWindow::SmallFacesOf(uint64_t id)
+    // SmallFacesChanged is told. After that they can become more once: SmallFacesDrawn. Without `look` no search begins.
+    std::shared_ptr<SmallFaces const> MainWindow::SmallFacesOf(uint64_t id, bool look)
     {
         auto const it = m_work.find(id);
         if (it == m_work.end() || !it->second.input || !it->second.job || !WantsSmallFaces(id)) return nullptr;
@@ -71,9 +71,10 @@ namespace winrt::SRUpscale::implementation
         double const scale = FirstJob(w)->Grid().scale;
         PixelSize const input{uint32_t(FirstJob(w)->Grid().width), uint32_t(FirstJob(w)->Grid().height)};
         if (f.plan && f.scale == scale) return f.plan;
-        // A saved picture that was opened again has the faces it was made with, whatever would be found today.
+        // A saved picture that was opened again has the faces it was made with, whatever would be found today. Of the same part of the photo, that is.
         if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.settings.smallFaces)
-            if (RecordSettings const& r = made->second.settings; r.options.scale == scale && r.smallFaces->input == input)
+            if (RecordSettings const& r = made->second.settings; (r.options.twice ? 4 : r.options.scale) == scale && r.smallFaces->input == input &&
+                                                                 r.options.resize == w.options.resize && r.options.buckets == w.options.buckets)
             {
                 f.search = nullptr;
                 f.scale = scale;
@@ -87,32 +88,33 @@ namespace winrt::SRUpscale::implementation
             f.plan = std::make_shared<SmallFaces const>(FacesOf(*f.found, input, scale));
             return f.plan;
         }
-        if (!f.search) LookForFaces(id, f, {}, 3.0);
+        if (!f.search && look) LookForFaces(id, f, {}, 3.0);
         return nullptr;
     }
 
     // Whether a file has to wait: more faces can still come.
-    bool MainWindow::SmallFacesWait(uint64_t id)
+    bool MainWindow::SmallFacesWait(uint64_t id, bool look)
     {
-        auto const faces = SmallFacesOf(id);
+        auto const faces = SmallFacesOf(id, look);
         if (faces) return !faces->searched;
         auto const it = m_work.find(id);
         return it != m_work.end() && it->second.faces.search && WantsSmallFaces(id);
     }
 
-    // All windows of SmallFacesOf are drawn, `windows` in their order: they are looked through, once.
+    // All windows of SmallFacesOf are drawn, `windows` in their order, nullptr for one that could not be: they are looked through, once.
     void MainWindow::SmallFacesDrawn(uint64_t id, std::shared_ptr<SmallFaces const> const& of, std::vector<RedrawnCutPtr> windows)
     {
         auto const it = m_work.find(id);
         if (it == m_work.end()) return;
         PhotoFaces& f = it->second.faces;
-        if (!of || f.plan != of || of->searched || f.search || windows.size() != of->windows.size()) return;
+        if (!of || f.plan != of || of->searched || f.search) return;
+        if (windows.size() != of->windows.size()) windows.assign(of->windows.size(), nullptr); // then the first search has the last word
         LookForFaces(id, f, std::move(windows), 3.0 / f.scale);
     }
 
     void MainWindow::SmallFacesChanged(uint64_t id)
     {
-        if (id == m_current) SyncAfter();
+        GoOnRedraw(id);
     }
 
     // In the photo, or in the windows when there are any.
@@ -125,26 +127,38 @@ namespace winrt::SRUpscale::implementation
             co_await resume_background();
             std::vector<std::vector<FaceBox>> found;
             bool ok = false;
+            size_t const count = windows.size();
+            std::vector<size_t> drawn;
+            for (size_t i = 0; i < count; ++i)
+                if (windows[i]) drawn.push_back(i);
             try
             {
                 FaceSearch how;
                 how.enlarged = enlarged;
                 how.stop = [stop] { return stop->load(); };
-                if (auto const net = file->Net())
+                if (count && drawn.empty()) ok = true;
+                else if (auto const net = file->Net())
                 {
                     std::vector<FacePhoto> photos;
                     EngineApi const& api = Ctx().engine;
                     if (windows.empty())
                         photos.push_back(PhotoOf(api.srup_image_rgb8(photo.get()), api.srup_image_width(photo.get()), api.srup_image_height(photo.get()),
                                                  size_t(api.srup_image_width(photo.get())) * 3, 3, false));
-                    for (RedrawnCutPtr const& w : windows) photos.push_back(PhotoOf(w->picture));
+                    for (size_t const i : drawn) photos.push_back(PhotoOf(windows[i]->picture));
                     ok = net->FindAll(photos, how, found);
                 }
             }
             catch (std::bad_alloc const&)
             {
+                ok = false;
             }
-            dispatcher.TryEnqueue([weak, id, stop, ok, second = !windows.empty(), found = std::move(found)]() mutable {
+            if (count) // of each window
+            {
+                std::vector<std::vector<FaceBox>> all(count);
+                for (size_t i = 0; ok && i < std::min(found.size(), drawn.size()); ++i) all[drawn[i]] = std::move(found[i]);
+                found = std::move(all);
+            }
+            dispatcher.TryEnqueue([weak, id, stop, ok, second = count > 0, found = std::move(found)]() mutable {
                 auto self = weak.get();
                 if (!self || self->m_closing || *stop) return;
                 auto const it = self->m_work.find(id);
@@ -153,8 +167,7 @@ namespace winrt::SRUpscale::implementation
                 f.search = nullptr;
                 if (second && f.plan)
                 {
-                    // Where that search is not possible, those of the first are all there are.
-                    if (!ok) found.assign(f.plan->windows.size(), {});
+                    // (Where that search is not possible, those of the first are all there are.)
                     for (auto& boxes : found) // from the pixels of the drawings to the photo's
                         for (FaceBox& b : boxes)
                             for (float* const v : {&b.x0, &b.y0, &b.x1, &b.y1}) *v = float(*v / f.scale);

@@ -201,7 +201,7 @@ namespace srup_app
     {
         int32_t const scale = job.Grid().scale;
         std::vector<RedrawWish> wishes = RedrawWishesOf(ask.actions);
-        if (ask.signal.file.empty()) std::erase_if(wishes, [](RedrawWish const& w) { return StepsOf(w.method).signal; });
+        for (RedrawWish& w : wishes) w.off = StepsOf(w.method).signal && ask.signal.file.empty();
         std::vector<size_t> large;
         std::vector<RedrawPlace> places = PlacesOf(wishes, ask.place, scale, &large);
         if (ask.faces)
@@ -209,9 +209,10 @@ namespace srup_app
             std::vector<RedrawPlace> faces = PlacesOf(*ask.faces, places); // the last: the user waits for the strokes
             places.insert(places.end(), std::make_move_iterator(faces.begin()), std::make_move_iterator(faces.end()));
         }
-        RedrawLayer::Of of{ask.wish, {}, ask.faces};
+        RedrawLayer::Of of{ask.wish, {}, ask.faces, size_t(std::count_if(wishes.begin(), wishes.end(), [](RedrawWish const& w) { return w.off; }))};
         for (size_t i = 0; i < wishes.size(); ++i)
         {
+            if (wishes[i].off) continue;
             bool const none = std::find(large.begin(), large.end(), i) != large.end();
             if (!none) of.strokes.push_back(wishes[i].stroke->hash);
             else if (tooLarge) tooLarge->push_back(wishes[i].stroke);

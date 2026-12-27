@@ -35,6 +35,7 @@ namespace srup_app
             std::wstring wish;                       // in words of the caller's: another layer has others
             std::vector<uint64_t> strokes;           // all of the Restore brush, but for those that cannot be drawn
             std::shared_ptr<SmallFaces const> faces; // whose windows are the last pieces
+            size_t off = 0;                          // so many strokes cannot be drawn here (RedrawWish::off)
         };
         // Of this job and no other: broad tones are taken from its tiles.
         RedrawLayer(EngineJob const& job, std::vector<Piece> pieces, Of of = {});
