@@ -1,5 +1,5 @@
 // Colors that a user asks for by strokes and filled areas, given by the model (recipe "paint-strokes", adapter.h; srup_engine_color_strokes).
-// The model sees the grey photo with the strokes on it and colors all of it, each thing in the color of the stroke on it. It gets the
+// The model sees the gray photo with the strokes on it and colors all of it, each thing in the color of the stroke on it. It gets the
 // hue right but not quite the color, and says nothing about what belongs to a stroke; so it is asked without the strokes too:
 //   - what went the way of a stroke, from the one answer to the other, is its thing, as far as the borders of the lightness;
 //   - what is missing there to the color asked for is made a smooth field and added, so folds, shine and texture stay the model's.
@@ -11,7 +11,7 @@
 
 namespace srup {
 
-// How a wanted color is shown: this share of it. Grey, and what is nearly grey, is what a photo without a stroke looks like, so it gets a
+// How a wanted color is shown: this share of it. Gray, and what is nearly gray, is what a photo without a stroke looks like, so it gets a
 // mark, a pattern of squares of the color `mark` and its opposite; below `mark_below` whole, from `mark_none` on none.
 struct StrokeRule {
     double shown = 0.5;
@@ -33,10 +33,13 @@ struct StrokeWish {
 
 class StrokeColors {
 public:
-    // light: L* of the grey photo, w x h. A later wish lies over an earlier one, as thick as its strength; the model is shown one color at each
+    // light: L* of the gray photo, w x h. A later wish lies over an earlier one, as thick as its strength; the model is shown one color at each
     // place: of an area that is not of full strength that of the earlier ones below it. All pointers stay the caller's and must
     // live as long. check: called on the calling thread now and then, here and in the functions; it may throw to end them.
     StrokeColors(const StrokeRule& rule, const float* light, int w, int h, std::vector<StrokeWish> wishes, std::function<void()> check = {});
+
+    StrokeColors(const StrokeColors&) = delete;
+    StrokeColors& operator=(const StrokeColors&) = delete;
 
     bool any() const { return !shown_.empty(); }  // false: nothing is left of any of them, and the layer is empty
     bool needs_plain() const;                     // whether apply() needs the answer without strokes: not for filled areas
@@ -57,15 +60,41 @@ private:
         std::vector<float> shape;    // what later ones leave of it; of an area what is shown, a little inside
         std::vector<float> area;     // filled: all that later ones leave of it
         std::vector<float> painted;  // what later ones leave of StrokeWish::painted; empty: the shape
+        bool under = false;          // filled: later ones lie on all of it, and it shows through them; the model is not shown it
+    };
+    struct Below {  // of a wish: another one, whose color shows through it
+        int wish = 0;
+        float a = 0, b = 0, strength = 0;
+        const float* kept = nullptr;
+    };
+    struct Own {  // color and strength of a wish by itself (in wishes_ it has those of `below` in it), and what lies below it, the highest first
+        float a = 0, b = 0, strength = 0;
+        std::vector<Below> below;
+        // The strength of it and all below it; pa, pb: their color. of(one): how much of that one is there, 0..1.
+        template <typename F>
+        float with_below(float& pa, float& pb, F&& of) const {
+            float s = strength, sa = a * s, sb = b * s;
+            for (const Below& p : below) {
+                const float t = (1 - s) * p.strength * of(p);
+                sa += t * p.a, sb += t * p.b, s += t;
+            }
+            pa = sa / s, pb = sb / s;
+            return s;
+        }
     };
     void check() const {
         if (check_) check_();
     }
+    void lay_on(int high, int low);  // what shows of `low` through `high` becomes part of that one's color
+    int top_of(int wish) const;      // the one that is seen where it was: itself, or what goes_to_ leads to
     StrokeRule rule_;
     const float* light_;
     int w_, h_;
     std::vector<StrokeWish> wishes_;
+    std::vector<Own> own_;  // of each
     std::vector<Shown> shown_;
+    std::vector<int> gone_;     // strokes that later ones lie on: the model is not shown them
+    std::vector<int> goes_to_;  // of each wish: the one that lies on it, of those in gone_; or -1
     std::function<void()> check_;
 };
 
