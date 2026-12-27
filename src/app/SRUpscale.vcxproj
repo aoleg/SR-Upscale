@@ -206,6 +206,7 @@
     <ClInclude Include="ForEach.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="DragPace.h" />
+    <ClInclude Include="CardPace.h" />
     <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />

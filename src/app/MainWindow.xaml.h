@@ -986,6 +986,7 @@ namespace winrt::SRUpscale::implementation
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
                         uint8_t* to, size_t stride) const;
+        srup_app::TouchShow::UnderAt UnderTouch() const;
         void RepaintTouch(srup_app::SourceRect const& changed);
         void ClearTouchView();
         void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);

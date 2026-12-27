@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "CardPace.h"
 #include "TouchPanel.h"
 
 namespace srup_app
@@ -187,6 +188,8 @@ namespace srup_app
         // a limit of their own (EditSteps.h).
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
+        // How the sliders of Touch-up get into the viewer's pictures: "sliders_drawn_by" in the file, automatic, processor or card. Not in the dialog.
+        SliderWay sliderWay = SliderWay::Automatic;
         // The questions that are not asked any more ("Never ask again"), by name; Settings, Advanced has them all asked again.
         std::vector<std::string> silenced;
         bool Silenced(std::string_view question) const;
