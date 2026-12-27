@@ -78,12 +78,12 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Something else is to be drawn on this part of the photo.
-    void MainWindow::RepaintTouch(SourceRect const& changed)
+    void MainWindow::RepaintTouch(SourceRect const& changed, bool same)
     {
         if (changed.w <= 0 || changed.h <= 0 || !m_image || !m_renderer) return;
         PixelSize const photo = SizeOf(*m_image);
         auto const repaint = [&](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills) {
-            m_renderer->Repaint(layer, PixelsAt(LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), SizeOf(picture)), changed));
+            m_renderer->Repaint(layer, PixelsAt(LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), SizeOf(picture)), changed), same);
         };
         repaint(ViewLayer::Before, *m_image, m_shownRegion);
         if (m_standIn) repaint(ViewLayer::StandIn, *m_standIn, m_standInRegion);
@@ -221,7 +221,7 @@ namespace winrt::SRUpscale::implementation
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
         m_slidersLight = by;
-        RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now, or exact again
+        RepaintTouch(same ? AllOf(*m_image) : changed, same); // the same, by the light of the job's input now, or exact again
     }
 
     // A slider of the whole photo is on its way: only for these does the renderer draw less than it can (ViewRenderer::Moving).
@@ -251,6 +251,7 @@ namespace winrt::SRUpscale::implementation
         m_slider.down.clear();
         m_slider.held = m_slider.mouse = false;
         m_fineTimer.Rests();
+        RequestRender(); // what has rested meanwhile (ViewRenderer::Rest)
         if (!std::exchange(m_slider.moved, false)) return;
         SettleMoving(TouchChange::Release);
         SettleSteps();

@@ -76,13 +76,23 @@ namespace srup_app
         bool MostByProcessor() const { return m_beside; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
+        // What can wait is done in portions of a few ms a frame: the exact picture after a move, and what a move needs. More: there is
+        // some left for the next frame. Rest: a slider is held; only what its moves need is done then, and that only then.
+        bool More() const { return m_more; }
+        void Rest(bool held)
+        {
+            m_rest = held;
+            if (!held) m_prepare = false;
+        }
+        void Portion(double ms) { m_portion = ms; } // for tests
         // Whether the screen has room for another frame. If not, Render would hold the thread until it has: one asks again a little later.
         bool RoomForFrame();
         // The next frame as it is on screen, for tests.
         void Shoot(HostImage* into) { m_shot = into; }
         void Budget(size_t bytes) { m_budget = bytes; } // also for tests
-        // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next.
-        void Repaint(ViewLayer layer, PixelRect const& part);
+        // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next. `same`: they will look the
+        // same but for a rounding, and may wait (More).
+        void Repaint(ViewLayer layer, PixelRect const& part, bool same = false);
         // For as long as every frame has all of the picture painted anew, since a slider moves: then only what is in view is painted, nothing that the
         // upscaled side hides, and of a picture that is shown reduced by more than 1.41 the next smaller level, which has 0.7 pixels for one of the
         // screen or more. Off: the first frame makes up for all of it.
@@ -136,6 +146,7 @@ namespace srup_app
             D2D1_RECT_F bordered{}; // in level pixels
             PixelRect dirty;        // in level pixels: to be painted anew, ...
             PixelRect fresh;        // ... but for this part of it, which has been since (Moving)
+            bool later = false;     // `dirty` may wait for as long as the tile stays in view (More)
             uint64_t lastFrame = 0;
             size_t bytes = 0;
             // On the card's way: its own pixels, the same without sliders if it was made with some, and those that are shown: `bitmap` is these then.
@@ -164,6 +175,7 @@ namespace srup_app
             uint64_t key = 0;
             PixelRect tile, at;  // all of the tile, and the part to be uploaded
             bool hidden = false; // but for a line at the edge of the picture: as it is will do
+            bool later = false;
             std::unique_ptr<uint8_t[]> px;
             bool painted = false;
             CardMove move;
@@ -174,10 +186,12 @@ namespace srup_app
         void FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
                         PixelRect const& seen);
         void MakePieces();
+        void MakeNow(std::vector<Piece>& pieces);
+        bool Spent(); // the portion of this frame
         void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
         bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
-        void PrepareTiles();
+        bool PrepareTiles(); // false: some are left
         void DropPlain();
         void Free(Tile& tile, bool own); // `plain`, and `own` too
         void LeaveCard();
@@ -225,6 +239,8 @@ namespace srup_app
         bool m_software = false;   // the device is a program on the processor
         bool m_onCard = false;     // this frame
         bool m_beside = false, m_prepare = false;
+        bool m_rest = false, m_more = false;
+        double m_portion = 5, m_portionFrom = 0; // ms
         HostImage* m_shot = nullptr;
         winrt::handle m_room; // the swap chain's: signaled as often as it has room for a frame; none where Windows does not tell it
         bool m_hasRoom = false;

@@ -17,6 +17,7 @@ namespace srup_app
         constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
         constexpr int32_t kRows = 64;    // of a tile that a thread paints at a time
         constexpr UINT kFrames = 2, kBuffers = kFrames + 1; // that wait for the screen, and with the one on it
+        constexpr int32_t kLaterRows = 176; // of a tile that can wait: a millisecond or less for all threads
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
         double Now()
@@ -340,7 +341,7 @@ namespace srup_app
         m_displayH = displayH;
     }
 
-    void ViewRenderer::Repaint(ViewLayer layer, PixelRect const& part)
+    void ViewRenderer::Repaint(ViewLayer layer, PixelRect const& part, bool same)
     {
         if (part.w <= 0 || part.h <= 0) return;
         ImagePyramid const* const picture = (layer == ViewLayer::Before ? m_source : layer == ViewLayer::StandIn ? m_afterSource : m_after).get();
@@ -357,6 +358,7 @@ namespace srup_app
             PixelRect const changed{x0, y0, int32_t(std::ceil((double(part.x) + part.w) * fx)) + 1 - x0, int32_t(std::ceil((double(part.y) + part.h) * fy)) + 1 - y0};
             PixelRect const here = Both(changed, TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF)));
             if (here.w <= 0) continue;
+            tile.later = same && (tile.later || tile.dirty.w <= 0);
             tile.dirty = Around(tile.dirty, here);
             tile.fresh = {};
             m_repaint = true;
@@ -397,8 +399,11 @@ namespace srup_app
                 uint64_t const key = KeyOf(layer, level, tx, ty);
                 PixelRect const all = TileRect({lv.w, lv.h}, tx, ty);
                 auto const it = m_tiles.find(key);
+                bool later = false;
                 if (it != m_tiles.end())
                 {
+                    // (One that comes into view has an earlier picture yet.)
+                    later = it->second.later = it->second.later && it->second.lastFrame + 1 >= m_frame;
                     it->second.lastFrame = m_frame;
                     if (it->second.dirty.w <= 0) continue;
                 }
@@ -411,14 +416,48 @@ namespace srup_app
                     hidden = Hidden(layer, src, region, lv, at);
                     if (hidden && it != m_tiles.end()) continue;
                 }
-                m_pieces.push_back({&src, region, key, all, at, hidden});
+                m_pieces.push_back({&src, region, key, all, at, hidden, later && !m_moving && !m_shot});
             }
+    }
+
+    bool ViewRenderer::Spent()
+    {
+        if (m_portionFrom) return Now() - m_portionFrom >= m_portion;
+        m_portionFrom = Now(); // each frame does at least one thing
+        return false;
     }
 
     // What FindPieces has found goes to the graphics card.
     void ViewRenderer::MakePieces()
     {
-        std::vector<Piece> pieces = std::exchange(m_pieces, {});
+        std::vector<Piece> now, later;
+        for (Piece& p : std::exchange(m_pieces, {})) (p.later ? later : now).push_back(std::move(p));
+        MakeNow(now);
+        // Some rows at a time, from the top down, until the portion is used up.
+        for (Piece const& p : later)
+        {
+            for (PixelRect left = p.at; left.w > 0;)
+            {
+                if (m_rest || Spent())
+                {
+                    m_more = !m_rest;
+                    return;
+                }
+                int32_t const h = std::min(left.h, kLaterRows);
+                std::vector<Piece> part(1);
+                part[0].src = p.src, part[0].region = p.region, part[0].key = p.key, part[0].tile = p.tile, part[0].at = {left.x, left.y, left.w, h};
+                MakeNow(part);
+                auto const it = m_tiles.find(p.key);
+                if (it == m_tiles.end()) break;
+                left.y += h, left.h -= h;
+                if (left.h <= 0) left = {};
+                it->second.dirty = left, it->second.fresh = {}, it->second.later = left.w > 0;
+            }
+        }
+    }
+
+    void ViewRenderer::MakeNow(std::vector<Piece>& pieces)
+    {
         if (pieces.empty()) return;
         auto const pictureOf = [&](Piece const& p) -> HostImage const& { return p.src->levels[size_t(LevelOf(p.key))]; };
         MovePieces(pieces);
@@ -509,6 +548,7 @@ namespace srup_app
         if (m_passFailed || m_cacheBytes > m_budget) FreeCard();
         for (auto& [key, tile] : m_tiles)
         {
+            tile.later = tile.byCard || tile.dirty.w > 0; // (what is in view looks as it will)
             if (!std::exchange(tile.byCard, false)) continue;
             D2D1_RECT_F const& all = tile.bordered;
             tile.dirty = {int32_t(all.left), int32_t(all.top), int32_t(all.right - all.left), int32_t(all.bottom - all.top)};
@@ -665,7 +705,7 @@ namespace srup_app
     }
 
     // Before the first move of a drag: the textures of the tiles in view, or that move would wait for all of them.
-    void ViewRenderer::PrepareTiles()
+    bool ViewRenderer::PrepareTiles()
     {
         std::vector<Piece> pieces;
         for (auto const& [key, tile] : m_tiles)
@@ -683,16 +723,16 @@ namespace srup_app
             p.tile = p.at = TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF));
             if (!Hidden(key >> 62, *src, p.region, lv, p.at)) pieces.push_back(std::move(p));
         }
-        std::vector<Piece*> plain;
         for (Piece& p : pieces)
         {
             Tile& tile = m_tiles.at(p.key);
             p.move = m_way.ask(ViewLayer(p.key >> 62), *p.src, p.region, LevelOf(p.key), p.at);
-            if (p.move.never) continue;
-            if (!Ready(p, tile, false)) return; // (the first move will find out)
-            if (p.move.was && !tile.plain) plain.push_back(&p);
+            if (p.move.never || (tile.own && tile.shown && !p.move.was)) continue;
+            if (Spent()) return false;
+            if (!Ready(p, tile, false)) return true; // (the first move will find out)
+            if (p.move.was && !tile.plain) MakePlain({&p});
         }
-        if (!plain.empty()) MakePlain(plain);
+        return true;
     }
 
     void ViewRenderer::Trim()
@@ -852,6 +892,8 @@ namespace srup_app
         double const t0 = Now();
         ++m_frame;
         m_stats = {};
+        m_more = false;
+        m_portionFrom = 0;
         if (!m_ctx && !CreateDevice())
         {
             ReleaseDevice();
@@ -913,7 +955,11 @@ namespace srup_app
             }
         }
 
-        if (std::exchange(m_prepare, false) && m_onCard && !m_streamBefore) PrepareTiles();
+        if (m_prepare) // (a move makes the rest itself)
+        {
+            m_prepare = m_onCard && !m_streamBefore && !m_moving && !PrepareTiles();
+            m_more = m_more || m_prepare;
+        }
         if (m_moving && m_stats.painted)
         {
             m_beside = m_stats.painted > 2 * m_stats.onCard;
