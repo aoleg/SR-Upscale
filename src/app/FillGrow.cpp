@@ -189,9 +189,9 @@ namespace srup_app
                     evenMeans.push_back(means[i]);
                     evenDeviations.push_back(deviations[i]);
                 }
-            float lowest = quantile(evenMeans, 0.95) - kRange; // darker is something else that was found with the sky
+            float const lowest = quantile(evenMeans, 0.95) - kRange;
             if (evenMeans.size() * 3 < means.size() || quantile(evenMeans, 0.05) < lowest) return false;
-            if (evenMeans.size() * 2 > means.size()) smooth = 256, lowest = 0; // hardly any: all of them tell
+            if (evenMeans.size() * 2 > means.size()) smooth = 256; // hardly any: all of them tell
             else means.swap(evenMeans), deviations.swap(evenDeviations);
             float const light = quantile(means, 0.5);
             m_grain = quantile(deviations, 0.5);
@@ -206,7 +206,9 @@ namespace srup_app
                 {
                     m_state[i] = Found;
                     GrowPhoto::Cell const& cell = m_photo.m_cells[i];
-                    if (core[i] && cell.deviation < smooth && cell.mean >= lowest) m_sky[i] = cell.mean;
+                    if (!core[i] || cell.deviation >= smooth) continue;
+                    if (cell.mean < lowest) m_state[i] = Out; // something dark that was found with the sky: it stays, but nothing grows from it
+                    else m_sky[i] = cell.mean;
                 }
             // Where branches are in the cells already, as at the edge of what was found, how light the sky is comes from the cells around.
             for (int32_t round = 0; round < 6; ++round)
