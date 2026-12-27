@@ -102,9 +102,8 @@ TouchMove::TouchMove(const TouchPosition* was, const TouchPosition* now, bool la
     tones_ = a.auto_levels != b.auto_levels || a.brightness != b.brightness || a.contrast != b.contrast || a.highlights != b.highlights || a.shadows != b.shadows;
     // Warmth and Tint come after Saturation and Vibrance, and these after the tones: what stays before all that is another need not be touched.
     pale_ = was && was->scaled_, strong_ = now && now->scaled_;
-    if (!tones_ && pale_ && strong_ && was->chroma_.gain == now->chroma_.gain && was->chroma_.more == now->chroma_.more && was->chroma_.less == now->chroma_.less)
-        pale_ = strong_ = false;
-    scales_ = pale_ || strong_;
+    scales_ = (pale_ || strong_) && !(!tones_ && pale_ && strong_ && was->chroma_.gain == now->chroma_.gain && was->chroma_.more == now->chroma_.more &&
+                                      was->chroma_.less == now->chroma_.less);
     undo_ = was && was->tinted_, lay_ = now && now->tinted_;
     if (!tones_ && !scales_ && undo_ && lay_ && was->to_a_ == now->to_a_ && was->to_b_ == now->to_b_) undo_ = lay_ = false;
 }
@@ -169,9 +168,11 @@ struct TouchMove::Around {
 
 void TouchMove::apply(float* rgb, int stride, int w, int h, const TouchArea& at, const float* plain, bool eight) const {
     if (nothing() || w <= 0 || h <= 0) return;
-    const bool needed = tones_ || ((undo_ || pale_) && plain);
+    // What is taken from the picture without sliders gets all of them, also those that are the same before and after.
+    const bool needed = tones_ || plain;
+    const bool pale = pale_ && (scales_ || plain), strong = strong_ && (scales_ || plain);
     Around was(needed ? was_ : nullptr, at, w), now(needed ? now_ : nullptr, at, w);
-    TouchWork work{end(was_), end(now_), laid_, tones_, undo_, lay_, pale_, strong_, pale_ || strong_ ? TouchGamut::get().table() : nullptr};
+    TouchWork work{end(was_), end(now_), laid_, tones_, undo_, lay_, pale, strong, pale || strong ? TouchGamut::get().table() : nullptr};
     std::copy(std::begin(kLab.minv), std::end(kLab.minv), work.from_xyz);
     for (int y = 0; y < h; ++y) {
         const double middle = at.y + (y + 0.5) * at.h / h;

@@ -123,6 +123,9 @@ namespace winrt::SRUpscale::implementation
             if (std::filesystem::path const request = std::filesystem::path(TouchTestPath()) += L".view"; self && std::filesystem::exists(request, error))
             {
                 // Two as they are kept, After and StandIn, then all three as they are drawn, with the touch-up that is laid over them.
+                TouchStatePtr const wanted = self->ShownTouch();
+                SliderPositionPtr const shown = self->m_touchShow.SlidersNow();
+                if (!((shown ? shown->sliders : ToneSliders{}) == (wanted ? wanted->touch.tones : ToneSliders{}))) TouchNote("the viewer shows other sliders than the panel");
                 self->ShowSliders();
                 auto const kept = [](auto const& picture) { return picture ? &picture->levels[0] : nullptr; };
                 auto const drawn = [&](ViewLayer layer, auto const& picture, SourceRect const& fills) {
@@ -358,6 +361,7 @@ namespace winrt::SRUpscale::implementation
             it->second.waiters.clear(); // the preview
         }
         if (id != m_current) return; // made when its turn comes
+        RequestRender(); // the sliders are laid on there (ShowSliders), also those of a step back
         SyncAfter();
         UpdateRunEstimate();
         UpdateUpscaleUi();
