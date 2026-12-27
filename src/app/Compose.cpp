@@ -441,17 +441,64 @@ namespace srup_app
         }
     }
 
-    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed, SourceTouch const& touch,
-                                              double most)
+    namespace
+    {
+        // The pixels of a level that show a part of a picture; of more than `most` a reduced level's.
+        struct PartAt
+        {
+            size_t level = 0;
+            double fx = 1, fy = 1; // its pixels for one of the picture
+            uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            PartAt(ImagePyramid const& source, SourceRect const& region, double most)
+            {
+                for (double area = region.w * region.h; area > most && level + 1 < source.levels.size(); area /= 4) ++level;
+                HostImage const& s = source.levels[level];
+                fx = double(s.w) / source.Width(), fy = double(s.h) / source.Height();
+                x0 = uint32_t(std::clamp(std::floor(region.x * fx), 0.0, s.w - 1.0)), y0 = uint32_t(std::clamp(std::floor(region.y * fy), 0.0, s.h - 1.0));
+                x1 = uint32_t(std::clamp(std::ceil((region.x + region.w) * fx), x0 + 1.0, double(s.w)));
+                y1 = uint32_t(std::clamp(std::ceil((region.y + region.h) * fy), y0 + 1.0, double(s.h)));
+            }
+            FloatImage Floats(HostImage const& s) const
+            {
+                FloatImage out;
+                out.w = int32_t(x1 - x0);
+                out.h = int32_t(y1 - y0);
+                out.px.resize(size_t(out.w) * out.h * 3);
+                ParallelFor(out.h, [&](int32_t from, int32_t to) {
+                    for (int32_t y = from; y < to; ++y)
+                    {
+                        uint8_t const* p = s.Row(y0 + uint32_t(y)) + size_t(x0) * 4;
+                        float* r = out.Row(y);
+                        for (int32_t x = 0; x < out.w; ++x)
+                            for (int c = 0; c < 3; ++c) r[x * 3 + c] = p[x * 4 + 2 - c] / 255.0f;
+                    }
+                });
+                return out;
+            }
+        };
+    }
+
+    SliderPositionPtr LightOf::Position(EngineApi const& api, ToneSliders const& sliders) const
+    {
+        EngineError error;
+        std::shared_ptr<srup_touch_measure const> measure = light->Made();
+        if (!measure && input) measure = light->Of(api, *input, error);
+        else if (!measure && photo && !photo->levels.empty() && region.w > 0 && region.h > 0)
+        {
+            PartAt const part(*photo, region, 4e6); // a smaller copy says the same
+            FloatImage const rgb = part.Floats(photo->levels[part.level]);
+            measure = light->Of(api, rgb.px.data(), rgb.w, rgb.h, error);
+        }
+        return measure ? PositionOf(api, *measure, sliders, error) : nullptr;
+    }
+
+    std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed, SourceTouch const& touch)
     {
         if (source.levels.empty() || region.w <= 0 || region.h <= 0) return nullptr;
-        size_t level = 0;
-        for (double area = region.w * region.h; area > most && level + 1 < source.levels.size(); area /= 4) ++level;
-        HostImage const& s = source.levels[level];
-        double const fx = double(s.w) / source.Width(), fy = double(s.h) / source.Height();
-        uint32_t const x0 = uint32_t(std::clamp(std::floor(region.x * fx), 0.0, s.w - 1.0)), y0 = uint32_t(std::clamp(std::floor(region.y * fy), 0.0, s.h - 1.0));
-        uint32_t const x1 = uint32_t(std::clamp(std::ceil((region.x + region.w) * fx), x0 + 1.0, double(s.w)));
-        uint32_t const y1 = uint32_t(std::clamp(std::ceil((region.y + region.h) * fy), y0 + 1.0, double(s.h)));
+        PartAt const part(source, region, 16e6);
+        HostImage const& s = source.levels[part.level];
+        double const fx = part.fx, fy = part.fy;
+        uint32_t const x0 = part.x0, y0 = part.y0, x1 = part.x1, y1 = part.y1;
         placed = {region.x * fx - x0, region.y * fy - y0, region.w * fx, region.h * fy};
         try
         {
@@ -461,18 +508,7 @@ namespace srup_app
             FloatImage touched;
             if (touch.state)
             {
-                touched.w = int32_t(d.w);
-                touched.h = int32_t(d.h);
-                touched.px.resize(size_t(d.w) * d.h * 3);
-                ParallelFor(touched.h, [&](int32_t from, int32_t to) {
-                    for (int32_t y = from; y < to; ++y)
-                    {
-                        uint8_t const* p = s.Row(y0 + uint32_t(y)) + size_t(x0) * 4;
-                        float* r = touched.Row(y);
-                        for (uint32_t x = 0; x < d.w; ++x)
-                            for (int c = 0; c < 3; ++c) r[x * 3 + c] = p[x * 4 + 2 - c] / 255.0f;
-                    }
-                });
+                touched = part.Floats(s);
                 TouchPlace const at{{x0 / fx, y0 / fy, d.w / fx, d.h / fy}, {source.Width(), source.Height()}, {d.w, d.h}};
                 if (!TouchPhoto(touched, color, touch, at)) return nullptr;
             }

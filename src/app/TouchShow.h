@@ -17,7 +17,7 @@ namespace srup_app
     struct SliderPosition
     {
         ToneSliders sliders; // two with the same are the same
-        std::shared_ptr<srup_touch_position const> ready;
+        std::shared_ptr<srup_touch_position const> ready; // nullptr: that could not be done, and no picture is moved from it or to it
     };
     using SliderPositionPtr = std::shared_ptr<SliderPosition const>;
     inline bool SamePosition(SliderPositionPtr const& a, SliderPositionPtr const& b) { return a == b || (a && b && a->sliders == b->sliders); }
@@ -63,7 +63,6 @@ namespace srup_app
         // same, and a finished one until Now has it: who paints on that side has to see where. At the start it does not.
         Changed Original(bool shown);
         bool OriginalShown() const { return m_original; }
-        Changed Hints(bool onBefore) { return Original(!onBefore); } // until the window has the new switch
 
         // The touch-up as it is now, drawn exactly. It has the finished strokes up to the number `strokes` (StrokeEnds); later ones stay on top.
         // `hints`: what the "before" side shows of it, when that is something else: the strokes themselves, not what the model has made of them.

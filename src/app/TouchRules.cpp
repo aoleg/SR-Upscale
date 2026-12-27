@@ -41,6 +41,7 @@ namespace srup_app
     std::chrono::milliseconds TouchPause(TouchChange how, bool onePass)
     {
         using namespace std::chrono_literals;
+        if (how == TouchChange::Release) return 0ms;
         return onePass ? 1000ms : how == TouchChange::Stroke ? 250ms : 0ms;
     }
 

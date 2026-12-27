@@ -43,6 +43,7 @@ namespace srup_app
     {
         Stroke, // also undo, redo, Reset
         Slider,
+        Release, // of a slider that was held, and Auto levels: nothing else follows
     };
     std::chrono::milliseconds TouchPause(TouchChange how, bool onePass);
     // How long a timer has to run until then: rounded up to whole milliseconds, 0 when the time has come.

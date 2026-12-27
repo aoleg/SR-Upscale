@@ -413,7 +413,7 @@ namespace srup_app
     void TouchShow::Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
                          float const* plain) const
     {
-        if (SamePosition(was, now)) return;
+        if (SamePosition(was, now) || (was && !was->ready) || (now && !now->ready)) return;
         SourceRect const p = PhotoRect(at, r);
         SourceRect const on{(p.x - m_shown.x) / m_shown.w, (p.y - m_shown.y) / m_shown.h, p.w / m_shown.w, p.h / m_shown.h};
         if (!m_move(was ? was->ready.get() : nullptr, now ? now->ready.get() : nullptr, laid, on, rgb, r.w, r.h, plain)) throw std::bad_alloc();

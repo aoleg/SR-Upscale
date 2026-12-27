@@ -8,6 +8,7 @@
 #include "ImageDecode.h"
 #include "ImageOps.h"
 #include "Sizes.h"
+#include "TouchShow.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -27,7 +28,7 @@ namespace srup_app
         std::vector<uint8_t> plain;          // the same area before Restore colors and Sharpen, when asked (else empty)
         bool due = false;                    // one of those that make the picture whole (MainWindow: m_patchesDue)
         std::vector<PixelRect> tiles;        // where it has pixels of a tile, ...
-        TouchDrawn touched;                  // ... and the strokes that these were made with (TouchShow.h)
+        TouchMade touched;                   // ... and what these were made with, of the touch-up (TouchShow.h)
         bool over = false;                   // where it has nothing (alpha 0), what is on screen stays
     };
 
@@ -59,7 +60,17 @@ namespace srup_app
         StopAsked stop;
     };
     std::shared_ptr<ImagePyramid> ColorSource(ImagePyramid const& source, SourceRect const& region, ColorStep const& color, SourceRect& placed,
-                                              SourceTouch const& touch = {}, double most = 16e6); // most: pixels, before a reduced level is taken
+                                              SourceTouch const& touch = {});
+    // What the touch-up's sliders have to know of a photo, measured by whoever asks first (PhotoLight): of the engine's input, and before there is one
+    // of the photo itself, the part `region` of it. On a worker thread. Throws std::bad_alloc.
+    struct LightOf
+    {
+        std::shared_ptr<PhotoLight> light;
+        EngineImage input;
+        std::shared_ptr<ImagePyramid const> photo;
+        SourceRect region;
+        SliderPositionPtr Position(EngineApi const& api, ToneSliders const& sliders) const; // PositionOf; nullptr also when it has failed
+    };
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
     // engine's own final blend, byte for byte.

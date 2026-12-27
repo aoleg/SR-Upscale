@@ -43,6 +43,12 @@ namespace srup_app
         return m_measure;
     }
 
+    std::shared_ptr<srup_touch_measure const> PhotoLight::Made() const
+    {
+        std::unique_lock<std::mutex> guard(m_lock, std::try_to_lock);
+        return guard ? m_measure : nullptr;
+    }
+
     void PhotoLight::Measure(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error)
     {
         srup_touch_measure* made = nullptr;

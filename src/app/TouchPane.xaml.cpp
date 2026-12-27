@@ -104,7 +104,12 @@ namespace winrt::SRUpscale::implementation
             box.SizeChanged(NarrowBox); // its template is there by then
         }
         auto const withSign = make<SignedNumber>();
-        for (ToneRow const& row : ToneRows()) row.box.NumberFormatter(withSign);
+        for (ToneRow const& row : ToneRows())
+        {
+            row.box.NumberFormatter(withSign);
+            TellHeld(row.slider);
+        }
+        for (Slider const& s : {TouchStrengthSlider(), TouchHintBrightnessSlider(), TouchHintSaturationSlider()}) TellHeld(s);
         RegisterPropertyChangedCallback(UIElement::VisibilityProperty(), [](DependencyObject const& pane, DependencyProperty const&) {
             get_self<TouchPane>(pane.as<SRUpscale::TouchPane>())->LeaveEyedropper();
         });
@@ -701,6 +706,23 @@ namespace winrt::SRUpscale::implementation
         for (ToneRow const& row : ToneRows())
             if (row.slider == sender) TakeTone(row, int32_t(std::lround(e.NewValue())), false);
         ShowTones();
+    }
+
+    // A slider handles the pointer itself: its events come here only as handled ones.
+    void TouchPane::TellHeld(Slider const& slider)
+    {
+        auto const on = [&](RoutedEvent const& event, bool held) {
+            slider.AddHandler(event, box_value(Input::PointerEventHandler([this, held](IInspectable const& sender, Input::PointerRoutedEventArgs const& e) {
+                                  if (!m_host) return;
+                                  if (held && !e.GetCurrentPoint(sender.as<UIElement>()).Properties().IsLeftButtonPressed()) return; // (a finger and a pen count as it)
+                                  m_host->TouchSliderHeld(held, e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Mouse);
+                              })),
+                              true);
+        };
+        on(UIElement::PointerPressedEvent(), true);
+        on(UIElement::PointerReleasedEvent(), false);
+        on(UIElement::PointerCanceledEvent(), false);
+        on(UIElement::PointerCaptureLostEvent(), false);
     }
 
     void TouchPane::OnToneSliderSized(IInspectable const& sender, SizeChangedEventArgs const&)

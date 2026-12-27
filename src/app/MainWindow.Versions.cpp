@@ -239,14 +239,13 @@ namespace winrt::SRUpscale::implementation
         m_afterSignature = signature;
         m_afterPlace = place;
         m_afterBase = base;
-        m_afterTones = w.touch ? w.touch->whole : std::wstring();
         m_afterJobId = m_afterSettled = w.job->Id();
         m_plainKey = std::move(side.plainKey);
         m_sharpKey = std::move(side.sharpKey);
         m_afterWhole = true;
         m_afterJob = w.job;
         m_afterPart = side.part;
-        m_touchShow.AfterIs(DrawnIn(w), {m_after->Width(), m_after->Height()});
+        m_touchShow.AfterIs(MadeOf(w), {m_after->Width(), m_after->Height()});
         m_renderer->SetAfter(m_after);
         RequestRender();
         return true;

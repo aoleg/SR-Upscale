@@ -54,8 +54,10 @@ namespace srup_app
         void SetPaint(Paint paint) { m_paint = std::move(paint); }
         // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next.
         void Repaint(ViewLayer layer, PixelRect const& part);
-        // Off: the "after" side is what SetAfterSource gave alone, for as long as the upscaled one is of other settings.
-        void ShowAfter(bool on) { m_showAfter = on; }
+        // For as long as every frame has all of the picture painted anew, since a slider moves: then only what is in view is painted, nothing that the
+        // upscaled side hides, and of a picture that is shown reduced by more than 1.41 the next smaller level, which has 0.7 pixels for one of the
+        // screen or more. Off: the first frame makes up for all of it.
+        void Moving(bool on) { m_moving = on; }
         // A stream of frames (the video player) drawn in place of the pyramids: `before` stretched over the displayed
         // image, `after` over it on its side of the divider (null: "before" everywhere). Each frame is one texture, uploaded
         // when it changes. ClearStream returns to the pyramids, which are kept meanwhile.
@@ -92,7 +94,8 @@ namespace srup_app
         {
             winrt::com_ptr<ID2D1Bitmap1> bitmap;
             D2D1_RECT_F bordered{}; // in level pixels
-            PixelRect dirty;        // in level pixels: to be painted anew
+            PixelRect dirty;        // in level pixels: to be painted anew, ...
+            PixelRect fresh;        // ... but for this part of it, which has been since (Moving)
             uint64_t lastFrame = 0;
             size_t bytes = 0;
         };
@@ -110,8 +113,10 @@ namespace srup_app
         void DrawStream(D2D1_MATRIX_3X2_F const& displayToTarget, double targetScale, D2D1_RECT_F const& after);
         // The texture of a stream frame, uploaded again when the frame changed or the device was recreated.
         ID2D1Bitmap1* StreamBitmap(std::shared_ptr<HostImage const> const& frame, winrt::com_ptr<ID2D1Bitmap1>& bitmap, HostImage const*& uploaded);
-        // The tiles [tx0, tx1] x [ty0, ty1] of a level on the graphics card, as they are to be shown.
-        void MakeTiles(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1);
+        // The tiles [tx0, tx1] x [ty0, ty1] of a level on the graphics card, as they are to be shown; `seen`: what of the level is in view.
+        void MakeTiles(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
+                       PixelRect const& seen);
+        bool AfterHides(SourceRect const& part) const; // this part of the displayed image, which goes from 0 to 1
         void DropLayer(uint64_t layer); // its cached tiles
         void Trim();
 
@@ -138,7 +143,7 @@ namespace srup_app
         HostImage const* m_streamBeforeUploaded = nullptr; // the frame in each texture
         HostImage const* m_streamAfterUploaded = nullptr;
         Paint m_paint;
-        bool m_showAfter = true;
+        bool m_moving = false;
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0;
         uint64_t m_frame = 0;

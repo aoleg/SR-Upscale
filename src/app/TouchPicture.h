@@ -36,10 +36,12 @@ namespace srup_app
         std::shared_ptr<srup_touch_measure const> Of(EngineApi const& api, srup_image const& input, EngineError& error);
         // The same of the photo in float, 0..1, for the viewer before there is an input.
         std::shared_ptr<srup_touch_measure const> Of(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error);
+        // The one there is, without waiting for a thread that is at it.
+        std::shared_ptr<srup_touch_measure const> Made() const;
 
     private:
         void Measure(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error);
-        std::mutex m_lock;
+        mutable std::mutex m_lock;
         std::shared_ptr<srup_touch_measure const> m_measure;
     };
 
@@ -48,7 +50,7 @@ namespace srup_app
                                 ImagePlace const& place = {});
 
     // For the viewer: all the sliders at one position, ready to be shown (TouchShow::Sliders). nullptr without an error: none of them does anything.
-    // It takes some milliseconds with Highlights or Shadows.
+    // It takes some milliseconds with Highlights or Shadows, and the first one with Saturation or Vibrance takes 50.
     SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error);
     // And the engine's part of showing it (TouchShow::Engine); `api` stays as long as that does.
     MoveSliders MoverOf(EngineApi const& api);
@@ -60,7 +62,8 @@ namespace srup_app
         bool strengthInside = false; // Recolor strength is in it, below the sliders for the colors: after the upscale it is 1
         std::shared_ptr<TouchHints const> hints;        // none: no color was laid on by hand
         std::shared_ptr<std::vector<float> const> held; // the colors the job is to be held at (EngineJob::HoldColors) instead of the signal's own; none: those
-        TouchDrawn drawn;            // the strokes and fills that are in it, for the viewer (TouchShow.h)
+        TouchDrawn drawn;            // the strokes and fills that are in it, for the viewer (TouchShow.h), ...
+        SliderPositionPtr sliders;   // ... and the sliders, from who has asked PositionOf for them
     };
 
     // Saturation, Vibrance, Warmth and Tint, then Dodge and Burn, then the color laid on by hand, on `photo`, whose pixels lie on the original

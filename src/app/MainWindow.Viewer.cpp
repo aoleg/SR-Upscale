@@ -150,7 +150,10 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RenderViewer()
     {
-        DrawStroke(); // (what it asks to be drawn is drawn now: this frame is still the one to come)
+        TimeMove(MoveTime::Frame);
+        DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
+        ShowSliders();
+        TimeMove(MoveTime::Placed);
         Media::CompositionTarget::Rendering(m_renderingToken);
         m_renderPending = false;
         if (!m_renderer) return;
@@ -159,7 +162,9 @@ namespace winrt::SRUpscale::implementation
                            : m_afterOnly                 ? ViewRenderer::Sides::After
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
+        m_renderer->Moving(PhotoMoves());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
+        TimeMove(MoveTime::Shown);
     }
 
     void MainWindow::OnViewerSizeChanged()

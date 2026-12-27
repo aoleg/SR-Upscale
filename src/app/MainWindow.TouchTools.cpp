@@ -340,7 +340,7 @@ namespace winrt::SRUpscale::implementation
             SourceRect fills;
         };
         std::vector<Layer> layers; // from the top
-        if (after && m_after && m_afterShown) layers.push_back({ViewLayer::After, m_after.get(), {0, 0, double(m_after->levels[0].w), double(m_after->levels[0].h)}});
+        if (after && m_after) layers.push_back({ViewLayer::After, m_after.get(), {0, 0, double(m_after->levels[0].w), double(m_after->levels[0].h)}});
         if (after && m_standIn) layers.push_back({ViewLayer::StandIn, m_standIn.get(), m_standInRegion});
         layers.push_back({ViewLayer::Before, m_image.get(), m_shownRegion});
 

@@ -122,7 +122,8 @@ namespace winrt::SRUpscale::implementation
             std::error_code error;
             if (std::filesystem::path const request = std::filesystem::path(TouchTestPath()) += L".view"; self && std::filesystem::exists(request, error))
             {
-                // Two as they are kept, After and StandIn, then all three as they are drawn, with the strokes that are laid over them.
+                // Two as they are kept, After and StandIn, then all three as they are drawn, with the touch-up that is laid over them.
+                self->ShowSliders();
                 auto const kept = [](auto const& picture) { return picture ? &picture->levels[0] : nullptr; };
                 auto const drawn = [&](ViewLayer layer, auto const& picture, SourceRect const& fills) {
                     HostImage out;
@@ -142,6 +143,14 @@ namespace winrt::SRUpscale::implementation
                                 after = drawn(ViewLayer::After, self->m_after, all);
                 WriteViews(request, {kept(self->m_after), kept(self->m_standIn), &before, &standIn, &after});
                 TouchNote("the viewer's pictures are written");
+            }
+            // A slider cannot be held from outside: "1" is the press, "0" the release (TouchPaneHost::TouchSliderHeld).
+            if (std::filesystem::path const hold = std::filesystem::path(TouchTestPath()) += L".hold"; self && std::filesystem::exists(hold, error))
+            {
+                int const down = std::ifstream(hold).get();
+                std::filesystem::remove(hold, error);
+                TouchNote(down == '1' ? "a slider is held" : "the slider is let go");
+                self->SliderHeld(down == '1');
             }
             auto const now = std::filesystem::last_write_time(TouchTestPath(), error);
             if (!self || error || now == written || self->EditsOff()) return;
@@ -181,6 +190,24 @@ namespace winrt::SRUpscale::implementation
         if (TouchTestPath().empty()) return;
         auto const now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         LogCrashNote("touch-up, at " + std::to_string(now) + " ms: " + text);
+    }
+
+    void MainWindow::TimeMove(MoveTime at)
+    {
+        if (TouchTestPath().empty() || (at == MoveTime::Moved) == m_moveTimed) return; // of several moves before one frame the first
+        m_moveTimed = true;
+        m_moveTimes[size_t(at)] = std::chrono::steady_clock::now();
+        if (at != MoveTime::Shown) return;
+        m_moveTimed = false;
+        auto const ms = [&](MoveTime from, MoveTime to) {
+            auto const us = std::chrono::duration_cast<std::chrono::microseconds>(m_moveTimes[size_t(to)] - m_moveTimes[size_t(from)]).count();
+            return std::to_string(us / 1000) + "." + std::to_string(us / 100 % 10);
+        };
+        auto const& s = m_renderer->LastStats();
+        TouchNote("a move is on screen after " + ms(MoveTime::Moved, MoveTime::Shown) + " ms: the frame after " + ms(MoveTime::Moved, MoveTime::Frame) + ", position " +
+                  ms(MoveTime::Frame, MoveTime::Placed) + ", drawn " + ms(MoveTime::Placed, MoveTime::Shown) + " (painted " + std::to_string(int(s.paintMs * 10) / 10.0).substr(0, 5) +
+                  " for " + std::to_string(s.painted / 1000) + "k pixels, " + std::to_string(s.uploads) + " uploads " + std::to_string(s.uploadMs).substr(0, 4) + "), level " +
+                  std::to_string(s.level));
     }
 
     // Below Saturation, Vibrance, Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors): which it is, or -1. Not

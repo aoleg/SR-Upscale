@@ -104,6 +104,7 @@ namespace winrt::SRUpscale::implementation
         void TakeShade(bool brightness, int32_t n, bool moving);
         void ShowTones();
         void ShowFill(ToneRow const& row);
+        void TellHeld(Microsoft::UI::Xaml::Controls::Slider const& slider); // TouchPaneHost::TouchSliderHeld
         void ShowGroups();
         void DimTexts();
         void Later(void (TouchPane::*what)()); // after the event that is being handled

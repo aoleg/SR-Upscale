@@ -56,7 +56,7 @@ namespace winrt::SRUpscale::implementation
             m_stepTimer.Tick([weak = get_weak()](auto const&, auto const&) {
                 auto self = weak.get();
                 if (!self) return;
-                if (LeftButtonDown()) self->StartStepTimer(); // a slider held still is still on its way
+                if (LeftButtonDown() || self->m_slider.held) self->StartStepTimer(); // a slider held still is still on its way
                 else self->SettleSteps();
             });
         }
@@ -151,15 +151,15 @@ namespace winrt::SRUpscale::implementation
         return now ? now->touch : TouchUp{};
     }
 
-    // The one door for a change. `slider`: one that is still on its way, whose moves are one step; else a step at once. false: nothing has changed, or
-    // it may not.
-    bool MainWindow::EditTouch(TouchUp next, std::optional<StepName> slider)
+    // The one door for a change. `slider`: one that is still on its way, whose moves are one step; else a step at once. `how`: how long its tiles wait.
+    // false: nothing has changed, or it may not.
+    bool MainWindow::EditTouch(TouchUp next, std::optional<StepName> slider, TouchChange how)
     {
         if (EditsOff() || !StepsHere() || !FitsRecord(next.actions)) return false;
         TouchStatePtr const before = TouchOf(m_current);
         TouchUp const from = before ? before->touch : TouchUp{};
         if (from == next) return false;
-        PausePreview(slider ? TouchChange::Slider : TouchChange::Stroke);
+        PausePreview(how);
         if (!SetTouch(m_current, StateOf(next))) return false;
         if (slider)
         {
@@ -171,12 +171,14 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
-    // A slider moves: what it does is shown at once and on a small copy of the photo (ShowTouch). The upscale hears of it a moment after the last move.
+    // A slider moves: what it does is shown with the next frame (ShowTouch). The upscale hears of it when it is let go; without a pointer that holds it
+    // (keys, the wheel, the number box) a moment after the last move.
     void MainWindow::MoveTouch(TouchUp next, StepName slider)
     {
         if (EditsOff() || !StepsHere()) return;
         if (m_touchMoving && (m_touchMoving->slider != slider || m_touchMoving->item != m_current)) SettleMoving();
         m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider};
+        if (m_slider.held) SliderMoves();
         ShowTouch();
         if (!m_movingTimer)
         {
@@ -184,19 +186,23 @@ namespace winrt::SRUpscale::implementation
             m_movingTimer.Interval(std::chrono::milliseconds(250));
             m_movingTimer.IsRepeating(false);
             m_movingTimer.Tick([weak = get_weak()](auto const&, auto const&) {
-                if (auto self = weak.get()) self->SettleMoving();
+                auto self = weak.get();
+                if (!self) return;
+                if (!self->m_slider.held) return self->SettleMoving();
+                if (self->m_slider.mouse && !LeftButtonDown()) return self->SliderHeld(false); // nobody has told of its end
+                self->m_movingTimer.Start();
             });
         }
         m_movingTimer.Stop();
         m_movingTimer.Start();
     }
 
-    void MainWindow::SettleMoving()
+    void MainWindow::SettleMoving(TouchChange how)
     {
         if (!m_touchMoving) return;
-        if (m_movingTimer) m_movingTimer.Stop();
+        if (m_movingTimer && !m_slider.held) m_movingTimer.Stop(); // (held, it looks for the end)
         MovingTouch const moved = *std::exchange(m_touchMoving, std::nullopt);
-        if (moved.item == m_current && EditTouch(moved.state ? moved.state->touch : TouchUp{}, moved.slider)) return;
+        if (moved.item == m_current && EditTouch(moved.state ? moved.state->touch : TouchUp{}, moved.slider, how)) return;
         ShowTouch(); // moved back to where it was
     }
 
