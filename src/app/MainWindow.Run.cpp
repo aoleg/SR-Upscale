@@ -1360,7 +1360,7 @@ namespace winrt::SRUpscale::implementation
             m_afterAgain.insert(t.index);
             m_afterAgainTiles = 0;
         }
-        ComposeAfter(id, t.visible);
+        ComposeAfter(id, std::vector<srup_rect>{t.visible}, true); // what is there of a job before it stays around it
     }
 
     void MainWindow::OnRunDone(uint64_t id, uint64_t generation, EngineError const& ended)
@@ -2614,8 +2614,10 @@ namespace winrt::SRUpscale::implementation
         }
         // Only the operations changed on a job's tiles: the old side stays on screen until the new patches replace it.
         bool const keep = work && !base.empty() && base == m_afterBase;
+        // "|s": Recolor strength is in the tiles already (TouchedPicture).
+        wchar_t const* const inside = work && work->touchPicture && work->touchPicture->strengthInside ? L"|s" : L"";
         std::wstring const plainKey =
-            base.empty() ? std::wstring() : base + L"|" + std::to_wstring(jobId) + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix));
+            base.empty() ? std::wstring() : base + L"|" + std::to_wstring(jobId) + L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(int(o.colorFix)) + inside;
         // Another touch-up, and nothing else: only around the tiles it has changed is anything composed again.
         auto operations = [&](std::wstring const& s, uint64_t id) { return s.substr(std::min(s.size(), base.size() + 1 + std::to_wstring(id).size())); };
         if (keep && m_after && m_afterStep.to == jobId && m_afterStep.from == m_afterJobId && o.colorFix != ColorFix::AdaIN &&
@@ -2626,7 +2628,11 @@ namespace winrt::SRUpscale::implementation
             m_afterAgainTiles = 0;
             m_afterSignature = signature;
             m_afterJobId = jobId;
-            if (!m_plainKey.empty()) m_plainKey = plainKey;
+            if (!m_plainKey.empty())
+            {
+                if (m_plainKey.ends_with(L"|s") != plainKey.ends_with(L"|s")) m_afterPlain = nullptr; // the tiles that stay would be recolored by the wrong rule
+                m_plainKey = plainKey;
+            }
             m_afterWhole = false;
             return ComposeStale(m_current);
         }

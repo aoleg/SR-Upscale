@@ -715,7 +715,7 @@ namespace winrt::SRUpscale::implementation
             slider.AddHandler(event, box_value(Input::PointerEventHandler([this, held](IInspectable const& sender, Input::PointerRoutedEventArgs const& e) {
                                   if (!m_host) return;
                                   if (held && !e.GetCurrentPoint(sender.as<UIElement>()).Properties().IsLeftButtonPressed()) return; // (a finger and a pen count as it)
-                                  m_host->TouchSliderHeld(held, e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Mouse);
+                                  m_host->TouchSliderHeld(held, e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Mouse, e.Pointer().PointerId());
                               })),
                               true);
         };

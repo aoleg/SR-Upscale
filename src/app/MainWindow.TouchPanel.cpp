@@ -81,7 +81,7 @@ namespace winrt::SRUpscale::implementation
             if (!atOnce) return w.MoveTouch(std::move(next), slider);
             if (w.EditTouch(std::move(next), {}, TouchChange::Release)) w.PreviewAfterFrame();
         }
-        void TouchSliderHeld(bool held, bool mouse) override { w.SliderHeld(held, mouse); }
+        void TouchSliderHeld(bool held, bool mouse, uint32_t pointer) override { w.SliderHeld(held, mouse, pointer); }
     };
 
     void MainWindow::SetupTouchPanel()

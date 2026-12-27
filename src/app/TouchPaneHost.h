@@ -36,7 +36,7 @@ namespace srup_app
         virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
         // The pointer is down on a slider that can change the photo: these, and with Hold those of the hint color; or it has gone up again, which may be
         // told twice. A press beside the thumb moves the slider before this. Keys, the wheel and the number boxes do not hold it.
-        virtual void TouchSliderHeld(bool held, bool mouse) = 0;
+        virtual void TouchSliderHeld(bool held, bool mouse, uint32_t pointer) = 0;
 
     protected:
         ~TouchPaneHost() = default;

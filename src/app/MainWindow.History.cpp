@@ -176,8 +176,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::MoveTouch(TouchUp next, StepName slider)
     {
         if (EditsOff() || !StepsHere()) return;
+        bool const down = LeftButtonDown();
         if (m_touchMoving && (m_touchMoving->slider != slider || m_touchMoving->item != m_current)) SettleMoving();
-        m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider};
+        else if (m_touchMoving && down && !m_touchMoving->down) SettleSteps(); // by the keys or the wheel until now: a step of its own
+        m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider, down};
         if (!m_moveWaits) m_moveWaits = std::chrono::steady_clock::now();
         if (m_slider.held) SliderMoves();
         ShowTouch();
@@ -190,7 +192,7 @@ namespace winrt::SRUpscale::implementation
                 auto self = weak.get();
                 if (!self) return;
                 if (!self->m_slider.held) return self->SettleMoving();
-                if (self->m_slider.mouse && !LeftButtonDown()) return self->SliderHeld(false); // nobody has told of its end
+                if (self->m_slider.mouse && !LeftButtonDown()) return self->SliderLetGo(); // nobody has told of its end
                 self->m_movingTimer.Start();
             });
         }
