@@ -188,6 +188,7 @@
     <ClInclude Include="Colorize.h" />
     <ClInclude Include="SkinTones.h" />
     <ClInclude Include="ObjectFinder.h" />
+    <ClInclude Include="FillGrow.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
@@ -312,6 +313,7 @@
     <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SkinTones.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FillGrow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
