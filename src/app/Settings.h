@@ -104,6 +104,7 @@ namespace srup_app
         double filmGrain = 0;    // 0..1, step 0.05: the photo's own grain on a photo drawn anew in black and white
         int32_t recolorStrength = 70; // 0..100 %: the colours of a photo painted from its own ones, or drawn anew (MainWindow.Paint.cpp); Settings > Advanced
         SkinTones skinTones = SkinTones::Auto;
+        bool smallFaces = true;  // Rebuild small faces (FaceRules.h)
         bool tone = false;       // Recover tones
         std::string toneModel;   // the tone adapter a result was made with, from its record; not a setting: the latest version here is used
         double toneHighlights = 1.0, toneShadows = 1.0; // 0..1.5, step 0.05

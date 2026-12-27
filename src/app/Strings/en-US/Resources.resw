@@ -68,6 +68,13 @@
   <data name="ToneLabel.Text" xml:space="preserve"><value>Recover tones</value></data>
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
+  <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
+  <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
+  <data name="SmallFacesSwitch.OnContent" xml:space="preserve"><value>On</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>
@@ -1076,6 +1083,7 @@
   <data name="StepAutoContrast" xml:space="preserve"><value>auto contrast</value></data>
   <data name="StepFilmGrain" xml:space="preserve"><value>film grain</value></data>
   <data name="StepSkinTones" xml:space="preserve"><value>skin tones</value></data>
+  <data name="StepSmallFaces" xml:space="preserve"><value>rebuild small faces</value></data>
   <data name="StepRecoverTones" xml:space="preserve"><value>recover tones</value></data>
   <data name="StepToneHighlights" xml:space="preserve"><value>recover tones, highlights</value></data>
   <data name="StepToneShadows" xml:space="preserve"><value>recover tones, shadows</value></data>
