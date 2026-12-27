@@ -1,7 +1,7 @@
-// The arithmetic of the Touch-up editor on a photo before its upscale (srup.h, srup_touch_*): tones of the whole photo, warmth and
-// tint, light and color laid on by hand. Interleaved float RGB, sRGB values, in place. Nothing is cut to 0..1: what one step pushes
-// past black or white the next can bring back. A pixel that no step changes keeps its bits. No CUDA headers: the CPU unit tests
-// compile it.
+// The arithmetic of the Touch-up editor on a photo before its upscale (srup.h, srup_touch_*): tones of the whole photo, saturation and
+// vibrance (touch_chroma.h), warmth and tint, light and color laid on by hand. Interleaved float RGB, sRGB values, in place. Nothing is
+// cut to 0..1: what one step pushes past black or white the next can bring back. A pixel that no step changes keeps its bits. No CUDA
+// headers: the CPU unit tests compile it.
 #pragma once
 
 #include <vector>
@@ -58,8 +58,9 @@ struct TouchColors {
     const float* light = nullptr;  // w x h: stops; or none
     int stride = 0;                // pixels from one row of rgb to the next; 0: w
     int layer_stride = 0;          // the same for color and light; 0: w
+    float saturation = 0, vibrance = 0;  // -100..100
 };
-// Warmth and Tint, then the light, then the color. Up to 65536 pixels on the calling thread alone.
+// Saturation and Vibrance, Warmth and Tint, then the light, then the color. Up to 65536 pixels on the calling thread alone.
 void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h);
 
 }  // namespace srup
