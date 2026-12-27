@@ -369,6 +369,7 @@
   <data name="AskAgainNote.Text" xml:space="preserve"><value>Brings back every question that you turned off with "Never ask again". Dimmed when there are none.</value></data>
   <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgTouchUpFull" xml:space="preserve"><value>This was not added: the photo has as many strokes and fills as a saved picture can keep. Take some back, or save this picture and go on with that one.</value></data>
+  <data name="MsgRedrawTooLarge" xml:space="preserve"><value>This restore stroke covers too much to be drawn anew at once, so it is left out. Take it back and paint smaller places, one by one.</value></data>
   <data name="MsgFillFailed" xml:space="preserve"><value>Fill did not work: {0}</value></data>
   <data name="MsgFillNothing" xml:space="preserve"><value>No object was found there. Click another place, or choose another area and click again.</value></data>
   <data name="MsgFillLeftOut" xml:space="preserve"><value>The last fill was not finished and is left out.</value></data>
@@ -593,12 +594,20 @@
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
   <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>
+  <data name="NotAllRedrawn" xml:space="preserve"><value>not every place redrawn</value></data>
+  <data name="RedrawPlaces" xml:space="preserve"><value>Redrawing: place {0} of {1}</value></data>
+  <data name="RedrawFailedPlaces" xml:space="preserve"><value>Could not be redrawn: {0} of {1} places.</value></data>
+  <data name="RedrawBlurredOff" xml:space="preserve"><value>{0} restore strokes left out: Blurred can't run here.</value></data>
+  <data name="RedrawBlurredOffOne" xml:space="preserve"><value>1 restore stroke left out: Blurred can't run here.</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
   <data name="RunStatusTones" xml:space="preserve"><value>{0}: recovering tones</value></data>
   <data name="RunStatusRedrawing" xml:space="preserve"><value>{0}: redrawing, tile {1} of {2}</value></data>
   <data name="RunStatusRedrawingFirst" xml:space="preserve"><value>{0}: redrawing</value></data>
+  <data name="RunStatusRedrawPlaces" xml:space="preserve"><value>{0}: redrawing, place {1} of {2}</value></data>
+  <data name="RunStatusSmallFaces" xml:space="preserve"><value>{0}: rebuilding small faces, part {1} of {2}</value></data>
+  <data name="RunStatusFindingFaces" xml:space="preserve"><value>{0}: looking for small faces</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>

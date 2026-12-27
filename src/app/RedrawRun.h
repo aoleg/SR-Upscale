@@ -42,7 +42,9 @@ namespace srup_app
         struct Callbacks // on the UI thread
         {
             std::function<void(size_t place, RedrawnCutPtr const& cut)> cut; // not always in the order of the places
-            std::function<void(EngineError const&)> done; // once: when all are there, SRUP_CANCELLED, or what went wrong; no `cut` comes after it
+            // Once, and no `cut` comes after it: when all are there, SRUP_CANCELLED, or what went wrong. A place that cannot be drawn does not end the
+            // others, unless it is for the graphics card or for memory: then all but the `failed` ones are there, and the error is of the first of them.
+            std::function<void(EngineError const&, std::vector<size_t> const& failed)> done;
         };
 
         // `post`: as Engine's. Whoever has this one lets go of it before the Engine.
@@ -64,6 +66,8 @@ namespace srup_app
         void Begin(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task);
         void Draw(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task);
         void Drawn(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task);
+        void Failed(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task, EngineError const& error);
+        void Ended(std::shared_ptr<Work> const& work);
         void Finish(std::shared_ptr<Work> work, EngineError const& error);
 
         Engine& m_engine;
@@ -72,4 +76,7 @@ namespace srup_app
         std::shared_ptr<Work> m_work; // the one under way
         SerialWorker m_worker;        // last: it goes first
     };
+
+    // What the drawing of a place is known again by, with all that its method uses: the one that everybody goes by.
+    RedrawKey KeyOf(EngineJob const& job, Redrawer::Place const& place, std::wstring const& settings, Redrawer::Signal const& signal);
 }

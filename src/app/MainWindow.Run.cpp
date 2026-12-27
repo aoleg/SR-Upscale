@@ -582,6 +582,10 @@ namespace winrt::SRUpscale::implementation
             w.healFailed = false;
             w.before = nullptr;
             w.base = key;
+            w.redrawn = nullptr; // (of the job before; what was drawn is in the store)
+            w.secondOf = nullptr;
+            w.redrawMaking = nullptr;
+            w.redrawFailed.clear();
             w.family = job->Id();
             w.seed = seed;
             w.options = options;
@@ -657,6 +661,9 @@ namespace winrt::SRUpscale::implementation
                 w.before.reset();
                 w.input.reset();
                 w.touchPicture.reset();
+                w.redrawn.reset();
+                w.secondOf.reset();
+                w.redrawMaking.reset();
                 w.chroma.clear(); // an adapter's is as large as the result
                 w.parts.clear();
             }
@@ -667,6 +674,7 @@ namespace winrt::SRUpscale::implementation
             // A pass is the input's, not the job's (OnJobPrepared sees to another input); a Save as that waits for it is over.
             return FirstJob(it->second) != c.job && (!c.pass || !c.waiters.empty());
         });
+        DropStaleRedraws();
     }
 
     // ---- Upscale and Cancel ------------------------------------------------------------------------------------
@@ -695,13 +703,14 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
-        if (!m_running && !m_videoRunning && m_colorings.empty() && !preview) return;
+        bool const waited = ColoringWaited();
+        if (!m_running && !m_videoRunning && m_colorings.empty() && !waited && !preview) return;
         e.Handled(true);
         if (m_running) CancelRun();
         else if (m_videoRunning) StopVideo();
         else
         {
-            if (!m_colorings.empty()) CancelColoring();
+            if (!m_colorings.empty() || waited) CancelColoring();
             if (preview) HoldPreview();
         }
     }
@@ -976,7 +985,7 @@ namespace winrt::SRUpscale::implementation
     // decoded image; it is shown from its PNG.
     void MainWindow::ReleaseWork(uint64_t id)
     {
-        if (id == 0 || id == m_current || id == m_previewItem || InFlight(id) || ColoringOf(id) || PassOf(id)) return;
+        if (id == 0 || id == m_current || id == m_previewItem || InFlight(id) || ColoringOf(id) || PassOf(id) || RedrawWaited(id)) return;
         QueueItem const* item = m_queue.Find(id);
         if (item && item->state == ItemState::Saved) m_work.erase(id);
     }
@@ -1083,6 +1092,7 @@ namespace winrt::SRUpscale::implementation
             UpdateRunProgress();
             return;
         }
+        SyncRedraw(id); // the small faces are looked for beside the tiles
         if (NeedsPass(id)) // the file's first steps, for the engine takes its calls in order
             StartPasses(id, [this, id, generation = m_runGeneration](EngineError const& e) {
                 if (e.Ok() || !m_running || generation != m_runGeneration || m_runItem != id) return;
@@ -1115,12 +1125,20 @@ namespace winrt::SRUpscale::implementation
             m_runRequest = m_engine->Run({w.job, TilesNearView(id, *w.job, 1), nullptr, Ctx().settings.tilePipeline, TileAdapterFile(*w.job)}, std::move(callbacks));
             return;
         }
-        // 16x: the first pass, then the second one's job, made of its result; then here again.
-        auto second = [this, id, generation] {
+        // 16x: the first pass, then the second one's job, made of its result with what is redrawn of that; then here again.
+        auto make = [this, id, generation] {
             MakeSecond(id, [this, id, generation](EngineError const& e) {
                 if (!m_running || generation != m_runGeneration || m_runItem != id) return;
                 auto it = m_work.find(id);
                 if (e.Ok() && it != m_work.end() && it->second.passFailed.Ok()) RunItem(id);
+                else OnRunDone(id, generation, e);
+            });
+        };
+        auto second = [this, id, generation, make] {
+            if (!RedrawLacks(id)) return make();
+            WithRedraw(id, [this, id, generation, make](EngineError const& e) {
+                if (!m_running || generation != m_runGeneration || m_runItem != id) return;
+                if (e.Ok()) make();
                 else OnRunDone(id, generation, e);
             });
         };
@@ -1183,6 +1201,7 @@ namespace winrt::SRUpscale::implementation
         }
         auto const making = std::make_shared<Healing>();
         making->job = w.first;
+        making->redrawn = w.redrawn;
         if (then) making->waiters.push_back(std::move(then));
         w.second = making;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> making,
@@ -1190,7 +1209,7 @@ namespace winrt::SRUpscale::implementation
             co_await resume_background();
             EngineError e;
             std::shared_ptr<ImagePyramid> view;
-            std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get());
+            std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn);
             TileStore::Taken const taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
             dispatcher.TryEnqueue([weak, id, making, job, view, taken, e] {
                 if (auto self = weak.get()) self->OnSecondMade(id, making, job, view, taken, e);
@@ -1217,6 +1236,7 @@ namespace winrt::SRUpscale::implementation
                 if (id == m_current) m_touchLineJob = taken.before.empty() && taken.kept.empty() ? 0 : job->Id();
                 w.job = job;
                 w.firstView = view;
+                w.secondOf = making->redrawn;
                 if (w.before && id == m_current) m_undoTiles->Replace(*w.before, taken, SecondTiles(w.base));
                 w.before = nullptr;
                 TouchNote("second pass: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, of " +
@@ -1248,7 +1268,8 @@ namespace winrt::SRUpscale::implementation
         std::erase_if(wanted, [&](int32_t i) { return w.first->TileDone(i); });
         if (wanted.empty())
         {
-            StopPreview();
+            StopPreview(false);
+            if (RedrawLacks(id) && w.redrawFailed != RedrawWishOf(id)) return StepRedraw(id); // first what the second pass is to see: then here again
             MakeSecond(id); // then UpdatePreview
             return;
         }
@@ -1289,7 +1310,7 @@ namespace winrt::SRUpscale::implementation
         DropVersions();
         // The file shown is done and saved: it is shown from its file when it is next looked at.
         if (QueueItem const* shown = m_queue.Find(m_current); shown && m_current != id && shown->state == ItemState::Saved && !InFlight(m_current) &&
-                                                              m_current != m_previewItem && !ColoringOf(m_current) && !PassOf(m_current))
+                                                              m_current != m_previewItem && !ColoringOf(m_current) && !PassOf(m_current) && !RedrawWaited(m_current))
         {
             m_work.erase(m_current);
             UpdateUpscaleUi();
@@ -1355,7 +1376,7 @@ namespace winrt::SRUpscale::implementation
         if (it != m_work.end() && it->second.job)
         {
             // Of the job before a stroke, whose own is still being made: it may take this tile over. Or the settings are others, perhaps for a moment.
-            if (JobWaits(it->second) || it->second.key != JobKey()) return void(m_afterStale.insert(t.index));
+            if (JobWaits(it->second) || it->second.key != JobKey() || LayerComes(it->second)) return void(m_afterStale.insert(t.index));
             if (!it->second.job->TileDone(t.index)) return; // it did not
         }
         if (m_afterStale.count(t.index)) return ComposeStale(id);
@@ -1364,7 +1385,10 @@ namespace winrt::SRUpscale::implementation
             m_afterAgain.insert(t.index);
             m_afterAgainTiles = 0;
         }
-        ComposeAfter(id, std::vector<srup_rect>{t.visible}, true); // what is there of a job before it stays around it
+        std::vector<srup_rect> changed{t.visible};
+        if (it != m_work.end() && it->second.job && it->second.redrawn && !it->second.first) // the places that waited for this tile
+            for (srup_rect const& r : it->second.redrawn->ReadyWith(*it->second.job, t.index)) changed.push_back(r);
+        ComposeAfter(id, std::move(changed), true); // what is there of a job before it stays around it
     }
 
     void MainWindow::OnRunDone(uint64_t id, uint64_t generation, EngineError const& ended)
@@ -1387,6 +1411,19 @@ namespace winrt::SRUpscale::implementation
             // The pass at the file's start is not finished, or was asked for only since: then here again.
             m_runItem = id;
             StartPasses(id, [this, id, generation](EngineError const& passed) { OnRunDone(id, generation, passed); }, true);
+            return;
+        }
+        if (e.Ok() && RedrawLacks(id))
+        {
+            // The strokes of the Restore brush and the small faces. Then here again, or with 16x its second pass, which is made of them.
+            m_runItem = id;
+            WithRedraw(id, [this, id, generation](EngineError const& drawn) {
+                if (generation != m_runGeneration || !m_running || m_runItem != id) return;
+                auto const made = m_work.find(id);
+                if (drawn.Ok() && made != m_work.end() && made->second.job && FirstWaits(made->second)) RunItem(id);
+                else OnRunDone(id, generation, drawn);
+            });
+            UpdateRunProgress();
             return;
         }
         if (e.Ok() && NeedsColoring(id))
@@ -1460,6 +1497,7 @@ namespace winrt::SRUpscale::implementation
         ++m_runGeneration;
         m_runItem = 0;
         StopColoring([](ColorRun const& c) { return c.ofRun; }); // cancelled in a file's colour step
+        StopRedraw(0);
         m_runWrites.clear();
         m_pipeline.Clear();
         // Cancelled or stopped: files decoded ahead go back to waiting (their decoded jobs stay for the next run); results
@@ -1718,6 +1756,12 @@ namespace winrt::SRUpscale::implementation
                 f.tiles += steps;
                 f.tilesDone += ColorStepsDone(id, steps);
             }
+            // So do the places that are redrawn, once they are known.
+            if (auto w = m_work.find(id); f.tiles > 0 && w != m_work.end() && w->second.redrawn)
+            {
+                f.tiles += int64_t(w->second.redrawn->Pieces().size());
+                f.tilesDone += int64_t(w->second.redrawn->Done());
+            }
             if (auto w = m_work.find(id); w != m_work.end() && w->second.job) f.tileWeight = TileAreaFactor(w->second.job->Grid());
             switch (item->state)
             {
@@ -1747,7 +1791,10 @@ namespace winrt::SRUpscale::implementation
         std::wstring const left = spt > 0 && p.tilesLeft > 0 ? Duration(SecondsLeft(p, spt, SecondsPerWrite())) : std::wstring();
         ColorRun const* coloring = ColoringOf(m_runItem);
         if (!coloring && (running->tileDone == 0 || running->tileDone == running->tileCount)) coloring = PassOf(m_runItem); // else its tiles are under way
-        RunStatusText().Text(coloring ? ColoringText(*coloring, name, left) : TilesText(name, running->tileDone, running->tileCount, left));
+        std::wstring const redrawing = !coloring && (m_redrawRun || running->tileDone == running->tileCount) ? RedrawText(m_runItem, name) : std::wstring();
+        RunStatusText().Text(coloring             ? ColoringText(*coloring, name, left)
+                             : redrawing.empty() ? TilesText(name, running->tileDone, running->tileCount, left)
+                                                  : hstring(redrawing));
     }
 
     // The preview's progress, where a run's is and as a run has it: the tiles in view, and of 16x the first pass before them. Not of
@@ -1787,7 +1834,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateRunEstimate()
     {
         if (m_closing || m_running || m_videoRunning || !m_colorings.empty()) return; // the line shows their progress
-        if (UpdatePreviewProgress()) return;
+        if (RedrawProgress() || UpdatePreviewProgress()) return;
         ClearProgress();
         if (!m_runNote.empty() && m_runNoteKey == std::to_wstring(m_current) + L"|" + JobKey())
         {
@@ -1842,6 +1889,8 @@ namespace winrt::SRUpscale::implementation
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
                             : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid) + write)}))
                                       : count;
+        if (auto it = m_work.find(m_current); left <= 0 && it != m_work.end())
+            if (std::wstring const note = RedrawNote(it->second); !note.empty()) text += L". " + note;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
         if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
@@ -1935,14 +1984,15 @@ namespace winrt::SRUpscale::implementation
         if (!item || !w.job) return;
         Adapters::Entry const* const adapter = AdapterFor(id);
         bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
-        if (NeedsPass(id) || uncoloured || JobWaits(w))
+        bool const lacks = RedrawLacks(id, false); // (no search for faces begins here: whoever saves has seen to that)
+        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks)
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
             m_writesPending.insert(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
-            e.message = "the adapter has not run on this picture";
+            e.message = lacks ? "a place of this picture has not been redrawn" : "the adapter has not run on this picture";
             DispatcherQueue().TryEnqueue([weak = get_weak(), id, pendingId, path, key = w.key, e, saveAs] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, {});
             });
@@ -2000,10 +2050,14 @@ namespace winrt::SRUpscale::implementation
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
-        auto const smallFaces = SmallFacesOf(id);
+        // The faces that lie in the picture, and no others.
+        std::shared_ptr<RedrawLayer const> const lies = w.first ? w.secondOf : w.redrawn;
+        std::optional<SmallFaces> const facesDrawn = lies ? lies->FacesDrawn() : std::nullopt;
+        auto const facesFound = SmallFacesOf(id, false);
+        SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string(),
-                                                smallFaces ? SmallFacesJson(*smallFaces) : std::string());
+                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces));
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2208,6 +2262,14 @@ namespace winrt::SRUpscale::implementation
                 item->error = std::wstring(Str(L"NotColorized")) + (item->error.empty() ? L"" : L"; ") + item->error;
                 ShowMessage(Str(L"MsgColorizeFailed"), InfoBarSeverity::Warning);
             }
+            if (work != m_work.end())
+            {
+                std::wstring missing;
+                if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
+                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off)))
+                    missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
+                if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
+            }
             if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
             if (ofRun) AppendReport(id, "saved", item->error);
         }
@@ -2220,7 +2282,7 @@ namespace winrt::SRUpscale::implementation
         RefreshRow(id);
         UpdateRunProgress();
         // A file that is not shown gives back the memory of its tiles; it is shown from its saved PNG later.
-        if (e.Ok() && id != m_current && !(m_running && id == m_runItem) && !ColoringOf(id) && !PassOf(id)) m_work.erase(id);
+        if (e.Ok() && id != m_current && !(m_running && id == m_runItem) && !ColoringOf(id) && !PassOf(id) && !RedrawWaited(id)) m_work.erase(id);
         if (id == m_current) SyncAfter();
         UpdateUpscaleUi();
         if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
@@ -2237,6 +2299,8 @@ namespace winrt::SRUpscale::implementation
         if (m_playerItem != 0 && m_playerItem == m_current) return false; // a still of a video is not saved as a picture
         auto it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return false; // of another touch-up, still
+        // 16x has what is redrawn in its tiles: until its second pass is made of that, it is not the result.
+        if (it->second.first && const_cast<MainWindow*>(this)->RedrawLacks(m_current, false)) return false;
         return it->second.job->TilesDone() == it->second.job->Grid().tile_count;
     }
 
@@ -2325,6 +2389,7 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(id);
         if (it == m_work.end()) return post;
         ItemWork& w = it->second;
+        post.redrawn = w.redrawn; // (nothing of it for the second pass of 16x, which has it in its tiles: another job)
         if (!wait) EnsurePasses(id);
         for (Pass const& pass : PassesFor(id, wait))
             if (auto const made = w.fields.find(pass.key); made != w.fields.end() && pass.adapter->info.kind == SRUP_ADAPTER_RESTORE)
@@ -2538,8 +2603,14 @@ namespace winrt::SRUpscale::implementation
         if (!m_renderer || m_closing) return;
         DrawLayers(); // first: a job takes them from there
         DrawMasks();
+        if (SyncRedraw(m_current) != RedrawNext::Comes && RedrawWaited(m_current)) // whoever waits goes on, but not from in here
+            DispatcherQueue().TryEnqueue([weak = get_weak(), id = m_current] {
+                if (auto self = weak.get(); self && self->RedrawWaited(id)) self->StepRedraw(id);
+            });
         SyncAfterTiles();
+        ShowRedrawn();
         AfterSettles();
+        ShowLaid();
     }
 
     // Whether the photo's saved file is its upscale as the settings are now, but perhaps for the touch-up: the viewer lays that over it. `saved`: the
@@ -2585,6 +2656,12 @@ namespace winrt::SRUpscale::implementation
             if (work) signature += L"|" + std::to_wstring(jobId = work->job->Id());
             // Its own job is still being made: soon, or after an adapter's pass, and until then only another touch-up leaves the picture as it is.
             if (work && JobWaits(*work) && m_after && place == m_afterPlace && (base == m_afterBase || fromFile || (InputsReady(m_current, *work) && !work->healFailed)))
+            {
+                m_afterWhole = false;
+                return;
+            }
+            // The same for what is redrawn of it, a moment later: without that the new detail would go and come again.
+            if (work && LayerComes(*work) && m_after && place == m_afterPlace && base == m_afterBase)
             {
                 m_afterWhole = false;
                 return;
@@ -2710,6 +2787,7 @@ namespace winrt::SRUpscale::implementation
             auto old = std::exchange(m_after, nullptr);
             auto oldPlain = std::exchange(m_afterPlain, nullptr);
             m_afterSettled = 0;
+            m_redrawnShown = nullptr;
             m_touchShow.AfterIs({}, {});
             if (m_renderer) m_renderer->SetAfter(nullptr);
             GiveBack(std::move(old));
@@ -2749,6 +2827,7 @@ namespace winrt::SRUpscale::implementation
             AfterIsWhole(m_afterStatsTiles == g.tile_count);
             if (job->IsPlanned()) m_afterJobId = 0; // what stays on screen has other operations: its second pass is no step from it (StepAfter)
             m_afterAgainTiles = m_afterStatsTiles;
+            m_redrawnShown = it->second.first ? nullptr : it->second.redrawn;
             ComposeAfter(m_current, std::move(changed), keepShown); // what stays, stays where a tile is still missing
             return;
         }
@@ -2761,7 +2840,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_closing || OptionsFor(m_current).colorFix != ColorFix::AdaIN) return;
         auto it = m_work.find(m_current);
-        if (it == m_work.end() || !it->second.job || it->second.key != JobKey()) return;
+        if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || LayerComes(it->second)) return;
         if (it->second.job->TilesDone() != m_afterStatsTiles) ResyncAfter(true);
     }
 
@@ -2771,7 +2850,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ResyncComplete(uint64_t id)
     {
         auto it = m_work.find(id);
-        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
+        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         srup_grid const& g = it->second.job->Grid();
         if (g.tile_count > 1 && it->second.job->TilesDone() == g.tile_count && !m_afterTogether && ComposedTogether(id)) return ResyncAfter(true);
         ComposeStale(id, true); // a part of it, after a stroke or where only a part has tiles
@@ -2821,7 +2900,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ComposeStale(uint64_t id, bool last)
     {
         auto const it = m_work.find(id);
-        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
+        if (id != m_current || it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         auto const& job = it->second.job;
         srup_grid const& g = job->Grid();
         if (last && std::exchange(m_afterAgainTiles, job->TilesDone()) != job->TilesDone())
@@ -2848,12 +2927,16 @@ namespace winrt::SRUpscale::implementation
         std::vector<srup_rect> missing; // and as far as they have a part in what is around them
         for (int32_t i = 0; ComposedTogether(id) && i < g.tile_count; ++i)
             if (!job->TileDone(i)) missing.push_back(around(i, reach + further));
-        std::vector<srup_rect> tiles, rings;
+        std::vector<srup_rect> tiles, rings, redrawn; // redrawn: the places that waited for one of these tiles
         std::erase_if(m_afterStale, [&](int32_t i) {
             if (!job->TileDone(i)) return false;
             srup_rect const ring = around(i, reach);
             tiles.push_back(around(i, 0));
             rings.push_back(ring);
+            if (it->second.redrawn && !it->second.first)
+                for (srup_rect const& r : it->second.redrawn->ReadyWith(*job, i))
+                    if (std::none_of(redrawn.begin(), redrawn.end(), [&](srup_rect const& o) { return o.x == r.x && o.y == r.y && o.width == r.width && o.height == r.height; }))
+                        redrawn.push_back(r);
             if (std::any_of(missing.begin(), missing.end(), [&](srup_rect const& m) {
                     return m.x < ring.x + ring.width && ring.x < m.x + m.width && m.y < ring.y + ring.height && ring.y < m.y + m.height;
                 }))
@@ -2864,7 +2947,10 @@ namespace winrt::SRUpscale::implementation
             return true;
         });
         if (m_afterStale.empty() && m_afterAgain.empty() && m_afterTogether) m_afterStatsTiles = job->TilesDone();
-        if (!tiles.empty()) ComposeAfter(id, Apart(tiles, rings, kPiece), true); // the tile that is still missing beside them keeps its old picture
+        if (tiles.empty()) return;
+        std::vector<srup_rect> changed = Apart(tiles, rings, kPiece);
+        changed.insert(changed.end(), redrawn.begin(), redrawn.end());
+        ComposeAfter(id, std::move(changed), true); // the tile that is still missing beside them keeps its old picture
     }
 
     bool MainWindow::ComposedTogether(uint64_t id)
@@ -3012,6 +3098,7 @@ namespace winrt::SRUpscale::implementation
                 self->m_after = pyramid;
                 self->m_touchShow.AfterIs(made, {pyramid->Width(), pyramid->Height()});
                 self->m_renderer->SetAfter(pyramid);
+                self->ShowLaid();
                 self->RequestRender();
             });
         }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h, saved, strokes, strokes ? InputPlace() : TouchPlace{},
@@ -3180,6 +3267,7 @@ namespace winrt::SRUpscale::implementation
         if (patch.due && m_patchesDue == 0) TouchNote("the tiles there are on screen");
         if (m_patchesDue == 0 && std::exchange(m_recolorAll, false)) PostRecolor(true);
         AfterSettles();
+        if (m_patchesDue == 0) ShowLaid();
     }
 
     // Operations changed (Fidelity, Color fix, Sharpen, Restore colors): reapplied at once to the tiles held, with no GPU pass;
@@ -3262,7 +3350,7 @@ namespace winrt::SRUpscale::implementation
         RequestRender();
     }
 
-    void MainWindow::StopPreview()
+    void MainWindow::StopPreview(bool redraw)
     {
         m_previewAfterFrame = false;
         if (m_previewTimer) m_previewTimer.Stop();
@@ -3272,7 +3360,9 @@ namespace winrt::SRUpscale::implementation
         if (m_previewOrder) m_previewOrder->Set({});
         m_previewOrder = nullptr;
         m_previewItem = 0;
-        if (ran) UpdateRunEstimate(); // its progress goes
+        bool const drew = redraw && m_redrawRun && !RedrawWaited(m_redrawRun->item); // places for the preview; what is drawn of them stays
+        if (drew) StopRedrawRun(0);
+        if (ran || drew) UpdateRunEstimate(); // its progress goes
     }
 
     // Tiles are being made for the picture shown, or the job of the next ones: of the healed photo, or 16x's second pass.
@@ -3280,6 +3370,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_running || m_videoRunning) return false;
         if (m_previewRequest) return m_previewItem == m_current;
+        if (m_redrawRun && m_redrawRun->item == m_current) return true;
         if (m_previewDue) return true; // in a moment (PreviewPaused)
         auto const it = m_work.find(m_current);
         return m_previewHeld.empty() && !m_ejected && m_modelState == ModelState::Loaded && it != m_work.end() && (it->second.healing || it->second.second);
@@ -3311,7 +3402,7 @@ namespace winrt::SRUpscale::implementation
             ItemWork const& w = it->second;
             if (OnlyTouchWaits(w) && !w.healFailed) HealJob(m_current);
             // Nor does the second job of 16x, which has its tiles from the one before.
-            else if (!JobWaits(w) && FirstWaits(w) && w.before && w.first->TilesDone() == w.first->Grid().tile_count && !w.second && !w.secondFailed) MakeSecond(m_current);
+            else if (!JobWaits(w) && FirstWaits(w) && w.before && w.first->TilesDone() == w.first->Grid().tile_count && !w.second && !w.secondFailed && !RedrawLacks(m_current)) MakeSecond(m_current);
         };
         // No preview during a run (UI design 4), after an Eject (3.2), or without a decoded file.
         if (m_running || m_videoRunning || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
@@ -3366,6 +3457,7 @@ namespace winrt::SRUpscale::implementation
         if (FirstWaits(it->second)) return PreviewFirst(id);
         std::vector<int32_t> wanted;
         TilesUnderView(&wanted);
+        TilesForRedraw(id, wanted);
         TrimVersions(); // the earlier versions go before any of these is left out
         if (size_t const room = RoomForPreview(it->second.job->Grid()); wanted.size() > room)
         {
@@ -3374,9 +3466,10 @@ namespace winrt::SRUpscale::implementation
         }
         if (wanted.empty())
         {
-            StopPreview();
+            StopPreview(false);
             RefreshAfterStats(); // a preview or a run that ended before its "done" could
             ResyncComplete(id);
+            StepRedraw(id); // the places in view, once the upscale under them is there
             ColorShown();
             UpdateUpscaleUi(); // the last tile may have come from a run that had been stopped
             UpdateRunEstimate();
@@ -3423,7 +3516,7 @@ namespace winrt::SRUpscale::implementation
             else if (e.Ok())
             {
                 RefreshModelMemory();
-                if (auto it = m_work.find(id); id == m_current && it != m_work.end() && FirstWaits(it->second)) UpdatePreview(); // 16x: now the second pass
+                if (auto it = m_work.find(id); id == m_current && it != m_work.end() && it->second.job && (FirstWaits(it->second) || RedrawLacks(id))) UpdatePreview(); // 16x: now the second pass; or the places to be redrawn
                 else ColorShown();
             }
             UpdateRunEstimate();
