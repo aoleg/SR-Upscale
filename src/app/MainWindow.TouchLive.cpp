@@ -10,6 +10,7 @@
 //   held no tile is computed (SliderHeld); then the new ones take their places among those from before.
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "FrameTimes.h"
 
 #include "AppContext.h"
 
@@ -36,6 +37,14 @@ namespace winrt::SRUpscale::implementation
             return PaintTouch(layer, picture, fills, level, at, to, stride);
         });
         m_renderer->SetPaintLater([this] { return PaintLater(); });
+        m_renderer->SetWake([weak = get_weak(), dispatcher = DispatcherQueue()] {
+            dispatcher.TryEnqueue([weak] {
+                auto const self = weak.get();
+                if (!self || self->m_closing) return;
+                Frames().Counts(FrameTimes::What::Arrived);
+                self->AskFrame();
+            });
+        });
         // The graphics card's way for the sliders goes by the same (ViewRenderer::OnCard).
         auto const place = [this](ImagePyramid const& picture, SourceRect const& fills, int level) {
             return LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {picture.levels[size_t(level)].w, picture.levels[size_t(level)].h});
@@ -79,9 +88,10 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The same with copies of all it goes by (they share the drawings and the pictures, which do not change).
-    ViewRenderer::Paint MainWindow::PaintLater() const
+    ViewRenderer::LaterPaint MainWindow::PaintLater() const
     {
-        if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0 || !m_touchShow.Rests() || !m_veil.Rests()) return nullptr;
+        if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0 || !m_touchShow.Rests() || !m_veil.Rests()) return {};
+        if (m_touchShow.Nothing() && m_veil.Nothing()) return {nullptr, true};
         struct Now
         {
             TouchShow show;
@@ -91,7 +101,7 @@ namespace winrt::SRUpscale::implementation
         };
         bool const edited = m_standIn && !m_standInFirst; // UnderTouch
         auto const now = std::make_shared<Now const>(Now{m_touchShow, m_veil, m_image, edited ? m_standIn : m_image, m_shownRegion, edited ? m_standInRegion : m_shownRegion});
-        return [now](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
+        return {[now](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
             HostImage const& from = picture.levels[size_t(level)];
             TouchPlace const place = LevelPlace(now->shown, SizeOf(*now->photo), fills, SizeOf(picture), {from.w, from.h});
             Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
@@ -99,7 +109,7 @@ namespace winrt::SRUpscale::implementation
                 return PictureAt(*now->under, now->underRegion, now->shown, SizeOf(*now->photo), of, r, bgra);
             });
             return now->veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride) || painted;
-        };
+        }};
     }
 
     // Something else is to be drawn on this part of the photo.
@@ -240,9 +250,10 @@ namespace winrt::SRUpscale::implementation
         }
         if (none) return;
         EngineError error;
-        // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes.)
+        // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes, and roughly. At rest it is left to the threads that
+        // paint: it can take a quarter of a second beside an upscale.)
         bool const card = moves && m_renderer->MovesOnCard();
-        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card);
+        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card || !moves, card);
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
         m_slidersLight = by;

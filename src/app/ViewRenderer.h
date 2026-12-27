@@ -15,6 +15,10 @@
 
 #include <functional>
 #include <memory>
+#include <thread>
+#include <optional>
+#include <algorithm>
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 
@@ -56,9 +60,13 @@ namespace srup_app
         // several threads at once, during Render only.
         using Paint = std::function<bool(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to,
                                          size_t stride)>;
-        // Paint as it is at this moment, for threads that go on with it while everything changes; empty: not now. Whatever changes how a picture looks afterwards is told
-        // by Repaint or InvalidateAfter, and what was painted of it is dropped then.
-        void SetPaintLater(std::function<Paint()> now) { m_paintNow = std::move(now); }
+        struct LaterPaint
+        {
+            Paint paint;          // as it is at this moment, for threads that go on with it while everything changes; empty: not now, ...
+            bool nothing = false; // ... or there is nothing to be laid over any picture
+        };
+        // Whatever changes how a picture looks afterwards is told by Repaint or InvalidateAfter, and what was painted of it is dropped then.
+        void SetPaintLater(std::function<LaterPaint()> now) { m_paintNow = std::move(now); }
         void SetPaint(Paint paint) { m_paint = std::move(paint); }
         // The graphics card's own way for what the sliders do, while one moves (SliderPass.h): where `ask` says that it can, Paint is not called, and the tile keeps
         // its own pixels beside those that are shown. When the slider is let go Paint makes all of them again: a few of the card's differ by more than one step.
@@ -81,21 +89,36 @@ namespace srup_app
         bool MostByProcessor() const { return m_beside; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
-        // What can wait is painted on threads beside this one, and a tile shows it once all of it is there: the exact picture after a move, and the new pixels of a
-        // finished tile. What a move needs is made in portions of a few ms a frame. More: there is some left, for a later frame. Arrived: a frame now would get on
-        // with it. Rest: a slider is held; only what its moves need is done then, and that only then.
-        bool More() const { return m_more; }
-        bool Arrived() const;
+        // But for a slider's own moves, and a stroke on its way, the thread that draws paints nothing: threads beside it do. Until it is there a tile shows what it
+        // had: the card's picture after a move, or the pixels before those of a finished tile. What is to look different, as after a step back, changes in one frame:
+        // by the card at once where it can, else once all of it is there, and after a tenth of a second whatever is there by then: where a tile has nothing yet, a
+        // picture of fewer pixels is seen.
+        // More: there is some left, for a later frame. Rest: a slider is held; what would look the same but for a rounding is not made then, and what its moves need is,
+        // in portions of a few ms a frame.
+        bool More() const { return m_more || m_soon || !m_late.empty(); }
+        // How the next frame is to be asked for. Arrival: not at all, for the function of SetWake is called once, on another thread, when a frame has something to show.
+        // Soon: what it waits for says nothing: in a tenth of a second.
+        enum class Next
+        {
+            Nothing,
+            Frame,
+            Arrival,
+            Soon
+        };
+        Next Asks();
+        bool StateWaits() const { return m_stateFrom != 0; } // a frame in a tenth of a second is needed as well
+        void Patience(double ms) { m_patience = ms; }         // for tests: that tenth
+        void SetWake(std::function<void()> wake) { m_waker->wake = std::move(wake); }
         void Rest(bool held)
         {
-            if (held && !m_rest) DropLate();
+            if (held && !m_rest) DropLate(true);
             m_rest = held;
             if (!held) m_prepare = false;
         }
         void Portion(double ms) { m_portion = ms; } // for tests
         void WaitForLate(bool on) { m_waits = on; } // also
         // The next frame as it is on screen, for tests.
-        void Shoot(HostImage* into) { m_shot = into; }
+        void Shoot(HostImage* into, bool asItIs = false) { m_shot = into, m_asItIs = asItIs; } // else with all that is still to come
         void Budget(size_t bytes) { m_budget = bytes; } // also for tests
         // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next. `same`: they will look the
         // same but for a rounding, and may wait (More).
@@ -139,6 +162,10 @@ namespace srup_app
             size_t painted = 0;    // pixels that something was laid over: by Paint, or by the card
             double paintMs = 0;
             size_t onCard = 0;     // of `painted`: by the card, without Paint
+            size_t beside = 0;     // of `painted`: by other threads, before this frame
+            double snapMs = 0, endMs = 0, presentMs = 0; // the state for other threads; the drawing sent off; shown
+            double stateMs = 0;    // how long what was to change as one took until it is there, in this frame
+            size_t here = 0;       // pixels that the thread that draws has painted itself, or waited for
             double cardMs = 0;     // how long it has worked for one of the last frames, 0 if none is known
             bool lighter = false;  // a quarter of the pixels: Moving's `down`
             int level = 0;         // pyramid level drawn
@@ -147,13 +174,24 @@ namespace srup_app
         Stats const& LastStats() const { return m_stats; }
 
     private:
+        // Large memory not of the heap: there its lock is held for as long as other threads get or free theirs.
+        struct FreePages
+        {
+            void operator()(uint8_t* p) const { VirtualFree(p, 0, MEM_RELEASE); }
+        };
+        using Pages = std::unique_ptr<uint8_t[], FreePages>;
+        static Pages NewPages(size_t bytes) { return Pages(static_cast<uint8_t*>(VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))); }
+        // Two processors stay free, for the window and for whoever feeds the graphics card.
+        static size_t LatePainters() { return size_t(std::clamp(int(std::thread::hardware_concurrency()) - 2, 1, 6)); }
         struct Tile
         {
-            winrt::com_ptr<ID2D1Bitmap1> bitmap;
+            winrt::com_ptr<ID2D1Bitmap1> bitmap; // none while it is painted for the first time
             D2D1_RECT_F bordered{}; // in level pixels
             PixelRect dirty;        // in level pixels: to be painted anew, ...
             PixelRect fresh;        // ... but for this part of it, which has been since (Moving)
-            bool later = false;     // `dirty` may wait for as long as the tile stays in view (More)
+            bool later = false;     // `dirty` need not come together with that of the other tiles, ...
+            bool same = false;      // ... and will look the same but for a rounding
+            bool gone = false;      // its pixels are of a state that is not to be seen any more
             uint64_t stamp = 0;     // another one whenever pixels of it are to be made anew
             uint64_t lastFrame = 0;
             size_t bytes = 0;
@@ -183,16 +221,20 @@ namespace srup_app
             uint64_t key = 0;
             PixelRect tile, at;  // all of the tile, and the part to be uploaded
             bool hidden = false; // but for a line at the edge of the picture: as it is will do
-            bool later = false;
-            std::unique_ptr<uint8_t[]> px;
+            bool later = false, same = false; // as the tile
+            bool missing = false;             // it has no pixels yet
+            bool covered = false;             // nor would they be seen, below the upscale
+            Pages px;
             bool painted = false;
             CardMove move;
             bool done = false; // it is there, by the card
             size_t Count() const { return size_t(at.w) * size_t(at.h); }
         };
         // Of the tiles [tx0, tx1] x [ty0, ty1] of a level what is not there as it is to be shown; `seen`: what of the level is in view.
+        // (`toTarget`: of the level)
+        bool Covered(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& lv, PixelRect const& at, D2D1_MATRIX_3X2_F const& toTarget) const;
         void FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
-                        PixelRect const& seen);
+                        PixelRect const& seen, D2D1_MATRIX_3X2_F const& toTarget);
         // A piece that can wait, while threads paint it.
         struct Late
         {
@@ -201,22 +243,39 @@ namespace srup_app
             uint64_t key = 0, stamp = 0;
             PixelRect tile, at;
             Paint paint;
-            std::unique_ptr<uint8_t[]> px;
-            std::atomic<int32_t> left{0}; // parts to come
-            std::atomic<bool> painted{false}, failed{false};
+            Pages px;
+            winrt::com_ptr<ID2D1Bitmap1> bitmap; // `px` on the graphics card
+            bool together = false, same = false;
+            bool painted = false, failed = false; // once it is done
+            std::atomic<bool> done{false};
+            void PaintAll();
         };
         void MakePieces();
-        bool PaintLate(std::vector<Piece> const& pieces);
+        enum class Wait
+        {
+            No,
+            NotNow,
+            Nothing,
+            Yes
+        };
+        Wait CanWait(); // whether other threads may paint something of this frame
+        std::shared_ptr<Late> Order(Piece const& piece);
+        bool Ordered(Piece const& piece) const; // already, as the tile is now
+        void PaintLate(std::vector<Piece> const& pieces);
         void TakeLate();
+        bool Arrived() const; // a frame now would get on with it
+        void ByCard();
+        void GiveUpState();
         Tile* Awaits(Late const& late); // nullptr: it is of no use any more
-        void DropLate();
+        void DropLate(bool same); // what no tile waits for any more; `same`: and what may wait for the end of a drag
         void MakeNow(std::vector<Piece>& pieces);
         bool Spent(); // the portion of this frame
         void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
+        bool DrawOnCard(std::vector<Piece*> const& pieces);
         bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
         bool PrepareTiles(); // false: some are left
-        void Changed(Tile& tile, PixelRect const& here, bool later); // these pixels of it are to be made anew
+        void Changed(Tile& tile, PixelRect const& here, bool later, bool same); // these pixels of it are to be made anew
         void DropPlain();
         void Free(Tile& tile, bool own); // `plain`, and `own` too
         void LeaveCard();
@@ -226,6 +285,7 @@ namespace srup_app
         bool AfterHides(SourceRect const& part) const; // this part of the displayed image, which goes from 0 to 1
         // Pixels of a level that are in no frame of a drag: the upscaled side is over them.
         bool Hidden(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& level, PixelRect const& at) const;
+        void ReplaceLayer(uint64_t layer, ImagePyramid const* was, ImagePyramid const* now);
         void DropLayer(uint64_t layer); // its cached tiles
         void Trim();
 
@@ -254,6 +314,8 @@ namespace srup_app
         Paint m_paint;
         bool m_moving = false, m_down = false;
         std::vector<Piece> m_pieces;
+        double m_patience = 100;
+        double m_stateFrom = 0; // since then something waits to change as one
         bool m_finding = false; // DrawLayer draws nothing, it only finds the pieces
         bool m_repaint = false; // some of what is there is to be painted anew
         OnCard m_way;
@@ -264,14 +326,24 @@ namespace srup_app
         bool m_software = false;   // the device is a program on the processor
         bool m_onCard = false;     // this frame
         bool m_beside = false, m_prepare = false;
-        bool m_rest = false, m_more = false;
+        bool m_rest = false, m_more = false, m_soon = false;
         double m_portion = 5, m_portionFrom = 0; // ms
         bool m_waits = false;
         uint64_t m_stamp = 0;
-        std::function<Paint()> m_paintNow;
+        std::function<LaterPaint()> m_paintNow;
         std::vector<std::shared_ptr<Late>> m_late;
-        Beside m_latePainters{4};
+        struct Waker
+        {
+            std::atomic<bool> wanted{false};
+            std::function<void()> wake;
+        };
+        std::shared_ptr<Waker> m_waker = std::make_shared<Waker>();
+        std::optional<D2D1_RECT_F> m_coveredPart; // of the target: nothing of the source is seen there
+        Beside m_latePainters{LatePainters(), [] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }};
         HostImage* m_shot = nullptr;
+        bool m_asItIs = false;
+        std::optional<LaterPaint> m_framePaint; // CanWait
+        int m_complete[4] = {-1, -1, -1, -1}; // of each layer the level that was drawn last without a gap
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0, m_budget = 256ull << 20; // on the graphics card: more than that is only what is in view

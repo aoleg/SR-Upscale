@@ -315,6 +315,13 @@ namespace srup_app
 
     void TouchShow::StandInIs(TouchMade made) { m_standIn = std::move(made); }
 
+    bool TouchShow::Nothing() const
+    {
+        auto const bare = [](TouchMade const& m) { return !m.sliders && m.drawn.Blocks().empty(); };
+        return Rests() && !m_sliders && m_now.Blocks().empty() && m_hints.Blocks().empty() && bare(m_standIn) && bare(m_after) && bare(m_under) &&
+               std::all_of(m_parts.begin(), m_parts.end(), [&](Part const& p) { return bare(p.made); });
+    }
+
     bool TouchShow::AfterDiffers() const
     {
         if (!m_afterSize.w || !m_afterSize.h) return false;

@@ -1056,7 +1056,7 @@ namespace winrt::SRUpscale::implementation
         bool const whole = changed.width >= g.output_width && changed.height >= g.output_height;
         if (whole && m_patchesDue != 0)
         {
-            m_recolorAll = true;
+            m_recolor.Again();
             return;
         }
         if (!m_afterPlain || m_patchesDue != 0) return ComposeAfter(m_current, changed);

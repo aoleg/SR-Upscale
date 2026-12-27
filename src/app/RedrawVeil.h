@@ -36,6 +36,7 @@ namespace srup_app
         Changed StrokeDropped();
         uint64_t LastStroke() const { return m_strokes; }
         bool Rests() const { return !m_drawing && m_finished.empty(); } // as TouchShow::Rests
+        bool Nothing() const { return Rests() && m_masks.empty(); }
         Changed Everything() const; // where any mask is
 
         // Whether anything may lie on these pixels of a picture (TouchShow::Paint).

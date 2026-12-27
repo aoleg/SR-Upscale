@@ -92,6 +92,7 @@ namespace srup_app
         uint64_t LastStroke() const { return m_strokes; }
         // No stroke is on its way: nothing that a copy of this shares with it changes any more.
         bool Rests() const { return !m_drawing && m_finished.empty(); }
+        bool Nothing() const; // no picture has anything of a touch-up, nor is to have
 
         // What the pixels of "after" were made with. All of them:
         void AfterIs(TouchMade made, PixelSize level0);

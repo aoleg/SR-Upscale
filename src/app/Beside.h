@@ -4,9 +4,11 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace srup_app
@@ -14,7 +16,7 @@ namespace srup_app
     class Beside
     {
     public:
-        explicit Beside(size_t threads) : m_size(threads) {}
+        explicit Beside(size_t threads, void (*begin)() = nullptr) : m_size(threads), m_begin(begin) {} // `begin`: each thread calls it first
         ~Beside()
         {
             {
@@ -40,12 +42,13 @@ namespace srup_app
             m_wake.notify_all();
             return true;
         }
-        // Those that no thread has begun are forgotten.
+        // Those that no thread has begun are forgotten. (What they hold is freed by one of the threads: that can take time.)
         void Clear()
         {
-            std::deque<std::function<void()>> gone; // (freed without the lock)
             std::lock_guard lock(m_lock);
-            gone.swap(m_tasks);
+            if (m_tasks.empty()) return;
+            auto const gone = std::make_shared<std::deque<std::function<void()>>>(std::exchange(m_tasks, {}));
+            m_tasks.push_back([gone] { gone->clear(); });
         }
         void Wait() // for all of them: for tests
         {
@@ -70,6 +73,7 @@ namespace srup_app
         }
         void Work()
         {
+            if (m_begin) m_begin();
             std::unique_lock lock(m_lock);
             for (;;)
             {
@@ -89,6 +93,7 @@ namespace srup_app
         }
 
         size_t const m_size;
+        void (*const m_begin)();
         bool m_started = false, m_ends = false;
         size_t m_busy = 0;
         std::mutex m_lock;
