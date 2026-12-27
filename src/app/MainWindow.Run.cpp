@@ -586,7 +586,7 @@ namespace winrt::SRUpscale::implementation
             w.redrawn = nullptr; // (of the job before; what was drawn is in the store)
             w.secondOf = nullptr;
             w.redrawMaking = nullptr;
-            w.redrawFailed.clear();
+            w.redrawFailed.reset();
             w.family = job->Id();
             w.seed = seed;
             w.options = options;
@@ -1141,7 +1141,7 @@ namespace winrt::SRUpscale::implementation
                 if (!m_running || generation != m_runGeneration || m_runItem != id) return;
                 if (e.Ok()) make();
                 else OnRunDone(id, generation, e);
-            });
+            }, true);
         };
         if (w.first->TilesDone() == w.first->Grid().tile_count) return second();
         callbacks.done = [this, id, generation, second](EngineError const& e) {
@@ -1407,6 +1407,12 @@ namespace winrt::SRUpscale::implementation
             return PumpRun();
         }
         if (TilesInstead(id, e)) return RunItem(id);
+        if (auto const w = m_work.find(id); (e.Ok() || e.touchUp) && w != m_work.end() && w->second.job && RedrawOfOtherModel(id, w->second))
+        {
+            // Another model was chosen while the file was under way, and what is to be redrawn of it needs the one that made it: again, as in PumpRun.
+            m_pipeline.Reprepare(id);
+            return PrepareAhead(id);
+        }
         if (e.Ok() && NeedsPass(id))
         {
             // The pass at the file's start is not finished, or was asked for only since: then here again.
@@ -1423,10 +1429,11 @@ namespace winrt::SRUpscale::implementation
                 auto const made = m_work.find(id);
                 if (drawn.Ok() && made != m_work.end() && made->second.job && FirstWaits(made->second)) RunItem(id);
                 else OnRunDone(id, generation, drawn);
-            });
+            }, true);
             UpdateRunProgress();
             return;
         }
+        if (auto const w = m_work.find(id); e.Ok() && w != m_work.end() && w->second.job && FirstWaits(w->second)) return RunItem(id); // planned anew meanwhile
         if (e.Ok() && NeedsColoring(id))
         {
             // A colour adapter: the colours of the finished upscale are the file's last step. Then here again.
@@ -1498,7 +1505,7 @@ namespace winrt::SRUpscale::implementation
         ++m_runGeneration;
         m_runItem = 0;
         StopColoring([](ColorRun const& c) { return c.ofRun; }); // cancelled in a file's colour step
-        StopRedraw(0);
+        EndRedrawOfRun();
         m_runWrites.clear();
         m_pipeline.Clear();
         // Cancelled or stopped: files decoded ahead go back to waiting (their decoded jobs stay for the next run); results
@@ -1986,14 +1993,16 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const adapter = AdapterFor(id);
         bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
         bool const lacks = RedrawLacks(id, false); // (no search for faces begins here: whoever saves has seen to that)
-        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks)
+        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks || w.job->IsPlanned())
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
             m_writesPending.insert(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
-            e.message = lacks ? "a place of this picture has not been redrawn" : "the adapter has not run on this picture";
+            e.message = lacks               ? "a place of this picture has not been redrawn"
+                        : w.job->IsPlanned() ? "the second pass has not been made"
+                                             : "the adapter has not run on this picture";
             DispatcherQueue().TryEnqueue([weak = get_weak(), id, pendingId, path, key = w.key, e, saveAs] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, {});
             });
@@ -2741,9 +2750,12 @@ namespace winrt::SRUpscale::implementation
             m_afterWhole = false;
             return ComposeStale(m_current);
         }
-        if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
-        // The same while an adapter's pass is to come, a fraction of a second.
-        if (keep && m_after && PassOf(m_current)) return;
+        if (keep && m_after && ((work->overlayPending && colors.empty()) || // another adapter: grey in between would only flicker
+                                PassOf(m_current)))                         // an adapter's pass is to come, a fraction of a second
+        {
+            m_afterWhole = false; // what is composed until then is with the new settings already
+            return;
+        }
         // The side shown is kept, and one of the settings as they are now is there again at once. (Asked first: short of memory, keeping it gives
         // up colours too, these among them.)
         ColorPart const* const shownPart = colors.starts_with(L",l") ? ShownPart(m_current, *work) : nullptr;

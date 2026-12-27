@@ -204,6 +204,7 @@
     <ClInclude Include="LayBack.h" />
     <ClInclude Include="Redraw.h" />
     <ClInclude Include="RedrawRun.h" />
+    <ClInclude Include="RedrawTurns.h" />
     <ClInclude Include="RedrawLayer.h" />
     <ClInclude Include="FaceFinder.h" />
     <ClInclude Include="FaceLanes.h" />

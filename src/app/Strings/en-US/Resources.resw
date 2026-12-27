@@ -593,7 +593,7 @@
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
   <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
   <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left as it is: out of focus.</value></data>
-  <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: Faithful changes little there. Try Blurred.</value></data>
+  <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Blurred.</value></data>
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
   <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>

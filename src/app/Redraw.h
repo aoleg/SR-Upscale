@@ -122,6 +122,9 @@ namespace srup_app
     // `settings`: all that the model's tiles depend on but for the photo (MainWindow::JobKeyBase). `cut` as it is used, after MovedCut.
     RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, std::wstring const& settings);
 
+    // MainWindow::JobKeyBase of a 16x job as it is of the same photo at 4x: its first pass is that upscale, and the drawings are the same.
+    std::wstring FirstPassSettings(std::wstring settings);
+
     // The drawings of the photos that were worked on: undo, redo and a stroke elsewhere need no graphics card. Those that somebody still uses do
     // not count and do not go: to forget them here would free nothing, and they would have to be drawn again. Thread-safe.
     class RedrawStore
