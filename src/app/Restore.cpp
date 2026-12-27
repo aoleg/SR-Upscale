@@ -294,7 +294,7 @@ namespace srup_app
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         r.touch = ReadTouchRecord(root.Find("options"));
         if (auto faces = ReadSmallFaces(root.Find("options"))) r.smallFaces = std::make_shared<SmallFaces const>(std::move(*faces));
-        o.smallFaces = r.smallFaces != nullptr;
+        o.smallFaces = SmallFacesOn(root.Find("options"));
         o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
         o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);
         std::string const method = StringOr(root.Path({"options", "sharpen", "method"}), "bilateral");
