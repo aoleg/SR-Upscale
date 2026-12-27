@@ -193,6 +193,7 @@
     <ClInclude Include="LayBack.h" />
     <ClInclude Include="Redraw.h" />
     <ClInclude Include="RedrawRun.h" />
+    <ClInclude Include="RedrawLayer.h" />
     <ClInclude Include="FaceFinder.h" />
     <ClInclude Include="FaceLanes.h" />
     <ClInclude Include="FaceRules.h" />
@@ -332,6 +333,7 @@
     <ClCompile Include="LayBack.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Redraw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="RedrawRun.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawLayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceRules.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceLanes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

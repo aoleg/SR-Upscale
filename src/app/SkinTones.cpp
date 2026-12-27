@@ -141,6 +141,7 @@ namespace srup_app
             PostOptions post = given;
             post.color = {};
             post.sharpen = 0;
+            post.redrawn = nullptr; // a stroke on one face must not change the others
             if (post.colorFix == ColorFix::AdaIN && !post.stats.valid) post.stats = MeasureColorStats(job);
             e = ComposeReduced(job, post, kCopySide, small);
         }
