@@ -26,34 +26,10 @@ namespace {
 
 [[noreturn]] void bad(const char* msg) { throw ApiError(SRUP_E_INVALID_ARGUMENT, msg); }
 
-// Selects `device` for the current thread for the lifetime of the guard, then restores the previous one.
-class DeviceScope {
-public:
-    explicit DeviceScope(int device) {
-        int count = 0;
-        if (cudaGetDeviceCount(&count) != cudaSuccess || device >= count) {
-            cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, "no CUDA device " + std::to_string(device));
-        }
-        cudaGetDevice(&prev_);
-        if (const cudaError_t e = cudaSetDevice(device); e != cudaSuccess) {
-            cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, "cannot use CUDA device " + std::to_string(device) + ": " + cudaGetErrorString(e));
-        }
-        active_ = true;
-    }
-    ~DeviceScope() {
-        if (active_) cudaSetDevice(prev_);
-    }
-    DeviceScope(const DeviceScope&) = delete;
-    DeviceScope& operator=(const DeviceScope&) = delete;
-
-private:
-    int prev_ = 0;
-    bool active_ = false;
-};
-
 }  // namespace
+
+// Each call makes its device the thread's current one and leaves it so: to go back to the one before would open a context on a card that
+// this thread has never used.
 
 extern "C" {
 
@@ -65,13 +41,16 @@ srup_status srup_selection_model_load(const wchar_t* path, int32_t device, srup_
         const std::filesystem::path p(path);
         std::error_code ec;
         if (!std::filesystem::is_regular_file(p, ec)) return api_fail(SRUP_E_NOT_FOUND, "selection model not found: " + utf8_from_wide(p.wstring()));
-        DeviceScope scope(device);
+        require_system_commit();
+        select_device(device);
         auto h = std::make_unique<srup_selection_model>();
         try {
             h->net = std::make_unique<SelectionNet>(p, device);
         } catch (const CudaError&) {
             throw;
         } catch (const DeviceOutOfMemory&) {
+            throw;
+        } catch (const HostOutOfMemory&) {
             throw;
         } catch (const std::bad_alloc&) {
             throw;
@@ -88,8 +67,11 @@ void srup_selection_model_destroy(srup_selection_model* m) {
     api_guard([&] {
         {
             std::lock_guard<std::mutex> lock(m->busy);
-            DeviceScope scope(m->net->device());
+            // Whatever they say: on a lost card too the memory must be let go of, and leave the figures.
+            cudaSetDevice(m->net->device());
+            cudaGetLastError();
             m->net.reset();
+            cudaGetLastError();
         }
         delete m;
         return SRUP_OK;
@@ -103,7 +85,7 @@ srup_status srup_selection_prepare(srup_selection_model* m, const uint8_t* rgb, 
         const int64_t row = static_cast<int64_t>(width) * 3;
         if (!m || !rgb || !out || width < 1 || height < 1 || (stride && stride < row)) bad("srup_selection_prepare: bad argument");
         std::lock_guard<std::mutex> lock(m->busy);
-        DeviceScope scope(m->net->device());
+        select_device(m->net->device());
         auto p = std::make_unique<srup_selection_photo>();
         p->photo = m->net->prepare(rgb, width, height, static_cast<size_t>(stride ? stride : row), gray != 0);
         *out = p.release();
@@ -126,7 +108,7 @@ srup_status srup_selection_click(srup_selection_model* m, const srup_selection_p
         if (!m || !photo || !size_ok(out) || !maps || count != all || !(x >= 0 && x <= 1) || !(y >= 0 && y <= 1))
             bad("srup_selection_click: bad argument");
         std::lock_guard<std::mutex> lock(m->busy);
-        DeviceScope scope(m->net->device());
+        select_device(m->net->device());
         const SelectionNet::Click c = m->net->click(photo->photo, x, y, maps);
         srup_selection r;
         srup_selection_init(&r);

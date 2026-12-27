@@ -1221,7 +1221,7 @@ SRUP_API srup_status srup_skin_apply(const srup_skin_map* map, const srup_skin_c
 
 typedef struct srup_selection_model srup_selection_model;
 
-/* Loads the network (safetensors with metadata srup.kind "selection", 63 MB). device: a CUDA device index (the CPU is not supported:
+/* Loads the network (safetensors with metadata srup.kind "selection", 62 MB). device: a CUDA device index (the CPU is not supported:
    SRUP_E_UNSUPPORTED_SETTING for -1). It must be destroyed before srup_device_release(device). SRUP_E_UNSUPPORTED_FILE for another
    kind of file. */
 SRUP_API srup_status srup_selection_model_load(const wchar_t* path, int32_t device, srup_selection_model** out);

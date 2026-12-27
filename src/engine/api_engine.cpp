@@ -276,6 +276,8 @@ srup_job_settings default_settings() {
     return s;  // (and no upscale adapter)
 }
 
+}  // namespace
+
 // With the system's commit nearly used up (memory committed but not used, by this or other programs, counts
 // against it), the NVIDIA driver's CUDA library can crash instead of returning an error (seen at about 200-300 MiB
 // of commit left); the engine refuses before calling CUDA.
@@ -310,10 +312,16 @@ void select_device(int dev) {
     }
     if (e != cudaSuccess) {
         cudaGetLastError();
-        throw ApiError(SRUP_E_NO_DEVICE, std::string("cannot use CUDA device ") + std::to_string(dev) + ": " +
-                                             cudaGetErrorString(e));
+        const std::string text = std::string("cannot use CUDA device ") + std::to_string(dev) + ": " + cudaGetErrorString(e);
+        if (is_sticky_cuda_error(e) && e != cudaErrorDevicesUnavailable) throw CudaError(e, text);  // lost; one in use elsewhere is not
+        throw ApiError(SRUP_E_NO_DEVICE, text);
     }
 }
+
+namespace {
+
+// Of the upscaler alone: the networks beside it (add_other_bytes) come and go while it loads.
+size_t own_bytes(int device) { return mem_stats(device).current - other_bytes(device); }
 
 AttentionKind resolve_attention(srup_attention a, std::string* name) {
     switch (a) {
@@ -548,19 +556,19 @@ void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& pa
         require_dedicated(need, device_margin_bytes());
     }
     SpillGuard spill_guard;
-    const size_t before = mem_stats(sl.device).current;
+    const size_t before = own_bytes(sl.device);
     try {
         tr.set_adapter(st, next.info);
-        next.bytes = mem_stats(sl.device).current - before;
+        next.bytes = own_bytes(sl.device) - before;
         sl.weights += next.bytes;
         e.adapter = std::move(next);
         if (with_vae) {
-            const size_t held = mem_stats(sl.device).current;
+            const size_t held = own_bytes(sl.device);
             sl.color_vae = std::make_unique<Vae>();
             sl.color_vae->open(std::filesystem::path(vae_path), VaePrecision::Fp16);
             if (sl.color_vae->tiny()) throw std::runtime_error("the VAE given for the adapter is TAEF1, not the official one");
             sl.up->share_arena(*sl.color_vae);
-            sl.color_vae_bytes = mem_stats(sl.device).current - held;
+            sl.color_vae_bytes = own_bytes(sl.device) - held;
             sl.weights += sl.color_vae_bytes;
         }
     } catch (const std::exception& ex) {
@@ -614,7 +622,7 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
             require_dedicated(need, device_margin_bytes());
         }
         SpillGuard spill_guard;
-        const size_t before = mem_stats(sl.device).current;
+        const size_t before = own_bytes(sl.device);
         try {
             sl.up->transformer()->set_tile_adapter(st, next.info);
         } catch (const std::exception& ex) {
@@ -622,7 +630,7 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
                 throw;
             throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot use the adapter: ") + ex.what());
         }
-        next.bytes = mem_stats(sl.device).current - before;
+        next.bytes = own_bytes(sl.device) - before;
     }
     for (auto& sp : e.slots) sp->weights += next.bytes;
     e.upscale = std::move(next);
@@ -873,7 +881,7 @@ void load_slot(EngineSlot& s, const LoadPlan& p, LoadMonitor* monitor) {
     trim_others(s.device);      // a colouriser's cached working memory goes first
     require_dedicated(p.weights + load_extra_bytes(p.fused), device_margin_bytes());
     SpillGuard spill_guard;
-    const size_t before = mem_stats(s.device).current;
+    const size_t before = own_bytes(s.device);
     MonitorScope monitor_scope(monitor);
     try {
         s.up = std::make_unique<Upscaler>();
@@ -892,7 +900,7 @@ void load_slot(EngineSlot& s, const LoadPlan& p, LoadMonitor* monitor) {
     } catch (const std::exception& ex) {
         throw ApiError(SRUP_E_UNSUPPORTED_FILE, std::string("cannot load the model: ") + ex.what());
     }
-    s.weights = mem_stats(s.device).current - before;
+    s.weights = own_bytes(s.device) - before;
     reset_peak(s.device);
 }
 

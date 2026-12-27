@@ -30,6 +30,11 @@ void api_set_message(const std::string& msg);
 srup_status api_status_from_current_exception();
 // True for CUDA errors after which the context is unusable.
 bool is_sticky_cuda_error(cudaError_t e);
+// Before the first CUDA call of an operation: throws SRUP_E_HOST_OUT_OF_MEMORY when the system's commit is nearly used up.
+void require_system_commit();
+// Makes `device` the current one of this thread. Throws for a context that finds no memory (of the card or of the system: api_engine.cpp),
+// SRUP_E_DEVICE_LOST for a card that was lost, and SRUP_E_NO_DEVICE.
+void select_device(int device);
 
 // The C struct of an engine grid.
 struct Grid;

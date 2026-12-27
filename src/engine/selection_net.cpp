@@ -337,8 +337,8 @@ struct SelectionNet::Impl {
         SRUP_CUDA(cudaStreamSynchronize(s));
     }
 
-    // Runs f; when the device has no room for its working memory, once more after the others have given back what they keep only
-    // to be faster. No upscaler on this card checks or grows its memory meanwhile (it waits, some hundredths of a second).
+    // Runs f; when the device has no room for its working memory, once more after the other networks beside the upscaler have given back
+    // what they keep only to be faster (the upscaler's own such memory: srup_engine_trim, the caller's to ask for). No upscaler on this card checks or grows its memory meanwhile (it waits, some hundredths of a second).
     template <typename F>
     void with_room(int device, F&& f) {
         GrowthGate gate(device);
