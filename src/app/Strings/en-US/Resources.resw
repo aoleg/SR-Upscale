@@ -346,6 +346,16 @@
   <data name="MsgColorizeFailed" xml:space="preserve"><value>The colorizer could not run, so the result has no new colors. Free some graphics memory, or download the colorizer again.</value></data>
   <data name="MsgColorizerDownloaded" xml:space="preserve"><value>The {0} is downloaded: choose it under Color model.</value></data>
   <data name="MsgPassFailed" xml:space="preserve"><value>The new tones or colors could not be made: {0}</value></data>
+  <data name="MsgTouchNoOriginal" xml:space="preserve"><value> The touch-ups need the original photo, which was not found beside this picture.</value></data>
+  <data name="MsgTouchUnread" xml:space="preserve"><value> Its touch-ups are damaged, or were made with a newer version: they were left out.</value></data>
+  <data name="MsgTouchOther" xml:space="preserve"><value> Its strokes were colored with {0}; {1} is used now, so the colors can differ slightly.</value></data>
+  <data name="MsgTouchLaidOn" xml:space="preserve"><value> Its strokes were colored by the AI. Here their color is only laid over the photo.</value></data>
+  <data name="MsgTouchByAi" xml:space="preserve"><value> The color of its strokes was only laid over the photo. Here the AI colors them, so the picture can differ.</value></data>
+  <data name="MsgTouchNotNow" xml:space="preserve"><value> Its touch-ups can't be applied while a video is being upscaled. Open the picture again after that.</value></data>
+  <data name="TouchLossTitle" xml:space="preserve"><value>Close without saving the touch-ups?</value></data>
+  <data name="TouchLossText" xml:space="preserve"><value>Photos with touch-ups that are in no saved picture: {0}.</value></data>
+  <data name="TouchLossYes" xml:space="preserve"><value>Close anyway</value></data>
+  <data name="TouchLossNo" xml:space="preserve"><value>Cancel</value></data>
   <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgTouchUpFull" xml:space="preserve"><value>This was not added: the photo has as many strokes and fills as a saved picture can keep. Take some back, or save this picture and go on with that one.</value></data>
   <data name="MsgFillFailed" xml:space="preserve"><value>Fill did not work: {0}</value></data>

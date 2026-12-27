@@ -14,10 +14,13 @@ namespace srup_app
 {
     namespace
     {
+        // Each value takes about a hundred bytes: a file that is nothing but short values must not take gigabytes.
+        constexpr size_t kMostValues = 1000000;
+
         struct Parser
         {
             std::string_view s;
-            size_t i = 0;
+            size_t i = 0, values = 0;
             int depth = 0;
 
             void Space()
@@ -118,7 +121,7 @@ namespace srup_app
 
             bool Value(JsonValue& v)
             {
-                if (++depth > 64) return false;
+                if (++depth > 64 || ++values > kMostValues) return false;
                 Space();
                 if (i >= s.size()) return false;
                 char const c = s[i];
@@ -288,6 +291,7 @@ namespace srup_app
         if (JsonValue const* first = root.Path({"options", "first_pass", "tiling"}); first && first->type == JsonValue::Type::String)
             r.tilingName = StringOr(first);
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
+        r.touch = ReadTouchRecord(root.Find("options"));
         o.fidelity = NumberOr(root.Path({"options", "fidelity"}), o.fidelity);
         o.sharpen = NumberOr(root.Path({"options", "sharpen", "amount"}), o.sharpen);
         std::string const method = StringOr(root.Path({"options", "sharpen", "method"}), "bilateral");

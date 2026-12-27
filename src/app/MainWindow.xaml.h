@@ -704,8 +704,10 @@ namespace winrt::SRUpscale::implementation
         // A dropped upscaled picture (MainWindow.Restore.cpp).
         void OnResultDropped(DroppedResult d, bool append); // append: it joins a queue that has files, as in AddPaths
         void ApplyDroppedSettings(uint64_t id);
+        void ApplyOfferedSettings(uint64_t id);
         void UndoRestore();
-        void UseAsSource(uint64_t id);
+        void UseAsSource(uint64_t id); // asks before an unsaved touch-up is lost
+        void SourceIs(uint64_t id);    // the dropped result
         void ShowMessageActions(winrt::hstring const& text, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity,
                                 std::vector<std::pair<winrt::hstring, std::function<void()>>> actions);
         bool CurrentViewOnly() const;
@@ -734,7 +736,9 @@ namespace winrt::SRUpscale::implementation
         // none (owner, 2026-12-17), so Seed is hidden and the job's seed is a fixed value.
         static bool EngineStochastic() { return false; }
         uint64_t SelectedItemId();
-        void RemoveItem(uint64_t id);
+        void RemoveItem(uint64_t id); // asks before an unsaved touch-up is lost
+        void RemoveNow(uint64_t id);
+        void ClearQueue(std::vector<uint64_t> const& ids);
         winrt::hstring StateText(srup_app::QueueItem const& item) const;
 
         // Viewer (milestone 3)
@@ -881,6 +885,8 @@ namespace winrt::SRUpscale::implementation
             bool known = false;
             srup_app::TouchStatePtr last;  // of the last result: written, also by Save as, or finished and not saved
             srup_app::TouchStatePtr saved; // of the one that the row points to (QueueItem::outputPath)
+            srup_app::TouchStatePtr written; // in the last file, wherever it is
+            srup_app::TouchStatePtr opened;  // in the saved picture that it was restored from last
             srup_app::Engine::Fields answer; // the colors that the model gave for the strokes of `saved` (StrokeAnswer), and for what it was asked
             std::string answerKey;
         };
@@ -890,6 +896,22 @@ namespace winrt::SRUpscale::implementation
             srup_app::Engine::Fields answer;
             std::string answerKey;
         };
+        // What would be lost of the touch-ups, and the question before (MainWindow.TouchSave.cpp).
+        struct TouchLoss
+        {
+            std::optional<uint64_t> only; // this photo; else all in the list
+            bool closing = false;         // the program ends
+            bool replaces = false;        // files that take the place of the list, also of those in progress
+        };
+        bool TouchUnsaved(srup_app::QueueItem const& item) const;
+        std::wstring TouchesAtRisk(TouchLoss const& loss);
+        winrt::fire_and_forget BeforeTouchLoss(TouchLoss loss, std::function<void()> then);
+        bool MayClose();
+        std::wstring RestoreTouch(uint64_t id, DroppedResult const& d);
+        void UndoRestoredTouch();
+        bool m_touchAsked = false, m_closeAnyway = false;
+        std::function<void()> m_openAfter; // files to open that wait for the answer to another question
+        std::optional<std::pair<uint64_t, srup_app::TouchStatePtr>> m_restoreTouch; // the photo and its touch-up before a saved picture brought its own
         void KeepAnswer(uint64_t id, TouchResult& result, srup_app::Engine::Fields answer, std::string key);
         void TakeAnswer(uint64_t id, ItemWork& w);
         std::vector<uint64_t> m_answersKept; // the photos with a TouchResult::answer, the newest last

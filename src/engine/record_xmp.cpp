@@ -19,12 +19,13 @@ bool is_name_char(char c) {
 // makes: each costs a pass over the packet, so a packet made of thousands of them took minutes. Such a packet is read
 // as damaged, and dropped when a source's metadata is copied.
 constexpr size_t kMaxRecordPrefixes = 16;
+constexpr size_t kMaxPrefixLength = 100;  // a long one is searched for at every place of a packet of up to 32 MB
 constexpr int kMaxRecordEdits = 64;
 
 constexpr const char* kNoteNamespace = "http://ns.adobe.com/xmp/note/";
 
 // The prefixes bound to a namespace (the record's) anywhere in the packet (xmlns:p="uri" or xmlns:p='uri'); *too_many
-// set (and the list cut short) when there are more than kMaxRecordPrefixes.
+// set (and the list cut short) when there are more than kMaxRecordPrefixes, or one is too long.
 std::vector<std::string> prefixes_of(const std::string& x, bool* too_many, std::string_view ns = kRecordXmpNamespace) {
     *too_many = false;
     std::vector<std::string> out;
@@ -42,6 +43,7 @@ std::vector<std::string> prefixes_of(const std::string& x, bool* too_many, std::
         const size_t end = x.find(x[q], q + 1);
         if (end == std::string::npos) continue;
         if (std::string_view(x).substr(q + 1, end - q - 1) == ns) {
+            if (name.size() > kMaxPrefixLength) return *too_many = true, out;
             bool seen = false;
             for (const auto& o : out) seen = seen || o == name;
             if (!seen) {

@@ -165,8 +165,13 @@ namespace winrt::SRUpscale::implementation
                         if (!self || generation->load() != mine) return;
                         self->m_scanning = false;
                         self->RunStatusText().Text(L"");
-                        self->OnResultDropped(std::move(d), append);
-                        self->NextAdd();
+                        auto const dropped = std::make_shared<DroppedResult>(std::move(d));
+                        auto const open = [self, dropped, append] {
+                            self->OnResultDropped(std::move(*dropped), append);
+                            self->NextAdd();
+                        };
+                        if (append || self->m_running) open();
+                        else self->BeforeTouchLoss({.replaces = true}, open);
                     });
                     co_return;
                 }
@@ -180,8 +185,13 @@ namespace winrt::SRUpscale::implementation
             if (!self || generation->load() != mine) return;
             self->m_scanning = false;
             self->RunStatusText().Text(L"");
-            self->ApplyPlan(std::move(*plan), paths, append);
-            self->NextAdd();
+            auto const open = [self, plan, paths, append] {
+                self->ApplyPlan(std::move(*plan), paths, append);
+                self->NextAdd();
+            };
+            bool const nothing = plan->files.empty() && plan->skipped.empty(); // the list stays (results that are left out replace it too)
+            if (append || self->m_running || nothing) open();
+            else self->BeforeTouchLoss({.replaces = true}, open);
         });
     }
 
@@ -526,8 +536,15 @@ namespace winrt::SRUpscale::implementation
     // Empties the queue. During a run the files in progress stay; everything else goes.
     void MainWindow::OnQueueClearClick(IInspectable const&, RoutedEventArgs const&)
     {
+        // Those in progress now stay, also when they are done before the question is answered: it does not name them.
         std::vector<uint64_t> ids;
-        for (auto const& item : m_queue.Items()) ids.push_back(item.id);
+        for (QueueItem const& item : m_queue.Items())
+            if (item.state != ItemState::Decoding && item.state != ItemState::Running && item.state != ItemState::Saving) ids.push_back(item.id);
+        BeforeTouchLoss({}, [this, ids = std::move(ids)] { ClearQueue(ids); });
+    }
+
+    void MainWindow::ClearQueue(std::vector<uint64_t> const& ids)
+    {
         for (uint64_t id : ids)
             if (m_queue.Remove(id))
             {
@@ -549,6 +566,11 @@ namespace winrt::SRUpscale::implementation
     }
 
     void MainWindow::RemoveItem(uint64_t id)
+    {
+        BeforeTouchLoss({.only = id}, [this, id] { RemoveNow(id); });
+    }
+
+    void MainWindow::RemoveNow(uint64_t id)
     {
         auto const& items = m_queue.Items();
         auto it = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id; });

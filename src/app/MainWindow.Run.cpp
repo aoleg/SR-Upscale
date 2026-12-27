@@ -101,12 +101,13 @@ namespace winrt::SRUpscale::implementation
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
         std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& toneJson,
-                                std::string const& colorJson, std::string const& colorizeJson, EngineJob const* first)
+                                std::string const& colorJson, std::string const& colorizeJson, EngineJob const* first, std::string const& touchJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
                             Number(automatic ? 0.0 : o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
                             (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\"" +
+                            (touchJson.empty() ? std::string() : ", \"touch_up\": " + touchJson) +
                             (toneJson.empty() ? std::string() : ", \"tone\": " + toneJson) + ", \"color_restore\": " +
                             colorJson + (colorizeJson.empty() ? std::string() : ", \"colorize\": " + colorizeJson) +
                             // 16x: what came before the upscale the record tells of (its "upscale" has the second pass)
@@ -1993,7 +1994,8 @@ namespace winrt::SRUpscale::implementation
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
-        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
+                                                w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string());
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2142,7 +2144,7 @@ namespace winrt::SRUpscale::implementation
         {
             TouchResult& result = m_touchResults[id];
             result.known = true;
-            result.last = written.mapped().touch;
+            result.last = result.written = written.mapped().touch;
             // `saved` is of the file that the row points to: Save as may have written another one.
             if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path)))
             {

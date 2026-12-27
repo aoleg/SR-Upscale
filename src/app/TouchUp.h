@@ -22,7 +22,8 @@ namespace srup_app
     inline constexpr float kTouchStops = 1.6f;          // the most that Dodge or Burn does, in stops
     inline constexpr size_t kMostTouchActions = 10000;  // for one photo, and
     inline constexpr size_t kMostTouchFills = 1000;     // of these (a Fill has a map of 64 KB), and
-    inline constexpr size_t kMostTouchPoints = 1000000; // of all strokes: see FitsRecord
+    inline constexpr size_t kMostTouchPoints = 1000000; // of all strokes, and
+    inline constexpr size_t kMostTouchBytes = 6u << 20; // of all together: see FitsRecord (as text a third more; the engine takes 16 MB)
 
     enum class TouchTool : uint8_t // the numbers are in saved pictures
     {
@@ -62,7 +63,8 @@ namespace srup_app
         uint8_t area = 1;       // Fill: 0 small, 1 medium, 2 large
         std::shared_ptr<std::vector<TouchPoint> const> points; // of the stroke, at least one; of a Fill the click alone
         std::shared_ptr<FillMap const> map;                    // Fill
-        uint64_t hash = 0;                                     // of all of it: set by MakeAction
+        uint64_t hash = 0;                                     // of all of it, and
+        uint32_t bytes = 0;                                    // how long it is in a record: set by MakeAction
     };
     using TouchActionPtr = std::shared_ptr<TouchAction const>;
     // Holds the values to their ranges, sets those the tool does not have to their defaults, and hashes it. nullptr without a point,

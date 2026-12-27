@@ -52,7 +52,9 @@ namespace winrt::SRUpscale::implementation
     }
 
     // On a worker thread: the record of a single PNG, JPEG or WebP, if it has one; the original looked for by name and hash.
+    // A file whose record there is no memory for is one without a record.
     DroppedResult ReadDroppedResult(std::wstring const& path)
+    try
     {
         DroppedResult d;
         d.path = path;
@@ -68,6 +70,12 @@ namespace winrt::SRUpscale::implementation
             api.srup_record_destroy(record);
         }
         if (d.parsed) d.original = FindOriginal(path, d.settings.sourceName, d.settings.sourceSha256);
+        return d;
+    }
+    catch (std::exception const&)
+    {
+        DroppedResult d;
+        d.path = path;
         return d;
     }
 
@@ -120,7 +128,7 @@ namespace winrt::SRUpscale::implementation
             }
             m_dropped[id] = std::move(d);
             ShowMessageActions(StrF(L"MsgResultQueued", {name}), InfoBarSeverity::Informational,
-                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}});
+                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyOfferedSettings(id); }}});
             return;
         }
         uint64_t const id = added.front();
@@ -149,12 +157,26 @@ namespace winrt::SRUpscale::implementation
         {
             // Settings do not change under a running job, nor under the files already queued: the message offers them.
             ShowMessageActions(StrF(m_running ? L"MsgResultDuringRun" : L"MsgResultJoined", {name}), InfoBarSeverity::Informational,
-                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyDroppedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
+                               {{Str(L"ApplySettingsButton"), [this, id] { ApplyOfferedSettings(id); }}, {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}});
             LoadForFiles();
             return;
         }
         ApplyDroppedSettings(id);
         LoadForFiles(); // last: the settings may have chosen another model, which is loading then
+    }
+
+    // The button beside a photo that was in the list, or came into it: its own touch-up, or the lack of one, gives way to the picture's.
+    void MainWindow::ApplyOfferedSettings(uint64_t id)
+    {
+        auto const found = m_dropped.find(id);
+        if (found == m_dropped.end() || !m_queue.Find(id)) return;
+        TouchUp const& its = found->second.settings.touch.touch;
+        auto const apply = [this, id] {
+            if (!m_running && m_queue.Find(id) && id != m_current) ShowItem(id); // so that it is a step of the photo
+            ApplyDroppedSettings(id);
+        };
+        if (m_running || SameTouch(TouchOf(id), its.Empty() ? nullptr : StateOf(its))) apply();
+        else BeforeTouchLoss({.only = id}, apply);
     }
 
     void MainWindow::ApplyDroppedSettings(uint64_t id)
@@ -298,10 +320,16 @@ namespace winrt::SRUpscale::implementation
             (int8Model && !r.engineInt8.empty() && r.engineInt8 != (s.int8Fused ? "fused" : "dequant")))
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
+        // The strokes and sliders of Touch-up. Colored by another signal, or not at all: the picture made now will be another one.
+        std::wstring const touchNote = RestoreTouch(id, d);
+        TouchStatePtr const touchNow = TouchOf(id);
+        Adapters::Entry const* const strokesBy = touchNow && touchNow->wishes ? StrokeSignal(touchNow) : nullptr;
+        bool const sameStrokes = !touchNow || !touchNow->wishes || (strokesBy ? strokesBy->info.id : std::string()) == r.touch.signal;
+
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() && colorOther.empty() ? JobKeyBase(id, Ctx().settings.options) : std::wstring();
+            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes ? JobKey(id) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -313,7 +341,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + colorOther + toneNote + toneOther + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + touchNote + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + colorOther + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))
@@ -333,18 +361,24 @@ namespace winrt::SRUpscale::implementation
                                                  MessageBar().IsOpen(false);
                                              }});
         }
-        ShowMessageActions(hstring(text), modelNote.empty() && methodNote.empty() && colorNote.empty() && toneNote.empty() && !noFidelity ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
+        ShowMessageActions(hstring(text), touchNote.empty() && modelNote.empty() && methodNote.empty() && colorNote.empty() && toneNote.empty() && !noFidelity ? InfoBarSeverity::Success : InfoBarSeverity::Warning, std::move(actions));
     }
 
     void MainWindow::UndoRestore()
     {
         if (!m_restoreUndo || m_running) return;
+        UndoRestoredTouch(); // first: a step with the settings before it as they are now
         ApplyStep(*std::exchange(m_restoreUndo, std::nullopt));
         MessageBar().IsOpen(false);
     }
 
     // The dropped result becomes an ordinary source picture, to be upscaled again on purpose.
     void MainWindow::UseAsSource(uint64_t id)
+    {
+        BeforeTouchLoss({.only = id}, [this, id] { SourceIs(id); });
+    }
+
+    void MainWindow::SourceIs(uint64_t id)
     {
         auto found = m_dropped.find(id);
         if (found == m_dropped.end()) return;

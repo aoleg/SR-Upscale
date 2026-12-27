@@ -1376,7 +1376,9 @@ typedef struct srup_image_write_options {
        metadata source or it has no XMP; with no metadata source the file still carries the record. A JPEG holds
        its packet in one APP1 segment: when the merged packet does not fit, the source's packet padding is dropped,
        and if it still does not fit, the record goes into extended XMP, in APP1 segments of its own (see
-       srup_image_read_record). In any type a record of more than 16 MiB is SRUP_E_UNSUPPORTED_SETTING. */
+       srup_image_read_record). Only when the source's packet, without its padding, leaves no room for the name of that
+       (some 300 bytes) is it left out and the record kept (EXIF is unaffected). In any type a record of more than
+       16 MiB is SRUP_E_UNSUPPORTED_SETTING. */
     const srup_record* record;
     /* Copy this source's metadata; NULL = none. PNG: as srup_png_write. JPEG and WebP: the EXIF block and the XMP
        packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail; a record

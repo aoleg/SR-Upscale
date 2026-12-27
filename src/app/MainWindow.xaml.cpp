@@ -81,10 +81,11 @@ namespace winrt::SRUpscale::implementation
             presenter.PreferredMinimumWidth(kLeastWindow);
             presenter.PreferredMinimumHeight(600);
         }
-        m_closingToken = m_appWindow.Closing([this](auto const&, auto const&) {
+        m_closingToken = m_appWindow.Closing([this](auto const&, Microsoft::UI::Windowing::AppWindowClosingEventArgs const& e) {
             EndEdits();
             RememberPlacement();
             Ctx().Save();
+            if (!MayClose()) e.Cancel(true);
         });
         EmptyHint().Text(Str(L"EmptyHintText"));
         m_extensions = DecodableExtensions();

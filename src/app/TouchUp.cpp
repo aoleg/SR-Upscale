@@ -202,6 +202,7 @@ namespace srup_app
         std::vector<uint8_t> bytes;
         PutAction(bytes, a);
         a.hash = Hash(bytes);
+        a.bytes = static_cast<uint32_t>(bytes.size());
         return std::make_shared<TouchAction const>(std::move(a));
     }
 
@@ -250,18 +251,23 @@ namespace srup_app
 
     namespace
     {
-        bool Counted(TouchAction const& a, size_t& fills, size_t& points) // false: too many
+        struct Count
         {
-            points += a.points->size();
-            fills += a.tool == TouchTool::Fill;
-            return points <= kMostTouchPoints && fills <= kMostTouchFills;
-        }
+            size_t fills = 0, points = 0, bytes = 0;
+            bool Add(TouchAction const& a) // false: too many
+            {
+                points += a.points->size();
+                fills += a.tool == TouchTool::Fill;
+                bytes += a.bytes;
+                return points <= kMostTouchPoints && fills <= kMostTouchFills && bytes <= kMostTouchBytes;
+            }
+        };
     }
 
     bool FitsRecord(std::vector<TouchActionPtr> const& actions)
     {
-        size_t fills = 0, points = 0;
-        return actions.size() <= kMostTouchActions && std::all_of(actions.begin(), actions.end(), [&](TouchActionPtr const& a) { return Counted(*a, fills, points); });
+        Count count;
+        return actions.size() <= kMostTouchActions && std::all_of(actions.begin(), actions.end(), [&](TouchActionPtr const& a) { return count.Add(*a); });
     }
 
     std::vector<uint8_t> ActionBytes(std::vector<TouchActionPtr> const& actions)
@@ -279,11 +285,11 @@ namespace srup_app
         uint64_t n = 0;
         if (!in.Byte(version, kBytesVersion) || version != kBytesVersion || !in.Number(n, kMostTouchActions)) return false;
         std::vector<TouchActionPtr> actions;
-        size_t fills = 0, points = 0;
+        Count so_far;
         for (uint64_t i = 0; i < n; ++i)
         {
             TouchActionPtr a = ReadAction(in);
-            if (!a || !Counted(*a, fills, points)) return false;
+            if (!a || !so_far.Add(*a)) return false;
             actions.push_back(std::move(a));
         }
         if (in.Left() != 0) return false;
