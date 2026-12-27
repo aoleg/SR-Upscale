@@ -46,8 +46,13 @@ namespace winrt::SRUpscale::implementation
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
-        void TouchColorChosen(bool moving) override
+        void TouchColorChosen(bool moving, bool other) override
         {
+            if (moving && other && TouchValues().hold) // both sliders give the step the same name, and each drag is to be one of its own
+            {
+                w.SettleSteps();
+                w.m_heldSlider = StepName::None;
+            }
             HeldChange change;
             change.color = {TouchValues().color.hint.a, TouchValues().color.hint.b};
             w.HoldTouch(std::move(change), moving ? StepName::HeldColor : StepName::None);

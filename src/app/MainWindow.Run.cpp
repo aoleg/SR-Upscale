@@ -1985,7 +1985,9 @@ namespace winrt::SRUpscale::implementation
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         bool const colorized = post.color.Colors() && post.color.colorize;
         bool const redrawn = Painted(w) && RedrawsPhoto(w.painted->info), neutral = redrawn && MakesBlackAndWhite(w.painted->info);
-        if (neutral) knownBw = 1;
+        // With Saturation at -100 the photo went in without any color, whatever the file has.
+        bool const unsaturated = w.touch && w.touch->touch.tones.saturation == -100 && w.touchPicture && !w.touchPicture->color && !post.color.Colors();
+        if (neutral || unsaturated) knownBw = 1;
         bool const recolored = Painted(w) && !redrawn && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),

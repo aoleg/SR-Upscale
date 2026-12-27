@@ -119,6 +119,7 @@ namespace winrt::SRUpscale::implementation
         SRUpscale::ColorDialog m_picker{nullptr}; // while it is open, and while it waits for the eyedropper
         bool m_pickerWaits = false;
         int32_t m_menuOwn = -1;  // the color that the menu is open for
+        int32_t m_shadeSlider = -1; // of the two sliders for the color the one that moved last: 1 brightness, 0 saturation
         int32_t m_ownClicked = -1; // the one that was clicked last, for a double-click, and when, in GetTickCount64
         uint64_t m_ownClickedAt = 0;
         bool m_setting = false;  // the panel itself sets sliders and boxes

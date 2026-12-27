@@ -286,6 +286,7 @@ namespace srup_app
         line("area", std::to_string(p.area));
         line("colors_open", yes(p.colorsOpen));
         line("whole_open", yes(p.wholeOpen));
+        line("picker_hsl", yes(p.pickerHsl));
         return o;
     }
 
@@ -341,6 +342,7 @@ namespace srup_app
         else if (key == "area") number(p.area, 0, 2);
         else if (key == "colors_open") yes(p.colorsOpen);
         else if (key == "whole_open") yes(p.wholeOpen);
+        else if (key == "picker_hsl") yes(p.pickerHsl);
         else return false;
         return true;
     }

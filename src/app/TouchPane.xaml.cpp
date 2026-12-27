@@ -261,7 +261,8 @@ namespace winrt::SRUpscale::implementation
             m_pickerWaits = false; // first: ChooseTool takes it for left otherwise
             ChooseTool(m_before, false);
             if (color) get_self<ColorDialog>(m_picker)->Take(*color);
-            ShowPicker();
+            // Once the click is over: the viewer takes the focus with it, and the dialog is to have it then.
+            DispatcherQueue().TryEnqueue([strong = get_strong()] { strong->ShowPicker(); });
         }
         else if (color) TakeColor(PanelColorOf(*color), true);
         else if (m_tool == ViewTool::Pick) ChooseTool(m_before, false);
@@ -283,18 +284,18 @@ namespace winrt::SRUpscale::implementation
 
     bool TouchPane::TakeTypedValue()
     {
-        auto const root = XamlRoot();
-        auto const focused = root ? Input::FocusManager::GetFocusedElement(root).try_as<TextBox>() : nullptr;
-        if (!focused) return false;
+        // Not only the box with the focus: with a click on another photo in the list the focus is gone already, and the box hears of it later.
+        bool taken = false;
         for (NumberBox const& box : Boxes())
         {
-            if (PartOf(box, L"InputBox") != focused) continue;
-            hstring const typed = focused.Text();
-            if (typed == box.Text()) return false;
+            auto const input = PartOf(box, L"InputBox").try_as<TextBox>(); // none in a group that was never open
+            if (!input) continue;
+            hstring const typed = input.Text();
+            if (typed == box.Text()) continue;
             box.Text(typed); // reads it as Enter does, and ValueChanged comes at once
-            return true;
+            taken = true;
         }
-        return false;
+        return taken;
     }
 
     bool TouchPane::RightClickAt(Windows::Foundation::Point at) { return IsEnabled() && m_ownMenu->Answer(at); }
@@ -505,7 +506,8 @@ namespace winrt::SRUpscale::implementation
         TouchPanel& v = m_host->TouchValues();
         if (!(brightness ? v.SetBrightness(n) : v.SetSaturation(n))) return;
         ShowColors();
-        m_host->TouchColorChosen(moving);
+        bool const other = std::exchange(m_shadeSlider, int32_t(brightness)) != int32_t(brightness);
+        m_host->TouchColorChosen(moving, other);
         m_host->SaveTouchValues();
     }
 
@@ -541,7 +543,7 @@ namespace winrt::SRUpscale::implementation
         v.Choose(color);
         ShowColors();                                                 // also for the same one: the click has taken the mark off
         if (m_tool == ViewTool::Pick) ChooseTool(m_before, byPointer); // there is a color now, wherever it came from
-        m_host->TouchColorChosen(false);
+        m_host->TouchColorChosen(false, false);
         if (another) m_host->SaveTouchValues();
     }
 
@@ -577,6 +579,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_host) return;
         m_host->TouchValues().own.clear();
+        TouchAddColorButton().Focus(FocusState::Programmatic); // as in RemoveOwn
         ShowColors();
         m_host->SaveTouchValues();
     }
@@ -616,10 +619,10 @@ namespace winrt::SRUpscale::implementation
 
     void TouchPane::OpenPicker(PanelColor const& from)
     {
-        LeaveEyedropper();
-        if (m_picker) return; // it is open
+        if (m_pickerWaits) return PickedColor({}); // it comes back with the color that was mixed in it, as with Esc
+        if (m_picker) return;                      // it is open
         m_picker = SRUpscale::ColorDialog();
-        get_self<ColorDialog>(m_picker)->Start(PanelColor(from));
+        get_self<ColorDialog>(m_picker)->Start(PanelColor(from), m_host->TouchValues().pickerHsl);
         ShowPicker();
     }
 
@@ -638,6 +641,7 @@ namespace winrt::SRUpscale::implementation
         catch (hresult_error const&) // another dialog is open
         {
         }
+        if (bool const hsl = dialog->Hsl(); std::exchange(m_host->TouchValues().pickerHsl, hsl) != hsl) m_host->SaveTouchValues();
         using Asked = ColorDialog::Asked;
         Asked const asked = dialog->Answer();
         if (asked == Asked::Pick && IsEnabled())

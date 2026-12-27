@@ -56,9 +56,10 @@ namespace winrt::SRUpscale::implementation
 
     std::array<NumberBox, 3> ColorDialog::Boxes() { return {ColorPart1Box(), ColorPart2Box(), ColorPart3Box()}; }
 
-    void ColorDialog::Start(PanelColor const& from)
+    void ColorDialog::Start(PanelColor const& from, bool hsl)
     {
         m_mix = ColorMix(from);
+        ColorModeCombo().SelectedIndex(hsl ? 1 : 0);
         ShowColor(Part::None);
     }
 
@@ -136,11 +137,13 @@ namespace winrt::SRUpscale::implementation
     {
         hstring const text = ColorHexBox().Text();
         if (m_hexShown && *m_hexShown == text) return;
+        if (m_hexShown) m_hexFrom = m_mix;
         m_hexShown.reset();
         auto const color = ParseHex(text);
         IsPrimaryButtonEnabled(color.has_value());
         IsSecondaryButtonEnabled(color.has_value());
         if (!color) return;
+        m_mix = m_hexFrom; // a gray keeps the hue of that one
         m_mix.SetRgb(*color);
         ShowColor(Part::Hex);
     }
@@ -162,6 +165,8 @@ namespace winrt::SRUpscale::implementation
             int32_t const n = int32_t(std::lround(std::clamp(e.NewValue(), box.Minimum(), box.Maximum())));
             if (Hsl()) m_mix.SetHslPart(which, n);
             else m_mix.SetRgbPart(which, n);
+            IsPrimaryButtonEnabled(true); // a color again, also after a hex value that was none: Enter asks at once
+            IsSecondaryButtonEnabled(true);
         }
         // The box finishes its own update first. Not a number, or nothing: the one before comes back.
         DispatcherQueue().TryEnqueue([weak = get_weak()] {

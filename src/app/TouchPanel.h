@@ -75,6 +75,7 @@ namespace srup_app
         int32_t toneFeather = 70, toneStrength = 30; // Dodge, Burn
         int32_t area = 1;                            // Fill: 0 small, 1 medium, 2 large
         bool colorsOpen = true, wholeOpen = true; // the two groups
+        bool pickerHsl = false;                   // the numbers in the color picker: hue, saturation and lightness, else red, green and blue
         bool operator==(TouchPanel const&) const = default;
 
         void Normalize();

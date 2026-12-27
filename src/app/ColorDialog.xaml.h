@@ -14,7 +14,8 @@ namespace winrt::SRUpscale::implementation
         ColorDialog() {}
         void InitializeComponent();
 
-        void Start(srup_app::PanelColor const& from);
+        void Start(srup_app::PanelColor const& from, bool hsl); // hsl: the three numbers are hue, saturation and lightness
+        bool Hsl() { return ColorModeCombo().SelectedIndex() == 1; }
         void Take(srup_app::Rgb8 color); // from the eyedropper
         srup_app::PanelColor Color() const { return m_mix.Color(); }
 
@@ -40,7 +41,6 @@ namespace winrt::SRUpscale::implementation
     private:
         enum class Part { None, Field, Brightness, Hex }; // the one that is being used: it is right already
         std::array<Microsoft::UI::Xaml::Controls::NumberBox, 3> Boxes();
-        bool Hsl() { return ColorModeCombo().SelectedIndex() == 1; }
         void OnFieldChanged();
         void ShowColor(Part used);
         void ShowParts();
@@ -48,6 +48,7 @@ namespace winrt::SRUpscale::implementation
         void TakeTyped(Microsoft::UI::Xaml::Controls::TextBox const& focused);
 
         srup_app::ColorMix m_mix;
+        srup_app::ColorMix m_hexFrom; // the color before the user began to type in the text box: "#808" on the way to "#808080" is a color, too
         Asked m_asked = Asked::Nothing;
         bool m_setting = true;                 // the dialog itself sets its controls; also while its XAML loads
         std::optional<winrt::hstring> m_hexShown; // what it has put into the text box, until the user changes it: the event may come later

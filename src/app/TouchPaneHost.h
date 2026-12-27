@@ -26,7 +26,8 @@ namespace srup_app
         virtual void TouchToolChanged(ViewTool tool, bool byPointer) = 0;
         virtual void TouchBrushChanged() = 0; // Size or Feather: the ring follows
         // One of these three was chosen: with TouchValues().hold it goes to what was painted last, too.
-        virtual void TouchColorChosen(bool moving) = 0; // TouchValues().color, also when it was that one already; moving: by a slider, for each move of it
+        // TouchValues().color, also when it was that one already. moving: by a slider, for each move of it; other: by another one than the last time.
+        virtual void TouchColorChosen(bool moving, bool other) = 0;
         virtual void TouchStrengthChanged() = 0; // of the hint color; called for each move of the slider
         virtual void TouchAreaChanged() = 0;     // of Fill
         virtual void TouchFillDownload() = 0; // the selection model is wanted
