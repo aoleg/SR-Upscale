@@ -191,6 +191,7 @@
     <ClInclude Include="ObjectFinder.h" />
     <ClInclude Include="FillGrow.h" />
     <ClInclude Include="LayBack.h" />
+    <ClInclude Include="Redraw.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
@@ -324,6 +325,7 @@
     <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillGrow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="LayBack.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Redraw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

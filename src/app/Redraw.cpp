@@ -1,0 +1,538 @@
+#include "Redraw.h"
+
+#include "Buckets.h" // PillowResize
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
+
+namespace srup_app
+{
+    namespace
+    {
+        constexpr double kPi = 3.14159265358979323846;
+
+        int64_t Area(PixelRect const& r) { return int64_t(r.w) * r.h; }
+        PixelRect Common(PixelRect const& a, PixelRect const& b)
+        {
+            int32_t const x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
+            int32_t const x1 = std::min(a.x + a.w, b.x + b.w), y1 = std::min(a.y + a.h, b.y + b.h);
+            return x0 < x1 && y0 < y1 ? PixelRect{x0, y0, x1 - x0, y1 - y0} : PixelRect{};
+        }
+
+        // The mask cut to where it has something.
+        RedrawMask Tight(RedrawMask&& m)
+        {
+            int32_t x0 = m.at.w, y0 = m.at.h, x1 = 0, y1 = 0;
+            for (int32_t y = 0; y < m.at.h; ++y)
+            {
+                float const* const row = m.weight.data() + size_t(y) * m.at.w;
+                for (int32_t x = 0; x < m.at.w; ++x)
+                    if (row[x] > 0) x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = y + 1;
+            }
+            if (x0 >= x1) return {};
+            if (x0 == 0 && y0 == 0 && x1 == m.at.w && y1 == m.at.h) return std::move(m);
+            RedrawMask out;
+            out.at = {m.at.x + x0, m.at.y + y0, x1 - x0, y1 - y0};
+            out.weight.reserve(size_t(out.at.w) * out.at.h);
+            for (int32_t y = y0; y < y1; ++y)
+            {
+                auto const row = m.weight.begin() + ptrdiff_t(y) * m.at.w;
+                out.weight.insert(out.weight.end(), row + x0, row + x1);
+            }
+            return out;
+        }
+    }
+
+    RedrawSteps StepsOf(RedrawMethod method)
+    {
+        switch (method)
+        {
+        case RedrawMethod::Clean: return {false, 1, 2};
+        case RedrawMethod::Blurred: return {true, 1, 1};
+        default: return {false, 2, 1};
+        }
+    }
+
+    // ---- which parts of the photo ----------------------------------------------------------------------------------
+
+    RedrawMask MaskOf(TouchAction const& stroke, std::vector<TouchActionPtr> const& later, TouchPlace const& place)
+    {
+        TouchAction shape;
+        shape.tool = TouchTool::Brush; // whose weight is the shape of the stroke
+        shape.strength = 100;
+        shape.feather = stroke.feather;
+        shape.radius = stroke.radius;
+        shape.points = stroke.points;
+        std::vector<TouchActionPtr> actions{MakeAction(std::move(shape))};
+        if (!actions[0]) return {};
+        for (TouchActionPtr const& a : later)
+            if (a->tool == TouchTool::Eraser) actions.push_back(a);
+        TouchLayers layers;
+        layers.Set(actions, place);
+        std::vector<TouchLayers::Block> const blocks = layers.Blocks();
+        int32_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = 0, y1 = 0;
+        for (auto const& b : blocks)
+            if (b.color) x0 = std::min(x0, b.at.x), y0 = std::min(y0, b.at.y), x1 = std::max(x1, b.at.x + b.at.w), y1 = std::max(y1, b.at.y + b.at.h);
+        if (x0 >= x1) return {};
+        RedrawMask m;
+        m.at = {x0, y0, x1 - x0, y1 - y0};
+        m.weight.assign(size_t(m.at.w) * m.at.h, 0.0f);
+        for (auto const& b : blocks)
+        {
+            if (!b.color) continue;
+            for (int32_t y = 0; y < b.at.h; ++y)
+            {
+                float const* s = b.color + size_t(y) * b.at.w * 3 + 2;
+                float* const d = m.weight.data() + size_t(b.at.y - y0 + y) * m.at.w + (b.at.x - x0);
+                for (int32_t x = 0; x < b.at.w; ++x, s += 3) d[x] = std::clamp(*s, 0.0f, 1.0f);
+            }
+        }
+        return Tight(std::move(m));
+    }
+
+    void GiveWay(RedrawMask& below, RedrawMask const& above)
+    {
+        PixelRect const both = below.Empty() || above.Empty() ? PixelRect{} : Common(below.at, above.at);
+        if (both.w == 0) return;
+        for (int32_t y = both.y; y < both.y + both.h; ++y)
+        {
+            float* const d = below.weight.data() + size_t(y - below.at.y) * below.at.w + (both.x - below.at.x);
+            float const* const s = above.weight.data() + size_t(y - above.at.y) * above.at.w + (both.x - above.at.x);
+            for (int32_t x = 0; x < both.w; ++x) d[x] *= 1 - s[x];
+        }
+        below = Tight(std::move(below));
+    }
+
+    PixelRect CutFor(PixelRect const& place, PixelSize input)
+    {
+        auto const side = [](int32_t from, int32_t n, int32_t most, int32_t& start, int32_t& length) {
+            int32_t a = std::max(0, from - kRedrawMargin), b = std::min(most, from + n + kRedrawMargin);
+            int32_t const least = std::min(kRedrawCut, most);
+            if (b - a < least)
+            {
+                a = std::clamp(from + n / 2 - least / 2, 0, most - least);
+                b = a + least;
+            }
+            start = a, length = b - a;
+        };
+        PixelRect r;
+        side(place.x, place.w, int32_t(input.w), r.x, r.w);
+        side(place.y, place.h, int32_t(input.h), r.y, r.h);
+        return r;
+    }
+
+    namespace
+    {
+        // A place is divided along lines between cells. Around a line one part goes over into the other, a cell to either side.
+        constexpr int32_t kCell = 8;
+        constexpr double kWorth = 0.75; // two cut-outs instead of one, when they are so much less to compute
+
+        struct Line
+        {
+            bool down = false;  // the line lies across: what is above it and what is below it
+            int32_t at = 0;     // in pixels of the mask
+            bool after = false; // this part is the one after it
+            float Share(int32_t x, int32_t y) const
+            {
+                float const t = std::clamp((float(down ? y : x) + 0.5f - float(at - kCell)) / (2 * kCell), 0.0f, 1.0f);
+                return after ? t : 1 - t;
+            }
+        };
+        struct Cells // of the mask: which have anything
+        {
+            int32_t w = 0, h = 0;
+            std::vector<uint8_t> any;
+            bool At(int32_t x, int32_t y) const { return any[size_t(y) * w + x] != 0; }
+        };
+        struct Box // in cells
+        {
+            int32_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = 0, y1 = 0;
+            bool Empty() const { return x0 >= x1; }
+            void Add(Box const& b) { x0 = std::min(x0, b.x0), y0 = std::min(y0, b.y0), x1 = std::max(x1, b.x1), y1 = std::max(y1, b.y1); }
+        };
+
+        class Divider
+        {
+        public:
+            Divider(RedrawMask const& mask, PixelSize input) : m_mask(mask), m_input(input)
+            {
+                m_cells.w = (mask.at.w + kCell - 1) / kCell;
+                m_cells.h = (mask.at.h + kCell - 1) / kCell;
+                m_cells.any.assign(size_t(m_cells.w) * m_cells.h, 0);
+                for (int32_t y = 0; y < mask.at.h; ++y)
+                    for (int32_t x = 0; x < mask.at.w; ++x)
+                        if (mask.weight[size_t(y) * mask.at.w + x] > 0) m_cells.any[size_t(y / kCell) * m_cells.w + x / kCell] = 1;
+            }
+            // false: more than kRedrawMostPixels in all
+            bool Divide(Box in, std::vector<Line> const& lines, std::vector<RedrawPart>& out)
+            {
+                // Of each column, and of each row, what is in it; then of all before a line, and of all after it.
+                std::vector<Box> columns(size_t(in.x1 - in.x0)), rows(size_t(in.y1 - in.y0));
+                for (int32_t y = in.y0; y < in.y1; ++y)
+                    for (int32_t x = in.x0; x < in.x1; ++x)
+                        if (m_cells.At(x, y)) columns[size_t(x - in.x0)].Add({x, y, x + 1, y + 1}), rows[size_t(y - in.y0)].Add({x, y, x + 1, y + 1});
+                Box all;
+                for (Box const& b : columns) all.Add(b);
+                if (all.Empty()) return true;
+                PixelRect const cut = CutFor(Pixels(all), m_input);
+                bool const must = cut.w > kRedrawMostCut || cut.h > kRedrawMostCut;
+                double best = must ? 1e300 : kWorth * double(Area(cut));
+                Box first, second;
+                Line line;
+                bool divided = false;
+                for (bool const down : {false, true})
+                {
+                    if (must && (down ? cut.h : cut.w) <= kRedrawMostCut) continue;
+                    std::vector<Box> const& strips = down ? rows : columns;
+                    int32_t const n = int32_t(strips.size());
+                    std::vector<Box> before(strips.size()), after(strips.size()); // up to and with this one
+                    for (int32_t i = 0; i < n; ++i) before[size_t(i)] = strips[size_t(i)], before[size_t(i)].Add(i ? before[size_t(i - 1)] : Box{});
+                    for (int32_t i = n; i-- > 0;) after[size_t(i)] = strips[size_t(i)], after[size_t(i)].Add(i + 1 < n ? after[size_t(i + 1)] : Box{});
+                    for (int32_t i = 2; i + 2 <= n; ++i) // the line before strip i: each part goes one strip further
+                    {
+                        Box const &a = before[size_t(i)], &b = after[size_t(i - 1)];
+                        if (a.Empty() || b.Empty()) continue;
+                        double const cost = double(Area(CutFor(Pixels(a), m_input))) + double(Area(CutFor(Pixels(b), m_input)));
+                        if (cost >= best) continue;
+                        best = cost, first = a, second = b, divided = true;
+                        line = {down, ((down ? in.y0 : in.x0) + i) * kCell, false};
+                    }
+                }
+                if (!divided) return Put(all, lines, out);
+                std::vector<Line> with = lines;
+                with.push_back(line);
+                if (!Divide(first, with, out)) return false;
+                with.back().after = true;
+                return Divide(second, with, out);
+            }
+            Box All() const { return {0, 0, m_cells.w, m_cells.h}; }
+
+        private:
+            PixelRect Pixels(Box const& b) const
+            {
+                int32_t const x1 = std::min(b.x1 * kCell, m_mask.at.w), y1 = std::min(b.y1 * kCell, m_mask.at.h);
+                return {m_mask.at.x + b.x0 * kCell, m_mask.at.y + b.y0 * kCell, x1 - b.x0 * kCell, y1 - b.y0 * kCell};
+            }
+            bool Put(Box const& in, std::vector<Line> const& lines, std::vector<RedrawPart>& out)
+            {
+                RedrawMask m;
+                m.at = Pixels(in);
+                m.weight.resize(size_t(m.at.w) * m.at.h);
+                int32_t const left = m.at.x - m_mask.at.x, top = m.at.y - m_mask.at.y;
+                for (int32_t y = 0; y < m.at.h; ++y)
+                    for (int32_t x = 0; x < m.at.w; ++x)
+                    {
+                        float w = m_mask.weight[size_t(top + y) * m_mask.at.w + left + x];
+                        for (Line const& l : lines) w *= l.Share(left + x, top + y);
+                        m.weight[size_t(y) * m.at.w + x] = w;
+                    }
+                m = Tight(std::move(m));
+                if (m.Empty()) return true;
+                PixelRect const cut = CutFor(m.at, m_input);
+                m_pixels += Area(cut);
+                out.push_back({cut, std::move(m)});
+                return m_pixels <= kRedrawMostPixels;
+            }
+            RedrawMask const& m_mask;
+            PixelSize m_input;
+            Cells m_cells;
+            int64_t m_pixels = 0;
+        };
+    }
+
+    std::vector<RedrawPart> PartsOf(RedrawMask const& mask, PixelSize input, bool* tooLarge)
+    {
+        if (tooLarge) *tooLarge = false;
+        std::vector<RedrawPart> parts;
+        if (mask.Empty()) return parts;
+        Divider divider(mask, input);
+        if (divider.Divide(divider.All(), {}, parts)) return parts;
+        if (tooLarge) *tooLarge = true;
+        return {};
+    }
+
+    PixelRect MovedCut(PixelRect const& cut, PixelRect const& place, int32_t attempt, PixelSize input)
+    {
+        // By how much, one try after another; then the same again with a wider picture around it. (By 8 both ways the model sees the same again.)
+        static constexpr int32_t kMoves[][2] = {{0, 0}, {5, 3}, {-3, 6}, {-6, -4}, {4, -7}, {7, 1}, {-7, 5}, {1, -5}};
+        constexpr int32_t kCount = int32_t(std::size(kMoves));
+        if (attempt <= 0) return cut;
+        int32_t const wider = 5 * (attempt / kCount);
+        auto const side = [&](int32_t start, int32_t length, int32_t from, int32_t n, int32_t by, int32_t most, int32_t& s, int32_t& l) {
+            int32_t a = start + by - wider, b = start + length + by + wider;
+            a = std::clamp(std::min(a, from), 0, most); // the place stays in it, and so the cut-out grows where it cannot move
+            b = std::clamp(std::max(b, from + n), 0, most);
+            s = a, l = b - a;
+        };
+        int32_t const* const move = kMoves[attempt % kCount];
+        PixelRect r;
+        side(cut.x, cut.w, place.x, place.w, move[0], int32_t(input.w), r.x, r.w);
+        side(cut.y, cut.h, place.y, place.h, move[1], int32_t(input.h), r.y, r.h);
+        return r;
+    }
+
+    int32_t AttemptOf(std::vector<RedrawStroke> const& strokes, size_t index)
+    {
+        RedrawStroke const& s = strokes[index];
+        int32_t n = 0;
+        for (size_t i = 0; i < index; ++i)
+            if (strokes[i].method == s.method && 2 * Area(Common(strokes[i].at, s.at)) > std::min(Area(strokes[i].at), Area(s.at))) ++n;
+        return n;
+    }
+
+    // ---- the pixels ------------------------------------------------------------------------------------------------
+
+    std::vector<uint8_t> CutOut(uint8_t const* rgb, PixelSize size, PixelRect const& cut, int32_t by)
+    {
+        size_t const stride = size_t(size.w) * 3;
+        if (by > 1)
+            return PillowResize(rgb, int32_t(size.w), int32_t(size.h), stride, 3, {double(cut.x), double(cut.y), double(cut.x + cut.w), double(cut.y + cut.h)},
+                                cut.w * by, cut.h * by, PillowFilter::Bicubic);
+        std::vector<uint8_t> out;
+        out.reserve(size_t(cut.w) * cut.h * 3);
+        for (int32_t y = 0; y < cut.h; ++y)
+        {
+            uint8_t const* const s = rgb + size_t(cut.y + y) * stride + size_t(cut.x) * 3;
+            out.insert(out.end(), s, s + size_t(cut.w) * 3);
+        }
+        return out;
+    }
+
+    int32_t ReduceReach(int32_t by) { return by > 1 ? 3 * by : 0; }
+
+    void ReduceRows(FloatImage const& rows, int32_t top, int32_t height, int32_t by, int32_t y0, int32_t y1, FloatImage& out)
+    {
+        // The pixels that one of the smaller picture is made of, from `first` on; those outside do not count.
+        struct Taps
+        {
+            int32_t first;
+            std::vector<float> weight;
+        };
+        auto const taps = [by](int32_t at, int32_t size) {
+            Taps t{at, {1.0f}};
+            if (by <= 1) return t;
+            double const middle = (at + 0.5) * by, reach = 3.0 * by;
+            t.first = std::max(0, int32_t(std::floor(middle - reach + 0.5)));
+            int32_t const last = std::min(size, int32_t(std::floor(middle + reach + 0.5)));
+            std::vector<double> w;
+            double sum = 0;
+            for (int32_t i = t.first; i < last; ++i)
+            {
+                double const x = kPi * (i + 0.5 - middle) / by;
+                sum += w.emplace_back(std::fabs(x) < 1e-9 ? 1.0 : 3 * std::sin(x) * std::sin(x / 3) / (x * x));
+            }
+            t.weight.clear();
+            for (double const v : w) t.weight.push_back(float(v / sum));
+            return t;
+        };
+        std::vector<Taps> across;
+        for (int32_t x = 0; x < out.w; ++x) across.push_back(taps(x, rows.w));
+        ParallelFor(y1 - y0, [&](int32_t from, int32_t until) {
+            std::vector<float> line(size_t(rows.w) * 3);
+            for (int32_t y = y0 + from; y < y0 + until; ++y)
+            {
+                Taps const down = taps(y, height);
+                std::fill(line.begin(), line.end(), 0.0f);
+                for (size_t i = 0; i < down.weight.size(); ++i)
+                {
+                    float const* const s = rows.Row(down.first + int32_t(i) - top);
+                    float const k = down.weight[i];
+                    for (size_t x = 0; x < line.size(); ++x) line[x] += k * std::clamp(s[x], 0.0f, 1.0f);
+                }
+                float* d = out.Row(y);
+                for (Taps const& t : across)
+                {
+                    float sum[3]{};
+                    float const* s = line.data() + size_t(t.first) * 3;
+                    for (float const k : t.weight)
+                        for (int c = 0; c < 3; ++c) sum[c] += k * *s++;
+                    for (int c = 0; c < 3; ++c) *d++ = std::clamp(sum[c], 0.0f, 1.0f);
+                }
+            }
+        });
+    }
+
+    FloatImage Reduced(FloatImage const& image, int32_t by)
+    {
+        FloatImage out;
+        out.w = image.w / by;
+        out.h = image.h / by;
+        out.px.resize(size_t(out.w) * out.h * 3);
+        ReduceRows(image, 0, image.h, by, 0, out.h, out);
+        return out;
+    }
+
+    // ---- soft drawings ---------------------------------------------------------------------------------------------
+
+    double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight)
+    {
+        PixelRect const in = Common(at, {0, 0, image.w, image.h});
+        if (in.w == 0) return 0;
+        constexpr double kSigma = 1.5;
+        constexpr int32_t kReach = 6; // four sigma
+        float k[2 * kReach + 1];
+        double sum = 0;
+        for (int32_t i = -kReach; i <= kReach; ++i) sum += std::exp(-0.5 * i * i / (kSigma * kSigma));
+        for (int32_t i = -kReach; i <= kReach; ++i) k[i + kReach] = float(std::exp(-0.5 * i * i / (kSigma * kSigma)) / sum);
+        auto const mirror = [](int32_t i, int32_t n) {
+            while (i < 0 || i >= n) i = i < 0 ? -1 - i : 2 * n - 1 - i;
+            return i;
+        };
+        auto const light = [&](int32_t x, int32_t y) {
+            float const* const p = image.Row(mirror(y, image.h)) + size_t(mirror(x, image.w)) * 3;
+            return (p[0] + p[1] + p[2]) / 3;
+        };
+        // Blurred across first, for the rows that the blur down needs.
+        int32_t const rows = in.h + 2 * kReach;
+        std::vector<float> own(size_t(in.w) * rows), across(size_t(in.w) * rows);
+        ParallelFor(rows, [&](int32_t y0, int32_t y1) {
+            std::vector<float> line(size_t(in.w + 2 * kReach));
+            for (int32_t y = y0; y < y1; ++y)
+            {
+                for (int32_t x = 0; x < in.w + 2 * kReach; ++x) line[size_t(x)] = light(in.x - kReach + x, in.y - kReach + y);
+                for (int32_t x = 0; x < in.w; ++x)
+                {
+                    float v = 0;
+                    for (int32_t i = 0; i <= 2 * kReach; ++i) v += k[i] * line[size_t(x + i)];
+                    across[size_t(y) * in.w + x] = v;
+                    own[size_t(y) * in.w + x] = line[size_t(x + kReach)];
+                }
+            }
+        });
+        double n = 0, mean = 0, square = 0;
+        for (int32_t y = 0; y < in.h; ++y)
+            for (int32_t x = 0; x < in.w; ++x)
+            {
+                double const w = weight ? weight[size_t(in.y - at.y + y) * at.w + (in.x - at.x + x)] : 1.0;
+                if (w <= 0) continue;
+                float blur = 0;
+                for (int32_t i = 0; i <= 2 * kReach; ++i) blur += k[i] * across[size_t(y + i) * in.w + x];
+                double const v = own[size_t(y + kReach) * in.w + x] - blur;
+                n += w, mean += w * v, square += w * v * v;
+            }
+        if (n <= 0) return 0;
+        mean /= n;
+        return std::sqrt(std::max(0.0, square / n - mean * mean));
+    }
+
+    bool CanBeSoft(RedrawMethod method, PixelRect const& place) { return method == RedrawMethod::Faithful && std::max(place.w, place.h) <= kSoftMost; }
+
+    // ---- what is kept ----------------------------------------------------------------------------------------------
+
+    RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, bool withPlain, std::wstring const& settings)
+    {
+        constexpr int32_t kAround = 2; // so far the enlargement reads
+        int32_t const x0 = std::max(0, cut.x - kAround), y0 = std::max(0, cut.y - kAround);
+        int32_t const x1 = std::min(int32_t(size.w), cut.x + cut.w + kAround), y1 = std::min(int32_t(size.h), cut.y + cut.h + kAround);
+        RedrawKey key;
+        key.pixels = 14695981039346656037ull; // FNV-1a, and beside it a sum that is mixed in another way
+        for (int32_t y = y0; y < y1; ++y)
+        {
+            uint8_t const* p = rgb + (size_t(y) * size.w + x0) * 3;
+            for (uint8_t const* const end = p + size_t(x1 - x0) * 3; p < end; ++p)
+            {
+                key.pixels = (key.pixels ^ *p) * 1099511628211ull;
+                key.more = (key.more + *p + 1) * 0x9E3779B97F4A7C15ull;
+                key.more ^= key.more >> 29;
+            }
+        }
+        for (int32_t const v : {cut.x, cut.y, cut.w, cut.h, int32_t(size.w), int32_t(size.h), int32_t(method), scale, int32_t(withPlain)})
+            key.made += std::to_wstring(v) + L",";
+        key.made += settings;
+        return key;
+    }
+
+    RedrawnCutPtr RedrawStore::Find(RedrawKey const& key)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        auto const it = std::find_if(m_kept.rbegin(), m_kept.rend(), [&](auto const& k) { return k.first == key; });
+        if (it == m_kept.rend()) return nullptr;
+        auto found = std::move(*it);
+        m_kept.erase(std::next(it).base());
+        m_kept.push_back(std::move(found));
+        return m_kept.back().second;
+    }
+
+    void RedrawStore::Keep(RedrawKey key, RedrawnCutPtr cut)
+    {
+        if (!cut) return;
+        {
+            std::lock_guard<std::mutex> guard(m_lock);
+            std::erase_if(m_kept, [&](auto const& k) { return k.first == key; });
+            m_kept.emplace_back(std::move(key), std::move(cut));
+        }
+        Trim(kMost);
+    }
+
+    void RedrawStore::Trim(uint64_t most)
+    {
+        std::deque<std::pair<RedrawKey, RedrawnCutPtr>> gone; // given back after the lock
+        std::lock_guard<std::mutex> guard(m_lock);
+        uint64_t bytes = 0;
+        for (auto const& k : m_kept) bytes += k.second->Bytes();
+        while (!m_kept.empty() && bytes > most)
+        {
+            bytes -= m_kept.front().second->Bytes();
+            gone.push_back(std::move(m_kept.front()));
+            m_kept.pop_front();
+        }
+    }
+
+    uint64_t RedrawStore::Bytes() const
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        uint64_t bytes = 0;
+        for (auto const& k : m_kept) bytes += k.second->Bytes();
+        return bytes;
+    }
+
+    // ---- laying back -----------------------------------------------------------------------------------------------
+
+    LayMask LayMaskOf(RedrawMask const& mask, int32_t scale)
+    {
+        LayMask out;
+        out.at = {mask.at.x * scale, mask.at.y * scale, mask.at.w * scale, mask.at.h * scale};
+        auto plane = std::make_shared<std::vector<float>>(size_t(out.at.w) * out.at.h);
+        auto const at = [&](int32_t x, int32_t y) { return mask.weight[size_t(std::clamp(y, 0, mask.at.h - 1)) * mask.at.w + std::clamp(x, 0, mask.at.w - 1)]; };
+        for (int32_t y = 0; y < out.at.h; ++y)
+        {
+            float const v = (y + 0.5f) / scale - 0.5f;
+            int32_t const y0 = int32_t(std::floor(v));
+            for (int32_t x = 0; x < out.at.w; ++x)
+            {
+                if (!(at(x / scale, y / scale) > 0)) continue; // where the stroke has nothing, nothing changes: also beside its edge
+                float const u = (x + 0.5f) / scale - 0.5f;
+                int32_t const x0 = int32_t(std::floor(u));
+                float const fx = u - x0, fy = v - y0;
+                float const above = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx, below = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx;
+                (*plane)[size_t(y) * out.at.w + x] = above * (1 - fy) + below * fy;
+            }
+        }
+        out.plane = std::move(plane);
+        return out;
+    }
+
+    double LaySigma(double radius, TouchPlace const& place, int32_t scale)
+    {
+        double const by = place.region.w > 0 ? double(place.input.w) / place.region.w : 1.0; // the input's pixels for one of the photo
+        return std::max(radius / 2, 4.0) * by * scale;
+    }
+
+    FloatImage LightnessOnly(FloatImage const& redrawn, float const* normal, size_t stride)
+    {
+        FloatImage out = redrawn;
+        for (int32_t y = 0; y < out.h; ++y)
+        {
+            float* d = out.Row(y);
+            float const* s = normal + size_t(y) * stride;
+            for (int32_t x = 0; x < out.w; ++x, d += 3, s += 3)
+            {
+                float const change = 0.299f * (d[0] - s[0]) + 0.587f * (d[1] - s[1]) + 0.114f * (d[2] - s[2]);
+                for (int c = 0; c < 3; ++c) d[c] = s[c] + change;
+            }
+        }
+        return out;
+    }
+}
