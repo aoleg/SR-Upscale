@@ -78,7 +78,7 @@ namespace winrt::SRUpscale::implementation
         // A saved picture that was opened again has the faces it was made with, whatever would be found today. Of the same part of the photo, that is.
         if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces)
             if (RecordSettings const& r = made->second.settings; (r.options.twice ? 4 : r.options.scale) == scale && r.smallFaces->input == input &&
-                                                                 r.options.resize == w.options.resize && r.options.buckets == w.options.buckets)
+                                                                 r.options.resize == w.options.resize && (r.options.resize.mode != ResizeMode::Auto || r.options.buckets == w.options.buckets))
             {
                 f.search = nullptr;
                 f.scale = scale;

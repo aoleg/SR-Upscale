@@ -565,6 +565,14 @@ namespace srup_app
         }
     }
 
+    uint64_t RedrawStore::Idle() const
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        uint64_t bytes = 0;
+        for (auto const& k : m_kept) bytes += k.second.use_count() == 1 ? k.second->Bytes() : 0;
+        return bytes;
+    }
+
     uint64_t RedrawStore::Bytes() const
     {
         std::lock_guard<std::mutex> guard(m_lock);

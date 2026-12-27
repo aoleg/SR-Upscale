@@ -702,7 +702,7 @@ namespace winrt::SRUpscale::implementation
             UpdateTouchUi();
             return;
         }
-        bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
+        bool const preview = !m_running && !m_videoRunning && (PreviewUnderWay() || RedrawComes());
         bool const waited = ColoringWaited();
         if (!m_running && !m_videoRunning && m_colorings.empty() && !waited && !preview) return;
         e.Handled(true);
@@ -1897,7 +1897,7 @@ namespace winrt::SRUpscale::implementation
                             : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid) + write)}))
                                       : count;
         if (auto it = m_work.find(m_current); left <= 0 && it != m_work.end())
-            if (std::wstring const note = RedrawNote(it->second); !note.empty()) text += L". " + note;
+            if (std::wstring const note = RedrawNote(m_current, it->second); !note.empty()) text += L". " + note;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
         if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
@@ -2059,14 +2059,14 @@ namespace winrt::SRUpscale::implementation
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
-        // The faces that lie in the picture, and no others.
+        // The faces whose drawings the picture has, and how many of those are laid back.
         std::shared_ptr<RedrawLayer const> const lies = w.first ? w.secondOf : w.redrawn;
         std::optional<SmallFaces> const facesDrawn = lies ? lies->FacesDrawn() : std::nullopt;
         auto const facesFound = SmallFacesOf(id, false);
         SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string(),
-                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces));
+                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0));
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2229,6 +2229,8 @@ namespace winrt::SRUpscale::implementation
         {
             if (uncolored)
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
+            else if (e.Ok() && work != m_work.end() && work->second.faces.failed && WantsSmallFaces(id))
+                ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SmallFacesFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
             if (item && e.Ok() && item->state == ItemState::Finished)
@@ -2275,7 +2277,7 @@ namespace winrt::SRUpscale::implementation
             {
                 std::wstring missing;
                 if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
-                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off)))
+                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off || layer->For().tooLarge)))
                     missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
             }

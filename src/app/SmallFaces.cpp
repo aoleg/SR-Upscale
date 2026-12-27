@@ -26,16 +26,23 @@ namespace srup_app
                              w.y + w.h >= int32_t(photo.h) ? far : w.y + w.h - h.y1});
         }
 
-        // The heads from `from` on, each into the window in which it lies deepest; those that lie wholly in none are left out.
+        // The window in which a head lies deepest, of those in `of` (nullptr: of all). As many as there are: it lies wholly in none.
+        size_t DeepestIn(SmallFaces const& faces, HeadBox const& h, std::vector<bool> const* of)
+        {
+            size_t best = faces.windows.size();
+            double depth = 0;
+            for (size_t i = 0; i < faces.windows.size(); ++i)
+                if ((!of || (i < of->size() && (*of)[i])) && LiesIn(h, faces.windows[i].at, faces.input))
+                    if (double const d = Depth(h, faces.windows[i].at, faces.input); best == faces.windows.size() || d > depth) best = i, depth = d;
+            return best;
+        }
+
+        // More heads, each into the window in which it lies deepest; those that lie wholly in none are left out.
         void Settle(SmallFaces& faces, std::vector<HeadBox> const& more)
         {
             for (HeadBox const& h : more)
             {
-                size_t best = faces.windows.size();
-                double depth = 0;
-                for (size_t i = 0; i < faces.windows.size(); ++i)
-                    if (LiesIn(h, faces.windows[i].at, faces.input))
-                        if (double const d = Depth(h, faces.windows[i].at, faces.input); best == faces.windows.size() || d > depth) best = i, depth = d;
+                size_t const best = DeepestIn(faces, h, nullptr);
                 if (best == faces.windows.size()) continue;
                 faces.windows[best].heads.push_back(uint32_t(faces.heads.size()));
                 faces.heads.push_back(h);
@@ -76,6 +83,26 @@ namespace srup_app
         Settle(faces, heads);
         faces.searched = true;
         return faces;
+    }
+
+    std::optional<SmallFaces> Settled(SmallFaces const& faces, std::vector<bool> const& laid)
+    {
+        std::optional<SmallFaces> out;
+        for (size_t i = 0; i < faces.windows.size(); ++i)
+        {
+            if (i >= laid.size() || laid[i]) continue;
+            for (uint32_t const head : faces.windows[i].heads)
+            {
+                if (head < faces.first) continue; // the windows were chosen for these
+                size_t const best = DeepestIn(faces, faces.heads[head], &laid);
+                if (best == faces.windows.size()) continue;
+                if (!out) out = faces;
+                std::erase(out->windows[i].heads, head);
+                auto& heads = out->windows[best].heads;
+                heads.insert(std::upper_bound(heads.begin(), heads.end(), head), head);
+            }
+        }
+        return out;
     }
 
     std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes)
@@ -157,9 +184,9 @@ namespace srup_app
         return std::move(out[0]);
     }
 
-    std::string SmallFacesJson(SmallFaces const& faces)
+    std::string SmallFacesJson(SmallFaces const& faces, size_t rebuilt)
     {
-        std::string s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"first\": " + std::to_string(faces.first) + ", \"width\": " +
+        std::string s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"rebuilt\": " + std::to_string(rebuilt) + ", \"first\": " + std::to_string(faces.first) + ", \"width\": " +
                         std::to_string(faces.input.w) + ", \"height\": " + std::to_string(faces.input.h) + ", \"quarters\": [";
         for (size_t i = 0; i < faces.heads.size(); ++i)
         {
@@ -173,7 +200,7 @@ namespace srup_app
         return s + "]}";
     }
 
-    std::string SmallFacesEntry(bool on, SmallFaces const* faces) { return !on ? std::string() : faces ? SmallFacesJson(*faces) : "true"; }
+    std::string SmallFacesEntry(bool on, SmallFaces const* faces, size_t rebuilt) { return !on ? std::string() : faces ? SmallFacesJson(*faces, rebuilt) : "true"; }
 
     bool SmallFacesOn(JsonValue const* options)
     {

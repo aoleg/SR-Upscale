@@ -633,7 +633,7 @@ namespace winrt::SRUpscale::implementation
         void ShowLaid();
         std::wstring RedrawText(uint64_t id, std::wstring const& name);
         bool RedrawProgress();
-        std::wstring RedrawNote(ItemWork const& w);
+        std::wstring RedrawNote(uint64_t id, ItemWork const& w);
         bool RedrawOfOtherModel(uint64_t id, ItemWork const& w); // it has places to redraw, for a model that is not the one chosen now
         bool OfThisModel(ItemWork const& w) const; // its job is of the model chosen now
         bool StrokesLeftOut(ItemWork const& w); // the brush was used, and with this model or card nothing can be redrawn
@@ -814,6 +814,7 @@ namespace winrt::SRUpscale::implementation
         void StopPreview(bool redraw = true); // redraw: the places being redrawn for the preview too
         void UpdatePreview();
         bool PreviewUnderWay() const;
+        bool RedrawComes(); // its places are being got ready, and nobody has said to hold
         void HoldPreview();
         std::wstring PreviewView() const;
         size_t RoomForPreview(srup_grid const& g) const;

@@ -35,7 +35,8 @@ namespace srup_app
             std::wstring wish;                       // in words of the caller's: another layer has others
             std::vector<uint64_t> strokes;           // all of the Restore brush, but for those that cannot be drawn
             std::shared_ptr<SmallFaces const> faces; // whose windows are the last pieces
-            size_t off = 0;                          // so many strokes cannot be drawn here (RedrawWish::off)
+            size_t off = 0;                          // so many strokes cannot be drawn here (RedrawWish::off), ...
+            size_t tooLarge = 0;                     // ... and so many want too much at once
         };
         // Of this job and no other: broad tones are taken from its tiles.
         RedrawLayer(EngineJob const& job, std::vector<Piece> pieces, Of of = {});
@@ -52,6 +53,7 @@ namespace srup_app
         std::vector<RedrawnCutPtr> Faces() const;
         // The faces for the record of a picture that has this layer: those whose drawings are in it. Nothing: none is.
         std::optional<SmallFaces> FacesDrawn() const;
+        std::optional<SmallFaces> FacesSettled() const; // once it is whole, those with other windows for some (Settled). Nothing: none needs one
         size_t FacesRebuilt() const; // how many of them are laid back: not those of a window that came out as haze, ...
         size_t FacesLeft() const;    // ... which are these
         size_t PlacesOutOfFocus() const; // those of strokes whose enlarged drawing was haze, and which got the plain one
