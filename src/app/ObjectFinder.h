@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "EngineApi.h"
+#include "FillGrow.h"
 #include "ImageDecode.h" // ImagePyramid
 #include "TouchUp.h"     // FillMap
 
@@ -26,7 +27,8 @@ namespace srup_app
     using FoundAreas = std::array<std::shared_ptr<FillMap const>, SRUP_SELECTION_AREAS>;
 
     // One for the application. Any thread, one call at a time. The network is loaded on the card at its first use and freed when the tool is
-    // left, and whenever the upscaler's cards are released; what it has seen of the last photo stays (16 MB of ordinary memory).
+    // left, and whenever the upscaler's cards are released; what it has seen of the last photo stays (16 MB of ordinary memory, and
+    // a byte for each pixel that it saw).
     class ObjectFinder
     {
     public:
@@ -60,6 +62,7 @@ namespace srup_app
         std::vector<int32_t> m_used;           // devices, since they were released
         std::weak_ptr<ImagePyramid const> m_photo; // that m_seen is of,
         std::wstring m_seenBy;                 // and by which network
+        GrowPhoto m_light;                     // of the same photo
         std::unique_ptr<srup_selection_photo, void (*)(srup_selection_photo*)> m_seen{nullptr, [](srup_selection_photo*) {}};
     };
 
