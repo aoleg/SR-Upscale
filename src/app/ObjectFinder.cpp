@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "Grey.h"
 
@@ -14,15 +15,19 @@ namespace srup_app
 
         // On the 26 clicks of the research these take nothing away that was right.
         constexpr double kSpeck = 0.01; // of the area: a smaller piece that is not with the click, and not the largest, goes
-        constexpr double kHole = 0.002; // a smaller hole is closed
+        constexpr double kHole = 0.002; // a smaller hole is closed,
+        constexpr int32_t kHoleMost = 24; // but in a large area, such as the sky, no larger one than this: things there that the network has left out are faint
+        constexpr float kSure = 3;      // only when no value in it is this far from 0 (2.8 and 2.5 were the most there): a bird in the sky stays
 
-        // Pieces of cells that touch with a side and are all inside or all outside.
+        // Pieces of cells that are all inside or all outside and touch: with a side, or with a corner over which the outline leaves them
+        // together. (A thin thing that lies aslant touches only so.)
         struct Pieces
         {
             std::vector<int32_t> of;   // each cell's piece
             std::vector<int32_t> size; // of each piece, in cells
+            std::vector<float> sure;   // the value furthest from 0
         };
-        Pieces PiecesOf(std::vector<uint8_t> const& inside, uint8_t which)
+        Pieces PiecesOf(std::vector<float> const& v, std::vector<uint8_t> const& inside, uint8_t which)
         {
             constexpr int32_t n = kFillSide;
             Pieces p;
@@ -33,6 +38,7 @@ namespace srup_app
                 if (inside[start] != which || p.of[start] >= 0) continue;
                 int32_t const piece = int32_t(p.size.size());
                 p.size.push_back(0);
+                p.sure.push_back(0);
                 p.of[start] = piece;
                 next.assign(1, start);
                 while (!next.empty())
@@ -40,6 +46,7 @@ namespace srup_app
                     int32_t const at = next.back(), x = at % n, y = at / n;
                     next.pop_back();
                     ++p.size[piece];
+                    p.sure[piece] = std::max(p.sure[piece], std::abs(v[at]));
                     auto const visit = [&](bool there, int32_t to) {
                         if (!there || inside[to] != which || p.of[to] >= 0) return;
                         p.of[to] = piece;
@@ -49,6 +56,10 @@ namespace srup_app
                     visit(x + 1 < n, at + 1);
                     visit(y > 0, at - n);
                     visit(y + 1 < n, at + n);
+                    for (int32_t const dx : {-1, 1})
+                        for (int32_t const dy : {-n, n})
+                            if (x + dx >= 0 && x + dx < n && at + dy >= 0 && at + dy < n * n)
+                                visit((v[at] + v[at + dx] + v[at + dy] + v[at + dx + dy] > 0) == (which != 0), at + dx + dy);
                 }
             }
             return p;
@@ -70,19 +81,18 @@ namespace srup_app
         if (!area) return nullptr;
 
         auto const cell = [](float t) { return std::clamp(int32_t(t * n), 0, n - 1); };
-        Pieces const in = PiecesOf(inside, 1);
+        Pieces const in = PiecesOf(v, inside, 1);
         int32_t const largest = *std::max_element(in.size.begin(), in.size.end()), clicked = in.of[size_t(cell(y)) * n + cell(x)];
         for (size_t i = 0; i < v.size(); ++i)
-            if (int32_t const p = in.of[i]; p >= 0 && p != clicked && in.size[p] < largest && in.size[p] < kSpeck * area) v[i] = -v[i], inside[i] = 0;
-        Pieces const out = PiecesOf(inside, 0);
+            if (int32_t const p = in.of[i]; p >= 0 && p != clicked && in.size[p] < largest && in.size[p] < kSpeck * area && in.sure[p] < kSure) v[i] = -v[i], inside[i] = 0;
+        Pieces const out = PiecesOf(v, inside, 0);
         for (size_t i = 0; i < v.size(); ++i)
-            if (int32_t const p = out.of[i]; p >= 0 && out.size[p] < kHole * area) v[i] = std::max(-v[i], 1e-3f);
+            if (int32_t const p = out.of[i]; p >= 0 && out.size[p] < std::min<double>(kHole * area, kHoleMost) && out.sure[p] < kSure) v[i] = std::max(-v[i], 1e-3f);
 
         // Between the middles of the cells the values run in straight lines, and the outline is where they pass 0: 8 x 8 points of a cell tell
         // how much of it is inside.
         constexpr int32_t kPoints = 8;
         auto map = std::make_shared<FillMap>();
-        bool any = false;
         for (int32_t cy = 0; cy < n; ++cy)
             for (int32_t cx = 0; cx < n; ++cx)
             {
@@ -108,10 +118,20 @@ namespace srup_app
                         }
                 uint8_t const level = uint8_t((hits * 7 + kPoints * kPoints / 2) / (kPoints * kPoints));
                 (*map)[size_t(cy) * n + cx] = level;
-                any = any || level;
             }
-        if (!any) return nullptr;
-        return map;
+        // Drawn, it is softened with 1 6 1 both ways, and what stays below a quarter is cut off (TouchUp.cpp): something much smaller than a
+        // cell would be a step that nobody sees.
+        for (int32_t cy = 0; cy < n; ++cy)
+            for (int32_t cx = 0; cx < n; ++cx)
+            {
+                if (!(*map)[size_t(cy) * n + cx]) continue;
+                int32_t sum = 0;
+                for (int32_t j = -1; j <= 1; ++j)
+                    for (int32_t i = -1; i <= 1; ++i)
+                        sum += (*map)[size_t(std::clamp(cy + j, 0, n - 1)) * n + std::clamp(cx + i, 0, n - 1)] * (j ? 1 : 6) * (i ? 1 : 6);
+                if (2 * sum >= 7 * 64) return map;
+            }
+        return nullptr;
     }
 
     RgbPhoto PhotoForFinder(ImagePyramid const& photo)
@@ -154,6 +174,7 @@ namespace srup_app
         if (m_model && (m_where.device != where.device || m_where.file != where.file)) Free();
         if (!m_model)
         {
+            if (std::find(m_used.begin(), m_used.end(), where.device) == m_used.end()) m_used.push_back(where.device); // also when it fails: a context may be there
             e = CaptureError(m_api, m_api.srup_selection_model_load(where.file.c_str(), where.device, &m_model));
             if (!e.Ok())
             {
@@ -204,12 +225,16 @@ namespace srup_app
         m_model = nullptr;
     }
 
-    void ObjectFinder::Release() { ReleaseAround(nullptr); }
-
-    void ObjectFinder::ReleaseAround(std::function<void()> const& fn)
+    void ObjectFinder::Release()
     {
         std::lock_guard<std::mutex> guard(m_lock);
         Free();
-        if (fn) fn();
+    }
+
+    void ObjectFinder::ReleaseAround(std::function<void(std::vector<int32_t> const& used)> const& fn)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        Free();
+        fn(std::exchange(m_used, {}));
     }
 }

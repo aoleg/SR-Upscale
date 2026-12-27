@@ -38,6 +38,7 @@ namespace winrt::SRUpscale::implementation
         void TouchReset() override
         {
             w.LeaveStroke();
+            w.DropFills();
             w.SettleMoving();
             w.m_steps.CloseLast();
             w.EditTouch({});
@@ -51,14 +52,14 @@ namespace winrt::SRUpscale::implementation
         {
             LastChange change;
             change.color = {TouchValues().color.a, TouchValues().color.b};
-            if (!w.m_gesture.Drawing()) w.ChangeLastTouch(change, false);
+            if (!w.m_gesture.Strokes()) w.ChangeLastTouch(change, false);
         }
         void TouchStrengthChanged() override
         {
             bool const tones = w.m_tool == ViewTool::Dodge || w.m_tool == ViewTool::Burn;
             LastChange change;
             change.strength = uint8_t(tones ? TouchValues().toneStrength : TouchValues().strength);
-            if (!w.m_gesture.Drawing()) w.ChangeLastTouch(change, true);
+            if (!w.m_gesture.Strokes()) w.ChangeLastTouch(change, true);
         }
         void TouchAreaChanged() override { w.ChangeFillArea(); }
         void TouchFillDownload() override { w.OpenSettings(true, false, PageGroup::Selection); }

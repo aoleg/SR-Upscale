@@ -680,6 +680,12 @@ namespace winrt::SRUpscale::implementation
             else LeavePicker();
             return;
         }
+        if (DropFills()) // a click that waits for its object
+        {
+            e.Handled(true);
+            UpdateTouchUi();
+            return;
+        }
         bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
         if (!m_running && !m_videoRunning && m_colorings.empty() && !preview) return;
         e.Handled(true);

@@ -53,7 +53,7 @@ namespace winrt::SRUpscale::implementation
         state.fill = HasSelectionModel();
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
-        StepName const back = m_steps.Name(-1, now), again = m_steps.Name(1, now);
+        StepName const back = m_fillsAsked ? StepName::Fill : m_steps.Name(-1, now), again = m_steps.Name(1, now); // Undo takes back a click that waits too
         state.contents = look.contents;
         state.undo = look.contents && (back != StepName::None || (m_touchMoving && m_touchMoving->item == m_current));
         state.redo = look.contents && again != StepName::None;
@@ -187,7 +187,7 @@ namespace winrt::SRUpscale::implementation
             case Do::Begin: BeginStroke(at); break;
             case Do::Point: AddStrokePoint(at); break;
             case Do::End: EndStroke(); break;
-            case Do::Drop: DropStroke(); break;
+            case Do::Drop: DiscardStroke(); break; // the gesture may already be the next one's
             case Do::Pick: PickColor(at); break;
             case Do::Fill: FillAt(at); break;
             case Do::Nothing: break;
@@ -243,8 +243,10 @@ namespace winrt::SRUpscale::implementation
     bool MainWindow::ToolReleased(PointerNow const& p)
     {
         m_pointerAt = p.at;
-        if (!m_gesture.Drawing()) return false;
-        Act(m_gesture.Released(p), p.at);
+        bool const drawing = m_gesture.Drawing();
+        ToolGesture::Answer const answer = m_gesture.Released(p);
+        if (!drawing) return false;
+        Act(answer, p.at);
         if (p.kind == PointerNow::Kind::Touch) m_afterOnlyAt = GetTickCount64(); // a long touch is told as a right-click after the release
         return true;
     }

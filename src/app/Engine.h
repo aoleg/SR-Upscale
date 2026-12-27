@@ -302,12 +302,15 @@ namespace srup_app
         // CUDA context. Jobs keep their tiles. `done` runs when the memory is free.
         void Eject(std::function<void()> done = {});
         // Runs around every release of the devices, on the engine thread: it must free whatever else holds memory on
-        // them (the colorizer, Colorize.h) and then call the function it is given, which releases them. Set once,
-        // right after construction.
-        using ReleaseGuard = std::function<void(std::function<void()> const& release)>;
+        // them (the colorizer, Colorize.h) and then call the function it is given, which releases them, and `others`: devices that
+        // it has used itself. Also when nothing was loaded here: what it holds goes in any case. Set once, right after construction.
+        using ReleaseGuard = std::function<void(std::function<void(std::vector<int32_t> const& others)> const& release)>;
         void SetReleaseGuard(ReleaseGuard guard) { m_releaseGuard = std::move(guard); }
-        // Frees the scratch memory kept between runs (the next run allocates it again).
-        void Trim();
+        // Frees the scratch memory kept between runs (the next run allocates it again). `done` runs when it is free.
+        void Trim(std::function<void()> done = {});
+        // After a call beside this class has lost the card: unloads the model, in turn with what is queued, and releases the devices, so that
+        // they can be used again.
+        void DeviceLost(std::function<void()> done);
         // The model's memory now, after the calls queued before it.
         void QueryMemory(std::function<void(ModelMemory const&, EngineError const&)> done);
 

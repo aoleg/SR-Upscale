@@ -128,7 +128,7 @@ namespace winrt::SRUpscale::implementation
             m_renderer.reset();
             if (m_layersAsked.stop) *m_layersAsked.stop = true; // its thread is waited for
             m_layersWorker.reset();
-            m_fillWorker.reset();
+            if (m_fillWorker) m_fillWorker->Clear(); // it is waited for once the engine is gone: it may itself wait for a model that is being loaded
         });
     }
 
@@ -468,12 +468,18 @@ namespace winrt::SRUpscale::implementation
         using Do = ToolGesture::Do;
         bool const ctrl = (e.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) == Windows::System::VirtualKeyModifiers::Control;
         // A second finger that finds no stroke under way is for the viewer, whatever the first one has done: they pinch.
-        bool const pinches = m_pinching || (touch && m_touches.size() > 1 && !m_gesture.Drawing());
+        bool const pinches = m_pinching || (touch && m_touches.size() > 1 && !m_gesture.Holds());
         Do const what = pinches || m_viewPressed ? Do::Viewer : ToolPressed(PointerOf(point, ctrl));
         if (what == Do::Nothing) // the tool has it
         {
             ViewerPanel().Focus(FocusState::Pointer);
-            if (m_gesture.Drawing() && !ViewerPanel().CapturePointer(e.Pointer())) ToolLost(e.Pointer().PointerId(), false);
+            // A finger or a pen that does nothing here too: wherever it goes up, it must be told, or it would count as one that is down.
+            bool const mouse = e.Pointer().PointerDeviceType() == Microsoft::UI::Input::PointerDeviceType::Mouse;
+            if ((m_gesture.Drawing() || !mouse) && !ViewerPanel().CapturePointer(e.Pointer()))
+            {
+                ToolLost(e.Pointer().PointerId(), false);
+                m_touches.erase(e.Pointer().PointerId());
+            }
             UpdateToolPointer();
             e.Handled(true);
             return;
@@ -498,7 +504,11 @@ namespace winrt::SRUpscale::implementation
                 return;
             }
         }
-        if (m_pinching) return;
+        if (m_pinching)
+        {
+            if (touch) ViewerPanel().CapturePointer(e.Pointer()); // a third finger: it must be told when it goes up
+            return;
+        }
         m_viewPressed = true;
         m_viewMoved = pan;
         m_viewDragging = pan && !m_view.fit;

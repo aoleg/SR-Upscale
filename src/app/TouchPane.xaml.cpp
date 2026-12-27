@@ -194,7 +194,8 @@ namespace winrt::SRUpscale::implementation
             double const opacity = state.contents ? 1 : kDimmed;
             std::initializer_list<UIElement> const others = {TouchHintsLabel(),        TouchAreaLabel(),       TouchSizeLabel(), TouchFeatherLabel(),
                                                              TouchToneStrengthLabel(), TouchColorGroupLabel(), TouchColorFill(), TouchColorName(),
-                                                             TouchOwnLabel(),          TouchStrengthLabel(),   TouchWholeGroupLabel()};
+                                                             TouchOwnLabel(),          TouchStrengthLabel(),   TouchWholeGroupLabel(), TouchAreaHelp(),
+                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary()};
             for (UIElement const& e : others) e.Opacity(opacity);
             for (ToneRow const& row : ToneRows())
             {
@@ -214,7 +215,13 @@ namespace winrt::SRUpscale::implementation
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
         bool const fill = !m_state || m_state->fill != state.fill;
         m_state = state;
-        if (fill) ShowTool();
+        if (fill)
+        {
+            // What disappears now (the button for the download, or the areas) must not have the focus: it would leave the panel.
+            for (Control const& gone : std::initializer_list<Control>{TouchFillDownload(), TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton()})
+                if (gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
+            ShowTool();
+        }
         if (!tones) return;
         m_tones = state.tones;
         ShowTones();
@@ -371,6 +378,8 @@ namespace winrt::SRUpscale::implementation
 
     void TouchPane::OnFillDownloadClick(IInspectable const&, RoutedEventArgs const&)
     {
+        // The dialog gives the focus back to where it was, and this button may be gone by then.
+        if (auto const how = TouchFillDownload().FocusState(); how != FocusState::Unfocused) TouchFillButton().Focus(how);
         if (m_host) m_host->TouchFillDownload();
     }
 

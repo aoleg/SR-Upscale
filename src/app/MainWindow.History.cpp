@@ -76,11 +76,14 @@ namespace winrt::SRUpscale::implementation
     // One step back (-1) or forward (1).
     void MainWindow::TakeStep(int32_t by)
     {
-        if (m_gesture.Drawing()) // what was done last is the stroke under the pointer
+        m_fillPress.reset(); // the same click again is wanted now
+        if (m_gesture.Strokes()) // what was done last is the stroke under the pointer
         {
             if (by < 0) DropStroke();
             return;
         }
+        if (m_gesture.Taps()) DropStroke();            // a finger that rests on the photo fills nothing after this
+        if (by < 0 && DropFills()) return UpdateTouchUi(); // or a click that waits for its object
         if (EditsOff() || m_settingsOpen) return;
         SettleMoving();
         EditSteps::Step const* const next = m_steps.Look(by, CurrentStep());
@@ -189,6 +192,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!moving || (m_touchMoving && m_touchMoving->slider != StepName::LastStrength)) SettleMoving();
         if (EditsOff() || !m_steps.LastOpen()) return false;
+        if (m_fillsAsked && FillReady()) return false; // it is meant for the click that waits, which takes it by itself
         std::optional<TouchUp> next = ChangeLast(TouchSeen(), change);
         if (!next) return false;
         if (!moving) return EditTouch(std::move(*next));
@@ -206,6 +210,11 @@ namespace winrt::SRUpscale::implementation
     // Before a run, a dialog or the end: what the user has in hand is finished.
     void MainWindow::EndEdits()
     {
+        // (Later: a run closes the message there is.)
+        if (DropFills())
+            DispatcherQueue().TryEnqueue([weak = get_weak()] {
+                if (auto self = weak.get(); self && !self->m_closing && !self->MessageBar().IsOpen()) self->ShowMessage(Str(L"MsgFillLeftOut"), InfoBarSeverity::Informational);
+            });
         LeaveStroke();
         TakeMoving(); // also Ctrl+Enter in a number box
         SettleSteps();

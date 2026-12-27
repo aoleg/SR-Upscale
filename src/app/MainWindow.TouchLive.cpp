@@ -377,6 +377,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::DropStroke()
     {
         m_gesture.Escape();
+        DiscardStroke();
+    }
+
+    void MainWindow::DiscardStroke()
+    {
         if (!m_stroke) return;
         m_stroke.reset();
         m_live = TouchLayers();

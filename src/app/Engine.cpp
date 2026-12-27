@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <set>
 
 #include "Adapters.h"
 #include "Engine.h"
@@ -459,15 +460,15 @@ namespace srup_app
             ++m_load;
         }
         // The CUDA context goes too, so the process's GPU memory returns to about zero (engine API section 2).
-        if (release && m_deviceUsed)
-        {
-            auto const releaseDevices = [this] {
-                for (int32_t device : m_devices) m_api.srup_device_release(device);
-            };
-            if (m_releaseGuard) m_releaseGuard(releaseDevices);
-            else releaseDevices();
+        if (!release) return;
+        auto const releaseDevices = [this](std::vector<int32_t> const& others) {
+            std::set<int32_t> used(others.begin(), others.end());
+            if (m_deviceUsed) used.insert(m_devices.begin(), m_devices.end());
+            for (int32_t device : used) m_api.srup_device_release(device);
             m_deviceUsed = false;
-        }
+        };
+        if (m_releaseGuard) m_releaseGuard(releaseDevices);
+        else releaseDevices({});
     }
 
     uint64_t Engine::Load(LoadOptions options, LoadCallbacks callbacks)
@@ -987,10 +988,20 @@ namespace srup_app
         });
     }
 
-    void Engine::Trim()
+    void Engine::Trim(std::function<void()> done)
     {
-        Enqueue([this] {
+        Enqueue([this, done = std::move(done)] {
             if (m_engine) m_api.srup_engine_trim(m_engine);
+            if (done) PostToUi(done);
+        });
+    }
+
+    void Engine::DeviceLost(std::function<void()> done)
+    {
+        Enqueue([this, done = std::move(done)] {
+            UnloadOnWorker(true);
+            ReportState(State::Empty);
+            if (done) PostToUi(done);
         });
     }
 

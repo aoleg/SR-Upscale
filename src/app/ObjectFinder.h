@@ -18,8 +18,8 @@
 namespace srup_app
 {
     // The network's answer for one area, kFillSide x kFillSide values that are above 0 inside, as a fill keeps it: how much of each cell is
-    // inside, 0..7. Specks beside the area and holes in it that are far smaller than it are mistakes of the network, and go; the piece at
-    // x, y (0..1, the click) always stays. nullptr: nothing is inside.
+    // inside, 0..7. Specks beside the area and holes in it that are far smaller than it, and that the network is not sure of, are its
+    // mistakes, and go; the piece at x, y (0..1, the click) always stays. nullptr: nothing is inside, or so little that a fill would not show.
     std::shared_ptr<FillMap const> FillMapOf(float const* values, float x, float y);
 
     // Small, medium, large; nullptr where the network found nothing.
@@ -46,8 +46,9 @@ namespace srup_app
         // x, y: 0..1 of the photo.
         EngineError Find(Where const& where, std::shared_ptr<ImagePyramid const> const& photo, float x, float y, FoundAreas& out);
         void Release();
-        // Frees it and runs `fn` (the release of the devices), with no click able to load it again meanwhile.
-        void ReleaseAround(std::function<void()> const& fn);
+        // Frees it and runs `fn` (the release of the devices), with no click able to load it again meanwhile. `used`: the devices on which it
+        // was since the last time.
+        void ReleaseAround(std::function<void(std::vector<int32_t> const& used)> const& fn);
 
     private:
         EngineError Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
@@ -56,6 +57,7 @@ namespace srup_app
         std::mutex m_lock;
         srup_selection_model* m_model = nullptr;
         Where m_where;                         // of m_model
+        std::vector<int32_t> m_used;           // devices, since they were released
         std::weak_ptr<ImagePyramid const> m_photo; // that m_seen is of,
         std::wstring m_seenBy;                 // and by which network
         std::unique_ptr<srup_selection_photo, void (*)(srup_selection_photo*)> m_seen{nullptr, [](srup_selection_photo*) {}};

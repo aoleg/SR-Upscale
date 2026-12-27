@@ -32,6 +32,7 @@ namespace winrt::SRUpscale::implementation
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
             m_composer.reset();
             m_engine.reset();
+            m_fillWorker.reset();
             m_downloader.reset(); // stops the transfer; its .part stays for the next start
             m_modelsListener = nullptr;
             RemovePastedFiles();

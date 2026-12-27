@@ -80,6 +80,8 @@ namespace srup_app
     ToolGesture::Answer ToolGesture::Pressed(PointerNow const& p, ViewTool tool, bool panKey, bool reaches)
     {
         using Kind = PointerNow::Kind;
+        if (m_held && p.kind == Kind::Touch) return {};
+        m_held = false;
         if (m_drawing)
         {
             if (m_kind == Kind::Touch && p.kind == Kind::Touch && p.id != m_id)
@@ -93,10 +95,14 @@ namespace srup_app
         if (tool == ViewTool::Pick || (p.ctrl && TakesColor(tool))) return {Do::Pick};
         if (!reaches) return {};
         m_tap = tool == ViewTool::Fill;
-        if (m_tap && p.kind != Kind::Touch) return {Do::Fill};
-        m_drawing = true; // a finger may be the first of two that zoom: it fills when it goes up
         m_id = p.id;
         m_kind = p.kind;
+        if (m_tap && p.kind != Kind::Touch)
+        {
+            m_held = p.kind == Kind::Pen;
+            return {Do::Fill};
+        }
+        m_drawing = true; // a finger may be the first of two that zoom: it fills when it goes up
         m_since = p.ms;
         return {m_tap ? Do::Nothing : Do::Begin};
     }
@@ -104,6 +110,7 @@ namespace srup_app
     // The window tells of a second mouse button, and of the first one's release while the second is down, only as moves.
     ToolGesture::Answer ToolGesture::Moved(PointerNow const& p)
     {
+        if (p.id == m_id && !p.left) m_held = false;
         if (!m_drawing) return {Do::Viewer};
         if (p.id != m_id) return {};
         return !p.left ? Stop(Do::End) : m_tap ? Answer{} : Answer{Do::Point};
@@ -111,6 +118,7 @@ namespace srup_app
 
     ToolGesture::Answer ToolGesture::Released(PointerNow const& p)
     {
+        if (p.id == m_id) m_held = false;
         if (!m_drawing) return {Do::Viewer};
         if (p.id != m_id) return {};
         m_drawing = false;
@@ -120,6 +128,7 @@ namespace srup_app
 
     ToolGesture::Answer ToolGesture::Canceled(uint32_t id)
     {
+        if (id == m_id) m_held = false;
         if (!m_drawing) return {Do::Viewer};
         if (id != m_id) return {};
         return Stop(m_kind == PointerNow::Kind::Touch ? Do::Drop : Do::End);
@@ -127,6 +136,7 @@ namespace srup_app
 
     ToolGesture::Answer ToolGesture::CaptureLost(uint32_t id)
     {
+        if (id == m_id) m_held = false;
         if (!m_drawing) return {Do::Viewer};
         return id == m_id ? Stop(Do::End) : Answer{};
     }

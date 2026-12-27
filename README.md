@@ -161,7 +161,7 @@ The gear at the top right.
 
 ![Settings, Models](img/settings-models.png)
 
-The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found. Download has the official files that are still missing, with the GPU memory each of them needs. TAEF1 is listed once it is in the VAE folder, or while Fast VAE is on and it is not. Scan again picks up files copied in while the app runs. Choose adapters lists the signals and styles you can download (see [Signals and styles](#signals-and-styles)).
+The models folder (Default puts it back to `models` beside the program) and the VAE folder (Find automatically searches again). Below them, what was found. Download has the official files that are still missing, with the GPU memory each of them needs. TAEF1 is listed once it is in the VAE folder, or while Fast VAE is on and it is not. Scan again picks up files copied in while the app runs. Choose adapters lists the signals and styles you can download (see [Signals and styles](#signals-and-styles)), and the selection model that Fill in Touch-up needs (62 MB, saved in `res\selection`).
 
 ### Output
 

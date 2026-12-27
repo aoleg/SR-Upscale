@@ -515,7 +515,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ReportDownloadFailure(Downloader::Status const& s)
     {
         DownloadFile const& f = DownloadAt(s.key);
-        std::wstring const name = DownloadName(f);
+        std::wstring const name = f.kind == DownloadKind::Selection ? std::wstring(Str(L"DownloadNameSelection")) : DownloadName(f); // inside a sentence
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         auto retry = [this, &f] { StartDownload(f); };
         hstring text;

@@ -102,11 +102,13 @@ namespace srup_app
         Answer Escape();                 // also Ctrl+Z
         Answer Leave();                  // the photo, the view, the run or the window becomes another
         bool Drawing() const { return m_drawing; } // the tool has the pointer: a stroke, or a finger that is to fill when it goes up
-        bool Taps() const { return m_drawing && m_tap; } // the latter
+        bool Taps() const { return m_drawing && m_tap; }    // the latter
+        bool Strokes() const { return m_drawing && !m_tap; } // the former
+        bool Holds() const { return m_drawing || m_held; }  // or a pen that has filled and is not up yet: the hand that holds it does nothing
 
     private:
         Answer Stop(Do how);
-        bool m_drawing = false, m_tap = false;
+        bool m_drawing = false, m_tap = false, m_held = false;
         uint32_t m_id = 0;
         PointerNow::Kind m_kind{};
         uint64_t m_since = 0;
