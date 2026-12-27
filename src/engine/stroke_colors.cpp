@@ -572,7 +572,8 @@ Plane parts_of(const Field& f, const Plane& m, const std::vector<char>& filled, 
             if (part[i] >= 0) todo.push_back(static_cast<int>(i));
         grow(0.02f);
     }
-    return f.make([&](size_t i) { return part[i] < 0 || its[part[i]] ? 1.0f : 0.0f; });
+    // Nor is the area itself the stroke's if they do not hang together: a weak one would let its color through.
+    return f.make([&](size_t i) { return (filled[i] ? with[across[i]] : part[i] < 0 || its[part[i]]) ? 1.0f : 0.0f; });
 }
 
 float cube_or_line(float f) { return f > 0.206893f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f; }
@@ -694,7 +695,8 @@ StrokeColors::StrokeColors(const StrokeRule& rule, const float* light, int w, in
         this->check();
         if (on < 0) continue;
         const StrokeWish& high = wishes_[on];
-        if (f.sum([&](size_t i) { return unit(low.shape[i]) * unit(high.shape[i]); }) >= 0.25 * f.sum([&](size_t i) { return unit(high.shape[i]); })) {
+        // By its own size: the later line may run beside it, below the same paint, and a scribble is long. A click has some 300 pixels.
+        if (all >= std::min(1200.0, 0.25 * f.sum([&](size_t i) { return unit(high.shape[i]); }))) {
             lay_on(goes_to_[*t] = on, *t);
             continue;
         }
@@ -1130,7 +1132,7 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
                         const float v = left(j, i) * (b.empty() ? 1.0f : std::max(b[i], 1e-3f));
                         sum += part_of(p.with[j], i) * v, most = std::max(most, v);
                     }
-                    const float shared = sum > 1e-20f ? own[i] * high[i] * part_of(k, i) * mine / sum * most : 0.0f;
+                    const float shared = sum > 1e-20f ? own[i] * high[i] * std::min(part_of(k, i) * mine / sum * most, 1.0f) : 0.0f;
                     weight[k][i] = std::max(shared, follows ? 0.0f : weight[k][i] * mine);
                 });
             }
