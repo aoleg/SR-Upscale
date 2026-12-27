@@ -52,6 +52,7 @@
 
 #include "../app/Grey.h"
 #include "../app/ResultNames.h"
+#include "small_faces.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
@@ -580,13 +581,14 @@ int cmd_predict(const std::vector<std::string>& args) {
 
 // The options of `upscale` (the identity switch included; it reads fewer of them and ignores the rest).
 const std::vector<std::string> kUpscaleFlags = {"identity", "exact-input", "no-record", "metadata", "colorize-after-run",
-                                                "colorize-keep-loaded", "recursive", "overwrite"};
+                                                "colorize-keep-loaded", "recursive", "overwrite", "small-faces"};
 const std::vector<std::string> kUpscaleValues = {"scale",       "creativity", "t",    "overlap",    "attention", "seed",
                                                  "transformer", "vae",        "int8", "gemm",       "out-tensor", "gpu",
                                                  "quality",     "colorize",   "colorize-strength", "colorize-tone", "colorize-local",
                                                  "colorize-local-batch", "tiling", "out-dir", "suffix", "type",
                                                  "vae-precision", "tile-pipeline", "colorize-vae", "tone", "tone-highlights", "tone-shadows",
-                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "film-grain", "upscale-adapter"};
+                                                 "grey", "restore", "restore-weight", "keep-tint", "adapter-vae", "contrast", "film-grain", "upscale-adapter",
+                                                 "small-faces-test"};
 
 // The options and commands of the earlier colour methods (old_color.h), which a build without them refuses. The options stay
 // in the lists above, so that the answer is not "unknown option".
@@ -1211,6 +1213,22 @@ UpscaleSetup upscale_setup(const Opts& o) {
     return s;
 }
 
+// --small-faces: where it does not work it is refused before any work, not left out. --small-faces-test (not in the help): whole lays all of each
+// redrawn window back, flash lets the Flash model draw them.
+void check_small_faces(const Opts& o, const UpscaleSetup& s) {
+    const std::string test = o.get("small-faces-test");
+    if (!test.empty() && (!o.has("small-faces") || (test != "whole" && test != "flash")))
+        throw UsageError("--small-faces-test takes whole or flash and needs --small-faces", false);
+    if (!o.has("small-faces")) return;
+    if (s.js.scale == 1) throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
+    srup_file_info info;
+    srup_file_info_init(&info);
+    api_check(srup_identify_file(upath(o.need("transformer")).wstring().c_str(), &info), "transformer");
+    if (info.variant != SRUP_VARIANT_4B && info.variant != SRUP_VARIANT_NONE && test != "flash")  // (what is no model at all is refused at the load)
+        throw UsageError("--small-faces works with the 4B model only, as in the application, not with Flash", false);
+    load_face_finder();
+}
+
 // A picture read and its job made, before any model work.
 struct Prepared {
     std::unique_ptr<srup_image, void (*)(srup_image*)> img{nullptr, srup_image_destroy};
@@ -1401,7 +1419,7 @@ struct UpscaleResult {
     int W = 0, H = 0;
     bool whole = false;  // the whole picture at once (Flash), not tiles
     TileTotals tt;
-    double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0, t_restore_apply = 0;
+    double t_tiles = 0, t_blend = 0, t_save = 0, t_colorize_apply = 0, t_restore_apply = 0, t_small_faces = 0;
     srup_engine_memory mem{};
 };
 
@@ -1481,14 +1499,24 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     srup_blend_options bo;
     srup_blend_options_init(&bo);
     bo.mode = SRUP_BLEND_FINAL;
-    std::vector<float> fres;  // with --restore or --colorize: the result in float, then rounded to 8 bits
-    const bool in_float = o.has("colorize") || restore.changes();  // with 0 asked for: the plain upscale, byte for byte
+    std::vector<float> fres;  // with --restore, --colorize or --small-faces: the result in float, then rounded to 8 bits
+    const bool colors = o.has("colorize") || restore.changes();  // with 0 asked for: the plain upscale, byte for byte
+    const bool in_float = colors || o.has("small-faces");
+    std::string small_faces;  // for the record
     if (in_float) {
         fres.resize(static_cast<size_t>(3) * H * W);
         bo.format = SRUP_FORMAT_RGB_F32;
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
+        if (o.has("small-faces")) {  // before all that is done to the upscale
+            Stopwatch sf;
+            SmallFacesJob f;
+            f.engine = eng, f.job = job, f.photo = img, f.input = p.healed ? p.healed.get() : img;
+            f.tile_pipeline = ro.tile_pipeline, f.whole = o.get("small-faces-test") == "whole", f.cancel = g_ctrl_c;
+            api_check(rebuild_small_faces(f, fres, W, H, small_faces), "small faces");
+            r.t_small_faces = sf.seconds();
+        }
         if (chroma.adapter && !chroma.painted) predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, fres, W, H);
         if (restore.given()) {
             Stopwatch sa;
@@ -1523,15 +1551,18 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
                       "colorize apply");
             r.t_colorize_apply = sa.seconds();
         }
-        for (size_t i = 0; i < fres.size(); ++i)
-            res.rgb[i] = static_cast<uint8_t>(std::min(std::max(fres[i] * 255.0f + 0.5f, 0.0f), 255.0f));
+        if (colors)
+            for (size_t i = 0; i < fres.size(); ++i)
+                res.rgb[i] = static_cast<uint8_t>(std::min(std::max(fres[i] * 255.0f + 0.5f, 0.0f), 255.0f));
+        else  // as the engine makes them, so that every pixel beside the rebuilt faces is what it is without them
+            for (size_t i = 0; i < fres.size(); ++i) res.rgb[i] = to_u8(fres[i]);
     } else {
         bo.format = SRUP_FORMAT_RGB8;
         bo.pixels = res.rgb.data();
         bo.stride = static_cast<size_t>(W) * 3;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
     }
-    r.t_blend = sw.seconds();
+    r.t_blend = sw.seconds() - r.t_small_faces;  // (they have a line of their own)
     sw = Stopwatch();
     {  // the file, with the parameter record unless --no-record (then a PNG is byte-identical to earlier builds' output)
         srup_record* rec = nullptr;
@@ -1569,6 +1600,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             }
             if (restore.given()) options = photo_adapter_json(restore, tone.given());
             if (tone.given()) options = photo_adapter_json(tone) + (options.empty() ? "" : ", ") + options;
+            if (!small_faces.empty()) options = "\"small_faces\": " + small_faces + (options.empty() ? "" : ", ") + options;
             if (!options.empty()) {
                 options = "{" + options + "}";
                 x.options_json = options.c_str();
@@ -1879,6 +1911,7 @@ int cmd_upscale_batch(const Opts& o) {
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     UpscaleSetup s = upscale_setup(o);
+    check_small_faces(o, s);
     s.gpus = o.has("gpu") ? parse_gpu_list(o.get("gpu")) : std::vector<int>{0};
     {
         std::error_code ec;
@@ -1933,7 +1966,7 @@ int cmd_upscale_batch(const Opts& o) {
 int cmd_upscale(const std::vector<std::string>& args) {
     Opts o = parse_opts("upscale", args, kUpscaleFlags, kUpscaleValues);
     if (o.has("identity")) {
-        for (const char* k : {"colorize", "tone", "restore", "upscale-adapter"})
+        for (const char* k : {"colorize", "tone", "restore", "upscale-adapter", "small-faces"})
             if (o.has(k)) throw UsageError(std::string("--") + k + " does not go with --identity");
         if (o.has("out-dir")) throw UsageError("--out-dir does not go with --identity");
         return cmd_upscale_identity(args);
@@ -1960,6 +1993,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
     api_check(srup_cancel_create(&g_ctrl_c), "cancel token");
     SetConsoleCtrlHandler(on_ctrl_c, TRUE);
     UpscaleSetup s = upscale_setup(o);
+    check_small_faces(o, s);
     SourceChroma chroma;
     srup_adapter_info tiles;  // --upscale-adapter
     srup_adapter_info_init(&tiles);
@@ -2995,7 +3029,7 @@ void usage() {
         "                    [--attention flash2|mea|int8|naive] [--int8 fused|dequant]\n"
         "                    [--identity] [--out-tensor <file.safetensors>] [--exact-input] [--no-record] [--metadata]\n"
         "                    [--quality 95] [--gemm cutlass|cutlass-sk] [--gpu <list>] [--vae-precision fp16|bf16]\n"
-        "                    [--tile-pipeline on|off]\n"
+        "                    [--tile-pipeline on|off] [--small-faces]\n"
 #if SRUP_OLD_COLOR
         "                    [--colorize <colour model.safetensors> [--colorize-strength 0..2] [--colorize-tone 0..1]\n"
         "                    [--colorize-local auto|0|1] [--colorize-local-batch 0|1..9] [--colorize-after-run]\n"
@@ -3025,6 +3059,8 @@ void usage() {
         "      sides up to 2048, result sides up to 8192). whole asks for that at any size (Flash only); fitted is the\n"
         "      tile plan of versions up to 0.4.0, whose default overlap was 0.25 (name both to repeat an old result);\n"
         "      grid1024 is the reference's grid of 1024-pixel tiles.\n"
+        "      --small-faces: finds faces too small to come out well and draws them again, larger, as Rebuild small faces in\n"
+        "      the app; everything around the heads stays as it is. A rebuilt face is a guess. At 2x and 4x, with the 4B model.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"

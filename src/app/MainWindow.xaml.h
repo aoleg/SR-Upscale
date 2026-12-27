@@ -1030,7 +1030,7 @@ namespace winrt::SRUpscale::implementation
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
-                        uint8_t* to, size_t stride) const;
+                        uint8_t* to, size_t stride, bool masks = true) const;
         srup_app::TouchShow::UnderAt UnderTouch() const;
         void RepaintTouch(srup_app::SourceRect const& changed);
         void ClearTouchView();
@@ -1052,6 +1052,7 @@ namespace winrt::SRUpscale::implementation
         void DrawMasks(); // of the Restore brush
         std::pair<std::wstring, std::wstring> RedrawOff();
         bool RedrawWorks();
+        bool ToolDraws();
         srup_app::RedrawMethod RedrawMethodNow();
         srup_app::Adapters::Entry const* BlurrySignal() const;
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);

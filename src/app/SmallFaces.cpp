@@ -12,6 +12,7 @@ namespace srup_app
     namespace
     {
         constexpr size_t kMostFaces = 100000; // of a record
+        constexpr double kMostSide = 65535;   // of its photo
         double Quarter(double v) { return std::round(v * 4) / 4; }
         HeadBox Rounded(HeadBox const& h) { return {Quarter(h.x0), Quarter(h.y0), Quarter(h.x1), Quarter(h.y1)}; }
         auto PlaceOf(HeadBox const& h) { return std::tie(h.y0, h.x0, h.y1, h.x1); }
@@ -135,11 +136,24 @@ namespace srup_app
         std::vector<LayWindow> out;
         LayHeads(window, place.heads, place.input, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, false, out);
         if (out.empty()) return std::nullopt;
+        if (place.above.empty()) return std::move(out[0]);
+        // All strokes together, for the parts of one go over into each other: a face that gave way to one after the other would show there.
+        LayMask strokes;
+        strokes.at = at;
+        auto plane = std::make_shared<std::vector<float>>(size_t(at.w) * at.h);
         for (RedrawMask const& s : place.above)
         {
             LayMask const above = LayMaskOf(s, scale);
-            for (LayMask& m : out[0].masks) GiveWay(m, at, above);
+            int32_t const x0 = std::max(at.x, above.at.x), x1 = std::min(at.x + at.w, above.at.x + above.at.w);
+            for (int32_t y = std::max(at.y, above.at.y); y < std::min(at.y + at.h, above.at.y + above.at.h); ++y)
+                for (int32_t x = x0; x < x1; ++x)
+                {
+                    float& w = (*plane)[size_t(y - at.y) * at.w + (x - at.x)];
+                    w = std::min(1.0f, w + (*above.plane)[size_t(y - above.at.y) * above.at.w + (x - above.at.x)]);
+                }
         }
+        strokes.plane = std::move(plane);
+        for (LayMask& m : out[0].masks) GiveWay(m, at, strokes);
         return std::move(out[0]);
     }
 
@@ -159,6 +173,14 @@ namespace srup_app
         return s + "]}";
     }
 
+    std::string SmallFacesEntry(bool on, SmallFaces const* faces) { return !on ? std::string() : faces ? SmallFacesJson(*faces) : "true"; }
+
+    bool SmallFacesOn(JsonValue const* options)
+    {
+        JsonValue const* const v = options ? options->Find("small_faces") : nullptr;
+        return v && (v->type == JsonValue::Type::Object || (v->type == JsonValue::Type::Bool && v->boolean));
+    }
+
     std::optional<SmallFaces> ReadSmallFaces(JsonValue const* options)
     {
         JsonValue const* const v = options ? options->Find("small_faces") : nullptr;
@@ -169,8 +191,8 @@ namespace srup_app
             return true;
         };
         double count = 0, first = 0, w = 0, h = 0;
-        if (!whole(v->Find("faces"), 0, kMostFaces, count) || !whole(v->Find("first"), 0, count, first) || !whole(v->Find("width"), 1, 1000000, w) ||
-            !whole(v->Find("height"), 1, 1000000, h))
+        if (!whole(v->Find("faces"), 0, kMostFaces, count) || !whole(v->Find("first"), 0, count, first) || !whole(v->Find("width"), 1, kMostSide, w) ||
+            !whole(v->Find("height"), 1, kMostSide, h))
             return std::nullopt;
         JsonValue const* const places = v->Find("quarters");
         if (!places || places->type != JsonValue::Type::Array || places->items.size() != size_t(count) * 4) return std::nullopt;
@@ -181,9 +203,11 @@ namespace srup_app
         {
             double q[4];
             for (size_t k = 0; k < 4; ++k)
-                if (!whole(&places->items[i + k], -4000000, 8000000, q[k])) return std::nullopt;
-            if (q[2] <= q[0] || q[3] <= q[1]) return std::nullopt;
-            heads.push_back({q[0] / 4, q[1] / 4, q[2] / 4, q[3] / 4});
+                if (!whole(&places->items[i + k], -4 * kMostSide, 8 * kMostSide, q[k])) return std::nullopt;
+            HeadBox const head{q[0] / 4, q[1] / 4, q[2] / 4, q[3] / 4};
+            // As the finder's are: something of it in the photo, and small at any scale. A giant one would take minutes to lay back.
+            if (head.Width() <= 0 || head.Height() <= 0 || !IsSmall(head, 1) || head.x1 <= 0 || head.y1 <= 0 || head.x0 >= w || head.y0 >= h) return std::nullopt;
+            heads.push_back(head);
         }
         out.first = size_t(first);
         out.heads.assign(heads.begin(), heads.begin() + ptrdiff_t(out.first));

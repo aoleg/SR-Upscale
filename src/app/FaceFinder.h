@@ -56,7 +56,7 @@ namespace srup_app
         // The same for several pictures, side by side: the second search in the windows that were drawn again.
         bool FindAll(std::vector<FacePhoto> const& photos, FaceSearch const& how, std::vector<std::vector<FaceBox>>& found) const;
 
-        // The memory that Find takes for such a photo, in bytes
+        // The memory that Find takes for such a photo, in bytes, without the list of what it finds
         size_t Memory(PixelSize photo, FaceSearch const& how) const;
 
         // The network's own answers for a picture whose sides are multiples of 32, not enlarged: for each cell of 8, then 16, then 32 pixels six

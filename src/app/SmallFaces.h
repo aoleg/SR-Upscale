@@ -38,6 +38,10 @@ namespace srup_app
 
     // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again.
     std::string SmallFacesJson(SmallFaces const& faces);
-    // `options`: the record's; nullptr: none. Nothing: the record has none, or it is damaged.
-    std::optional<SmallFaces> ReadSmallFaces(JsonValue const* options);
+    // The entry of a picture made with the switch `on`: also when nobody could look for faces (`faces` nullptr), or a picture opened again would
+    // turn it off. `faces`: those that lie in the picture. "": no entry, the switch was off.
+    std::string SmallFacesEntry(bool on, SmallFaces const* faces);
+    // `options`: the record's; nullptr: none.
+    bool SmallFacesOn(JsonValue const* options);
+    std::optional<SmallFaces> ReadSmallFaces(JsonValue const* options); // nothing: the record has no places, or they are damaged
 }
