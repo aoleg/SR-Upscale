@@ -382,15 +382,15 @@
                                        Stroke="{ThemeResource ControlStrongStrokeColorDisabledBrush}" />
                             <Rectangle Grid.Column="4" RadiusX="4" RadiusY="4" StrokeThickness="1" StrokeDashArray="2,2"
                                        Stroke="{ThemeResource ControlStrongStrokeColorDisabledBrush}" />
-                            <ToggleButton x:Name="TouchOwn1Swatch" Tag="0" Grid.Column="0" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn1Swatch" Tag="0" Grid.Column="0" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn2Swatch" Tag="1" Grid.Column="1" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn2Swatch" Tag="1" Grid.Column="1" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn3Swatch" Tag="2" Grid.Column="2" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn3Swatch" Tag="2" Grid.Column="2" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn4Swatch" Tag="3" Grid.Column="3" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn4Swatch" Tag="3" Grid.Column="3" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn5Swatch" Tag="4" Grid.Column="4" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn5Swatch" Tag="4" Grid.Column="4" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
                             <Button x:Name="TouchAddColorButton" x:Uid="TouchAddColorButton" Grid.Column="5" Click="OnAddColorClick"
                                     HorizontalAlignment="Stretch" Height="32" MinWidth="0" Padding="0">

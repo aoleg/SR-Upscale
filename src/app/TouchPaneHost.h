@@ -32,6 +32,7 @@ namespace srup_app
         virtual void TouchStrengthChanged() = 0; // of the hint color; called for each move of the slider
         virtual void TouchAreaChanged() = 0;     // of Fill
         virtual void TouchFillDownload() = 0; // the selection model is wanted
+        virtual void TouchMenuOpened() = 0;   // a menu of the panel is there: its window brings a mouse pointer of its own
         // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
         virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
 

@@ -66,6 +66,7 @@ namespace winrt::SRUpscale::implementation
             w.HoldTouch(std::move(change));
         }
         void TouchFillDownload() override { w.OpenSettings(true, false, PageGroup::Selection); }
+        void TouchMenuOpened() override { w.FixPopupCursor(); }
         void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) override
         {
             // (A copy: SettleMoving shows the panel what there is, and with that its own values are others.)

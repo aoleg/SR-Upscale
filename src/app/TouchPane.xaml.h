@@ -1,6 +1,7 @@
 #pragma once
 #include "TouchPane.g.h"
 
+#include "ContextMenu.h"
 #include "TouchPaneHost.h"
 
 #include <array>
@@ -27,6 +28,8 @@ namespace winrt::SRUpscale::implementation
         void StepBrush(int32_t by, bool feather); // the keys [ and ], for the chosen tool
         // A number that is being typed counts from now on (a stroke begins, and its box still has the focus). false: none was.
         bool TakeTypedValue();
+        // A right-click that came as a message of the window, in its coordinates. false: nothing here answers it.
+        bool RightClickAt(Windows::Foundation::Point at);
 
         // Above the tools
         void OnUndoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -45,7 +48,6 @@ namespace winrt::SRUpscale::implementation
         void OnHoldClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPresetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOwnClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-        void OnOwnContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
         void OnOwnKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnRemoveOwnClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnAddColorClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -104,6 +106,7 @@ namespace winrt::SRUpscale::implementation
         void Later(void (TouchPane::*what)()); // after the event that is being handled
 
         Microsoft::UI::Xaml::Controls::Slider m_sizeSlider{nullptr};
+        std::shared_ptr<ContextMenu> m_ownMenu; // of "Your colors"
         srup_app::TouchPaneHost* m_host = nullptr; // null while the XAML loads: events come then too
         srup_app::ViewTool m_tool = srup_app::ViewTool::Move;
         srup_app::ViewTool m_before = srup_app::ViewTool::Move; // the one that comes back after the eyedropper

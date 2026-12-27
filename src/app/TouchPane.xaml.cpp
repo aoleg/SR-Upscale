@@ -131,6 +131,11 @@ namespace winrt::SRUpscale::implementation
             presets[i].Background(SwatchBrush(preset.color));
             ToolTipService::SetToolTip(presets[i], box_value(Str(preset.key)));
         }
+        auto const menuOpened = [weak = get_weak()] {
+            if (auto const self = weak.get(); self && self->m_host) self->m_host->TouchMenuOpened();
+        };
+        m_ownMenu = ContextMenu::Make(TouchOwnRow().Resources().Lookup(box_value(L"OwnColorMenu")).as<MenuFlyout>(), TouchOwnRow(), menuOpened);
+        for (ToggleButton const& own : Owns()) m_ownMenu->Add(own, [this, index = TagOf(own)] { m_menuOwn = index; });
     }
 
     std::array<TouchPane::ToneRow, 6> TouchPane::ToneRows()
@@ -271,6 +276,8 @@ namespace winrt::SRUpscale::implementation
         }
         return false;
     }
+
+    bool TouchPane::RightClickAt(Windows::Foundation::Point at) { return IsEnabled() && m_ownMenu->Answer(at); }
 
     // ---- the tools and their numbers ---------------------------------------------------------------------------
 
@@ -480,17 +487,6 @@ namespace winrt::SRUpscale::implementation
         if (!m_host || i >= m_host->TouchValues().own.size()) return;
         HintColor const color = m_host->TouchValues().own[i];
         TakeColor(color, sender.as<Control>().FocusState() == FocusState::Pointer);
-    }
-
-    // A right-click, the menu key and Shift+F10, a long touch.
-    void TouchPane::OnOwnContextRequested(UIElement const& sender, Input::ContextRequestedEventArgs const& e)
-    {
-        e.Handled(true);
-        m_menuOwn = TagOf(sender);
-        auto const menu = TouchOwnRow().Resources().Lookup(box_value(L"OwnColorMenu")).as<MenuFlyout>();
-        Windows::Foundation::Point at{};
-        if (e.TryGetPosition(sender, at)) menu.ShowAt(sender, at);
-        else menu.ShowAt(sender.as<FrameworkElement>());
     }
 
     void TouchPane::OnRemoveOwnClick(IInspectable const&, RoutedEventArgs const&) { RemoveOwn(m_menuOwn); }

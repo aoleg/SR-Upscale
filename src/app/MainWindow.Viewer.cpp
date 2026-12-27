@@ -4,6 +4,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "ContextMenu.h"
 #include "CursorIds.h"
 
 using namespace winrt;
@@ -93,10 +94,7 @@ namespace winrt::SRUpscale::implementation
         // meanwhile, as in the queue; a long touch comes through ContextRequested.
         for (UIElement const& part : std::initializer_list<UIElement>{panel, divider, BeforeLabel(), AfterLabel()})
         {
-            part.AddHandler(UIElement::PointerReleasedEvent(), box_value(Input::PointerEventHandler([this](IInspectable const&, Input::PointerRoutedEventArgs const& e) {
-                                if (e.GetCurrentPoint(nullptr).Properties().PointerUpdateKind() == Microsoft::UI::Input::PointerUpdateKind::RightButtonReleased) ToggleAfterOnly();
-                            })),
-                            true);
+            OnRightRelease(part, [this](auto const&) { ToggleAfterOnly(); });
             part.ContextRequested([this](UIElement const&, Input::ContextRequestedEventArgs const& e) {
                 e.Handled(true);
                 ToggleAfterOnly();
