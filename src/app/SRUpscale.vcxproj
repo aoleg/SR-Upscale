@@ -216,6 +216,7 @@
     <ClInclude Include="Team.h" />
     <ClInclude Include="WorkPool.h" />
     <ClInclude Include="DragPace.h" />
+    <ClInclude Include="FineTimer.h" />
     <ClInclude Include="CardPace.h" />
     <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />

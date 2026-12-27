@@ -8,6 +8,7 @@
 #include "Buckets.h"
 #include "Divider.h"
 #include "DragPace.h"
+#include "FineTimer.h"
 #include "Downloader.h"
 #include "EditSteps.h"
 #include "FillClicks.h"
@@ -1085,6 +1086,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<std::atomic<bool>> stop;
         } m_masksAsked;
         srup_app::DragPace m_dragPace;
+        srup_app::FineTimer m_fineTimer; // while a pointer moves a slider (SliderMoves)
         std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo

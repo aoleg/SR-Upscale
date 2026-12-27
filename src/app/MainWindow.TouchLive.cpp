@@ -250,6 +250,7 @@ namespace winrt::SRUpscale::implementation
     {
         m_slider.down.clear();
         m_slider.held = m_slider.mouse = false;
+        m_fineTimer.Rests();
         if (!std::exchange(m_slider.moved, false)) return;
         SettleMoving(TouchChange::Release);
         SettleSteps();
@@ -260,6 +261,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SliderMoves()
     {
         if (!std::exchange(m_slider.moved, true)) StopPreview(); // the tiles it has stay
+        if (PhotoMoves()) m_fineTimer.Moves();
     }
 
     // ---- the exact strokes -------------------------------------------------------------------------------------

@@ -8,6 +8,10 @@
 #include "CursorIds.h"
 #include "FrameTimes.h"
 
+#include <timeapi.h>
+
+#pragma comment(lib, "winmm.lib")
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
@@ -37,6 +41,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupViewer()
     {
         m_renderer = std::make_unique<ViewRenderer>(ViewerPanel());
+        m_fineTimer.Use([] { return timeBeginPeriod(1) == TIMERR_NOERROR; }, [] { timeEndPeriod(1); });
         // Set through WM_SETCURSOR (MainWindow.Input.cpp): InputDesktopNamedResourceCursor does not find standard
         // cursor resources in this executable.
         m_cursorOpen = LoadViewerCursor(SRUP_WIDEN(IDC_SRUP_HAND_OPEN), m_hwnd);
@@ -125,6 +130,7 @@ namespace winrt::SRUpscale::implementation
             ++*m_decodeGeneration; // a decode still running stops
             ClosePlayer();
             m_renderer.reset();
+            m_fineTimer.Rests();
             if (m_layersAsked.stop) *m_layersAsked.stop = true; // its thread is waited for
             m_layersWorker.reset();
             if (m_fillWorker) m_fillWorker->Clear(); // it is waited for once the engine is gone: it may itself wait for a model that is being loaded
@@ -157,6 +163,7 @@ namespace winrt::SRUpscale::implementation
         Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
         FrameTimes::Scope const drawing(Frames(), FrameTimes::Kind::Draw);
         bool const moves = PhotoMoves();
+        if (!moves) m_fineTimer.Rests(); // undone, or another photo came, with the pointer still down
         m_dragPace.Frame(moves, m_view.zoom);
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
         ShowSliders();
