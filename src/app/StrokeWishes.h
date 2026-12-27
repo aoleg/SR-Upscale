@@ -27,7 +27,7 @@ namespace srup_app
         std::vector<One> wishes;
     };
     // `place`: how the picture of the pass lies on the photo; its `input` is that picture's size. Strokes of one color that touch each other are one
-    // wish. A stroke that the Eraser has taken away all but whole is none.
+    // wish. A stroke that the Eraser has taken away all but whole is none. Never more than 32: then the most similar ones become one.
     StrokeWishes WishesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
     // The fingerprint of what is asked for: 0 when no color is. Dodge and Burn have no part in it.

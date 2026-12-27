@@ -12,6 +12,7 @@ namespace srup_app
         constexpr double kLeastRadius = 5, kMostRadius = 13;
         constexpr uint8_t kMostFeather = 50;
         constexpr size_t kMostWishes = 24; // from here on strokes of one color are one wish wherever they lie: each takes its time
+        constexpr size_t kMostEver = 32;   // and its memory, some 40 MB with the engine's: of more than these the two most alike become one
         constexpr double kLeft = 0.1;      // so much of a stroke must be left by the Eraser
 
         bool Colors(TouchAction const& a) { return (a.tool == TouchTool::Brush || a.tool == TouchTool::Fill) && a.strength > 0; }
@@ -100,9 +101,52 @@ namespace srup_app
         // Lays an earlier wish of the same color and its strokes to a later one.
         auto const unite = [&](StrokeWishes::One& to, StrokeWishes::One& from) {
             if (to.painted.empty() && !from.painted.empty()) to.painted = to.shape;
+            if (!to.kept.empty() || !from.kept.empty())
+            {
+                // What the Eraser took from either stays away, but not what was painted there after it.
+                if (to.kept.empty()) to.kept.assign(n, 1.0f);
+                for (size_t i = 0; i < n; ++i)
+                    to.kept[i] = std::max({std::min(to.kept[i], from.kept.empty() ? 1.0f : from.kept[i]), painted(to)[i], painted(from)[i]});
+            }
             if (!to.painted.empty())
                 for (size_t i = 0; i < n; ++i) to.painted[i] = std::max(to.painted[i], painted(from)[i]);
             for (size_t i = 0; i < n; ++i) to.shape[i] = std::max(to.shape[i], from.shape[i]);
+        };
+        // Whether wish k has nothing in common with those after `from` and before `to`.
+        auto const clear = [&](size_t k, size_t from, size_t to) {
+            for (size_t m = from + 1; m < to; ++m)
+                for (size_t i = 0; i < n; ++i)
+                    if (painted(out.wishes[m])[i] > 0 && painted(out.wishes[k])[i] > 0) return false;
+            return true;
+        };
+        // One less: the two with the most similar colors become one, in the color of the larger. Neighbors in the order always can.
+        auto const shorten = [&] {
+            struct Pair
+            {
+                float far;
+                size_t i, k;
+            };
+            std::vector<Pair> pairs;
+            for (size_t k = 1; k < out.wishes.size(); ++k)
+                for (size_t i = 0; i < k; ++i)
+                {
+                    StrokeWishes::One const &p = out.wishes[i], &q = out.wishes[k];
+                    pairs.push_back({std::hypot(p.a - q.a, p.b - q.b) + 50 * std::fabs(p.strength - q.strength) + (p.filled == q.filled ? 0 : 1000.0f), i, k});
+                }
+            std::sort(pairs.begin(), pairs.end(), [](Pair const& p, Pair const& q) { return p.far != q.far ? p.far < q.far : p.k != q.k ? p.k > q.k : p.i > q.i; });
+            for (auto const [far, i, k] : pairs)
+            {
+                bool const up = clear(i, i, k);
+                if (!up && !clear(k, i, k)) continue;
+                size_t const to = up ? k : i, from = up ? i : k;
+                StrokeWishes::One &t = out.wishes[to], &f = out.wishes[from];
+                if (whole[from] > whole[to]) t.a = f.a, t.b = f.b, t.strength = f.strength;
+                t.filled = t.filled && f.filled;
+                unite(t, f);
+                whole[to] += whole[from];
+                erase(from);
+                return;
+            }
         };
 
         for (TouchActionPtr const& action : actions)
@@ -151,7 +195,6 @@ namespace srup_app
                     if (into == out.wishes.size())
                     {
                         StrokeWishes::One& to = out.wishes[k];
-                        if (!to.kept.empty()) Covered(drawn, [&](size_t i, float c) { to.kept[i] = std::max(to.kept[i], c); });
                         double const before = Sum(painted(to));
                         unite(to, w);
                         whole[k] += Sum(painted(to)) - before;
@@ -159,10 +202,7 @@ namespace srup_app
                         continue;
                     }
                     // Another one, which the stroke joins to it: unless one of another color was laid on it in between.
-                    bool below = false;
-                    for (size_t m = k + 1; m < into && !below; ++m)
-                        for (size_t i = 0; i < n && !below; ++i) below = painted(out.wishes[m])[i] > 0 && painted(out.wishes[k])[i] > 0;
-                    if (below) break;
+                    if (!clear(k, k, into)) break;
                     unite(out.wishes[into], out.wishes[k]);
                     whole[into] = Sum(painted(out.wishes[into]));
                     erase(k);
@@ -172,6 +212,7 @@ namespace srup_app
             }
             if (into < out.wishes.size()) continue;
             out.wishes.push_back(std::move(w)), whole.push_back(sum);
+            if (out.wishes.size() > kMostEver) shorten();
         }
         for (size_t k = out.wishes.size(); k-- > 0;)
             if (!out.wishes[k].kept.empty() && Sum(painted(out.wishes[k])) < kLeft * whole[k]) erase(k);
