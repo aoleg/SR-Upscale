@@ -1,5 +1,5 @@
 // The sliders of Touch-up in a viewer: a picture that was made with one position of them, or without any, as it is with another. The arithmetic is
-// that of touch.h, by tables and four pixels at a time: fast enough for every frame while a slider moves. No CUDA headers: the CPU unit tests
+// that of touch.h, by tables and several pixels at a time: fast enough for every frame while a slider moves. No CUDA headers: the CPU unit tests
 // compile it.
 #pragma once
 
@@ -8,6 +8,7 @@
 
 #include "touch.h"
 #include "touch_chroma.h"
+#include "touch_lanes.h"
 
 namespace srup {
 
@@ -29,16 +30,12 @@ public:
     // afterwards.
     TouchPosition(const TouchMeasure& m, const TouchSliders& s, std::shared_ptr<const TouchSurroundings> around);
 
-    struct Step {  // of a table: two values, and how much more each has at the next step
-        float v, dv, w, dw;
-    };
-
 private:
     friend class TouchMove;
     TouchTones tones_;
     TouchCurve curve_;
     bool curved_ = false, tinted_ = false, scaled_ = false;
-    std::vector<Step> there_, back_, gain_;
+    std::vector<TouchStep> there_, back_, gain_;
     float steep_from_ = 0, steep_to_ = 0;  // the steps of there_ between which only the curve itself is right
     float to_a_ = 0, to_b_ = 0;  // Warmth and Tint
     TouchChroma chroma_;         // Saturation and Vibrance
@@ -56,13 +53,14 @@ public:
 
     // `rgb`: interleaved linear light, 1 = white, `stride` pixels from one row to the next, 0: w. `at`: where it lies. `plain`: the same picture without
     // any sliders at the same pixels, packed, or nullptr: it says what the pixels do not say any more, that is what the position before has pushed
-    // past black and white, and how light it was around a pixel. Without it that is guessed. On the calling thread alone.
-    void apply(float* rgb, int stride, int w, int h, const TouchArea& at, const float* plain) const;
+    // past black and white, and how light it was around a pixel. Without it that is guessed. On the calling thread alone. `eight`: at a time, else four; for tests, the
+    // result is the same but for its last bits.
+    void apply(float* rgb, int stride, int w, int h, const TouchArea& at, const float* plain, bool eight = TouchMove::eight()) const;
+    static bool eight();  // whether this processor can
 
 private:
     struct Around;
-    struct There;
-    void four(float* rgb, const float* plain, const float* const around[4]) const;
+    static TouchEnd end(const TouchPosition* p);
     const TouchPosition *was_, *now_;
     bool laid_, tones_;           // the tones are others
     bool undo_, lay_;             // Warmth and Tint are to be taken away, and laid on,
