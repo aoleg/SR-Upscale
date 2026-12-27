@@ -49,6 +49,7 @@ extern "C" {
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
                                  the object at a point of a photo (srup_selection_model_load, srup_selection_click);
+                                 colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -811,7 +812,8 @@ typedef enum srup_adapter_kind {
     SRUP_ADAPTER_RESTORE = 2,  /* "restore-guided": srup_engine_adapter_pass, then srup_restore_apply */
     SRUP_ADAPTER_GUIDED = 3,   /* "colorize-guided": srup_engine_adapter_pass, then srup_engine_colorize (API version 8) */
     SRUP_ADAPTER_PAINT = 4,    /* "paint-photo": srup_engine_adapter_pass, before the upscale (API version 9) */
-    SRUP_ADAPTER_UPSCALE = 5   /* "upscale-painted": srup_engine_set_upscale_adapter (API version 9) */
+    SRUP_ADAPTER_UPSCALE = 5,  /* "upscale-painted": srup_engine_set_upscale_adapter (API version 9) */
+    SRUP_ADAPTER_STROKES = 6   /* "paint-strokes": srup_engine_color_strokes, before the upscale (API version 13) */
 } srup_adapter_kind;
 
 typedef enum srup_pass_input {
@@ -838,8 +840,8 @@ typedef struct srup_adapter_info {
        SRUP_ADAPTER_PAINT: curve.steps, and from version 2 of the recipe on (API version 12) [1] > 0: the photo is drawn anew
        (srup_engine_draw_photo; 2: the signal has numbers of its own for the lightness of a blurred print), [2]: tones.share,
        [3] = 1: the result is black-and-white, [4]: tones.sigma, [5]: draw.scale,
-       [6]: draw.least, [7]: draw.most; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors; the
-       rest 0. */
+       [6]: draw.least, [7]: draw.most; SRUP_ADAPTER_UPSCALE: keep_broad.sigma, .gain, for srup_job_hold_colors;
+       SRUP_ADAPTER_STROKES: strokes.shown, mark.a, .b, .cell, .below, .none; the rest 0. */
     int32_t kind;
     float numbers[8];
     int32_t form;    /* srup_adapter_form (API version 9) */
@@ -970,6 +972,32 @@ SRUP_API srup_status srup_adapter_pass_input(const srup_adapter_info* info, cons
    SRUP_ADAPTER_COLORIZE; the rest as srup_engine_colorize. */
 SRUP_API srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t width, int32_t height,
                                               int32_t grey, float* seen, float* made, size_t count, srup_cancel* cancel);
+
+/* Colors a user asks for by hand (API version 13): the engine's adapter of the kind SRUP_ADAPTER_STROKES sees the photo without its colors
+   and with the strokes on it, and gives each thing the color of the stroke on it. What the strokes have changed comes back as a layer
+   at the size of the pass, to be laid on the photo's colors, whoever made these, before the upscale (srup_touch_colors_apply does it). */
+typedef struct srup_stroke_wish {
+    uint32_t size;
+    float a, b;         /* the color, CIELAB; 0, 0: without color */
+    float strength;     /* of the result, 0..1 */
+    int32_t filled;     /* 0: strokes on a thing, and the model finds what else belongs to it; 1: `shape` is all of the thing */
+    const float* shape; /* w x h of srup_adapter_first_size, 0..1: where the color was laid */
+    const float* kept;  /* w x h, 0..1: how much of the result stays at each place (an eraser's work); NULL: all of it */
+    /* w x h, 0..1: all that was painted, when `shape` is a thinner line along it. The models know lines some 10 to 30 pixels wide; a wider one
+       runs over the edges of things. This covers earlier strokes, and is colored where the model does not follow. NULL: the shape. */
+    const float* painted;
+} srup_stroke_wish;
+SRUP_API void srup_stroke_wish_init(srup_stroke_wish* w); /* no color, strength 1, a stroke */
+/* rgb: the photo, interleaved float RGB, 0..1; its colors are left out. wishes: in the order they were laid, a later one over an earlier;
+   the `size` of the first is that of all. Each may be of several strokes, when they have one color and lie on one thing.
+   plain: 2 * w * h floats, with *plain_known the answer for this photo without strokes: at first 0, then with the same photo and the same
+   adapter as this call left it, and one step of the model is saved. Both NULL: it is not kept.
+   layer: 3 planes of w x h: a* times the weight, b* times the weight, and the weight 0..1; count: its length in floats.
+   One step of the model, or two or three when there are strokes; none, and an empty layer, when nothing is left of the wishes. The errors are
+   those of srup_engine_adapter_pass. */
+SRUP_API srup_status srup_engine_color_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_stroke_wish* wishes,
+                                               int32_t wish_count, float* plain, int32_t* plain_known, float* layer, size_t count,
+                                               srup_cancel* cancel);
 
 /* How a restoration changes the lightness: L* x[i] becomes y[i], straight between the points. */
 typedef struct srup_restore_curve {

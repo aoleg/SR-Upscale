@@ -119,6 +119,8 @@ EXPORTS
     srup_touch_tones_apply
     srup_touch_colors_init
     srup_touch_colors_apply
+    srup_stroke_wish_init
+    srup_engine_color_strokes
     srup_skin_model_load
     srup_skin_model_destroy
     srup_skin_map_info_init

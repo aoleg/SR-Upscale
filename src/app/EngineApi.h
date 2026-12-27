@@ -138,6 +138,8 @@
     X(srup_touch_tones_apply)                                                                                          \
     X(srup_touch_colors_init)                                                                                          \
     X(srup_touch_colors_apply)                                                                                         \
+    X(srup_stroke_wish_init)                                                                                           \
+    X(srup_engine_color_strokes)                                                                                       \
     X(srup_skin_model_load)                                                                                            \
     X(srup_skin_model_destroy)                                                                                         \
     X(srup_skin_find)                                                                                                  \

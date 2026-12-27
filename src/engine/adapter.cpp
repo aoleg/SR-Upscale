@@ -27,6 +27,7 @@ constexpr KnownRecipe kRecipes[] = {
     {"colorize-guided", AdapterKind::Guided, 1},
     {"paint-photo", AdapterKind::Paint, 2},
     {"upscale-painted", AdapterKind::Upscale, 1},
+    {"paint-strokes", AdapterKind::Strokes, 1},
 };
 
 std::string meta(const SafeTensors& st, const std::string& key) {
@@ -135,6 +136,19 @@ AdapterRecipe read_recipe(const std::string& text) {
             if (!r.grey_only && !r.sees_own) unknown("recipe.pass.input is outside what this version can run");
         }
         pass.done();
+    }
+    if (r.kind == AdapterKind::Strokes) {
+        Fields shown(f.get("strokes"), "recipe.strokes");
+        r.strokes.shown = shown.number("shown", 0.05, 1.0);
+        Fields mark(shown.get("mark"), "recipe.strokes.mark");
+        r.strokes.mark_a = mark.number("a", -60.0, 60.0), r.strokes.mark_b = mark.number("b", -60.0, 60.0);
+        r.strokes.cell = mark.whole("cell", 1, 64);
+        r.strokes.mark_below = mark.number("below", 0.0, 60.0), r.strokes.mark_none = mark.number("none", 0.0, 60.0);
+        if (!(r.strokes.mark_none > r.strokes.mark_below)) unknown("recipe.strokes.mark.none must be above mark.below");
+        mark.done();
+        shown.done();
+        f.done();
+        return r;
     }
     if (r.kind == AdapterKind::Tone) {
         // two numbers between which something fades in

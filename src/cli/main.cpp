@@ -788,7 +788,9 @@ bool is_adapter(const std::string& file, srup_adapter_info& info, srup_adapter_k
                                       "recovers tones (tone, upscale --tone)", "restores faded photos (color, upscale --restore)",
                                       "colours photos by what is left of their colours (colorize, upscale --colorize)",
                                       "paints photos before their upscale (upscale --colorize)",
-                                      "runs in the tiles of the upscale of a painted photo (upscale --upscale-adapter)"};
+                                      "runs in the tiles of the upscale of a painted photo (upscale --upscale-adapter)",
+                                      "gives things the color of the strokes on them (the application's Touch-up)"};
+    static_assert(std::size(use) == SRUP_ADAPTER_STROKES + 1);
     const bool colours = info.kind == SRUP_ADAPTER_GUIDED || info.kind == SRUP_ADAPTER_PAINT;
     if (info.kind != kind && !(kind == SRUP_ADAPTER_COLORIZE && colours)) throw UsageError(file + " is an adapter that " + use[info.kind], false);
     return true;

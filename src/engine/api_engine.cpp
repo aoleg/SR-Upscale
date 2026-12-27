@@ -10,11 +10,14 @@
 #include <new>
 #include <optional>
 #include <thread>
+#include <type_traits>
 
 #include <cuda_runtime.h>
 
 #include "adapter.h"
 #include "adapter_pass.h"
+#include "adapter_step.h"
+#include "adapter_strokes.h"
 #include "api_internal.h"
 #include "api_memory.h"
 #include "api_objects.h"
@@ -1834,7 +1837,8 @@ void srup_adapter_run_options_init(srup_adapter_run_options* o) {
 namespace {
 
 // A run of the engine's adapter on the first device: fn(slot, the VAE to use, the gate it may release early), with the
-// checks, the memory and the attention kernel every such run has. size: the largest pass, from the recipe.
+// checks, the memory and the attention kernel every such run has. It returns whether a step was made, or nothing: one was. size: the largest pass,
+// from the recipe.
 extern "C++" template <typename Size, typename F>
 void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& size, F&& fn) {
     BusyFlag eb(e->busy, "the engine");
@@ -1864,8 +1868,12 @@ void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& si
         Vae& vae = sl.color_vae ? *sl.color_vae : *sl.up->vae();
         sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, &name));
         vae.set_exact_input(false);
-        fn(sl, vae, gate);
-        sl.ran = true;
+        if constexpr (std::is_same_v<decltype(fn(sl, vae, gate)), bool>) {
+            if (fn(sl, vae, gate)) sl.ran = true;
+        } else {
+            fn(sl, vae, gate);
+            sl.ran = true;
+        }
     } catch (const CudaError& ce) {
         if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;
         throw;
@@ -1880,6 +1888,8 @@ srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t w
         if (!e || !rgb || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, seen or made is null");
         if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
         auto size = [&](const AdapterRecipe& r) {
+            if (r.kind == AdapterKind::Strokes)
+                throw ApiError(SRUP_E_MISMATCH, "\"" + e->adapter->info.id + "\" is for color strokes (srup_engine_color_strokes)");
             if (grey && !adapter_takes_grey(r.kind))
                 throw ApiError(SRUP_E_MISMATCH, "only an adapter for tones, or one that paints, may be shown a greyed photo");
             if (!grey && r.grey_only) throw ApiError(SRUP_E_MISMATCH, adapter_needs_grey(e->adapter->info.id));
@@ -1892,6 +1902,30 @@ srup_status srup_engine_adapter_pass(srup_engine* e, const float* rgb, int32_t w
         adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
             adapter_pass(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, grey != 0, seen, made,
                          adapter_pass_dump);
+        });
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_engine_color_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_stroke_wish* wishes,
+                                      int32_t wish_count, float* plain, int32_t* plain_known, float* layer, size_t count, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e || !rgb || !layer || wish_count < 0 || (wish_count && !wishes) || !plain != !plain_known)
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, wishes, plain, plain_known or layer is null");
+        if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
+        std::vector<StrokeWish> list = stroke_wishes(wishes, wish_count);
+        auto size = [&](const AdapterRecipe& r) {
+            if (r.kind != AdapterKind::Strokes)
+                throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + e->adapter->info.id + "\" does not read color strokes");
+            int w = 0, h = 0;
+            adapter_first_size(r, width, height, w, h);
+            if (count < static_cast<size_t>(3) * w * h)
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "layer needs 3 floats for each pixel of srup_adapter_first_size");
+            return std::pair(adapter_padded(w), adapter_padded(h));
+        };
+        adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate& gate) {
+            return adapter_strokes(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, std::move(list), plain, plain_known,
+                                   layer, [&] { gate.release(); });
         });
         return SRUP_OK;
     });

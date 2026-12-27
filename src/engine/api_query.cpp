@@ -450,6 +450,8 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
         if (a.recipe.kind == AdapterKind::Paint)
             numbers = {double(a.recipe.curve_steps), !a.recipe.draws ? 0.0 : a.light ? 2.0 : 1.0, a.recipe.tone_share, a.recipe.neutral ? 1.0 : 0.0,
                        a.recipe.tone_sigma, double(a.recipe.draw_scale), double(a.recipe.draw_least), double(a.recipe.draw_most)};
+        if (const StrokeRule& s = a.recipe.strokes; a.recipe.kind == AdapterKind::Strokes)
+            numbers = {s.shown, s.mark_a, s.mark_b, double(s.cell), s.mark_below, s.mark_none};
         if (a.recipe.kind == AdapterKind::Upscale) numbers = {a.recipe.keep_sigma, a.recipe.keep_gain};
         r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
         for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
@@ -490,7 +492,8 @@ srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width
         srup_adapter_info d;
         srup_adapter_info_init(&d);
         const srup_adapter_info i = read_struct(info, d);
-        const bool one_pass = i.kind == SRUP_ADAPTER_TONE || i.kind == SRUP_ADAPTER_RESTORE || i.kind == SRUP_ADAPTER_PAINT;
+        const bool one_pass = i.kind == SRUP_ADAPTER_TONE || i.kind == SRUP_ADAPTER_RESTORE || i.kind == SRUP_ADAPTER_PAINT ||
+                              i.kind == SRUP_ADAPTER_STROKES;
         if (one_pass && i.first_long_side >= 16) {  // and no tiles
             *count = 1;
             return SRUP_OK;

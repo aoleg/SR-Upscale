@@ -30,6 +30,8 @@ srup_adapter_info checked(const srup_adapter_info* info, bool one_pass) {
     const srup_adapter_info i = read_struct(info, d);
     if (i.kind == SRUP_ADAPTER_UPSCALE)
         throw ApiError(SRUP_E_MISMATCH, "\"" + std::string(i.id) + "\" is for the tiles of an upscale: it has no pass over the photo");
+    if (i.kind == SRUP_ADAPTER_STROKES)
+        throw ApiError(SRUP_E_MISMATCH, "\"" + std::string(i.id) + "\" is for color strokes: srup_engine_color_strokes does all of it");
     if (i.first_long_side < 16 || i.kind < SRUP_ADAPTER_COLORIZE || i.kind > SRUP_ADAPTER_PAINT)
         bad("info is not from srup_adapter_identify");
     if (one_pass && i.kind == SRUP_ADAPTER_COLORIZE)
