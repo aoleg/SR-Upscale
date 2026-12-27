@@ -3168,8 +3168,18 @@ namespace winrt::SRUpscale::implementation
         m_previewTimer.Start();
     }
 
+    // As soon as the next frame is on screen: what is computed holds the card, and the frame would wait for it. Without a frame soon, all the same.
+    void MainWindow::PreviewAfterFrame()
+    {
+        if (m_closing) return;
+        StartPreviewTimer(std::chrono::milliseconds(100));
+        m_previewAfterFrame = true;
+        RequestRender();
+    }
+
     void MainWindow::StopPreview()
     {
+        m_previewAfterFrame = false;
         if (m_previewTimer) m_previewTimer.Stop();
         m_previewDue = false;
         if (m_previewRequest && m_engine) m_engine->Cancel(m_previewRequest);

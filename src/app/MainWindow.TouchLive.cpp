@@ -204,6 +204,7 @@ namespace winrt::SRUpscale::implementation
         m_slider.mouse = held && mouse;
         if (held)
         {
+            m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
             if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
             return;
         }
@@ -211,7 +212,7 @@ namespace winrt::SRUpscale::implementation
         SettleMoving(TouchChange::Release);
         SettleSteps();
         m_heldSlider = StepName::None;
-        if (!m_closing) StartPreviewTimer(std::chrono::milliseconds(1)); // also when it is back where it was: the tiles were stopped
+        PreviewAfterFrame(); // also when it is back where it was: the tiles were stopped
     }
 
     void MainWindow::SliderMoves()

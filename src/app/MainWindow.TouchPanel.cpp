@@ -79,7 +79,7 @@ namespace winrt::SRUpscale::implementation
             next.tones = tones;
             w.TimeMove(MoveTime::Moved);
             if (!atOnce) return w.MoveTouch(std::move(next), slider);
-            if (w.EditTouch(std::move(next), {}, TouchChange::Release)) w.StartPreviewTimer(std::chrono::milliseconds(1));
+            if (w.EditTouch(std::move(next), {}, TouchChange::Release)) w.PreviewAfterFrame();
         }
         void TouchSliderHeld(bool held, bool mouse) override { w.SliderHeld(held, mouse); }
     };

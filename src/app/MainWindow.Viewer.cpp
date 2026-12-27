@@ -165,6 +165,7 @@ namespace winrt::SRUpscale::implementation
         m_renderer->Moving(PhotoMoves());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         TimeMove(MoveTime::Shown);
+        if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));
     }
 
     void MainWindow::OnViewerSizeChanged()

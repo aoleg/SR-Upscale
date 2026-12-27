@@ -1020,6 +1020,8 @@ namespace winrt::SRUpscale::implementation
         void PausePreview(srup_app::TouchChange how);
         bool PreviewPaused();
         void StartPreviewTimer(std::chrono::milliseconds wait);
+        void PreviewAfterFrame();
+        bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
