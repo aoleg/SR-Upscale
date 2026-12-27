@@ -171,6 +171,7 @@ namespace winrt::SRUpscale::implementation
         bool const moves = PhotoMoves();
         if (!moves) m_fineTimer.Rests(); // undone, or another photo came, with the pointer still down
         m_dragPace.Frame(moves, m_view.zoom);
+        if (m_renderer) m_renderer->Moving(moves, m_dragPace.Down()); // (first: what ends a move, and what changes after it, are two things)
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
         ShowSliders();
         double const placed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
@@ -183,7 +184,6 @@ namespace winrt::SRUpscale::implementation
                            : m_afterOnly                 ? ViewRenderer::Sides::After
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
-        m_renderer->Moving(moves, m_dragPace.Down());
         m_renderer->Rest(m_slider.held);
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         else FrameAfter(m_renderer->Asks());

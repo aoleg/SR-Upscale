@@ -70,6 +70,15 @@ namespace srup_app
             return {x0, y0, int32_t(std::ceil((double(part.x) + part.w) * fx)) + 1 - x0, int32_t(std::ceil((double(part.y) + part.h) * fy)) + 1 - y0};
         }
 
+        std::vector<PixelRect> Without(PixelRect const& a, PixelRect const& b) // a without b: above, below, left and right of it
+        {
+            PixelRect const c = Both(a, b);
+            if (a.w <= 0 || c.w <= 0) return a.w > 0 ? std::vector<PixelRect>{a} : std::vector<PixelRect>();
+            std::vector<PixelRect> rest{{a.x, a.y, a.w, c.y - a.y}, {a.x, c.y + c.h, a.w, a.y + a.h - c.y - c.h}, {a.x, c.y, c.x - a.x, c.h}, {c.x + c.w, c.y, a.x + a.w - c.x - c.w, c.h}};
+            std::erase_if(rest, [](PixelRect const& r) { return r.w <= 0 || r.h <= 0; });
+            return rest;
+        }
+
         PixelRect Around(PixelRect const& a, PixelRect const& b) // the smallest that has both
         {
             if (a.w <= 0) return b;
@@ -92,6 +101,7 @@ namespace srup_app
     {
         m_tiles.clear();
         m_cacheBytes = 0;
+        DropLate(false); // (their bitmaps are of this device)
         m_pass = nullptr;
         m_passFailed = false;
         m_streamBeforeBitmap = nullptr;
@@ -201,6 +211,7 @@ namespace srup_app
     void ViewRenderer::SetAfter(std::shared_ptr<ImagePyramid const> after)
     {
         ReplaceLayer(kAfterLayer, m_after.get(), after.get());
+        if (after != m_after) m_beingLaid = {};
         m_after = std::move(after);
     }
 
@@ -332,6 +343,7 @@ namespace srup_app
         bool const clean = tile.dirty.w <= 0;
         tile.later = later && (tile.later || clean);
         tile.same = same && (tile.same || clean);
+        tile.old = tile.old || !later;
         tile.dirty = Around(tile.dirty, here);
         tile.fresh = {};
         tile.stamp = ++m_stamp;
@@ -423,8 +435,10 @@ namespace srup_app
                 if (it != m_tiles.end()) p.at = it->second.dirty, p.later = it->second.later, p.same = it->second.same;
                 if (moving)
                 {
-                    p.at = Both(p.at, seen);
-                    if (p.at.w <= 0 || (it != m_tiles.end() && Within(p.at, it->second.fresh))) continue;
+                    PixelRect const part = Both(p.at, seen);
+                    if (part.w <= 0) continue;
+                    if (Within(all, p.at)) p.at = part; // (else all of what has changed: Tile::valid)
+                    if (it != m_tiles.end() && Within(p.at, it->second.fresh)) continue;
                     p.hidden = Hidden(layer, src, region, lv, p.at);
                     if (p.hidden && it != m_tiles.end()) continue;
                 }
@@ -457,6 +471,7 @@ namespace srup_app
     void ViewRenderer::MakePieces()
     {
         std::vector<Piece> pieces = std::exchange(m_pieces, {});
+        m_looked = true;
         if (pieces.empty() && m_late.empty()) return;
         if (m_moving) // the slider's own: here and now. But new pixels of the picture are none of it.
         {
@@ -508,41 +523,16 @@ namespace srup_app
         TakeLate();
         ByCard();
         if (m_stateFrom && Now() - m_stateFrom >= m_patience) GiveUpState();
-        if (m_stateFrom && std::none_of(m_late.begin(), m_late.end(), [](auto const& l) { return l->together; })) m_stats.stateMs = Now() - std::exchange(m_stateFrom, 0);
+        if (m_stateFrom && std::none_of(m_late.begin(), m_late.end(), [](Late const& l) { return l.together; })) m_stats.stateMs = Now() - std::exchange(m_stateFrom, 0);
     }
 
     bool ViewRenderer::Ordered(Piece const& p) const
     {
         auto const it = m_tiles.find(p.key);
-        return it != m_tiles.end() && std::any_of(m_late.begin(), m_late.end(), [&](auto const& l) { return l->key == p.key && l->stamp == it->second.stamp; });
+        return it != m_tiles.end() && std::any_of(m_late.begin(), m_late.end(), [&](Late const& l) { return l.key == p.key && l.stamp == it->second.stamp; });
     }
 
-    void ViewRenderer::Late::PaintAll()
-    {
-        size_t const row = size_t(at.w) * 4;
-        px = NewPages(size_t(at.h) * row);
-        failed = !px;
-        HostImage const& own = src->levels[size_t(LevelOf(key))];
-        try
-        {
-            // (The window's thread may lay new pixels into the picture meanwhile. Those read here are of no use then: the tile has another stamp.)
-            for (int32_t y = 0; px && y < at.h; y += kRows)
-            {
-                PixelRect const r{at.x, at.y + y, at.w, std::min(kRows, at.h - y)};
-                uint8_t* const to = px.get() + size_t(y) * row;
-                if (paint && paint(ViewLayer(key >> 62), *src, region, LevelOf(key), r, to, row)) painted = true;
-                else
-                    for (int32_t i = 0; i < r.h; ++i) std::memcpy(to + size_t(i) * row, own.Row(uint32_t(r.y + i)) + size_t(r.x) * 4, row);
-            }
-        }
-        catch (...)
-        {
-            failed = true;
-        }
-        done = true;
-    }
-
-    std::shared_ptr<ViewRenderer::Late> ViewRenderer::Order(Piece const& p)
+    ViewRenderer::Late ViewRenderer::Order(Piece const& p, bool state)
     {
         auto it = m_tiles.find(p.key);
         if (it == m_tiles.end())
@@ -554,30 +544,35 @@ namespace srup_app
             it = m_tiles.emplace(p.key, std::move(tile)).first;
         }
         if (!it->second.stamp) it->second.stamp = ++m_stamp;
-        auto const l = std::make_shared<Late>();
+        Late l;
+        l.part = std::make_shared<LatePart>();
+        LatePart& part = *l.part;
         uint64_t const layer = p.key >> 62;
-        l->src = layer == kAfterLayer ? m_after : layer == kAfterSourceLayer ? m_afterSource : m_source;
-        l->region = p.region, l->key = p.key, l->stamp = it->second.stamp, l->tile = p.tile, l->at = p.at, l->paint = m_framePaint->paint;
-        l->together = !p.missing && !p.later && !p.covered, l->same = p.same || p.covered;
+        part.src = layer == kAfterLayer ? m_after : layer == kAfterSourceLayer ? m_afterSource : m_source;
+        part.layer = ViewLayer(layer), part.region = p.region, part.level = LevelOf(p.key), part.at = p.at, part.paint = m_framePaint->paint;
+        l.key = p.key, l.stamp = it->second.stamp, l.tile = p.tile;
+        l.together = !p.later && !p.covered && (state || !p.missing), l.same = p.same || p.covered;
         return l;
     }
 
-    void ViewRenderer::PaintLate(std::vector<Piece> const& pieces)
+    void ViewRenderer::PaintLate(std::vector<Piece>& pieces)
     {
         if (pieces.empty()) return;
-        std::vector<std::shared_ptr<Late>> late;
+        std::vector<Late> late;
         std::vector<std::function<void()>> tasks;
+        // (While something waits to change as one, what has no pixels yet comes with it: below it the state before is still seen.)
+        bool const state = m_stateFrom || std::any_of(pieces.begin(), pieces.end(), [](Piece const& p) { return !p.missing && !p.later && !p.covered; });
         for (Piece const& p : pieces)
         {
-            late.push_back(Order(p));
-            tasks.push_back([l = late.back(), waker = m_waker] {
-                l->PaintAll();
+            late.push_back(Order(p, state));
+            tasks.push_back([part = late.back().part, waker = m_waker] {
+                part->Make();
                 if (waker->wanted.exchange(false) && waker->wake) waker->wake();
             });
         }
-        if (!m_stateFrom && std::any_of(late.begin(), late.end(), [](auto const& l) { return l->together; })) m_stateFrom = Now();
-        if (m_latePainters.Add(std::move(tasks))) m_late.insert(m_late.end(), late.begin(), late.end());
-        else m_soon = true; // no threads are to be had
+        if (m_noThreads || !m_latePainters.Add(std::move(tasks))) return MakeNow(pieces, true); // no thread is to be had, and nobody else would ever do it
+        if (!m_stateFrom && std::any_of(late.begin(), late.end(), [](Late const& l) { return l.together; })) m_stateFrom = Now();
+        m_late.insert(m_late.end(), std::make_move_iterator(late.begin()), std::make_move_iterator(late.end()));
     }
 
     ViewRenderer::Tile* ViewRenderer::Awaits(Late const& l)
@@ -586,23 +581,34 @@ namespace srup_app
         return it != m_tiles.end() && it->second.stamp == l.stamp && it->second.dirty.w > 0 ? &it->second : nullptr;
     }
 
+    bool ViewRenderer::BeingLaid(uint64_t key, PixelRect const& at) const
+    {
+        if (m_beingLaid.w <= 0 || key >> 62 != kAfterLayer || !m_after || size_t(LevelOf(key)) >= m_after->levels.size()) return false;
+        return Both(InLevel(m_beingLaid, m_after->levels[0], m_after->levels[size_t(LevelOf(key))]), at).w > 0;
+    }
+
     // It takes long, beside an upscale for instance, or new pixels keep coming in: the state before goes, and the new one comes as it is finished.
     void ViewRenderer::GiveUpState()
     {
         for (auto& [key, tile] : m_tiles) tile.gone = tile.gone || (tile.dirty.w > 0 && !tile.later);
-        for (auto const& l : m_late) l->together = false;
+        for (Late& l : m_late) l.together = false;
         m_stats.stateMs = Now() - std::exchange(m_stateFrom, 0);
+    }
+
+    void ViewRenderer::Hand(std::vector<std::shared_ptr<LatePart>> gone)
+    {
+        if (!gone.empty()) m_latePainters.Add({[gone = std::move(gone)] {}});
     }
 
     void ViewRenderer::DropLate(bool same)
     {
-        std::vector<std::shared_ptr<Late>> gone; // freed by the threads
-        std::erase_if(m_late, [&](auto const& l) {
-            if ((!same || !l->same) && Awaits(*l)) return false;
-            gone.push_back(l);
+        std::vector<std::shared_ptr<LatePart>> gone;
+        std::erase_if(m_late, [&](Late const& l) { // (and with it its bitmap, here)
+            if ((!same || !l.same) && Awaits(l)) return false;
+            gone.push_back(l.part);
             return true;
         });
-        if (!gone.empty()) m_latePainters.Add({[gone = std::move(gone)] {}});
+        Hand(std::move(gone));
     }
 
     // Those that are finished, for as long as the portion lasts. What changes together does so once all of it is on the graphics card.
@@ -610,53 +616,56 @@ namespace srup_app
     {
         DropLate(false);
         double const t0 = Now();
-        std::vector<std::shared_ptr<Late>> gone;
-        auto const drop = [&](std::shared_ptr<Late> const& l) {
-            gone.push_back(l);
+        std::vector<std::shared_ptr<LatePart>> gone;
+        auto const drop = [&](Late const& l) {
+            gone.push_back(l.part);
             return true;
         };
         bool all = true, failed = false;
-        for (std::shared_ptr<Late> const& l : m_late)
+        for (Late& l : m_late)
         {
-            if (l->done && !l->failed && !l->bitmap && (l->together || !Awaits(*l)->bitmap) && !Spent())
+            bool const held = BeingLaid(l.key, l.tile);
+            LatePart const& part = *l.part;
+            if (l.Done() && !l.Failed() && !held && !l.bitmap && (l.together || !Awaits(l)->bitmap) && !Spent())
             {
                 auto const props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, kFormat);
-                l->failed = FAILED(m_ctx->CreateBitmap(D2D1::SizeU(UINT32(l->at.w), UINT32(l->at.h)), l->px.get(), UINT32(l->at.w) * 4, &props, l->bitmap.put()));
+                l.failed = FAILED(m_ctx->CreateBitmap(D2D1::SizeU(UINT32(part.at.w), UINT32(part.at.h)), part.px.get(), UINT32(part.at.w) * 4, &props, l.bitmap.put()));
                 ++m_stats.uploads;
             }
-            all = all && (!l->together || l->bitmap || (l->done && l->failed));
+            all = all && (!l.together || (!held && (l.bitmap || (l.Done() && l.Failed()))));
         }
-        std::erase_if(m_late, [&](std::shared_ptr<Late> const& l) {
-            if (!l->done || (l->together && !all)) return false;
-            Tile& tile = *Awaits(*l);
-            bool const straight = !l->bitmap && !l->failed; // from memory into the tile
+        std::erase_if(m_late, [&](Late& l) {
+            if (!l.Done() || (l.together && !all) || BeingLaid(l.key, l.tile)) return false;
+            LatePart const& part = *l.part;
+            Tile& tile = *Awaits(l);
+            bool const straight = !l.bitmap && !l.Failed(); // from memory into the tile
             if (straight && (!tile.bitmap || Spent())) return false;
-            D2D1_POINT_2U const to{UINT32(l->at.x - l->tile.x), UINT32(l->at.y - l->tile.y)};
+            D2D1_POINT_2U const to{UINT32(part.at.x - l.tile.x), UINT32(part.at.y - l.tile.y)};
             if (straight)
             {
-                D2D1_RECT_U const part = D2D1::RectU(to.x, to.y, to.x + UINT32(l->at.w), to.y + UINT32(l->at.h));
-                l->failed = FAILED(tile.bitmap->CopyFromMemory(&part, l->px.get(), UINT32(l->at.w) * 4));
+                D2D1_RECT_U const into = D2D1::RectU(to.x, to.y, to.x + UINT32(part.at.w), to.y + UINT32(part.at.h));
+                l.failed = FAILED(tile.bitmap->CopyFromMemory(&into, part.px.get(), UINT32(part.at.w) * 4));
                 ++m_stats.uploads;
             }
-            else if (!l->failed && !tile.bitmap) // (then it is all of the tile)
+            else if (!l.Failed() && !tile.bitmap) // (then it is all of the tile)
             {
-                size_t const bytes = size_t(l->at.w) * size_t(l->at.h) * 4;
-                tile.bitmap = l->bitmap, tile.bytes += bytes, m_cacheBytes += bytes;
+                size_t const bytes = size_t(part.at.w) * size_t(part.at.h) * 4;
+                tile.bitmap = l.bitmap, tile.bytes += bytes, m_cacheBytes += bytes;
             }
-            else if (!l->failed) l->failed = FAILED(tile.bitmap->CopyFromBitmap(&to, l->bitmap.get(), nullptr));
-            if (l->failed) // it stays as it is, and is asked for again
+            else if (!l.Failed()) l.failed = FAILED(tile.bitmap->CopyFromBitmap(&to, l.bitmap.get(), nullptr));
+            if (l.Failed()) // it stays as it is, and is asked for again
             {
                 failed = true;
                 return drop(l);
             }
-            Done(tile, l->at);
-            size_t const pixels = size_t(l->at.w) * size_t(l->at.h);
-            if (l->painted) m_stats.painted += pixels, m_stats.beside += pixels;
+            Done(tile, part.at);
+            size_t const pixels = size_t(part.at.w) * size_t(part.at.h);
+            if (part.painted) m_stats.painted += pixels, m_stats.beside += pixels;
             return drop(l);
         });
         m_more = m_more || Arrived();
         m_soon = m_soon || failed;
-        if (!gone.empty()) m_latePainters.Add({[gone = std::move(gone)] {}});
+        Hand(std::move(gone));
         m_stats.uploadMs += Now() - t0;
     }
 
@@ -665,12 +674,13 @@ namespace srup_app
     {
         if (!m_onCard || m_waits) return;
         std::vector<Piece> pieces;
-        for (std::shared_ptr<Late> const& l : m_late)
+        for (Late const& l : m_late)
         {
-            if (!l->together) continue;
-            Tile const& tile = *Awaits(*l);
+            if (!l.together) continue;
+            if (BeingLaid(l.key, l.tile)) return;
+            Tile const& tile = *Awaits(l);
             Piece p;
-            p.src = l->src.get(), p.region = l->region, p.key = l->key, p.tile = l->tile, p.at = l->at;
+            p.src = l.part->src.get(), p.region = l.part->region, p.key = l.key, p.tile = l.tile, p.at = l.part->at;
             if (!Asked(p) || (p.move.was && !tile.plain)) return;
             pieces.push_back(std::move(p));
         }
@@ -678,7 +688,7 @@ namespace srup_app
         std::vector<Piece*> all;
         for (Piece& p : pieces)
         {
-            Tile& tile = *Awaits(*std::find_if(m_late.begin(), m_late.end(), [&](auto const& l) { return l->key == p.key && Awaits(*l); })->get());
+            Tile& tile = m_tiles.at(p.key);
             if (tile.own && tile.shown) continue;
             if (Spent())
             {
@@ -696,22 +706,25 @@ namespace srup_app
         for (Piece const& p : pieces)
         {
             Tile& tile = m_tiles.at(p.key);
+            Shown(tile, p.at);
             tile.byCard = false, tile.later = tile.same = true;
         }
-        for (std::shared_ptr<Late> const& l : m_late)
-            if (l->together) l->together = false, l->same = true;
+        for (Late& l : m_late)
+            if (l.together) l.together = false, l.same = true;
         m_stats.paintMs += Now() - t0;
     }
 
+    // What the next TakeLate would take away. (What is held up by a part that is being laid is asked for when that has ended.)
     bool ViewRenderer::Arrived() const
     {
-        return std::any_of(m_late.begin(), m_late.end(), [](auto const& l) { return l->done && !l->bitmap && !l->failed; });
+        return std::any_of(m_late.begin(), m_late.end(),
+                           [&](Late const& l) { return l.Done() && (!l.together || (!l.bitmap && !l.Failed())) && !BeingLaid(l.key, l.tile); });
     }
 
     ViewRenderer::Next ViewRenderer::Asks()
     {
         if (m_more) return Next::Frame;
-        if (!m_late.empty())
+        if (!m_late.empty() && m_looked)
         {
             m_waker->wanted = true; // (first: one that is finished from here on calls)
             return Arrived() && m_waker->wanted.exchange(false) ? Next::Frame : Next::Arrival;
@@ -719,9 +732,16 @@ namespace srup_app
         return m_soon ? Next::Soon : Next::Nothing;
     }
 
-    void ViewRenderer::MakeNow(std::vector<Piece>& pieces)
+    void ViewRenderer::MakeNow(std::vector<Piece>& pieces, bool exactly)
     {
+        if (m_shot && !m_asItIs && !m_waits) exactly = true;
+        if (m_beingLaid.w > 0 && !exactly) // its pixels are changing right now: what a tile has stays until then
+            std::erase_if(pieces, [&](Piece const& p) {
+                auto const tile = m_tiles.find(p.key);
+                return !p.missing && tile != m_tiles.end() && !tile->second.own && BeingLaid(p.key, p.at);
+            });
         if (pieces.empty()) return;
+        m_roughly = !exactly && m_paintWaits && m_paintWaits();
         auto const pictureOf = [&](Piece const& p) -> HostImage const& { return p.src->levels[size_t(LevelOf(p.key))]; };
         MovePieces(pieces);
 
@@ -778,7 +798,9 @@ namespace srup_app
             if (it != m_tiles.end() && it->second.bitmap)
             {
                 Tile& tile = it->second;
-                Done(tile, p.at);
+                m_roughly && p.painted ? Shown(tile, p.at) : Done(tile, p.at);
+                if (tile.dirty.w > 0) tile.fresh = p.at;
+                if (!m_moving && tile.dirty.w > 0) tile.later = tile.same = true;
                 if (SUCCEEDED(tile.bitmap->CopyFromMemory(&to, px, stride))) continue;
                 m_cacheBytes -= it->second.bytes; // made anew by the next frame
                 m_tiles.erase(it);
@@ -789,8 +811,11 @@ namespace srup_app
             bool const whole = Within(p.tile, p.at);
             if (FAILED(m_ctx->CreateBitmap(D2D1::SizeU(UINT32(p.tile.w), UINT32(p.tile.h)), whole ? px : nullptr, whole ? stride : 0, &props, tile.bitmap.put()))) continue;
             if (!whole && FAILED(tile.bitmap->CopyFromMemory(&to, px, stride))) continue;
-            if (!whole || p.hidden) tile.dirty = p.tile;
-            if (!whole && !p.hidden) tile.fresh = p.at;
+            if (!whole || p.hidden || (m_roughly && p.painted)) tile.dirty = p.tile;
+            if (tile.dirty.w > 0 && !p.hidden) tile.fresh = p.at;
+            if (!whole) tile.valid = p.at;
+            if (!m_moving && tile.dirty.w > 0) tile.later = tile.same = true;
+            if (it != m_tiles.end()) tile.stamp = it->second.stamp; // (who paints all of it goes on)
             tile.bordered = D2D1::RectF(float(p.tile.x), float(p.tile.y), float(p.tile.x + p.tile.w), float(p.tile.y + p.tile.h));
             tile.lastFrame = m_frame;
             tile.bytes = size_t(p.tile.w) * size_t(p.tile.h) * 4;
@@ -800,9 +825,15 @@ namespace srup_app
         m_stats.uploadMs += Now() - t0;
     }
 
+    void ViewRenderer::Shown(Tile& tile, PixelRect const& at)
+    {
+        tile.gone = tile.old = false;
+        tile.valid = Within(tile.dirty, at) ? PixelRect{} : at;
+    }
+
     void ViewRenderer::Done(Tile& tile, PixelRect const& at)
     {
-        tile.gone = false;
+        Shown(tile, at);
         if (Within(tile.dirty, at)) tile.dirty = tile.fresh = {};
         else tile.fresh = at;
     }
@@ -814,7 +845,9 @@ namespace srup_app
         if (m_passFailed || m_cacheBytes > m_budget) FreeCard();
         for (auto& [key, tile] : m_tiles)
         {
-            tile.later = tile.byCard || tile.dirty.w > 0; // (what is in view looks as it will)
+            // (What is in view looks as it will. What was not has pixels of the slider as it was before.)
+            tile.gone = tile.gone || (tile.old && tile.dirty.w > 0);
+            tile.later = tile.byCard || tile.dirty.w > 0;
             tile.same = tile.dirty.w <= 0 || tile.fresh.w > 0; // (the pixels in view are there)
             if (!std::exchange(tile.byCard, false)) continue;
             D2D1_RECT_F const& all = tile.bordered;
@@ -964,7 +997,7 @@ namespace srup_app
         if (p.move.can || p.move.never || !m_way.parts) return p.move.can;
         p.parts = m_way.parts(layer, *p.src, p.region, LevelOf(p.key), p.at);
         for (CardPart const& part : p.parts)
-            if (!p.move.can || part.move.was) p.move = part.move;
+            if (!p.move.can || part.move.was) p.move = part.move; // (`can` is the same in all)
         return p.move.can;
     }
 
@@ -1012,12 +1045,12 @@ namespace srup_app
             p.region = after ? SourceRect{0, 0, double(src->levels[0].w), double(src->levels[0].h)} : below ? m_afterSourceRegion : m_region;
             p.key = key;
             p.tile = p.at = TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF));
-            if (!Hidden(key >> 62, *src, p.region, lv, p.at)) pieces.push_back(std::move(p));
+            if (!Hidden(key >> 62, *src, p.region, lv, p.at) && !BeingLaid(key, p.at)) pieces.push_back(std::move(p));
         }
         for (Piece& p : pieces)
         {
             Tile& tile = m_tiles.at(p.key);
-            p.move = m_way.ask(ViewLayer(p.key >> 62), *p.src, p.region, LevelOf(p.key), p.at);
+            Asked(p);
             if (p.move.never || (tile.own && tile.shown && !p.move.was)) continue;
             if (Spent()) return false;
             if (!Ready(p, tile, false)) return true; // (the first move will find out)
@@ -1084,7 +1117,7 @@ namespace srup_app
             c.seen = {x0, y0, x1 - x0, y1 - y0};
             return c;
         };
-        // Draws, or only looks at, those of its tiles that have something to show. `before`: the level was drawn before, and a tile of a state that is gone does not count.
+        // Draws, or only looks at, those of its tiles that have something to show. `before`: the level was drawn before, and a tile of the state before does not count, unless that is still seen.
         // false: there is a gap.
         auto const draw = [&](int of, Cover const& c, bool before, bool paints) {
             bool complete = true;
@@ -1094,16 +1127,23 @@ namespace srup_app
                 for (uint32_t tx = c.tx0; tx <= c.tx1; ++tx)
                 {
                     auto const tile = m_tiles.find(KeyOf(layer, of, tx, ty));
-                    if (tile == m_tiles.end() || !tile->second.bitmap || tile->second.gone || (before && tile->second.dirty.w > 0 && !tile->second.later))
+                    if (tile == m_tiles.end() || !tile->second.bitmap || tile->second.gone || (before && !m_stateFrom && tile->second.dirty.w > 0 && !tile->second.later))
                     {
                         complete = complete && Covered(layer, src, region, lv, TileRect({lv.w, lv.h}, tx, ty), c.toTarget);
                         continue;
                     }
+                    int32_t const x = int32_t(tx * kTile), y = int32_t(ty * kTile);
+                    PixelRect core{x, y, std::min(int32_t(lv.w) - x, int32_t(kTile)), std::min(int32_t(lv.h) - y, int32_t(kTile))};
+                    if (PixelRect const& valid = tile->second.valid; valid.w > 0) // a slider was moved, and has not reached all of it
+                    {
+                        PixelRect const need = Both(core, c.seen);
+                        for (PixelRect const& rest : Without(need, valid)) complete = complete && Covered(layer, src, region, lv, rest, c.toTarget);
+                        core = Both(core, valid);
+                        if (core.w <= 0) continue;
+                    }
                     if (!paints) continue;
                     tile->second.lastFrame = m_frame;
-                    D2D1_RECT_F const core = D2D1::RectF(float(tx * kTile), float(ty * kTile), float(std::min(lv.w, (tx + 1) * kTile)),
-                                                         float(std::min(lv.h, (ty + 1) * kTile)));
-                    m_ctx->PushAxisAlignedClip(core, D2D1_ANTIALIAS_MODE_ALIASED);
+                    m_ctx->PushAxisAlignedClip(D2D1::RectF(float(core.x), float(core.y), float(core.x + core.w), float(core.y + core.h)), D2D1_ANTIALIAS_MODE_ALIASED);
                     m_ctx->DrawBitmap(tile->second.bitmap.get(), &tile->second.bordered, 1.0f, perSource < 1 || of > 0 ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : enlarge,
                                       nullptr, nullptr);
                     m_ctx->PopAxisAlignedClip();
@@ -1132,13 +1172,20 @@ namespace srup_app
                         int few = level;
                         std::optional<Cover> least = c;
                         while (least && size_t(few) + 1 < src.levels.size() && size_t(least->seen.w) * size_t(least->seen.h) > kFew) least = cover(++few);
-                        if (least && few != level)
+                        if (least)
                         {
                             FindPieces(src, region, layer, few, least->tx0, least->ty0, least->tx1, least->ty1, least->seen, least->toTarget);
                             std::vector<Piece> pieces = std::exchange(m_pieces, {});
-                            std::erase_if(pieces, [](Piece const& p) { return p.covered || (p.later && !p.missing); });
+                            // Only what is in view, and has nothing to show yet. (At the level itself what waits to change as one keeps what it has.)
+                            std::erase_if(pieces, [&](Piece& p) {
+                                if (Within(p.tile, p.at)) p.at = Both(p.at, least->seen);
+                                if (p.at.w <= 0 || Covered(layer, src, region, src.levels[size_t(few)], p.at, least->toTarget)) return true;
+                                auto const tile = m_tiles.find(p.key);
+                                bool const strip = tile != m_tiles.end() && tile->second.valid.w > 0 && !Within(p.at, tile->second.valid);
+                                return !p.missing && !strip && (few == level || p.later);
+                            });
                             MakeNow(pieces);
-                            draw(few, *least, false, true);
+                            if (few != level) draw(few, *least, false, true);
                         }
                     }
                     if (old) draw(last, *old, true, true);
@@ -1223,6 +1270,13 @@ namespace srup_app
         return true;
     }
 
+    // No picture was drawn in this frame: what no tile waits for goes, or a frame would be asked for it again and again.
+    void ViewRenderer::NothingDrawn()
+    {
+        DropLate(false);
+        if (m_late.empty()) m_stateFrom = 0;
+    }
+
     bool ViewRenderer::Render(ViewState const& view, double dividerX, Sides sides)
     {
         // The "after" side of a target, with the divider at `divider` (target x).
@@ -1235,16 +1289,21 @@ namespace srup_app
         double const t0 = Now();
         ++m_frame;
         m_stats = {};
-        m_more = m_soon = false;
+        m_more = m_soon = m_looked = false;
         m_waker->wanted = false;
         m_portionFrom = 0;
         m_framePaint.reset();
         if (!m_ctx && !CreateDevice())
         {
             ReleaseDevice();
+            NothingDrawn();
             return true; // no device to lose: asking again at once would only loop
         }
-        if (!m_target) return true;
+        if (!m_target)
+        {
+            NothingDrawn();
+            return true;
+        }
         m_cardPace.Choose(m_choice, m_software);
         if (MovesOnCard() && !m_pass)
         {
@@ -1333,7 +1392,7 @@ namespace srup_app
             m_deviceLostReported = false;
         }
         Trim();
-        if (!content) DropLate(false);
+        if (!content || m_streamBefore) NothingDrawn();
         m_stats.cacheBytes = m_cacheBytes;
         m_stats.renderMs = Now() - t0;
         return presented;

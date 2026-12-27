@@ -216,6 +216,7 @@
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
     <ClInclude Include="Beside.h" />
+    <ClInclude Include="LatePart.h" />
     <ClInclude Include="RecolorRun.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="WorkPool.h" />

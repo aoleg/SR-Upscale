@@ -824,7 +824,7 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::AfterPatch> patch;
             std::function<void()> then;
         };
-        void PartLaid(srup_app::Laying const& of, srup_app::Laid laid);
+        void PartLaid(srup_app::Laying const& of, srup_app::Laid const& laid);
         bool m_laying = false; // the first of these is with the thread
         std::deque<PartToLay> m_partsToLay;
         void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
@@ -1129,7 +1129,7 @@ namespace winrt::SRUpscale::implementation
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
-                        uint8_t* to, size_t stride, bool masks = true) const;
+                        uint8_t* to, size_t stride, bool masks = true, bool quick = false) const;
         srup_app::TouchShow::UnderAt UnderTouch() const;
         srup_app::ViewRenderer::LaterPaint PaintLater() const; // PaintTouch as it is now
         void RepaintTouch(srup_app::SourceRect const& changed, bool same = false); // `same`: as in ViewRenderer::Repaint

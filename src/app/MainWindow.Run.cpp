@@ -3294,20 +3294,28 @@ namespace winrt::SRUpscale::implementation
             Laying of{next.patch, m_after, AfterKept(), uint32_t(m_view.imageW), uint32_t(m_view.imageH), withPlain && m_after ? m_afterPlain : nullptr, withPlain, m_plainLock};
             auto lay = [weak = get_weak(), dispatcher = DispatcherQueue(), of = std::move(of)]() mutable {
                 Laid laid = Lay(of);
-                dispatcher.TryEnqueue([weak, of = std::move(of), laid = std::move(laid)]() mutable {
-                    if (auto self = weak.get()) self->PartLaid(of, std::move(laid));
+                auto both = std::make_shared<std::pair<Laying, Laid>>(std::move(of), std::move(laid));
+                dispatcher.TryEnqueue([weak, both = std::move(both)]() mutable {
+                    if (auto self = weak.get()) self->PartLaid(both->first, both->second);
+                    GiveBack(std::move(both)); // they may be the last to have a large picture
                 });
             };
             m_laying = true;
+            if (m_after && !AfterKept()) m_renderer->Laying({int32_t(patch.x), int32_t(patch.y), int32_t(patch.w), int32_t(patch.h)}); // into what is on screen
             if (!m_partLayer.Add({lay})) lay(); // no thread is to be had
         }
     }
 
-    void MainWindow::PartLaid(Laying const& of, Laid laid)
+    void MainWindow::PartLaid(Laying const& of, Laid const& laid)
     {
         Frames().Counts(FrameTimes::What::Laid);
         FrameTimes::Scope const laying(Frames(), FrameTimes::Kind::Lay);
         m_laying = false;
+        if (m_renderer)
+        {
+            m_renderer->Laying({});
+            RequestRender(); // for what has waited, whatever becomes of the part
+        }
         if (m_partsToLay.empty()) return;
         PartToLay part = std::move(m_partsToLay.front());
         m_partsToLay.pop_front();

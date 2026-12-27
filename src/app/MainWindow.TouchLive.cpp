@@ -34,8 +34,8 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SetupTouchView()
     {
         m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
-            return PaintTouch(layer, picture, fills, level, at, to, stride);
-        });
+            return PaintTouch(layer, picture, fills, level, at, to, stride, true, m_renderer->Roughly());
+        }, [this] { return m_touchShow.Waits(); });
         m_renderer->SetPaintLater([this] { return PaintLater(); });
         m_renderer->SetWake([weak = get_weak(), dispatcher = DispatcherQueue()] {
             dispatcher.TryEnqueue([weak] {
@@ -73,13 +73,13 @@ namespace winrt::SRUpscale::implementation
 
     // For the renderer, during a drawing, on several of its threads: nothing here changes meanwhile.
     // `masks`: with those of Restore, which are no part of the picture.
-    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride, bool masks) const
+    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride, bool masks, bool quick) const
     {
         if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
         HostImage const& from = picture.levels[size_t(level)];
         TouchPlace const place = LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h});
         Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
-        bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch());
+        bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch(), quick);
         return (masks && m_veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride)) || painted; // on top
     }
 
@@ -378,8 +378,14 @@ namespace winrt::SRUpscale::implementation
                 });
                 promise->set_value(drawn.result);
             }
-            catch (std::bad_alloc const&) // the photo is shown without them; the job tells of it
+            catch (std::bad_alloc const&) // they stay as they were painted; the job tells of it
             {
+                dispatcher.TryEnqueue([weak, id, number, strokes] {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing || id != self->m_current || self->m_layersAsked.item != id || self->m_layersAsked.number != number) return;
+                    self->m_touchShow.GaveUp(strokes); // or the viewer would wait for them for ever
+                    self->RequestRender();
+                });
             }
         });
         m_layersAsked = std::move(next);
@@ -417,6 +423,12 @@ namespace winrt::SRUpscale::implementation
             }
             catch (std::bad_alloc const&) // the stroke as it was painted stays
             {
+                dispatcher.TryEnqueue([weak, strokes, stop] {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing || *stop || self->m_masksAsked.stop != stop) return;
+                    self->m_veil.GaveUp(strokes);
+                    self->RequestRender();
+                });
             }
         });
     }
