@@ -246,7 +246,7 @@
                                ValueChanged="OnToolBox" />
                 </Grid>
 
-                <!-- The color that Brush and Fill lay on the photo. Closed and disabled with a tool that has none. -->
+                <!-- The color that Brush and Fill lay on the photo. With a tool that has none its contents are dimmed and do nothing. -->
                 <Expander x:Name="TouchColorGroup" x:Uid="TouchColorGroup" Style="{StaticResource PaneGroupStyle}" Expanding="OnGroupExpanding"
                           Collapsed="OnGroupCollapsed">
                     <Expander.Header>
@@ -261,6 +261,7 @@
                                        TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Grid>
                     </Expander.Header>
+                    <ContentControl x:Name="TouchColorContents" HorizontalContentAlignment="Stretch" IsTabStop="False">
                     <StackPanel Spacing="6" Padding="0,4,0,10">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -447,6 +448,7 @@
                                        ValueChanged="OnToolBox" />
                         </Grid>
                     </StackPanel>
+                    </ContentControl>
                 </Expander>
 
                 <!-- Sliders for the whole photo. Auto levels stands in the line of the header, over it: inside the header it would open and close

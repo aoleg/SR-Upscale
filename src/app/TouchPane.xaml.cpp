@@ -204,19 +204,8 @@ namespace winrt::SRUpscale::implementation
         {
             IsEnabled(state.contents);
             if (!state.contents) LeaveEyedropper(); // there is no photo to click on
-            double const opacity = state.contents ? 1 : kDimmed;
-            std::initializer_list<UIElement> const others = {TouchHintsLabel(),        TouchAreaLabel(),       TouchSizeLabel(), TouchFeatherLabel(),
-                                                             TouchToneStrengthLabel(), TouchColorGroupLabel(), TouchColorFill(), TouchColorName(),
-                                                             TouchOwnLabel(),          TouchStrengthLabel(),   TouchWholeGroupLabel(), TouchAreaHelp(),
-                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary(),     TouchFlatNote(),
-                                                             TouchHintBrightnessLabel(), TouchHintBrightnessTrack(),
-                                                             TouchHintSaturationLabel(), TouchHintSaturationTrack()};
-            for (UIElement const& e : others) e.Opacity(opacity);
-            for (ToneRow const& row : ToneRows())
-            {
-                row.label.Opacity(opacity);
-                row.fill.Opacity(opacity);
-            }
+            m_contents = state.contents;
+            DimTexts();
         }
         // The last step back disables its button, and the focus would go on to Redo: another press of the space bar took the step again.
         auto const enable = [&](Button const& button, bool enabled) {
@@ -242,6 +231,25 @@ namespace winrt::SRUpscale::implementation
         if (!tones) return;
         m_tones = state.tones;
         ShowTones();
+    }
+
+    // What does not get dim by itself where the panel, or the hint color in it, does nothing.
+    void TouchPane::DimTexts()
+    {
+        double const all = m_contents ? 1 : kDimmed, color = m_contents && m_colorFits ? 1 : kDimmed;
+        for (UIElement const& e : std::initializer_list<UIElement>{TouchHintsLabel(), TouchAreaLabel(), TouchSizeLabel(), TouchFeatherLabel(), TouchToneStrengthLabel(),
+                                                                   TouchColorGroupLabel(), TouchColorSummary(), TouchWholeGroupLabel(), TouchWholeSummary(),
+                                                                   TouchAreaHelp(), TouchFillNote(), TouchFlatNote()})
+            e.Opacity(all);
+        for (UIElement const& e : std::initializer_list<UIElement>{TouchColorFill(), TouchColorName(), TouchOwnLabel(), TouchHintBrightnessLabel(),
+                                                                   TouchHintBrightnessTrack(), TouchHintSaturationLabel(), TouchHintSaturationTrack(),
+                                                                   TouchStrengthLabel()})
+            e.Opacity(color);
+        for (ToneRow const& row : ToneRows())
+        {
+            row.label.Opacity(all);
+            row.fill.Opacity(all);
+        }
     }
 
     void TouchPane::PickedColor(std::optional<Rgb8> color)
@@ -320,12 +328,12 @@ namespace winrt::SRUpscale::implementation
         for (ColumnDefinition const& column : {TouchSizeLabelColumn(), TouchFeatherLabelColumn()})
             column.Width(GridLengthHelper::FromPixels(tone ? 76 : 56));
 
-        bool const fits = tool == ViewTool::Move || TakesColor(tool);
-        if (fits != m_colorFits)
+        // The group stays open or closed as the user has it: nothing jumps when the tool changes.
+        if (bool const fits = TakesColor(tool); fits != m_colorFits)
         {
-            m_colorFits = fits; // first: closed by the tool is not closed by the user (ShowGroups)
-            TouchColorGroup().IsExpanded(fits && m_host && m_host->TouchValues().colorsOpen);
-            TouchColorGroup().IsEnabled(fits);
+            m_colorFits = fits;
+            TouchColorContents().IsEnabled(fits);
+            DimTexts();
             ShowGroups();
         }
         ShowNumbers(); // Dodge and Burn have a Feather of their own
@@ -733,7 +741,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_host) return;
         TouchPanel& v = m_host->TouchValues();
-        bool const colors = m_colorFits ? TouchColorGroup().IsExpanded() : v.colorsOpen, whole = TouchWholeGroup().IsExpanded();
+        bool const colors = TouchColorGroup().IsExpanded(), whole = TouchWholeGroup().IsExpanded();
         TouchColorSummary().Text(m_colorFits ? hstring() : Str(L"TouchNotForTool"));
         Show(TouchAutoLevelsButton(), whole); // the summary has its place in the header of the closed group
         ShowTones();
