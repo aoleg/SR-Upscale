@@ -3,8 +3,7 @@
 These nodes put the options of the SR Upscale app into a ComfyUI workflow. They run the engine of the app you have
 installed, with your downloaded models and adapters.
 
-Status: tested without a GPU only, with stand-ins for the engine and for ComfyUI. Not yet run on a real GPU or in a
-real ComfyUI.
+Status: run in ComfyUI 0.50.0 on an RTX 5090, with engine API version 12 and the INT8 4B model. A plain 2x upscale and Recover Tones give the same pixels as the command line. Not tried yet: two GPUs, Flash, TAEF1, the earlier engines, long videos.
 
 ## Requirements
 
@@ -114,6 +113,8 @@ card in the list.
 ## Memory
 
 The app and ComfyUI each load their own copy of the model. Close the app, or press Eject there, before running here.
+
+ComfyUI keeps the engine's file open until it is closed. Close it before you update SR Upscale.
 
 With `keep_loaded` on, the model stays in video memory where ComfyUI cannot see or evict it. If a later model in the
 workflow runs out of memory, turn it off.
