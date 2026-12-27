@@ -50,8 +50,8 @@ namespace srup_app
     FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from);
     // Where the engine's input lies on the original photo.
     TouchPlace PlaceOf(EngineApi const& api, PhotoSource const& from);
-    // The engine's input with the edits. A photo drawn anew has the tones and the colors already: they went into the drawing. `touched`, when
-    // given: what the touch-up made of it. Told to stop: nullptr and SRUP_CANCELLED.
+    // The engine's input with the edits. A photo drawn anew has the tones and the colors already: they went into the drawing. Where only strokes
+    // and fills change it, the rest keeps its bytes. `touched`, when given: what the touch-up made of it. Told to stop: nullptr and SRUP_CANCELLED.
     EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched = nullptr,
                             StopAsked const& stop = {});
     // The same before it is rounded to the engine's 8 bits.

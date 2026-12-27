@@ -174,10 +174,30 @@ namespace srup_app
         bool const after = edits.touch && (edits.touch->touch.tones.After() || !edits.touch->touch.actions.empty());
         if (edits.paint && edits.paint->drawn && !after) return edits.paint->drawn;
         if (!edits.Any()) return from.input;
+        // Strokes and fills alone: all beside them stays the input's own bytes, so that the tiles there need not be made again. Rounded from the
+        // 16 bits of the file, many would be one step off.
+        bool const local = after && !edits.touch->touch.tones.After() && !edits.touch->touch.tones.Before() && !edits.grey && !edits.paint &&
+                           !(edits.tones && (edits.highlights > 0 || edits.shadows > 0));
+        TouchedPicture own;
+        if (local && !touched) touched = &own;
         FloatImage photo = EditedPhoto(api, from, edits, error, touched, stop);
         if (!error.Ok()) return {};
+        auto const byte = [](float v) { return uint8_t(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f)); };
         std::vector<uint8_t> bytes(photo.px.size());
-        for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::clamp(photo.px[i] * 255.0f + 0.5f, 0.0f, 255.0f));
+        if (local)
+        {
+            std::copy_n(api.srup_image_rgb8(from.input.get()), bytes.size(), bytes.data());
+            for (TouchDrawn::Block const& b : touched->drawn.Blocks())
+                for (int32_t y = 0; y < b.at.h; ++y)
+                    for (int32_t x = 0; x < b.at.w; ++x)
+                    {
+                        size_t const k = size_t(y) * b.at.w + x, i = (size_t(b.at.y + y) * photo.w + b.at.x + x) * 3;
+                        if (!(b.color && b.color[3 * k + 2] != 0) && !(b.light && b.light[k] != 0)) continue; // as srup_touch_colors_apply
+                        for (int c = 0; c < 3; ++c) bytes[i + c] = byte(photo.px[i + c]);
+                    }
+        }
+        else
+            for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = byte(photo.px[i]);
         std::vector<float>().swap(photo.px);
         return EngineImageFromPixels(api, photo.w, photo.h, SRUP_FORMAT_RGB8, bytes.data(), size_t(photo.w) * 3, error);
     }
