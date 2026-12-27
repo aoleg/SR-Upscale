@@ -19,6 +19,7 @@ struct TouchTones {
 struct TouchMeasure {
     int width = 0, height = 0;   // of the photo measured
     float lo = 0, hi = 100;      // L* below which its darkest 0.5 % lie, and above which its lightest; without a border of 3 %
+    float mid = 50;              // the L* of its middle pixel, without that border
     int cell = 1, w = 0, h = 0;  // the reduced plane: means of L* over cell x cell pixels, at most 1024 on the long side
     std::vector<float> light;
 };
@@ -32,8 +33,12 @@ public:
     bool same() const { return same_; }  // changes nothing
 
 private:
-    float gain_ = 1, shift_ = 0, power_ = 1, contrast_ = 0;
-    bool same_ = true;
+    float levels(float l) const;
+
+    float power_ = 1, contrast_ = 0;
+    // Auto levels: three tones, where they go, and how steep the curve is there
+    float lo_ = 0, mid_ = 0, hi_ = 0, to_lo_ = 0, to_mid_ = 0, to_hi_ = 0, at_lo_ = 1, at_mid_ = 1, at_hi_ = 1;
+    bool levels_ = false, same_ = true;
 };
 
 // How light it is around each place, for Highlights and Shadows: the reduced plane after the curve, smoothed over 2 % of its long

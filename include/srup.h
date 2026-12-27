@@ -1160,8 +1160,9 @@ SRUP_API srup_status srup_touch_measure_destroy(srup_touch_measure* m); /* NULL 
    order: auto levels, brightness, contrast, then highlights and shadows together. */
 typedef struct srup_touch_tones {
     uint32_t size;
-    int32_t auto_levels;  /* 1: the darkest and lightest 0.5 % go to L* 2 and 98, or stay where they lie beyond that; the rest is
-                             stretched with them, at most 3 times. A picture of one tone (the two less than 1 apart) stays */
+    int32_t auto_levels;  /* 1: brings back the contrast of a faded photo. The darkest 0.5 % go 60 % of the way to L* 5, the lightest
+                             70 % of the way to 98; ends that lie beyond that stay, and black and white always do. The middle tone
+                             never gets darker. A picture of one tone (the two ends less than 1 apart) stays */
     float brightness;     /* all -100..100; black and white stay */
     float contrast;       /* around L* 50, an S-curve: -100..0 takes back what 0..100 does */
     float highlights;     /* lighter or darker where the surroundings are light, up to 1.3 stops */

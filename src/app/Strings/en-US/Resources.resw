@@ -990,8 +990,8 @@
   <data name="TouchNotChanged" xml:space="preserve"><value>Not changed</value></data>
   <data name="TouchAutoLevelsButton.Content" xml:space="preserve"><value>Auto levels</value></data>
   <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Auto levels</value></data>
-  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Stretch the tones over the full range</value></data>
-  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Stretch the tones over the full range</value></data>
+  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Bring back the contrast of a faded photo</value></data>
+  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Bring back the contrast of a faded photo</value></data>
   <data name="TouchBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
   <data name="TouchBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness</value></data>
   <data name="TouchBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>

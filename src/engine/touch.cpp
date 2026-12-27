@@ -130,26 +130,42 @@ TouchMeasure touch_measure(const float* rgb, int width, int height) {
     const int64_t total = static_cast<int64_t>(width - 2 * bx) * (height - 2 * by);
     m.lo = quantile(counts[0], total, 0.005);
     m.hi = quantile(counts[0], total, 0.995);
+    m.mid = quantile(counts[0], total, 0.5);
     return m;
 }
 
 TouchCurve::TouchCurve(const TouchMeasure& m, const TouchTones& t) {
-    // Auto levels: the ends go to 2 and 98. An end that lies beyond that already stays, and so does a picture of one tone.
-    if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 2.0f || m.hi < 98.0f)) {
-        const float lo = std::min(m.lo, 2.0f), hi = std::max(m.hi, 98.0f), middle = 0.5f * (m.lo + m.hi);
-        gain_ = std::min(3.0f, (hi - lo) / (m.hi - m.lo));
-        // where the limit leaves room, as near to its own place as it can be
-        const float half = 0.5f * gain_ * (m.hi - m.lo);
-        shift_ = std::min(std::max(middle, lo + half), hi - half) - gain_ * middle;
+    // Auto levels: the ends go a part of the way to 5 and 98, for old prints never had a black of 2. The middle tone never gets darker; where
+    // the ends alone would make it lighter it goes half of that way. A picture with full tones stays, and so does one of a single tone.
+    if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 5.0f || m.hi < 98.0f)) {
+        const float lo = m.lo, hi = m.hi, quarter = 0.25f * (hi - lo), mid = std::clamp(m.mid, lo + quarter, hi - quarter);
+        const float to_lo = lo - 0.6f * std::max(0.0f, lo - 5.0f), to_hi = hi + 0.7f * std::max(0.0f, 98.0f - hi);
+        const float to_mid = mid + 0.5f * std::max(0.0f, to_lo + (mid - lo) * (to_hi - to_lo) / (hi - lo) - mid);
+        // The slopes of the two halves; at the middle their harmonic mean, at the ends what keeps each half without a bend back.
+        const float dark = (to_mid - to_lo) / (mid - lo), light = (to_hi - to_mid) / (hi - mid), both = 2 * dark * light / (dark + light);
+        lo_ = lo, mid_ = mid, hi_ = hi, to_lo_ = to_lo, to_mid_ = to_mid, to_hi_ = to_hi, at_mid_ = both;
+        at_lo_ = std::clamp(0.5f * (3 * dark - both), 0.0f, 3 * dark);
+        at_hi_ = std::clamp(0.5f * (3 * light - both), 0.0f, 3 * light);
+        levels_ = true;
     }
     power_ = std::exp2(-t.brightness / 100.0f);
     contrast_ = t.contrast / 100.0f;
-    same_ = gain_ == 1.0f && shift_ == 0.0f && power_ == 1.0f && contrast_ == 0.0f;
+    same_ = !levels_ && power_ == 1.0f && contrast_ == 0.0f;
+}
+
+// Rising everywhere. Black and white stay, so nothing is newly cut off, and beyond them it goes on one to one.
+float TouchCurve::levels(float l) const {
+    if (l < lo_) return lo_ <= 0.0f || l <= 0.0f ? l + (lo_ <= 0.0f ? to_lo_ - lo_ : 0.0f) : l * (to_lo_ / lo_);
+    if (l > hi_) return hi_ >= 100.0f || l >= 100.0f ? l + (hi_ >= 100.0f ? to_hi_ - hi_ : 0.0f) : 100.0f - (100.0f - l) * ((100.0f - to_hi_) / (100.0f - hi_));
+    const bool dark = l <= mid_;
+    const float a = dark ? lo_ : mid_, w = dark ? mid_ - lo_ : hi_ - mid_, u = (l - a) / w, v = 1 - u;
+    return (1 + 2 * u) * v * v * (dark ? to_lo_ : to_mid_) + u * v * v * w * (dark ? at_lo_ : at_mid_) +
+           u * u * (3 - 2 * u) * (dark ? to_mid_ : to_hi_) - u * u * v * w * (dark ? at_mid_ : at_hi_);
 }
 
 float TouchCurve::operator()(float l) const {
     if (same_) return l;
-    l = gain_ * l + shift_;
+    if (levels_) l = levels(l);
     if (power_ != 1.0f && l > 0.0f) {
         const float x = l / 100.0f;
         l = 100.0f * (x <= 1.0f ? std::pow(x, power_) : 1.0f + power_ * (x - 1.0f));
