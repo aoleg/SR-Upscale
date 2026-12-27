@@ -186,7 +186,19 @@ namespace srup_app
             }
             m_where = where;
         }
-        if (m_seen && m_photo.lock() == photo && m_seenBy == where.file) return e;
+        if (m_seen && m_photo.lock() == photo && m_seenBy == where.file)
+        {
+            // The upscaler may have given its memory back since. While it has not, the network alone is good enough for a click.
+            if (m_skyDue)
+                try
+                {
+                    m_sky = SkyOf(where, PhotoForFinder(*photo));
+                }
+                catch (std::bad_alloc const&) // still due
+                {
+                }
+            return e;
+        }
         m_seen.reset();
         m_sky.clear();
         RgbPhoto const rgb = PhotoForFinder(*photo);
@@ -203,21 +215,34 @@ namespace srup_app
         return e;
     }
 
-    // Nothing that goes wrong here is told: the click works without it.
-    std::vector<float> ObjectFinder::SkyOf(Where const& where, RgbPhoto const& photo) const
+    // Nothing that goes wrong here is told: the click works without it. What a later try may mend is due; a missing or a wrong file is not.
+    std::vector<float> ObjectFinder::SkyOf(Where const& where, RgbPhoto const& photo)
     try
     {
+        auto const passes = [](srup_status s) { return s == SRUP_E_DEVICE_OUT_OF_MEMORY || s == SRUP_E_HOST_OUT_OF_MEMORY; };
+        m_skyDue = false;
         std::wstring const file = FindSkyModel(std::filesystem::path(where.file).parent_path().wstring());
         if (file.empty()) return {};
         std::vector<float> map(size_t(kFillSide) * kFillSide);
         srup_sky_model* model = nullptr;
-        if (m_api.srup_sky_model_load(file.c_str(), where.device, &model) != SRUP_OK) return {};
-        srup_status const status = m_api.srup_sky_find(model, photo.px.data(), photo.w, photo.h, 0, map.data(), map.size());
+        srup_status status = m_api.srup_sky_model_load(file.c_str(), where.device, &model);
+        if (status != SRUP_OK)
+        {
+            m_skyDue = passes(status);
+            return {};
+        }
+        status = m_api.srup_sky_find(model, photo.px.data(), photo.w, photo.h, 0, map.data(), map.size());
         m_api.srup_sky_model_destroy(model);
+        m_skyDue = passes(status);
         if (status != SRUP_OK) map.clear();
         return map;
     }
-    catch (std::exception const&) // no memory
+    catch (std::bad_alloc const&)
+    {
+        m_skyDue = true;
+        return {};
+    }
+    catch (std::exception const&)
     {
         return {};
     }
