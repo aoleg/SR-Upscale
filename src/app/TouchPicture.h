@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "EngineApi.h"
+#include "TouchShow.h"
 #include "TouchUp.h"
 
 namespace srup_app
@@ -45,6 +46,12 @@ namespace srup_app
     // Auto levels, Brightness, Contrast, Highlights and Shadows on any picture of the photo, or the part `place` of one.
     EngineError ApplyTouchTones(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& tones, float* rgb, int32_t w, int32_t h,
                                 ImagePlace const& place = {});
+
+    // For the viewer: all the sliders at one position, ready to be shown (TouchShow::Sliders). nullptr without an error: none of them does anything.
+    // It takes some milliseconds with Highlights or Shadows.
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error);
+    // And the engine's part of showing it (TouchShow::Engine); `api` stays as long as that does.
+    MoveSliders MoverOf(EngineApi const& api);
 
     // What the photo is like after the steps that follow the pass, for the job made of it and for the steps after its upscale.
     struct TouchedPicture

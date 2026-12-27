@@ -1,15 +1,42 @@
-// Which strokes each picture in the viewer has in its pixels, and which it is to show. Plain C++; the calls that change it, and Paint while none
-// of these runs, on any threads.
+// Which strokes, and which position of the sliders, each picture in the viewer has in its pixels, and which it is to show. Plain C++; the calls
+// that change it, and Paint while none of these runs, on any threads.
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "TouchLive.h"
 
+struct srup_touch_position; // srup.h
+
 namespace srup_app
 {
+    // A position of the sliders for the whole photo, with what the engine has made ready for it. None of them does anything: nullptr instead.
+    struct SliderPosition
+    {
+        ToneSliders sliders; // two with the same are the same
+        std::shared_ptr<srup_touch_position const> ready;
+    };
+    using SliderPositionPtr = std::shared_ptr<SliderPosition const>;
+    inline bool SamePosition(SliderPositionPtr const& a, SliderPositionPtr const& b) { return a == b || (a && b && a->sliders == b->sliders); }
+
+    // What the pixels of a picture were made with.
+    struct TouchMade
+    {
+        TouchDrawn drawn;
+        SliderPositionPtr sliders;
+        bool laid = false; // its colors were laid on the light that the sliders had given (a signal's), else they are the photo's own and follow it
+        TouchMade() = default;
+        TouchMade(TouchDrawn d, SliderPositionPtr s = {}, bool l = false) : drawn(std::move(d)), sliders(std::move(s)), laid(l) {}
+    };
+
+    // w x h pixels in linear light, made with one position, as they are with another (srup_touch_move). `at`: their place on the part of the photo in
+    // the viewer, which goes from 0 to 1. `plain`: the same without any position, or nullptr. false: it has failed.
+    using MoveSliders = std::function<bool(srup_touch_position const* was, srup_touch_position const* now, bool laid, SourceRect const& at, float* rgb, int32_t w,
+                                           int32_t h, float const* plain)>;
+
     // The pictures in the viewer, the lowest first (ViewRenderer): the photo, what the "after" side shows where no tile is there, and the tiles.
     enum class ViewLayer : uint8_t
     {
@@ -25,18 +52,26 @@ namespace srup_app
         // Not for the pixels that the caller itself brings (AfterIs, AfterGot, StandInIs).
         using Changed = SourceRect;
 
+        // The engine's part, before the first position. Without it no picture shows a position that it was not made with.
+        void Engine(MoveSliders move) { m_move = std::move(move); }
+
         // Another photo, or none: nothing is drawn on it, no picture has anything.
         void Clear();
         // The part of the photo in the viewer. What was drawn at another place stays right: everything here is kept on the photo.
         Changed Place(SourceRect const& shown, PixelSize photo);
-        // Show hints: whether the "before" side has all the strokes, or only those on top: the one under way, and a finished one until Now has it.
-        Changed Hints(bool onBefore);
-        bool HintsOnBefore() const { return m_onBefore; }
+        // Show original: whether the "before" side shows the photo as it is, without the sliders and the strokes. The stroke under way is there all the
+        // same, and a finished one until Now has it: who paints on that side has to see where. At the start it does not.
+        Changed Original(bool shown);
+        bool OriginalShown() const { return m_original; }
+        Changed Hints(bool onBefore) { return Original(!onBefore); } // until the window has the new switch
 
         // The touch-up as it is now, drawn exactly. It has the finished strokes up to the number `strokes` (StrokeEnds); later ones stay on top.
         // `hints`: what the "before" side shows of it, when that is something else: the strokes themselves, not what the model has made of them.
         Changed Now(TouchDrawn drawn, uint64_t strokes) { return Now(drawn, drawn, strokes); }
         Changed Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes);
+        // The sliders as they are now.
+        Changed Sliders(SliderPositionPtr now);
+        SliderPositionPtr const& SlidersNow() const { return m_sliders; }
         // The stroke under way: all of it as it is now, at a place of its own; `changed` in pixels of that place, w = 0: all of it. (Not what
         // Extend gives for a point that it leaves out: nothing has changed then, and there is nothing to call.)
         Changed Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed);
@@ -45,18 +80,20 @@ namespace srup_app
         uint64_t LastStroke() const { return m_strokes; }
 
         // What the pixels of "after" were made with. All of them:
-        void AfterIs(TouchDrawn drawn, PixelSize level0);
+        void AfterIs(TouchMade made, PixelSize level0);
         // These parts of level 0, whatever they had before; after AfterIs, which gives its size:
-        void AfterGot(std::vector<PixelRect> const& parts, TouchDrawn const& drawn);
-        void StandInIs(TouchDrawn drawn); // empty, but for the result of a first pass
-        // Whether some part of "after" has not what is to be shown: false once all tiles that a stroke changes are there. True while anything is on
-        // top of the exact layers, and for less than a byte would show; else false in any case after AfterIs with the state of Now.
+        void AfterGot(std::vector<PixelRect> const& parts, TouchMade const& made);
+        void StandInIs(TouchMade made); // without strokes, but for the result of a first pass
+        // Whether some part of "after" has not what is to be shown: false once all tiles that a stroke or a slider changes are there. True while anything
+        // is on top of the exact layers, and for less than a byte would show; else false in any case after AfterIs with the state of now.
         bool AfterDiffers() const;
 
         // `r` of a level that lies as `at` says, from its own pixels there, `from`, into `to`: both begin with the first pixel of `r`. false: its own
         // pixels are right as they are, or there is no memory; `to` is of no use then. `under`: gives the photo without strokes at pixels of `at`,
-        // for places where a hint is taken away, asked for some rows at a time; may be empty.
+        // for places where a hint is taken away, and where a picture was made with sliders; asked for some rows at a time; may be empty.
         using UnderAt = std::function<bool(TouchPlace const& at, PixelRect const& r, std::vector<uint8_t>& bgra)>;
+        // The position that the pixels of `under` were made with, and how: best none.
+        void UnderIs(SliderPositionPtr sliders, bool laid) { m_under = {{}, std::move(sliders), laid}; }
         bool Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under) const;
 
     private:
@@ -69,22 +106,33 @@ namespace srup_app
         struct Part
         {
             PixelRect at; // of level 0 of "after"
-            TouchDrawn drawn;
+            TouchMade made;
         };
         struct Cell;
         struct Here;
+        struct Work;
+        class Bench;
+        Changed Everywhere() const { return {0, 0, static_cast<double>(m_photo.w), static_cast<double>(m_photo.h)}; }
         std::vector<Cell> Cells(TouchPlace const& at, PixelRect const& r) const;
         static void SampleCells(std::vector<Cell> const& cells, TouchPlace const& at, PixelRect const& r, TouchSample& out);
         Here At(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
+        void Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
+                  float const* plain) const;
+        bool Below(TouchPlace const& at, PixelRect const& r, UnderAt const& under, SliderPositionPtr const& with, Work& work, std::vector<float>& out) const;
+        void PaintMoved(Here const& here, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under,
+                        Work& work) const;
+        MoveSliders m_move;
         SourceRect m_shown;
         PixelSize m_photo;
-        TouchDrawn m_now, m_hints, m_standIn, m_after;
+        TouchDrawn m_now, m_hints;
+        SliderPositionPtr m_sliders;
+        TouchMade m_standIn, m_after, m_under;
         std::vector<Finished> m_finished; // not in m_now yet
         std::vector<Part> m_parts;        // later ones count before earlier ones, all of them before m_after
         PixelSize m_afterSize;
         TouchDrawn m_stroke;
         TouchTool m_tool = TouchTool::Brush;
-        bool m_drawing = false, m_onBefore = true;
+        bool m_drawing = false, m_original = false;
         uint64_t m_strokes = 0;
     };
 }

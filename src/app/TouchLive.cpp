@@ -254,9 +254,10 @@ namespace srup_app
                 int const i = static_cast<int>(v);
                 return linear[i] + (v - i) * (linear[i + 1] - linear[i]);
             }
-            // CIELAB's f, of 0 to 10: 1.6 stops above white, after 1.6 below it were taken back.
+            // CIELAB's f, up to 10: 1.6 stops above white, after 1.6 below it were taken back. Below 0: a color that no screen has.
             float F(float v) const
             {
+                if (!(v > 0)) return 7.787f * v + 16.0f / 116.0f;
                 if (v <= kMost) return Between(v);
                 return 2.0f * Between(std::min(v, 10.0f) / 8); // the cube root of 8
             }
@@ -299,9 +300,16 @@ namespace srup_app
         {
             float y, fy, a, b; // y: linear; its f
         };
-        Lab LabOf(Tables const& t, uint8_t const* px) // premultiplied BGRA, not without alpha
+        Lab LabOf(Tables const& t, float r, float g, float b)
         {
-            float r, g, b;
+            float const x = (0.412453f / 0.95047f) * r + (0.357580f / 0.95047f) * g + (0.180423f / 0.95047f) * b;
+            float const y = 0.212671f * r + 0.715160f * g + 0.072169f * b;
+            float const z = (0.019334f / 1.08883f) * r + (0.119193f / 1.08883f) * g + (0.950227f / 1.08883f) * b;
+            float const fx = t.F(x), fy = t.F(y), fz = t.F(z);
+            return {y, fy, 500.0f * (fx - fy), 200.0f * (fy - fz)};
+        }
+        void Linear(Tables const& t, uint8_t const* px, float& r, float& g, float& b) // premultiplied BGRA, not without alpha
+        {
             if (px[3] == 255)
                 r = t.linear[px[2]], g = t.linear[px[1]], b = t.linear[px[0]];
             else
@@ -310,11 +318,12 @@ namespace srup_app
                 auto const value = [&](uint8_t c) { return t.Linear(std::min(c * by, 255.0f)); };
                 r = value(px[2]), g = value(px[1]), b = value(px[0]);
             }
-            float const x = (0.412453f / 0.95047f) * r + (0.357580f / 0.95047f) * g + (0.180423f / 0.95047f) * b;
-            float const y = 0.212671f * r + 0.715160f * g + 0.072169f * b;
-            float const z = (0.019334f / 1.08883f) * r + (0.119193f / 1.08883f) * g + (0.950227f / 1.08883f) * b;
-            float const fx = t.F(x), fy = t.F(y), fz = t.F(z);
-            return {y, fy, 500.0f * (fx - fy), 200.0f * (fy - fz)};
+        }
+        Lab LabOf(Tables const& t, uint8_t const* px)
+        {
+            float r, g, b;
+            Linear(t, px, r, g, b);
+            return LabOf(t, r, g, b);
         }
 
         // Under a hint of nearly full weight a pixel no longer tells the color that was there: from the first weight on the picture without any
@@ -329,6 +338,48 @@ namespace srup_app
             size_t each;
             Layer(std::vector<float> const& v, size_t n) : at(v.empty() ? kNothing : v.data()), each(v.empty() ? 0 : n) {}
         };
+
+        // One pixel, in linear light. `below`: gives the color there without any layers.
+        template <typename Below>
+        void Mix(Tables const& t, Lab p, float const* old, float const* hint, bool colored, float stops, Below const& below, float rgb[3])
+        {
+            if (stops != 0) p.y *= std::exp2(stops), p.fy = t.F(p.y);
+            if (colored)
+            {
+                // What is there without the hints of `was`, then those of `now` on it.
+                float const weight = old[2], by = 1.0f / std::max(1.0f - weight, 1.0f - kGone);
+                float a = (p.a - old[0]) * by, b = (p.b - old[1]) * by;
+                if (weight > kFades)
+                {
+                    float const u = std::min((weight - kFades) / (kGone - kFades), 1.0f), s = u * u * (3.0f - 2.0f * u);
+                    Lab const o = below();
+                    a += s * (o.a - a), b += s * (o.b - b);
+                }
+                p.a = (1.0f - hint[2]) * a + hint[0], p.b = (1.0f - hint[2]) * b + hint[1];
+            }
+            rgb[0] = rgb[1] = rgb[2] = p.y;
+            if (std::abs(p.a) >= 0.01f || std::abs(p.b) >= 0.01f) // (else neutral, as the engine has it)
+            {
+                float const X = Back(p.fy + p.a / 500.0f) * 0.95047f, Z = Back(p.fy - p.b / 200.0f) * 1.08883f;
+                rgb[0] = 3.240481343f * X - 1.537151516f * p.y - 0.498536326f * Z;
+                rgb[1] = -0.969254950f * X + 1.875990001f * p.y + 0.041555927f * Z;
+                rgb[2] = 0.055646639f * X - 0.204041338f * p.y + 1.057311070f * Z;
+            }
+        }
+        void Store(Tables const& t, float const* rgb, int alpha, uint8_t* out, float early = 0)
+        {
+            if (alpha == 255)
+                out[0] = t.Byte(rgb[2]), out[1] = t.Byte(rgb[1]), out[2] = t.Byte(rgb[0]);
+            else
+                for (int c = 0; c < 3; ++c) out[2 - c] = static_cast<uint8_t>(std::min(static_cast<int>(t.Level(rgb[c]) * alpha / 255.0f + early), alpha));
+            out[3] = static_cast<uint8_t>(alpha);
+        }
+        Tables const& OurTables()
+        {
+            static Tables const t;
+            return t;
+        }
+        bool Others(float const* a, float const* b) { return a[0] != b[0] || a[1] != b[1] || a[2] != b[2]; }
     }
 
     bool NeedsUnder(TouchSample const& was, TouchSample const& now)
@@ -341,7 +392,7 @@ namespace srup_app
 
     void MixTouch(Pixels from, uint8_t* to, size_t toStride, int32_t w, int32_t h, TouchSample const& was, TouchSample const& now, Pixels under)
     {
-        static Tables const t;
+        Tables const& t = OurTables();
         if (w <= 0 || h <= 0) return;
         Layer c0(was.color, 3), c1(now.color, 3), e0(was.light, 1), e1(now.light, 1);
         for (int32_t y = 0; y < h; ++y)
@@ -352,7 +403,7 @@ namespace srup_app
             for (int32_t x = 0; x < w; ++x, px += 4, out += 4, c0.at += c0.each, c1.at += c1.each, e0.at += e0.each, e1.at += e1.each)
             {
                 float const *const old = c0.at, *const hint = c1.at, stops = *e1.at - *e0.at;
-                bool const colored = old[0] != hint[0] || old[1] != hint[1] || old[2] != hint[2];
+                bool const colored = Others(old, hint);
                 if (!colored && stops == 0)
                 {
                     std::memcpy(out, px, 4);
@@ -364,37 +415,53 @@ namespace srup_app
                     std::memset(out, 0, 4);
                     continue;
                 }
-                Lab p = LabOf(t, px);
-                if (stops != 0) p.y *= std::exp2(stops), p.fy = t.F(p.y);
-                if (colored)
-                {
-                    // What is there without the hints of `was`, then those of `now` on it.
-                    float const weight = old[2], by = 1.0f / std::max(1.0f - weight, 1.0f - kGone);
-                    float a = (p.a - old[0]) * by, b = (p.b - old[1]) * by;
-                    if (weight > kFades)
-                    {
-                        float const u = std::min((weight - kFades) / (kGone - kFades), 1.0f), s = u * u * (3.0f - 2.0f * u);
-                        uint8_t const* const photo = below ? below + 4 * static_cast<size_t>(x) : nullptr;
-                        Lab const o = photo && photo[3] ? LabOf(t, photo) : Lab{};
-                        a += s * (o.a - a), b += s * (o.b - b);
-                    }
-                    p.a = (1.0f - hint[2]) * a + hint[0], p.b = (1.0f - hint[2]) * b + hint[1];
-                }
-                float rgb[3] = {p.y, p.y, p.y};
-                if (std::abs(p.a) >= 0.01f || std::abs(p.b) >= 0.01f) // (else neutral, as the engine has it)
-                {
-                    float const X = Back(p.fy + p.a / 500.0f) * 0.95047f, Z = Back(p.fy - p.b / 200.0f) * 1.08883f;
-                    rgb[0] = 3.240481343f * X - 1.537151516f * p.y - 0.498536326f * Z;
-                    rgb[1] = -0.969254950f * X + 1.875990001f * p.y + 0.041555927f * Z;
-                    rgb[2] = 0.055646639f * X - 0.204041338f * p.y + 1.057311070f * Z;
-                }
-                if (alpha == 255)
-                    out[0] = t.Byte(rgb[2]), out[1] = t.Byte(rgb[1]), out[2] = t.Byte(rgb[0]);
-                else
-                    for (int c = 0; c < 3; ++c)
-                        out[2 - c] = static_cast<uint8_t>(std::min(static_cast<int>(t.Level(rgb[c]) * alpha / 255.0f), alpha));
-                out[3] = static_cast<uint8_t>(alpha);
+                float rgb[3];
+                Mix(t, LabOf(t, px), old, hint, colored, stops, [&] {
+                    uint8_t const* const photo = below ? below + 4 * static_cast<size_t>(x) : nullptr;
+                    return photo && photo[3] ? LabOf(t, photo) : Lab{};
+                }, rgb);
+                Store(t, rgb, alpha, out);
             }
+        }
+    }
+
+    void MixTouch(float* rgb, int32_t w, int32_t h, TouchSample const& was, TouchSample const& now, float const* under)
+    {
+        Tables const& t = OurTables();
+        if (w <= 0 || h <= 0) return;
+        Layer c0(was.color, 3), c1(now.color, 3), e0(was.light, 1), e1(now.light, 1);
+        for (size_t i = 0, n = static_cast<size_t>(w) * h; i < n; ++i, rgb += 3, c0.at += c0.each, c1.at += c1.each, e0.at += e0.each, e1.at += e1.each)
+        {
+            float const stops = *e1.at - *e0.at;
+            bool const colored = Others(c0.at, c1.at);
+            if (!colored && stops == 0) continue;
+            Mix(t, LabOf(t, rgb[0], rgb[1], rgb[2]), c0.at, c1.at, colored, stops, [&] {
+                float const* const u = under ? under + 3 * i : nullptr;
+                return u ? LabOf(t, u[0], u[1], u[2]) : Lab{};
+            }, rgb);
+        }
+    }
+
+    void ToLinear(Pixels from, int32_t w, int32_t h, float* rgb)
+    {
+        Tables const& t = OurTables();
+        for (int32_t y = 0; y < h; ++y)
+        {
+            uint8_t const* px = from.px + static_cast<size_t>(y) * from.stride;
+            for (int32_t x = 0; x < w; ++x, px += 4, rgb += 3)
+                if (px[3]) Linear(t, px, rgb[0], rgb[1], rgb[2]);
+                else rgb[0] = rgb[1] = rgb[2] = 0;
+        }
+    }
+
+    void FromLinear(float const* rgb, Pixels like, int32_t w, int32_t h, uint8_t* to, size_t toStride)
+    {
+        Tables const& t = OurTables();
+        for (int32_t y = 0; y < h; ++y)
+        {
+            uint8_t const* px = like.px + static_cast<size_t>(y) * like.stride;
+            uint8_t* out = to + static_cast<size_t>(y) * toStride;
+            for (int32_t x = 0; x < w; ++x, px += 4, out += 4, rgb += 3) Store(t, rgb, px[3], out, 1.0f / 64);
         }
     }
 
