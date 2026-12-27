@@ -140,7 +140,7 @@ It's a model, so it doesn't always listen. Sometimes the color spills onto the n
 - **Show hints** shows your strokes on the Before side. After always shows the result.
 - **The panel remembers** the tool, its size and feather, the colors, Hold, and which groups are open, from one photo to the next and after a restart. The sliders for the whole photo belong to each photo.
 - **Undo** takes back the last 100 steps of a photo, strokes and sliders alike. Each photo keeps its own touch-up as long as it is in the queue.
-- **Saved pictures keep it.** The strokes are in the record of the result, not in a separate file. Open the result with the original beside it, and you can go on where you stopped. If you close the program, remove the photo or open other files with a touch-up that is in no saved picture, it asks first.
+- **Saved pictures keep it.** The strokes are in the record of the result, not in a separate file. Open the result with the original beside it, and you can go on where you stopped. If you close the program, remove the photo or open other files with a touch-up that is in no saved picture, it asks first. **Never ask again** in that question turns it off; Settings > Advanced > Show all warnings again turns it back on.
 
 ### Signals and styles
 

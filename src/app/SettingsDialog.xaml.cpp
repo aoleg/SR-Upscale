@@ -85,6 +85,7 @@ namespace winrt::SRUpscale::implementation
         RecolorStrengthBox().NumberFormatter(MakeValueFormatter(0));
         RecolorStrengthBox().Value(s.options.recolorStrength);
         ShowFidelitySwitch().IsOn(s.showFidelity);
+        AskAgainButton().IsEnabled(!s.silenced.empty());
         CrashLogSwitch().IsOn(s.crashLog);
         BuildGpuList();
         auto const& b = s.options.buckets;
@@ -996,6 +997,13 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.loadOnDemand = LoadOnDemandSwitch().IsOn();
+    }
+
+    void SettingsDialog::OnAskAgainClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        Ctx().settings.silenced.clear();
+        Ctx().Save();
+        AskAgainButton().IsEnabled(false);
     }
 
     // The options pane follows when the dialog closes (OpenSettings).

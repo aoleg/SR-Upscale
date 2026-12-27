@@ -356,6 +356,10 @@
   <data name="TouchLossText" xml:space="preserve"><value>Photos with touch-ups that are in no saved picture: {0}.</value></data>
   <data name="TouchLossYes" xml:space="preserve"><value>Close anyway</value></data>
   <data name="TouchLossNo" xml:space="preserve"><value>Cancel</value></data>
+  <data name="NeverAskAgain" xml:space="preserve"><value>Never ask again</value></data>
+  <data name="NeverAskAgainTip" xml:space="preserve"><value>Settings &gt; Advanced brings the question back</value></data>
+  <data name="AskAgainButton.Content" xml:space="preserve"><value>Show all warnings again</value></data>
+  <data name="AskAgainNote.Text" xml:space="preserve"><value>Brings back every question that you turned off with "Never ask again". Dimmed when there are none.</value></data>
   <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgTouchUpFull" xml:space="preserve"><value>This was not added: the photo has as many strokes and fills as a saved picture can keep. Take some back, or save this picture and go on with that one.</value></data>
   <data name="MsgFillFailed" xml:space="preserve"><value>Fill did not work: {0}</value></data>

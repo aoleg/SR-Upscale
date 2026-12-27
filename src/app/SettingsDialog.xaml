@@ -284,6 +284,10 @@
                 <ToggleSwitch x:Name="CrashLogSwitch" x:Uid="CrashLogSwitch" Toggled="OnCrashLogToggled" />
                 <TextBlock x:Name="CrashLogNote" x:Uid="CrashLogNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                            Margin="0,-8,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The questions silenced with "Never ask again" (Settings.h: silenced) -->
+                <Button x:Name="AskAgainButton" x:Uid="AskAgainButton" Click="OnAskAgainClick" />
+                <TextBlock x:Uid="AskAgainNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Uid="BucketsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
                 <TextBlock x:Uid="BucketsIntro" TextWrapping="Wrap" Margin="0,-8,0,0" />
                 <ComboBox x:Name="TrainerCombo" x:Uid="TrainerCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnBucketsChanged">

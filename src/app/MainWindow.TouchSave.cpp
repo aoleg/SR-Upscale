@@ -51,7 +51,7 @@ namespace winrt::SRUpscale::implementation
         auto strong = get_strong();
         LeaveStroke(); // one that is being drawn counts
         std::wstring const names = TouchesAtRisk(loss);
-        if (names.empty())
+        if (names.empty() || Ctx().settings.Silenced(kTouchLossQuestion))
         {
             then();
             co_return;
@@ -71,7 +71,15 @@ namespace winrt::SRUpscale::implementation
         TextBlock text;
         text.Text(StrF(L"TouchLossText", {names}));
         text.TextWrapping(TextWrapping::Wrap);
-        dialog.Content(text);
+        CheckBox never;
+        never.Content(box_value(Str(L"NeverAskAgain")));
+        Automation::AutomationProperties::SetAutomationId(never, L"NeverAskAgain");
+        ToolTipService::SetToolTip(never, box_value(Str(L"NeverAskAgainTip")));
+        StackPanel content;
+        content.Spacing(12);
+        content.Children().Append(text);
+        content.Children().Append(never);
+        dialog.Content(content);
         dialog.PrimaryButtonText(Str(L"TouchLossYes"));
         dialog.CloseButtonText(Str(L"TouchLossNo"));
         dialog.DefaultButton(ContentDialogButton::Close);
@@ -98,6 +106,11 @@ namespace winrt::SRUpscale::implementation
         m_touchAsked = false;
         if (m_closing) co_return;
         bool const yes = result == ContentDialogResult::Primary;
+        if (yes && never.IsChecked().GetBoolean())
+        {
+            Ctx().settings.Silence(kTouchLossQuestion);
+            Ctx().Save();
+        }
         if (yes) then();
         if (m_closing || m_closeAnyway) co_return;
         if (m_openAfter) BeforeTouchLoss({.replaces = true}, std::exchange(m_openAfter, nullptr));
@@ -109,7 +122,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_closeAnyway || GetSystemMetrics(SM_SHUTTINGDOWN)) return true;
         TouchLoss const loss{.closing = true};
-        if (TouchesAtRisk(loss).empty()) return true;
+        if (TouchesAtRisk(loss).empty() || Ctx().settings.Silenced(kTouchLossQuestion)) return true;
         // Closed from the taskbar it may be minimized or behind others, and the question is inside the window.
         if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
         SetForegroundWindow(m_hwnd);
