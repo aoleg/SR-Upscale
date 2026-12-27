@@ -84,6 +84,13 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::RedrawWorks() { return RedrawOff().first.empty(); }
 
+    // Whether a press on the photo begins a stroke.
+    bool MainWindow::ToolDraws()
+    {
+        ViewTool const tool = ActiveTool();
+        return Draws(tool) && (tool != ViewTool::Redraw || RedrawWorks());
+    }
+
     // What the next stroke is redrawn with.
     RedrawMethod MainWindow::RedrawMethodNow()
     {
@@ -226,7 +233,7 @@ namespace winrt::SRUpscale::implementation
         ViewTool const tool = ActiveTool();
         if (!m_gesture.Drawing() && tool != ViewTool::Move && p.left) TakeTypedValue(); // a number that is still being typed counts for this stroke
         bool reaches = false;
-        if (Draws(tool))
+        if (ToolDraws())
         {
             ViewPlace const place = PhotoPlace();
             TouchPanel const& values = Ctx().settings.touch;
@@ -287,7 +294,7 @@ namespace winrt::SRUpscale::implementation
         bool const moves = m_viewPressed || m_pinching || m_panKey;
         ViewPlace const place = PhotoPlace();
         bool ring = false;
-        if (place.Ok() && ((Draws(tool) && m_pointerOver && !moves) || drawing))
+        if (place.Ok() && ((ToolDraws() && m_pointerOver && !moves) || drawing))
         {
             TouchPanel const& values = Ctx().settings.touch;
             // The stroke keeps the size it has on the photo; between strokes the ring has the one on the screen.
@@ -394,7 +401,7 @@ namespace winrt::SRUpscale::implementation
             PixelRect const r{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
             size_t const stride = size_t(r.w) * 4;
             std::vector<uint8_t> painted(stride * size_t(r.h));
-            if (!PaintTouch(l.layer, *l.picture, l.fills, level, r, painted.data(), stride))
+            if (!PaintTouch(l.layer, *l.picture, l.fills, level, r, painted.data(), stride, false)) // the white of a mask is no color of the photo
                 for (int32_t y = 0; y < r.h; ++y) std::memcpy(painted.data() + size_t(y) * stride, from.Row(uint32_t(r.y + y)) + size_t(r.x) * 4, stride);
             for (int i = 0; i < kSide * kSide; ++i)
             {

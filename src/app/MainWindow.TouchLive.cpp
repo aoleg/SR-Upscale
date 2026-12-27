@@ -57,14 +57,15 @@ namespace winrt::SRUpscale::implementation
     }
 
     // For the renderer, during a drawing, on several of its threads: nothing here changes meanwhile.
-    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) const
+    // `masks`: with those of Restore, which are no part of the picture.
+    bool MainWindow::PaintTouch(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride, bool masks) const
     {
         if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
         HostImage const& from = picture.levels[size_t(level)];
         TouchPlace const place = LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h});
         Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
         bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch());
-        return m_veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride) || painted; // the masks of Restore on top
+        return (masks && m_veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride)) || painted; // on top
     }
 
     // Where a hint is taken away its place gets the color of the photo, or of the edited photo, which has a signal's.
@@ -95,6 +96,7 @@ namespace winrt::SRUpscale::implementation
     {
         m_touchShow.Clear();
         m_veil.Clear();
+        if (m_masksAsked.stop) *m_masksAsked.stop = true;
         m_masksAsked = {};
         m_shownRegion = {};
         m_inputPixel = 1;
@@ -364,7 +366,7 @@ namespace winrt::SRUpscale::implementation
                 auto masks = std::make_shared<std::vector<RedrawVeil::Mask>>(RedrawVeil::Draw(touch->touch.actions, place, [stop] { return stop->load(); }));
                 dispatcher.TryEnqueue([weak, strokes, masks, stop] {
                     auto const self = weak.get();
-                    if (!self || self->m_closing || *stop) return;
+                    if (!self || self->m_closing || *stop || self->m_masksAsked.stop != stop) return;
                     self->RepaintTouch(self->m_veil.Now(std::move(*masks), strokes));
                     self->TouchNote("the masks are drawn exactly");
                 });
@@ -414,12 +416,11 @@ namespace winrt::SRUpscale::implementation
     {
         ViewTool const tool = ActiveTool();
         ViewPlace const place = PhotoPlace();
-        if (!Draws(tool) || !m_image || !place.Ok()) return;
+        if (!ToolDraws() || !m_image || !place.Ok()) return;
         SettleMoving();
         StopPreview(); // the tiles it has stay
         TouchPanel const& values = Ctx().settings.touch;
         bool const tones = tool == ViewTool::Dodge || tool == ViewTool::Burn;
-        if (tool == ViewTool::Redraw && !RedrawWorks()) return;
         StrokeNow s;
         s.item = m_current;
         s.style.tool = tool == ViewTool::Brush ? TouchTool::Brush : tool == ViewTool::Eraser ? TouchTool::Eraser : tool == ViewTool::Dodge ? TouchTool::Dodge :
