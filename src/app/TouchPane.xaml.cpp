@@ -151,10 +151,12 @@ namespace winrt::SRUpscale::implementation
         return {TouchOwn1Swatch(), TouchOwn2Swatch(), TouchOwn3Swatch(), TouchOwn4Swatch(), TouchOwn5Swatch()};
     }
 
-    std::array<NumberBox, 10> TouchPane::Boxes()
+    std::array<NumberBox, 12> TouchPane::Boxes()
     {
-        return {TouchSizeValueBox(),     TouchFeatherValueBox(),    TouchToneStrengthValueBox(), TouchStrengthValueBox(), TouchBrightnessValueBox(),
-                TouchContrastValueBox(), TouchHighlightsValueBox(), TouchShadowsValueBox(),      TouchWarmthValueBox(),   TouchTintValueBox()};
+        return {TouchSizeValueBox(),           TouchFeatherValueBox(),        TouchToneStrengthValueBox(),
+                TouchHintBrightnessValueBox(), TouchHintSaturationValueBox(), TouchStrengthValueBox(),
+                TouchBrightnessValueBox(),     TouchContrastValueBox(),       TouchHighlightsValueBox(),
+                TouchShadowsValueBox(),        TouchWarmthValueBox(),         TouchTintValueBox()};
     }
 
     // ---- what the window does ----------------------------------------------------------------------------------
@@ -192,7 +194,9 @@ namespace winrt::SRUpscale::implementation
             std::initializer_list<UIElement> const others = {TouchHintsLabel(),        TouchAreaLabel(),       TouchSizeLabel(), TouchFeatherLabel(),
                                                              TouchToneStrengthLabel(), TouchColorGroupLabel(), TouchColorFill(), TouchColorName(),
                                                              TouchOwnLabel(),          TouchStrengthLabel(),   TouchWholeGroupLabel(), TouchAreaHelp(),
-                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary(),     TouchFlatNote()};
+                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary(),     TouchFlatNote(),
+                                                             TouchHintBrightnessLabel(), TouchHintBrightnessTrack(),
+                                                             TouchHintSaturationLabel(), TouchHintSaturationTrack()};
             for (UIElement const& e : others) e.Opacity(opacity);
             for (ToneRow const& row : ToneRows())
             {
@@ -451,6 +455,59 @@ namespace winrt::SRUpscale::implementation
         TouchColorFill().Background(SwatchBrush(v.color));
         TouchColorName().Text(current);
         SetName(TouchColorBar(), StrF(L"TouchColorNamed", {current}));
+        ShowShade();
+    }
+
+    // The sliders for brightness and saturation, with the colors that they give.
+    void TouchPane::ShowShade()
+    {
+        if (!m_host) return;
+        PanelColor const& color = m_host->TouchValues().color;
+        int32_t const brightness = TouchPanel::Percent(color.value), saturation = TouchPanel::Percent(color.saturation);
+        m_setting = true;
+        TouchHintBrightnessSlider().Value(brightness);
+        TouchHintBrightnessValueBox().Value(brightness);
+        TouchHintSaturationSlider().Value(saturation);
+        TouchHintSaturationValueBox().Value(saturation);
+        m_setting = false;
+        auto const with = [&](int32_t s, int32_t v) { return ColorOf(RgbOf(PanelColor{{}, color.hue, s, v})); };
+        TouchHintBrightnessLow().Color(with(color.saturation, 0));
+        TouchHintBrightnessHigh().Color(with(color.saturation, 10000));
+        TouchHintSaturationLow().Color(with(0, color.value));
+        TouchHintSaturationHigh().Color(with(10000, color.value));
+    }
+
+    void TouchPane::TakeShade(bool brightness, int32_t n, bool moving)
+    {
+        TouchPanel& v = m_host->TouchValues();
+        if (!(brightness ? v.SetBrightness(n) : v.SetSaturation(n))) return;
+        ShowColors();
+        m_host->TouchColorChosen(moving);
+        m_host->SaveTouchValues();
+    }
+
+    void TouchPane::OnShadeSlider(IInspectable const& sender, Primitives::RangeBaseValueChangedEventArgs const& e)
+    {
+        if (m_setting || !m_host) return;
+        TakeShade(sender == TouchHintBrightnessSlider(), int32_t(std::lround(e.NewValue())), true);
+    }
+
+    void TouchPane::OnShadeBox(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_setting || !m_host) return;
+        if (std::isfinite(e.NewValue()))
+            TakeShade(box == TouchHintBrightnessValueBox(), int32_t(std::lround(std::clamp(e.NewValue(), box.Minimum(), box.Maximum()))), true);
+        Later(&TouchPane::ShowShade);
+    }
+
+    // The value of the color as it was chosen comes back.
+    void TouchPane::OnShadeLabelDoubleTapped(IInspectable const& sender, Input::DoubleTappedRoutedEventArgs const& e)
+    {
+        e.Handled(true);
+        if (!m_host || !m_colorFits || (m_state && !m_state->contents)) return; // a text block is never disabled itself
+        bool const brightness = sender == TouchHintBrightnessLabel();
+        PanelColor const& chosen = m_host->TouchValues().Base();
+        TakeShade(brightness, TouchPanel::Percent(brightness ? chosen.value : chosen.saturation), false);
     }
 
     void TouchPane::TakeColor(PanelColor const& color, bool byPointer)
@@ -461,7 +518,7 @@ namespace winrt::SRUpscale::implementation
         v.Choose(color);
         ShowColors();                                                 // also for the same one: the click has taken the mark off
         if (m_tool == ViewTool::Pick) ChooseTool(m_before, byPointer); // there is a color now, wherever it came from
-        m_host->TouchColorChosen();
+        m_host->TouchColorChosen(false);
         if (another) m_host->SaveTouchValues();
     }
 

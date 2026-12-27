@@ -28,7 +28,7 @@ namespace srup_app
         // Hold was pressed or let go. While it is pressed, the color, the strength and the area go to what was painted last, too. The window knows how
         // it is and nobody remembers it: at the start it is let go.
         virtual void TouchHoldChanged(bool pressed) = 0;
-        virtual void TouchColorChosen() = 0;     // TouchValues().color, also when it was that one already
+        virtual void TouchColorChosen(bool moving) = 0; // TouchValues().color, also when it was that one already; moving: by a slider, for each move of it
         virtual void TouchStrengthChanged() = 0; // of the hint color; called for each move of the slider
         virtual void TouchAreaChanged() = 0;     // of Fill
         virtual void TouchFillDownload() = 0; // the selection model is wanted

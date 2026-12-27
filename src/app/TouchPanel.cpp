@@ -231,6 +231,20 @@ namespace srup_app
         base = from;
     }
 
+    bool TouchPanel::SetSaturation(int32_t percent)
+    {
+        if (Percent(color.saturation) == percent) return false;
+        Adjust(Percent(Base().saturation) == percent ? Base().saturation : 100 * percent, color.value);
+        return true;
+    }
+
+    bool TouchPanel::SetBrightness(int32_t percent)
+    {
+        if (Percent(color.value) == percent) return false;
+        Adjust(color.saturation, Percent(Base().value) == percent ? Base().value : 100 * percent);
+        return true;
+    }
+
     void TouchPanel::AddOwn(PanelColor c)
     {
         std::erase_if(own, [&](PanelColor const& o) { return LooksLike(o, c); });

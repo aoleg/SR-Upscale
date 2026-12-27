@@ -70,7 +70,7 @@ namespace srup_app
 
         // What is done while one waits. false: it is no action.
         bool Stroke(TouchAction stroke, uint64_t step);
-        void Held(HeldChange change, uint64_t step, bool drag); // drag: the slider for the strength is on its way, all its moves are one
+        void Held(HeldChange change, uint64_t step, bool drag); // drag: a slider is on its way, all its moves are one
 
         // What the photo is to have after any of these: all but the fills that still wait.
         Actions const& Now() const { return m_now; }

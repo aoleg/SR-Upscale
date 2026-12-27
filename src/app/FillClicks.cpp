@@ -152,7 +152,8 @@ namespace srup_app
     void FillClicks::Held(HeldChange change, uint64_t step, bool drag)
     {
         if (m_done.empty()) return;
-        if (HeldChange const* const last = std::get_if<HeldChange>(&m_done.back().what); drag && last && last->strength && change.strength)
+        if (HeldChange const* const last = std::get_if<HeldChange>(&m_done.back().what);
+            drag && last && ((last->strength && change.strength) || (last->color && change.color)))
         {
             step = m_done.back().step;
             m_done.pop_back();

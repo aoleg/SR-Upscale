@@ -366,6 +366,69 @@
                                 <FontIcon Glyph="&#xE710;" FontSize="14" />
                             </Button>
                         </Grid>
+                        <!-- What the chosen color is made of. The tracks show the colors that the sliders give. -->
+                        <StackPanel Spacing="6" Margin="0,4,0,0">
+                            <StackPanel.Resources>
+                                <SolidColorBrush x:Key="SliderTrackFill" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="Transparent" />
+                            </StackPanel.Resources>
+                            <Grid x:Uid="TouchHintBrightnessRow" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchHintBrightnessLabel" x:Uid="TouchHintBrightnessLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnShadeLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle x:Name="TouchHintBrightnessTrack" Height="8" RadiusX="4" RadiusY="4" Margin="5,0,5,0" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" StrokeThickness="1" Stroke="{ThemeResource ControlStrokeColorDefaultBrush}">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop x:Name="TouchHintBrightnessLow" Offset="0" />
+                                                <GradientStop x:Name="TouchHintBrightnessHigh" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Slider x:Name="TouchHintBrightnessSlider" x:Uid="TouchHintBrightnessSlider" Minimum="0" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnShadeSlider" />
+                                </Grid>
+                                <NumberBox x:Name="TouchHintBrightnessValueBox" x:Uid="TouchHintBrightnessValueBox" Grid.Column="2" Minimum="0" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnShadeBox" />
+                            </Grid>
+                            <Grid x:Uid="TouchHintSaturationRow" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchHintSaturationLabel" x:Uid="TouchHintSaturationLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnShadeLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle x:Name="TouchHintSaturationTrack" Height="8" RadiusX="4" RadiusY="4" Margin="5,0,5,0" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" StrokeThickness="1" Stroke="{ThemeResource ControlStrokeColorDefaultBrush}">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop x:Name="TouchHintSaturationLow" Offset="0" />
+                                                <GradientStop x:Name="TouchHintSaturationHigh" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Slider x:Name="TouchHintSaturationSlider" x:Uid="TouchHintSaturationSlider" Minimum="0" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnShadeSlider" />
+                                </Grid>
+                                <NumberBox x:Name="TouchHintSaturationValueBox" x:Uid="TouchHintSaturationValueBox" Grid.Column="2" Minimum="0" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnShadeBox" />
+                            </Grid>
+                        </StackPanel>
                         <Grid x:Uid="TouchStrengthRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="76" />

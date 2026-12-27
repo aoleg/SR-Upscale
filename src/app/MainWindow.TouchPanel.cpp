@@ -47,17 +47,17 @@ namespace winrt::SRUpscale::implementation
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
         void TouchHoldChanged(bool pressed) override { w.m_hold = pressed; }
-        void TouchColorChosen() override
+        void TouchColorChosen(bool moving) override
         {
             HeldChange change;
             change.color = {TouchValues().color.hint.a, TouchValues().color.hint.b};
-            w.HoldTouch(std::move(change));
+            w.HoldTouch(std::move(change), moving ? StepName::HeldColor : StepName::None);
         }
         void TouchStrengthChanged() override
         {
             HeldChange change;
             change.strength = uint8_t(TouchValues().strength);
-            w.HoldTouch(std::move(change));
+            w.HoldTouch(std::move(change), StepName::HeldStrength);
         }
         void TouchAreaChanged() override
         {

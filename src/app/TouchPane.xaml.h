@@ -45,6 +45,9 @@ namespace winrt::SRUpscale::implementation
         void OnToolBox(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
 
         // Hint color
+        void OnShadeSlider(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnShadeBox(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
+        void OnShadeLabelDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
         void OnHoldClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPresetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOwnClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -79,7 +82,7 @@ namespace winrt::SRUpscale::implementation
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 6> Tools();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 12> Presets();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, srup_app::kOwnColors> Owns();
-        std::array<Microsoft::UI::Xaml::Controls::NumberBox, 10> Boxes();
+        std::array<Microsoft::UI::Xaml::Controls::NumberBox, 12> Boxes();
 
         // The tool whose controls are shown: the eyedropper has none, those of the tool that comes back after it stay.
         srup_app::ViewTool Shown() const { return m_tool == srup_app::ViewTool::Pick ? m_before : m_tool; }
@@ -96,6 +99,8 @@ namespace winrt::SRUpscale::implementation
         void ShowTool();
         void ShowNumbers();
         void ShowColors();
+        void ShowShade();
+        void TakeShade(bool brightness, int32_t n, bool moving);
         void ShowTones();
         void ShowFill(ToneRow const& row);
         void ShowGroups();

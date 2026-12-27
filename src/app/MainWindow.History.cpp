@@ -201,18 +201,20 @@ namespace winrt::SRUpscale::implementation
     }
 
     // A color, a strength or an area was chosen in the panel: one of the three. With Hold it goes to what is held, too, a click that waits for its
-    // object among it. Not during a stroke, which has begun with the values from before.
-    void MainWindow::HoldTouch(HeldChange change)
+    // object among it. Not during a stroke, which has begun with the values from before. A slider on its way has the name of its step: all its moves
+    // are one.
+    void MainWindow::HoldTouch(HeldChange change, StepName slider)
     {
         if (!m_hold || m_gesture.Strokes() || EditsOff()) return;
-        bool const moving = change.strength.has_value(); // by a slider
-        if (!moving || (m_touchMoving && m_touchMoving->slider != StepName::HeldStrength)) SettleMoving();
+        bool const moving = slider != StepName::None;
+        if (!moving || (m_touchMoving && m_touchMoving->slider != slider)) SettleMoving();
         TouchUp const now = TouchSeen();
         std::optional<TouchUp> next;
+        StepName const before = std::exchange(m_heldSlider, slider);
         if (m_fills.Any())
         {
-            bool const drag = moving && ((m_touchMoving && m_touchMoving->slider == StepName::HeldStrength) || m_steps.IsMoving(StepName::HeldStrength) ||
-                                         GetTickCount64() - m_heldMoved < 750); // (as long as its step would be open)
+            bool const drag = moving && ((m_touchMoving && m_touchMoving->slider == slider) || m_steps.IsMoving(slider) ||
+                                         (before == slider && GetTickCount64() - m_heldMoved < 750)); // (as long as its step would be open)
             if (!drag) SettleSteps();
             if (moving) m_heldMoved = GetTickCount64();
             m_fills.Held(std::move(change), m_steps.Last(), drag);
@@ -221,7 +223,7 @@ namespace winrt::SRUpscale::implementation
         else if (!change.area || m_fillsFound.Complete(change, m_current, now)) next = ChangeHeld(now, change);
         if (next && !(*next == now))
         {
-            if (moving) MoveTouch(std::move(*next), StepName::HeldStrength);
+            if (moving) MoveTouch(std::move(*next), slider);
             else EditTouch(std::move(*next));
         }
         UpdateTouchUi(); // the name of Undo

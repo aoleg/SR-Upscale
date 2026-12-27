@@ -79,6 +79,11 @@ namespace srup_app
         // Another saturation and value for the chosen color, as a PanelColor has them. Back at those of the color that was chosen, it is that one again.
         void Adjust(int32_t saturation, int32_t value);
         PanelColor const& Base() const { return base ? *base : color; }
+        // The same with the numbers of the two sliders, 0..100. That of the chosen color stands for its own value, to the last digit.
+        // false: it is that number already, and nothing changes.
+        static int32_t Percent(int32_t hundredths) { return (hundredths + 50) / 100; }
+        bool SetSaturation(int32_t percent);
+        bool SetBrightness(int32_t percent);
         void AddOwn(PanelColor c); // first; what looks the same is not there twice, and the sixth goes
         void RemoveOwn(size_t index);
     };

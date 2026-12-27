@@ -941,9 +941,19 @@
   <data name="TouchOwnLabel.Text" xml:space="preserve"><value>Your colors</value></data>
   <data name="TouchOwnNamed" xml:space="preserve"><value>Your color {0}: {1}</value></data>
   <data name="TouchChosen" xml:space="preserve"><value>{0}, chosen</value></data>
-  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add a color</value></data>
-  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add a color</value></data>
+  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose another color</value></data>
+  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose another color</value></data>
   <data name="TouchRemoveColorItem.Text" xml:space="preserve"><value>Remove</value></data>
+  <data name="TouchHintBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
+  <data name="TouchHintBrightnessRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>A darker color comes out duller: a dark orange makes a brown. Light and dark stay as they are in the photo</value></data>
+  <data name="TouchHintBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness, hint color</value></data>
+  <data name="TouchHintBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>A darker color comes out duller: a dark orange makes a brown. Light and dark stay as they are in the photo</value></data>
+  <data name="TouchHintBrightnessValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness, hint color value</value></data>
+  <data name="TouchHintSaturationLabel.Text" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchHintSaturationRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How strong the color is. 0: gray</value></data>
+  <data name="TouchHintSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation, hint color</value></data>
+  <data name="TouchHintSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How strong the color is. 0: gray</value></data>
+  <data name="TouchHintSaturationValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation, hint color value</value></data>
   <data name="TouchStrengthLabel.Text" xml:space="preserve"><value>Strength</value></data>
   <data name="TouchStrengthRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much of the new color is used. 100: all of it</value></data>
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color</value></data>
