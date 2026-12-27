@@ -516,6 +516,13 @@ namespace srup_app
         return key;
     }
 
+    std::wstring FirstPassSettings(std::wstring settings)
+    {
+        size_t const scale = settings.find(L'|'); // right after the model's path
+        if (scale != std::wstring::npos && settings.compare(scale, 4, L"|16|") == 0) settings.replace(scale, 4, L"|4|");
+        return settings;
+    }
+
     RedrawnCutPtr RedrawStore::Find(RedrawKey const& key)
     {
         std::lock_guard<std::mutex> guard(m_lock);

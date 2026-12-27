@@ -196,6 +196,8 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         m_restoreAfterScan = 0;
+        found->second.applied = true;
+        if (auto const w = m_work.find(id); w != m_work.end()) w->second.faces.plan = nullptr, w->second.faces.search = nullptr; // SmallFacesOf asks the record first
         DroppedResult const& d = found->second;
         RecordSettings const& r = d.settings;
         auto& s = Ctx().settings;

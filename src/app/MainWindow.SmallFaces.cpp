@@ -31,6 +31,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_loading) return;
         Ctx().settings.options.smallFaces = SmallFacesSwitch().IsOn();
+        m_previewHeld.clear(); // it is no part of PreviewView
         OnPostOptionsChanged();
     }
 
@@ -70,9 +71,12 @@ namespace winrt::SRUpscale::implementation
         if (f.failed) return nullptr;
         double const scale = FirstJob(w)->Grid().scale;
         PixelSize const input{uint32_t(FirstJob(w)->Grid().width), uint32_t(FirstJob(w)->Grid().height)};
-        if (f.plan && f.scale == scale) return f.plan;
+        std::wstring const settings = DrawnWith(w);
+        if (f.plan && f.scale == scale && f.settings == settings) return f.plan;
+        if (f.plan) f.plan = nullptr, f.search = nullptr; // what the second search has found was in other drawings
+        f.settings = settings;
         // A saved picture that was opened again has the faces it was made with, whatever would be found today. Of the same part of the photo, that is.
-        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.settings.smallFaces)
+        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces)
             if (RecordSettings const& r = made->second.settings; (r.options.twice ? 4 : r.options.scale) == scale && r.smallFaces->input == input &&
                                                                  r.options.resize == w.options.resize && r.options.buckets == w.options.buckets)
             {
@@ -81,9 +85,16 @@ namespace winrt::SRUpscale::implementation
                 f.plan = r.smallFaces;
                 return f.plan;
             }
+        if (RedrawLayer const* const layer = w.redrawn.get(); layer && layer->JobId() == FirstJob(w)->Id() && layer->For().faces) // an earlier version is back
+        {
+            f.search = nullptr;
+            f.scale = scale;
+            f.plan = layer->For().faces;
+            return f.plan;
+        }
         if (f.found)
         {
-            f.search = nullptr; // that in the windows of another scale
+            f.search = nullptr;
             f.scale = scale;
             f.plan = std::make_shared<SmallFaces const>(FacesOf(*f.found, input, scale));
             return f.plan;
