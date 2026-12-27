@@ -201,6 +201,13 @@
     <ClInclude Include="SkinTones.h" />
     <ClInclude Include="ObjectFinder.h" />
     <ClInclude Include="FillGrow.h" />
+    <ClInclude Include="LayBack.h" />
+    <ClInclude Include="Redraw.h" />
+    <ClInclude Include="RedrawRun.h" />
+    <ClInclude Include="FaceFinder.h" />
+    <ClInclude Include="FaceLanes.h" />
+    <ClInclude Include="FaceRules.h" />
+    <None Include="FaceLanes.inl" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
@@ -343,6 +350,14 @@
     <ClCompile Include="SkinTones.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillGrow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="LayBack.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Redraw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawRun.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceRules.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceLanes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <!-- For processors with AVX2 alone; FaceFinder.cpp asks for it. -->
+    <ClCompile Include="FaceLanes8.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -495,6 +510,10 @@
   <!-- The network that finds skin (SkinTones.h), 7 MB. -->
   <Target Name="SrupCopySkinFinder" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\skin\skin-1.safetensors" DestinationFolder="$(OutDir)skin\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The network that finds faces (FaceFinder.h), 0.2 MB. -->
+  <Target Name="SrupCopyFaceFinder" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\faces\faces-1.safetensors" DestinationFolder="$(OutDir)faces\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

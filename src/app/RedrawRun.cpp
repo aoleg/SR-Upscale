@@ -1,0 +1,289 @@
+#include "RedrawRun.h"
+
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <new>
+#include <utility>
+
+namespace srup_app
+{
+    namespace
+    {
+        constexpr size_t kAtOnce = 3; // one on the card, one behind it, and one that is made ready or brought back
+
+        EngineError NoMemory()
+        {
+            EngineError e;
+            e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+            return e;
+        }
+
+        EngineError Blended(EngineJob const& job, srup_rect region, srup_pixel_format format, void* pixels, size_t stride)
+        {
+            srup_blend_options o{};
+            job.Api().srup_blend_options_init(&o);
+            o.region = region;
+            o.mode = SRUP_BLEND_FINAL;
+            o.layer = SRUP_LAYER_MODEL;
+            o.format = format;
+            o.pixels = pixels;
+            o.stride = stride;
+            return job.Blend(o);
+        }
+
+        // The job's result `by` times smaller, in bands: that of a large place at 8x is never in memory as a whole.
+        EngineError ReducedResult(EngineJob const& job, int32_t by, std::atomic<bool> const& stopped, FloatImage& out)
+        {
+            srup_grid const& g = job.Grid();
+            out.w = g.output_width / by;
+            out.h = g.output_height / by;
+            out.px.assign(size_t(out.w) * out.h * 3, 0.0f);
+            int32_t const rows = std::max(16, 512 / by);
+            for (int32_t y0 = 0; y0 < out.h; y0 += rows)
+            {
+                if (stopped) return {};
+                int32_t const y1 = std::min(out.h, y0 + rows), top = std::max(0, y0 * by - ReduceReach(by)), end = std::min(g.output_height, y1 * by + ReduceReach(by));
+                FloatImage band;
+                band.w = g.output_width;
+                band.h = end - top;
+                band.px.resize(size_t(band.w) * band.h * 3);
+                if (EngineError const e = Blended(job, {0, top, band.w, band.h}, SRUP_FORMAT_RGB_F32, band.px.data(), size_t(band.w) * 12); !e.Ok()) return e;
+                ReduceRows(band, top, g.output_height, by, y0, y1, out);
+            }
+            return {};
+        }
+    }
+
+    struct Redrawer::Work
+    {
+        Request request;
+        Callbacks callbacks;
+        srup_job_settings settings{};
+        int32_t scale = 0;
+        size_t next = 0, left = 0;            // UI thread: the place to begin with, and how many are not there yet
+        size_t underWay = 0;
+        std::map<Task const*, uint64_t> runs; // UI thread: the requests on the engine
+        std::atomic<bool> stopped{false};
+    };
+    struct Redrawer::Task
+    {
+        size_t place = 0;
+        RedrawSteps steps;
+        int32_t pass = 0;    // of steps.passes, those behind it
+        bool plain = false;  // the drawing is there: this is the plain tile's turn
+        RedrawKey key;
+        std::shared_ptr<RedrawnCut> made;
+        RedrawnCutPtr known; // from the store
+        EngineImage picture; // for the signal, or for the job
+        int32_t gentle = 0;
+        std::shared_ptr<EngineJob> job;
+    };
+
+    Redrawer::Redrawer(Engine& engine, Engine::Post post, std::shared_ptr<RedrawStore> store)
+        : m_engine(engine), m_post(std::move(post)), m_store(std::move(store))
+    {
+    }
+
+    Redrawer::~Redrawer()
+    {
+        if (m_work) m_work->callbacks = {};
+        Cancel();
+    }
+
+    void Redrawer::Start(Request request, Callbacks callbacks)
+    {
+        Cancel();
+        auto work = std::make_shared<Work>();
+        work->request = std::move(request);
+        work->callbacks = std::move(callbacks);
+        work->left = work->request.places.size();
+        m_work = work;
+        EngineError error;
+        if (!work->request.job || work->request.job->IsPlanned() || !m_store) error.status = SRUP_E_INVALID_ARGUMENT;
+        else
+        {
+            EngineJob const& job = *work->request.job;
+            work->settings.size = sizeof(srup_job_settings);
+            error = CaptureError(job.Api(), job.Api().srup_job_get_settings(job.Get(), &work->settings));
+            // As the upscale, but at 4x, in tiles, and without the signal that keeps painted colors: they are laid back with the broad tones.
+            work->scale = job.Grid().scale;
+            work->settings.scale = 4;
+            work->settings.timestep = 0;
+            work->settings.tiling = SRUP_TILING_AREA;
+            work->settings.gentle = 0;
+            std::fill(std::begin(work->settings.upscale_adapter), std::end(work->settings.upscale_adapter), '\0');
+        }
+        if (!error.Ok() || work->left == 0) return Finish(work, error);
+        while (work->underWay < kAtOnce && work->next < work->request.places.size()) Next(work);
+    }
+
+    void Redrawer::Cancel()
+    {
+        if (!m_work) return;
+        EngineError e;
+        e.status = SRUP_CANCELLED;
+        Finish(m_work, e);
+    }
+
+    // The end of a request, whatever it is.
+    void Redrawer::Finish(std::shared_ptr<Work> work, EngineError const& error)
+    {
+        if (work->stopped.exchange(true)) return;
+        for (auto const& [task, id] : work->runs) m_engine.Cancel(id);
+        work->runs.clear();
+        if (m_work == work) m_work = nullptr;
+        // Posted, so that nobody is told in the middle of a call of his own.
+        if (work->callbacks.done) m_post([done = std::move(work->callbacks.done), error] { done(error); });
+        work->callbacks = {};
+    }
+
+    void Redrawer::Next(std::shared_ptr<Work> const& work)
+    {
+        auto task = std::make_shared<Task>();
+        task->place = work->next++;
+        task->steps = StepsOf(work->request.places[task->place].method);
+        ++work->underWay;
+        Begin(work, task);
+    }
+
+    // `make` on the worker thread, then `then` on the UI thread, unless it is over by then.
+    void Redrawer::OnWorker(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task, std::function<EngineError()> make, std::function<void()> then)
+    {
+        m_worker.Post([this, post = m_post, work, task, make = std::move(make), then = std::move(then)] {
+            if (work->stopped) return;
+            EngineError error;
+            try
+            {
+                error = make();
+            }
+            catch (std::bad_alloc const&)
+            {
+                error = NoMemory();
+            }
+            // `this` is asked for only while the request is not over: its destructor ends it, on the thread that this runs on.
+            post([this, work, error, then] {
+                if (work->stopped) return;
+                if (error.Ok()) then();
+                else Finish(work, error);
+            });
+        });
+    }
+
+    // The cut-out, or the plain one once the drawing is there: from the store, or made ready for the card.
+    void Redrawer::Begin(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task)
+    {
+        OnWorker(work, task, [store = m_store, work, task]() -> EngineError {
+            Place const& place = work->request.places[task->place];
+            EngineJob const& job = *work->request.job;
+            EngineApi const& api = job.Api();
+            srup_image const* const image = job.Image().get();
+            PixelSize const size{uint32_t(api.srup_image_width(image)), uint32_t(api.srup_image_height(image))};
+            uint8_t const* const rgb = api.srup_image_rgb8(image);
+            if (place.cut.w <= 0 || place.cut.h <= 0 || place.cut.x < 0 || place.cut.y < 0 || place.cut.x + place.cut.w > int32_t(size.w) ||
+                place.cut.y + place.cut.h > int32_t(size.h))
+                return CaptureError(api, SRUP_E_INVALID_ARGUMENT);
+            if (!task->plain)
+            {
+                task->key = KeyOf(rgb, size, place.cut, place.method, work->scale, place.plain, work->request.settings);
+                if (task->known = store->Find(task->key); task->known) return {};
+                task->made = std::make_shared<RedrawnCut>();
+            }
+            RedrawSteps const steps = task->plain ? kPlainTile : task->steps;
+            std::vector<uint8_t> const pixels = CutOut(rgb, size, place.cut, steps.enlarge);
+            int32_t const w = place.cut.w * steps.enlarge, h = place.cut.h * steps.enlarge;
+            EngineError error;
+            task->gentle = 0;
+            task->picture = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, pixels.data(), size_t(w) * 3, error);
+            return error;
+        }, [this, work, task] {
+            if (task->known)
+            {
+                task->made = nullptr;
+                return Drawn(work, task);
+            }
+            if (task->plain || !task->steps.signal) return Draw(work, task);
+            Signal const& signal = work->request.signal;
+            Engine::FieldsRequest request;
+            request.picture = task->picture;
+            request.adapter = signal.file;
+            request.officialVae = signal.officialVae;
+            request.info = signal.info;
+            request.grey = signal.grey;
+            request.creativity = work->settings.creativity;
+            request.sha256 = signal.sha256 ? signal.sha256 : [] { return std::string(); };
+            work->runs[task.get()] = m_engine.MakeFields(std::move(request), [this, work, task](EngineError const& e, Engine::Fields const& fields) {
+                if (work->stopped) return;
+                work->runs.erase(task.get());
+                EngineError error = e;
+                if (e.Ok() && !(fields && fields->drawn)) error.status = SRUP_E_INVALID_ARGUMENT; // not a signal that draws photos
+                if (!error.Ok()) return Finish(work, error);
+                task->picture = fields->drawn;
+                task->gentle = fields->gentle;
+                Draw(work, task);
+            });
+        });
+    }
+
+    // One pass of the model over task->picture, and what comes of it.
+    void Redrawer::Draw(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task)
+    {
+        OnWorker(work, task, [work, task]() -> EngineError {
+            srup_job_settings settings = work->settings;
+            settings.gentle = task->gentle;
+            EngineError error;
+            task->job = EngineJob::Create(work->request.job->Api(), std::exchange(task->picture, nullptr), settings, error);
+            return error;
+        }, [this, work, task] {
+            Engine::RunRequest request;
+            request.job = task->job;
+            request.tilePipeline = work->request.tilePipeline;
+            Engine::RunCallbacks callbacks;
+            callbacks.done = [this, work, task](EngineError const& e) {
+                if (work->stopped) return;
+                work->runs.erase(task.get());
+                if (!e.Ok()) return Finish(work, e);
+                OnWorker(work, task, [store = m_store, work, task]() -> EngineError {
+                    std::shared_ptr<EngineJob> const job = std::exchange(task->job, nullptr);
+                    EngineApi const& api = job->Api();
+                    if (!task->plain && ++task->pass < task->steps.passes) // halved, for another one
+                    {
+                        FloatImage half;
+                        if (EngineError const error = ReducedResult(*job, 2, work->stopped, half); !error.Ok() || work->stopped) return error;
+                        std::vector<uint8_t> bytes;
+                        bytes.reserve(half.px.size());
+                        for (float const v : half.px) bytes.push_back(uint8_t(v * 255 + 0.5f));
+                        EngineError error;
+                        task->picture = EngineImageFromPixels(api, half.w, half.h, SRUP_FORMAT_RGB8, bytes.data(), size_t(half.w) * 3, error);
+                        return error;
+                    }
+                    int32_t const canvas = task->plain ? kPlainTile.canvas() : task->steps.canvas();
+                    EngineError const error = ReducedResult(*job, canvas / work->scale, work->stopped, task->plain ? task->made->plain : task->made->picture);
+                    if (!error.Ok() || work->stopped) return error;
+                    if (task->plain || !work->request.places[task->place].plain) store->Keep(task->key, task->made);
+                    return {};
+                }, [this, work, task] {
+                    if (task->picture) return Draw(work, task);
+                    if (!task->plain && work->request.places[task->place].plain)
+                    {
+                        task->plain = true;
+                        return Begin(work, task);
+                    }
+                    Drawn(work, task);
+                });
+            };
+            work->runs[task.get()] = m_engine.Run(std::move(request), std::move(callbacks));
+        });
+    }
+
+    void Redrawer::Drawn(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task)
+    {
+        RedrawnCutPtr const cut = task->known ? task->known : RedrawnCutPtr(task->made);
+        --work->underWay;
+        --work->left;
+        if (auto const told = work->callbacks.cut) told(task->place, cut); // it may start another request, or end this one
+        if (work->stopped) return;
+        if (work->left == 0) return Finish(work, {});
+        if (work->next < work->request.places.size()) Next(work);
+    }
+}
