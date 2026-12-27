@@ -1224,6 +1224,7 @@ namespace winrt::SRUpscale::implementation
         item->tileCount = TileCount(w);
         item->tileDone = TilesHeld(w);
         w.passFailed = {};
+        if (!FitsFileType(id)) return;             // it has failed
         if (w.first && !RoomForSecond(id)) return; // it waits for memory, or has failed
         if (JobWaits(w))
         {
@@ -1481,32 +1482,46 @@ namespace winrt::SRUpscale::implementation
         RunPreview(id, w.first, std::move(wanted));
     }
 
-    // Whether a file made in two passes can go on now. If its result would not fit in the memory that is free, it waits for the results
-    // still being written; when that is not enough either, or the file type cannot hold the size, it fails, before any of the work.
-    bool MainWindow::RoomForSecond(uint64_t id)
+    // A file of the run fails before any of the work.
+    void MainWindow::RefuseItem(uint64_t id, hstring const& why)
     {
-        ItemWork& w = m_work[id];
-        srup_grid const& g = w.job->Grid();
         QueueItem const* item = m_queue.Find(id);
-        auto fail = [&](hstring const& why) {
-            EngineError e;
-            e.status = SRUP_E_INVALID_ARGUMENT; // this file's own: the run goes on
-            e.message = to_string(why);
-            ShowMessage(StrF(L"Msg16xFailed", {FileNameOf(item ? item->path : std::wstring()), std::wstring(why)}), InfoBarSeverity::Error);
-            DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation = m_runGeneration, e] { // posted: the pump must not be re-entered
-                if (auto self = weak.get()) self->OnRunDone(id, generation, e);
-            });
-            return false;
-        };
+        EngineError e;
+        e.status = SRUP_E_INVALID_ARGUMENT; // this file's own: the run goes on
+        e.message = to_string(why);
+        ShowMessage(StrF(L"Msg16xFailed", {FileNameOf(item ? item->path : std::wstring()), std::wstring(why)}), InfoBarSeverity::Error);
+        DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation = m_runGeneration, e] { // posted: the pump must not be re-entered
+            auto self = weak.get();
+            if (!self) return;
+            self->OnRunDone(id, generation, e);
+            // Not shown, and nothing computed: its picture need not stay in memory.
+            auto const w = self->m_work.find(id);
+            if (w != self->m_work.end() && id != self->m_current && w->second.job && TilesHeld(w->second) == 0 && !self->InFlight(id)) self->m_work.erase(w);
+        });
+    }
+
+    // Whether the file type can hold the size of the result; if not, the file fails.
+    bool MainWindow::FitsFileType(uint64_t id)
+    {
+        ItemWork const& w = m_work[id];
+        srup_grid const& g = w.job->Grid();
         PixelSize saved{uint32_t(g.output_width), uint32_t(g.output_height)}; // the file's
         if (PixelSize const to = SavedSize(w, OptionsFor(id).output); to.w > 0) saved = to;
+        if (w.automatic) saved = w.plan.result;
         int64_t const longest = std::max<int64_t>(saved.w, saved.h);
         OutputFormat const format = Ctx().settings.outputFormat;
         int64_t const most = format == OutputFormat::Webp ? 16383 : format == OutputFormat::Jpeg ? 65535 : longest;
-        if (longest > most && item)
-            return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
-                                                    std::to_wstring(saved.h)}));
+        if (longest <= most || !m_queue.Find(id)) return true;
+        RefuseItem(id, StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
+                                                   std::to_wstring(saved.h)}));
+        return false;
+    }
 
+    // Whether a file made in two passes can go on now. If its result would not fit in the memory that is free, it waits for the results
+    // still being written; when that is not enough either, it fails, before any of the work.
+    bool MainWindow::RoomForSecond(uint64_t id)
+    {
+        ItemWork& w = m_work[id];
         uint64_t const needed = MemoryToCome(w), soft = SoftToCome(id);
         auto fits = [&](bool withSoft = true) {
             HostMemory const m = ReadHostMemory();
@@ -1534,7 +1549,8 @@ namespace winrt::SRUpscale::implementation
             return false;
         }
         if (soft && fits(false)) return LeaveSoftOut(id), true; // no file fails for its soft parts: a line says that it has none
-        return fail(StrF(IsUltra(w) ? L"ErrorUltraMemory" : w.sized.Active() ? L"ErrorTrueSizeMemory" : L"Error16xMemory", {FormatBytes(needed), FormatBytes(ReadHostMemory().free)}));
+        RefuseItem(id, StrF(IsUltra(w) ? L"ErrorUltraMemory" : w.sized.Active() ? L"ErrorTrueSizeMemory" : L"Error16xMemory", {FormatBytes(needed), FormatBytes(ReadHostMemory().free)}));
+        return false;
     }
 
     // A tile stored in the job, from a run or a preview: progress, the measured time per tile, the viewer.
