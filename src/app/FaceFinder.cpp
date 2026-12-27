@@ -60,7 +60,12 @@ namespace srup_app
             if (!ok || from < 0 || to - from != double(count * 4) || to > double(data.size())) return false;
             out.resize(count);
             std::memcpy(out.data(), data.data() + size_t(from), count * 4);
-            return true;
+            // Damaged numbers: none of them is above 6, and a layer of nothing but zeros is what a file looks like that was never written to the end
+            float most = 0;
+            for (float v : out)
+                if (!(std::abs(v) <= 1000)) return false; // (nor is this one a number)
+                else most = std::max(most, std::abs(v));
+            return most > 0;
         };
         auto net = std::shared_ptr<FaceNet>(new FaceNet());
         auto const unit = [&](std::string const& name, int in, int out, bool withDepth = true) {
@@ -89,7 +94,7 @@ namespace srup_app
         bool ok = unit("stem", 27, 16, false) && unit("b0", 16, 16) && unit("b1.0", 16, 16) && unit("b1.1", 16, 32) && unit("b2.0", 32, 32) && unit("b2.1", 32, 64);
         for (char const* n : {"b3.0", "b3.1", "b4.0", "b4.1", "b5.0", "b5.1", "lat32", "lat16", "lat8"}) ok = ok && unit(n, 64, 64);
         for (int s : kSizes) ok = ok && unit("head" + std::to_string(s), 64, kNumbers);
-        if (!ok) return error = "the face finder's file has other layers than expected", nullptr;
+        if (!ok) return error = "the face finder's file has other layers than expected, or damaged ones", nullptr;
         return net;
     }
 
@@ -172,7 +177,7 @@ namespace srup_app
             for (size_t i = 0; i < steps.size(); ++i) steps[i].kept = std::max(steps[i].kept, std::min(first[i], steps[i].have));
         }
         // How many rows of each have to be in memory: the whole way once without the work
-        void MakeRoom(int strip)
+        void Plan(int strip)
         {
             Step& picture = steps[0];
             for (int have = 0; have < picture.h;)
@@ -182,16 +187,22 @@ namespace srup_app
                 for (Step& s : steps) s.have = std::max(s.have, Can(s)), s.room = std::max(s.room, s.have - s.kept);
                 Drop();
             }
-            for (Step& s : steps)
-            {
-                s.have = s.kept = 0;
-                s.rows.assign(size_t(s.room) * size_t(s.w + 2) * s.C, 0.0f);
-            }
+            Again();
         }
-        size_t Bytes() const
+        void Again() // from the top
+        {
+            for (Step& s : steps) s.have = s.kept = 0;
+        }
+        static size_t Floats(Step const& s) { return size_t(s.room) * size_t(s.w + 2) * s.C; }
+        void MakeRoom(int strip)
+        {
+            Plan(strip);
+            for (Step& s : steps) s.rows.assign(Floats(s), 0.0f);
+        }
+        size_t Bytes() const // with its room, made or not
         {
             size_t n = nothing.size();
-            for (Step const& s : steps) n += s.rows.size();
+            for (Step const& s : steps) n += Floats(s);
             return n * sizeof(float);
         }
 
@@ -278,13 +289,15 @@ namespace srup_app
 
     namespace
     {
-        // The enlarged copy, linear between the photo's pixels as the network was tried with it, row by row
-        class Enlarged
+        // The columns x0..x1 of the copy, row by row. The enlarged one is linear between the photo's pixels, as the network was tried with it. In a
+        // smaller one a pixel is the mean of those of the photo it lies on and beside, the near ones more, which is what the reference does there.
+        class Copy
         {
         public:
-            Enlarged(FacePhoto const& photo, int w, int h) : m_photo(photo), m_w(w), m_h(h), m_cell(size_t(w)), m_share(size_t(w))
+            Copy(FacePhoto const& photo, int w, int h, int x0, int x1)
+                : m_photo(photo), m_w(w), m_h(h), m_wide(x1 - x0), m_across(photo.w, w, x0, x1), m_from(m_across.first.front()),
+                  m_to(m_across.first.back() + m_across.each)
             {
-                for (int x = 0; x < w; ++x) At(x, photo.w, w, m_cell[size_t(x)], m_share[size_t(x)]);
             }
             // The rows y0..y1 of the copy to rows(y); below it stays what is there
             template <typename Rows>
@@ -292,86 +305,203 @@ namespace srup_app
             {
                 y1 = std::min(y1, m_h);
                 if (y0 >= y1) return;
-                int first = 0, last = 0;
-                float share = 0;
-                At(y0, m_photo.h, m_h, first, share), At(y1 - 1, m_photo.h, m_h, last, share);
-                last = std::min(last + 1, m_photo.h - 1);
-                size_t const wide = size_t(m_w) * 3;
+                Shares const down(m_photo.h, m_h, y0, y1);
+                size_t const wide = size_t(m_wide) * 3;
+                constexpr int kRows = 8;
+                size_t const parts = size_t((y1 - y0 + kRows - 1) / kRows);
+                if (down.each > 2)
+                {
+                    team.Run(parts, [&](size_t part) { // each photo row once, and to all rows of the copy that it is a part of
+                        int const a = int(part) * kRows, b = std::min(a + kRows, y1 - y0);
+                        for (int i = a; i < b; ++i) std::memset(rows(y0 + i), 0, wide * sizeof(float));
+                        std::vector<float> read, line(wide);
+                        for (int y = down.first[size_t(a)], end = std::min(down.first[size_t(b - 1)] + down.each, m_photo.h); y < end; ++y)
+                        {
+                            Across(y, read, line.data());
+                            for (int i = a; i < b; ++i)
+                            {
+                                int const k = y - down.first[size_t(i)];
+                                float const v = k >= 0 && k < down.each ? down.Of(i)[k] : 0.0f;
+                                if (v == 0) continue;
+                                float* const to = rows(y0 + i);
+                                for (size_t x = 0; x < wide; ++x) to[x] += v * line[x];
+                            }
+                        }
+                    });
+                    return;
+                }
+                int const first = down.first.front(), last = std::min(down.first.back() + 1, m_photo.h - 1);
                 m_rows.resize(std::max(m_rows.size(), size_t(last - first + 1) * wide));
                 team.Run(size_t(last - first + 1), [&](size_t i) {
-                    std::vector<float> row(size_t(m_photo.w) * 3 + 3);
-                    m_photo.row(first + int(i), row.data());
-                    std::memcpy(row.data() + size_t(m_photo.w) * 3, row.data() + size_t(m_photo.w - 1) * 3, 3 * sizeof(float));
-                    float* const to = m_rows.data() + i * wide;
-                    for (int x = 0; x < m_w; ++x)
-                    {
-                        float const* const p = row.data() + size_t(m_cell[size_t(x)]) * 3;
-                        float const u = m_share[size_t(x)];
-                        to[3 * x] = p[0] + u * (p[3] - p[0]), to[3 * x + 1] = p[1] + u * (p[4] - p[1]), to[3 * x + 2] = p[2] + u * (p[5] - p[2]);
-                    }
+                    std::vector<float> read;
+                    Across(first + int(i), read, m_rows.data() + i * wide);
                 });
-                team.Run(size_t((y1 - y0 + 7) / 8), [&](size_t part) {
-                    for (int y = y0 + int(part) * 8, end = std::min(y + 8, y1); y < end; ++y)
+                team.Run(parts, [&](size_t part) {
+                    for (int i = int(part) * kRows, end = std::min(i + kRows, y1 - y0); i < end; ++i)
                     {
-                        int cell = 0;
-                        float u = 0;
-                        At(y, m_photo.h, m_h, cell, u);
+                        int const cell = down.first[size_t(i)];
                         float const* const a = m_rows.data() + size_t(cell - first) * wide;
-                        lanes.mix(a, m_rows.data() + size_t(std::min(cell + 1, m_photo.h - 1) - first) * wide, u, rows(y), int(wide));
+                        lanes.mix(a, m_rows.data() + size_t(std::min(cell + 1, last) - first) * wide, down.Of(i)[1], rows(y0 + i), int(wide));
                     }
                 });
             }
-            size_t Bytes() const { return (m_rows.size() + 2 * m_share.size()) * sizeof(float); }
+            // The memory it takes with so many threads and rows at a time
+            size_t Bytes(size_t threads, int strip) const
+            {
+                Shares const down(m_photo.h, m_h, 0, 1);
+                size_t const read = size_t(m_to - m_from) * 3 * threads;
+                size_t const rows = down.each > 2 ? size_t(m_wide) * 3 * threads : size_t(double(strip) * m_photo.h / m_h + 3) * m_wide * 3;
+                return (m_across.first.size() + m_across.share.size() + read + rows) * sizeof(float);
+            }
 
         private:
-            static void At(int i, int from, int to, int& cell, float& share)
+            // Which pixels of the photo the pixels i0..i1 of the copy are made of, and how much each counts. For the whole copy: a band has the same.
+            struct Shares
             {
-                double const at = std::clamp((i + 0.5) * from / to - 0.5, 0.0, double(from - 1));
-                cell = int(at), share = float(at - cell);
+                int each = 2; // so many from the first on; past the photo's edge they count nothing
+                std::vector<int> first;
+                std::vector<float> share;
+                float const* Of(int i) const { return share.data() + size_t(i) * each; }
+
+                Shares(int from, int to, int i0, int i1)
+                {
+                    double const reach = double(from) / to; // one pixel of the copy
+                    if (to < from) each = int(std::ceil(2 * reach)) + 1;
+                    first.resize(size_t(i1 - i0)), share.assign(first.size() * each, 0.0f);
+                    std::vector<double> part(size_t(each), 0.0);
+                    for (int i = i0; i < i1; ++i)
+                    {
+                        float* const v = share.data() + size_t(i - i0) * each;
+                        if (to >= from)
+                        {
+                            double const at = std::clamp((i + 0.5) * from / to - 0.5, 0.0, double(from - 1));
+                            int const cell = first[size_t(i - i0)] = int(at);
+                            v[1] = float(at - cell), v[0] = 1 - v[1];
+                            continue;
+                        }
+                        double const middle = (i + 0.5) * from / to;
+                        int const cell = first[size_t(i - i0)] = std::max(int(std::floor(middle - reach)), 0);
+                        double all = 0;
+                        for (int k = 0; k < each; ++k)
+                            all += part[size_t(k)] = cell + k < from ? std::max(1 - std::abs(cell + k + 0.5 - middle) / reach, 0.0) : 0.0;
+                        for (int k = 0; k < each; ++k) v[k] = float(part[size_t(k)] / all);
+                    }
+                }
+            };
+            // A row of the photo, as wide as the copy
+            void Across(int y, std::vector<float>& read, float* to) const
+            {
+                int const end = std::min(m_to, m_photo.w), each = m_across.each;
+                read.resize(size_t(m_to - m_from) * 3);
+                m_photo.row(y, m_from, end, read.data());
+                for (int x = end; x < m_to; ++x) std::memcpy(read.data() + size_t(x - m_from) * 3, read.data() + size_t(end - 1 - m_from) * 3, 3 * sizeof(float));
+                for (int x = 0; x < m_wide; ++x, to += 3)
+                {
+                    float const *p = read.data() + size_t(m_across.first[size_t(x)] - m_from) * 3, *const v = m_across.Of(x);
+                    if (each == 2)
+                    {
+                        to[0] = p[0] + v[1] * (p[3] - p[0]), to[1] = p[1] + v[1] * (p[4] - p[1]), to[2] = p[2] + v[1] * (p[5] - p[2]);
+                        continue;
+                    }
+                    float sum[3] = {};
+                    for (int k = 0; k < each; ++k, p += 3) sum[0] += v[k] * p[0], sum[1] += v[k] * p[1], sum[2] += v[k] * p[2];
+                    to[0] = sum[0], to[1] = sum[1], to[2] = sum[2];
+                }
             }
             FacePhoto const& m_photo;
-            int m_w, m_h;
-            std::vector<int> m_cell;
-            std::vector<float> m_share, m_rows;
+            int const m_w, m_h, m_wide;
+            Shares const m_across;
+            int const m_from, m_to; // the photo's columns
+            std::vector<float> m_rows;
         };
-        // Rows of the copy at a time: what a step makes of them stays in the caches; fewer for a very wide one, for the memory
-        int StripOf(int width) { return width > 20000 ? 32 : 64; }
+        // Rows of the copy at a time: what a step makes of them stays in the caches
+        constexpr int kStrip = 64;
+
+        int Sized(int side, double enlarged) { return std::max(int(std::lrint(side * enlarged)), 1); }
+        int Padded(int side) { return (side + 31) / 32 * 32; }
+
+        // How far a band reaches past its own cells, in whole cells of 32. The network sees 219 pixels around a cell, so each answers as in the whole copy.
+        constexpr int kAround = 224;
+        // The padded copy in as few bands as `widest` allows, all of the same width; the cells between `from` and `to` are the band's own
+        struct Band
+        {
+            int at, from, to;
+        };
+        std::vector<Band> Bands(int width, int widest, int& wide)
+        {
+            int const most = std::max(widest, 2 * kAround + 256) / 32 * 32, own = most - 2 * kAround;
+            int const count = width <= most ? 1 : (width - 2 * kAround + own - 1) / own;
+            wide = std::min(Padded((width - 2 * kAround + count - 1) / count + 2 * kAround), width);
+            std::vector<Band> out;
+            for (int done = 0; done < width;)
+            {
+                int const at = std::min(std::max(done - kAround, 0), width - wide), to = at + wide == width ? width : at + wide - kAround;
+                out.push_back({at, done, to});
+                done = to;
+            }
+            return out;
+        }
+    }
+
+    size_t FaceNet::Memory(PixelSize size, FaceSearch const& how) const
+    {
+        if (!size.w || !size.h || !(how.enlarged > 0)) return 0;
+        FacePhoto const photo{int32_t(size.w), int32_t(size.h), {}};
+        int const w = Sized(photo.w, how.enlarged), h = Sized(photo.h, how.enlarged);
+        int wide = 0;
+        Bands(Padded(w), how.widest, wide);
+        Run run(*this, wide, Padded(h));
+        run.Plan(kStrip);
+        return run.Bytes() + Copy(photo, w, h, 0, std::min(wide, w)).Bytes(std::max<size_t>(how.threads, 1), kStrip);
     }
 
     bool FaceNet::Find(FacePhoto const& photo, FaceSearch const& how, std::vector<FaceBox>& found) const
     {
         found.clear();
         if (photo.w <= 0 || photo.h <= 0 || !photo.row || !(how.enlarged > 0) || Stopped(how.stop)) return false;
-        int const w = std::max(int(std::lrint(photo.w * how.enlarged)), 1), h = std::max(int(std::lrint(photo.h * how.enlarged)), 1);
+        int const w = Sized(photo.w, how.enlarged), h = Sized(photo.h, how.enlarged);
+        size_t const threads = std::max<size_t>(how.threads, 1);
         FaceLanes const& lanes = Lanes(how.plain);
-        Team team(how.threads);
-        Run run(*this, (w + 31) / 32 * 32, (h + 31) / 32 * 32);
-        int const strip = StripOf(w);
-        run.MakeRoom(strip);
-        Enlarged copy(photo, w, h);
+        Team team(threads);
         // Both numbers have to be above the square of what is asked for, so most cells need no exponential
         float const sure = std::clamp(how.sure, 0.001f, 0.999f), least = std::log(sure * sure / (1 - sure * sure));
         auto const sigmoid = [](float v) { return 1 / (1 + std::exp(-v)); };
         float const across = float(photo.w) / w, down = float(photo.h) / h;
+        float const largest = 8.0f * std::max(w, h); // no face, whatever the network says
         std::vector<FaceBox> boxes;
-        bool const whole = run.Go(
-            team, lanes, int(how.threads), strip, how.stop,
-            [&](int y0, int y1) {
-                Run::Step& s = run.steps[0];
-                for (int y = std::max(h, y0); y < y1; ++y) std::memset(s.Row(y), 0, size_t(s.w) * 3 * sizeof(float)); // black below the copy, as beside it
-                copy.Make(team, lanes, y0, y1, [&](int y) { return s.Row(y); });
-            },
-            [&](int size, float const* row, int cells, int y) {
-                for (int x = 0; x < cells; ++x, row += kAnswer)
-                {
-                    if (row[0] < least || row[1] < least) continue;
-                    float const score = std::sqrt(sigmoid(row[0]) * sigmoid(row[1]));
-                    if (!(score > sure)) continue;
-                    float const cx = (x + row[2]) * size, cy = (y + row[3]) * size, bw = std::exp(row[4]) * size / 2, bh = std::exp(row[5]) * size / 2;
-                    boxes.push_back({(cx - bw) * across, (cy - bh) * down, (cx + bw) * across, (cy + bh) * down, score});
-                }
-            });
-        if (!whole || Stopped(how.stop)) return false;
+        int wide = 0;
+        std::vector<Band> const bands = Bands(Padded(w), how.widest, wide);
+        Run run(*this, wide, Padded(h));
+        run.MakeRoom(kStrip);
+        for (Band const& band : bands)
+        {
+            run.Again();
+            int const end = std::min(band.at + wide, w); // black beside the copy
+            Copy copy(photo, w, h, band.at, end);
+            bool const whole = run.Go(
+                team, lanes, int(threads), kStrip, how.stop,
+                [&](int y0, int y1) {
+                    Run::Step& s = run.steps[0];
+                    for (int y = y0; y < y1; ++y)
+                    {
+                        int const from = y < h ? end - band.at : 0; // and below it
+                        std::memset(s.Row(y) + size_t(from) * 3, 0, size_t(s.w - from) * 3 * sizeof(float));
+                    }
+                    copy.Make(team, lanes, y0, y1, [&](int y) { return s.Row(y); });
+                },
+                [&](int size, float const* row, int, int y) {
+                    row += size_t((band.from - band.at) / size) * kAnswer;
+                    for (int x = band.from / size; x < band.to / size; ++x, row += kAnswer)
+                    {
+                        if (row[0] < least || row[1] < least) continue;
+                        float const score = std::sqrt(sigmoid(row[0]) * sigmoid(row[1]));
+                        if (!(score > sure)) continue;
+                        float const cx = (x + row[2]) * size, cy = (y + row[3]) * size, bw = std::exp(row[4]) * size / 2, bh = std::exp(row[5]) * size / 2;
+                        if (bw < largest && bh < largest) boxes.push_back({(cx - bw) * across, (cy - bh) * down, (cx + bw) * across, (cy + bh) * down, score});
+                    }
+                });
+            if (!whole || Stopped(how.stop)) return false;
+        }
         RemoveDoubles(boxes, how.overlap);
         found = std::move(boxes);
         return true;
@@ -394,11 +524,11 @@ namespace srup_app
         if (photo.w <= 0 || photo.h <= 0 || photo.w % 32 || photo.h % 32) return all;
         Team team(2);
         Run run(*this, photo.w, photo.h);
-        run.MakeRoom(StripOf(photo.w));
+        run.MakeRoom(kStrip);
         run.Go(
-            team, Lanes(plain), 2, StripOf(photo.w), {},
+            team, Lanes(plain), 2, kStrip, {},
             [&](int y0, int y1) {
-                for (int y = y0; y < y1; ++y) photo.row(y, run.steps[0].Row(y));
+                for (int y = y0; y < y1; ++y) photo.row(y, 0, photo.w, run.steps[0].Row(y));
             },
             [&](int size, float const* row, int cells, int) {
                 for (int x = 0; x < cells; ++x, row += kAnswer) out[size == 8 ? 0 : size == 16 ? 1 : 2].insert(out[size == 8 ? 0 : size == 16 ? 1 : 2].end(), row, row + kNumbers);
@@ -409,17 +539,17 @@ namespace srup_app
 
     FacePhoto PhotoOf(uint8_t const* px, int32_t w, int32_t h, size_t stride, int channels, bool bgr)
     {
-        return {w, h, [=](int32_t y, float* rgb) {
-                    uint8_t const* p = px + size_t(y) * stride;
+        return {w, h, [=](int32_t y, int32_t x0, int32_t x1, float* rgb) {
+                    uint8_t const* p = px + size_t(y) * stride + size_t(x0) * channels;
                     int const r = bgr ? 2 : 0, b = 2 - r;
-                    for (int32_t x = 0; x < w; ++x, p += channels, rgb += 3) rgb[0] = p[r], rgb[1] = p[1], rgb[2] = p[b];
+                    for (int32_t x = x0; x < x1; ++x, p += channels, rgb += 3) rgb[0] = p[r], rgb[1] = p[1], rgb[2] = p[b];
                 }};
     }
     FacePhoto PhotoOf(FloatImage const& picture)
     {
-        return {picture.w, picture.h, [&picture](int32_t y, float* rgb) {
-                    float const* const p = picture.Row(y);
-                    for (size_t i = 0; i < size_t(picture.w) * 3; ++i) rgb[i] = std::clamp(p[i], 0.0f, 1.0f) * 255;
+        return {picture.w, picture.h, [&picture](int32_t y, int32_t x0, int32_t x1, float* rgb) {
+                    float const* const p = picture.Row(y) + size_t(x0) * 3;
+                    for (size_t i = 0; i < size_t(x1 - x0) * 3; ++i) rgb[i] = std::clamp(p[i], 0.0f, 1.0f) * 255;
                 }};
     }
 }

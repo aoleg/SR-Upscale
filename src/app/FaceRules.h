@@ -33,8 +33,9 @@ namespace srup_app
     // surest first. A box is held only against those near it.
     void RemoveDoubles(std::vector<FaceBox>& boxes, float overlap = 0.3f);
     // Adds the faces of a second search that are not there yet; how many that were. `known` stays as it is. Heads are compared, not faces: of two
-    // finds of one person the faces may lie side by side.
-    size_t AddNewFaces(std::vector<FaceBox>& known, std::vector<FaceBox> more, float overlap = 0.2f);
+    // finds of one person the faces may lie side by side. In nine photos two people one half behind the other had up to 0.36 in common, one person
+    // found twice 0.48 and more.
+    size_t AddNewFaces(std::vector<FaceBox>& known, std::vector<FaceBox> more, float overlap = 0.4f);
 
     // How far the ellipse of a head (HeadMask) reaches past its box, for each pixel of the box's width or height
     constexpr double kPastHead = 0.62 * 1.15 - 0.5;
@@ -53,7 +54,8 @@ namespace srup_app
         PixelRect at;                // in pixels of the photo
         std::vector<uint32_t> heads; // those taken from this window: each head from one, in which it lies farthest from the border
     };
-    // From the top down. A head too large for a window has one of its own, with the middle of the head in it.
+    // From the top down; the same windows whatever the order of the heads. A head too large for a window has one of its own, with the middle of the
+    // head in it, and no other head is taken from that one.
     std::vector<FaceWindow> CoverHeads(std::vector<HeadBox> const& heads, PixelSize photo, CoverRule const& rule = {});
 
     // A head that came out soft: with less than this of the detail (FineDetail in Redraw.h) of a plain 4x tile, which is taken for it then. Measured
@@ -63,6 +65,8 @@ namespace srup_app
 
     // A redrawn window with its heads, ready for LayBack. `redrawn` and `plain` (of a plain 4x tile; nullptr: none) are at the size of the result,
     // `scale` times the photo's. Adds one window to `out`, or two where some of the heads came out soft; returns how many those were.
-    size_t LayHeads(FaceWindow const& window, std::vector<HeadBox> const& heads, double scale, std::shared_ptr<FloatImage const> const& redrawn,
-                    std::shared_ptr<FloatImage const> const& plain, std::vector<LayWindow>& out);
+    // A head whose ellipse does not lie in the window (LiesIn: at 1x one may be wider than it) would be laid back cut off: it stays as it is.
+    // `whole`: all of `redrawn` is laid back, the heads on top of it, the soft ones from `plain`.
+    size_t LayHeads(FaceWindow const& window, std::vector<HeadBox> const& heads, PixelSize photo, double scale, std::shared_ptr<FloatImage const> const& redrawn,
+                    std::shared_ptr<FloatImage const> const& plain, bool whole, std::vector<LayWindow>& out);
 }
