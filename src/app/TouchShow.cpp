@@ -452,6 +452,33 @@ namespace srup_app
         }
     }
 
+    std::vector<CardPart> TouchShow::CardParts(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const
+    {
+        if (r.w <= 0 || r.h <= 0 || (layer == ViewLayer::Before && m_original)) return {};
+        try
+        {
+            Here const here = At(layer, at, r);
+            if (!m_move || !here.moved || !here.strokes.empty() || Touches(*here.below, at, r)) return {};
+            std::vector<CardPart> parts;
+            std::vector<SliderPosition const*> positions; // the card has room for a few
+            for (Cell const& c : here.cells)
+            {
+                TouchMade const& made = *c.made;
+                if (Touches(made.drawn, at, r) || (made.sliders && !made.sliders->ready) || (here.sliders && !here.sliders->ready)) return {};
+                parts.push_back({c.Pixels(), {true, made.sliders, here.sliders, made.laid}});
+                if (std::find(positions.begin(), positions.end(), made.sliders.get()) == positions.end()) positions.push_back(made.sliders.get());
+            }
+            if (positions.size() > 4) return {};
+            // (Those of one position after each other.)
+            std::stable_sort(parts.begin(), parts.end(), [](CardPart const& a, CardPart const& b) { return std::less<>()(a.move.was.get(), b.move.was.get()); });
+            return parts;
+        }
+        catch (std::bad_alloc const&)
+        {
+            return {};
+        }
+    }
+
     bool TouchShow::Plain(TouchPlace const& at, PixelRect const& r, UnderAt const& under, std::vector<float>& rgb) const
     {
         try

@@ -49,6 +49,11 @@ namespace srup_app
         bool laid = false;
         bool never = false; // the sliders are not for these pixels (Original)
     };
+    struct CardPart
+    {
+        PixelRect at;
+        CardMove move;
+    };
 
     // The pictures in the viewer, the lowest first (ViewRenderer): the photo, what the "after" side shows where no tile is there, and the tiles.
     enum class ViewLayer : uint8_t
@@ -113,6 +118,9 @@ namespace srup_app
         // Whether the graphics card can do what Paint does for these pixels: there is something to do, no stroke lies in them or on them, and all of them were made
         // with one position. Else Paint has to. (Paint is one step of 8 bits from what the card gives, in a few pixels some more.)
         CardMove ForCard(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
+        // The same where some of them were made with one position and some with another, as while new tiles take the places of older ones: all that the card has to do.
+        // Empty: it can't.
+        std::vector<CardPart> CardParts(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
         // For a picture that was made with sliders: the photo without any at these pixels, in linear light. false: there is none, or no memory.
         bool Plain(TouchPlace const& at, PixelRect const& r, UnderAt const& under, std::vector<float>& rgb) const;
         // Where these pixels lie on the part of the photo in the viewer, which goes from 0 to 1.

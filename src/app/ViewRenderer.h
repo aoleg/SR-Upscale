@@ -77,6 +77,7 @@ namespace srup_app
             std::function<SourceRect(ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at)> on;
             std::function<bool(ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb)> plain;
             MoveNumbers numbers;
+            std::function<std::vector<CardPart>(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at)> parts; // CardParts
         };
         void SetOnCard(OnCard way, SliderWay choice)
         {
@@ -227,6 +228,7 @@ namespace srup_app
             Pages px;
             bool painted = false;
             CardMove move;
+            std::vector<CardPart> parts;
             bool done = false; // it is there, by the card
             size_t Count() const { return size_t(at.w) * size_t(at.h); }
         };
@@ -271,13 +273,14 @@ namespace srup_app
         void MakeNow(std::vector<Piece>& pieces);
         bool Spent(); // the portion of this frame
         void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
+        bool Asked(Piece& piece) const;
         bool DrawOnCard(std::vector<Piece*> const& pieces);
         bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
         bool PrepareTiles(); // false: some are left
         void Changed(Tile& tile, PixelRect const& here, bool later, bool same); // these pixels of it are to be made anew
         void DropPlain();
-        void Free(Tile& tile, bool own); // `plain`, and `own` too
+        void Free(Tile& tile, bool plain, bool own); // of what the card has for the next move
         void LeaveCard();
         void FreeCard();
         static void Done(Tile& tile, PixelRect const& at); // these pixels are as they are to be shown

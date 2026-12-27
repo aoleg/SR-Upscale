@@ -55,6 +55,11 @@ namespace winrt::SRUpscale::implementation
             TouchPlace const here = place(picture, fills, level);
             return m_veil.Lies(layer, here, at) ? CardMove{} : m_touchShow.ForCard(layer, here, at); // the masks of Restore are laid on by the processor
         };
+        way.parts = [this, place](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) {
+            if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return std::vector<CardPart>();
+            TouchPlace const here = place(picture, fills, level);
+            return m_veil.Lies(layer, here, at) ? std::vector<CardPart>() : m_touchShow.CardParts(layer, here, at);
+        };
         way.on = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) { return m_touchShow.OnShown(place(picture, fills, level), at); };
         way.plain = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb) {
             return m_touchShow.Plain(place(picture, fills, level), at, UnderTouch(), rgb);

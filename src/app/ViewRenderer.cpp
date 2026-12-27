@@ -222,7 +222,7 @@ namespace srup_app
         for (auto& [key, tile] : m_tiles)
         {
             if (key >> 62 != layer) continue;
-            Free(tile, true);
+            Free(tile, false, true);
             D2D1_RECT_F const& all = tile.bordered;
             Changed(tile, {int32_t(all.left), int32_t(all.top), int32_t(all.right - all.left), int32_t(all.bottom - all.top)}, false, false);
         }
@@ -322,7 +322,7 @@ namespace srup_app
             PixelRect const here = Both(InLevel({int32_t(x0), int32_t(y0), int32_t(x1 - x0), int32_t(y1 - y0)}, m_after->levels[0], lv),
                                         TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF)));
             if (here.w <= 0) continue;
-            Free(tile, true); // (it is of the pixels before)
+            Free(tile, false, true); // (it is of the pixels before)
             Changed(tile, here, later, false);
         }
     }
@@ -671,8 +671,7 @@ namespace srup_app
             Tile const& tile = *Awaits(*l);
             Piece p;
             p.src = l->src.get(), p.region = l->region, p.key = l->key, p.tile = l->tile, p.at = l->at;
-            p.move = m_way.ask(ViewLayer(p.key >> 62), *p.src, p.region, LevelOf(p.key), p.at);
-            if (!p.move.can || (p.move.was && !tile.plain)) return;
+            if (!Asked(p) || (p.move.was && !tile.plain)) return;
             pieces.push_back(std::move(p));
         }
         if (pieces.empty()) return;
@@ -825,11 +824,11 @@ namespace srup_app
         }
     }
 
-    void ViewRenderer::Free(Tile& tile, bool own)
+    void ViewRenderer::Free(Tile& tile, bool plain, bool own)
     {
         size_t const pixels = size_t(tile.bordered.right - tile.bordered.left) * size_t(tile.bordered.bottom - tile.bordered.top);
-        size_t const bytes = (tile.plain ? pixels * SliderPass::kPlainBytes : 0) + (own && tile.own ? pixels * 4 : 0);
-        tile.plain = {};
+        size_t const bytes = (plain && tile.plain ? pixels * SliderPass::kPlainBytes : 0) + (own && tile.own ? pixels * 4 : 0);
+        if (plain) tile.plain = {};
         if (own) tile.own = {};
         tile.bytes -= bytes;
         m_cacheBytes -= bytes;
@@ -837,14 +836,14 @@ namespace srup_app
 
     void ViewRenderer::DropPlain()
     {
-        for (auto& [key, tile] : m_tiles) Free(tile, false);
+        for (auto& [key, tile] : m_tiles) Free(tile, true, false);
     }
 
     // What the card has kept for the next move: no use where it cannot do it, and in a large window too much to keep, for the next to need the card's memory is
     // the upscale. (Else it stays: the next press would wait for it.) The tiles stay as they are shown.
     void ViewRenderer::FreeCard()
     {
-        for (auto& [key, tile] : m_tiles) Free(tile, true);
+        for (auto& [key, tile] : m_tiles) Free(tile, true, true);
         if (m_pass) m_pass->Forget();
     }
 
@@ -930,8 +929,7 @@ namespace srup_app
         std::vector<Piece*> some, plain;
         for (Piece& p : pieces)
         {
-            if (!p.hidden) p.move = m_way.ask(ViewLayer(p.key >> 62), *p.src, p.region, LevelOf(p.key), p.at);
-            if (!p.move.can) continue;
+            if (p.hidden || !Asked(p)) continue;
             auto it = m_tiles.find(p.key);
             bool const is = it != m_tiles.end();
             if (!is)
@@ -957,15 +955,33 @@ namespace srup_app
         m_stats.paintMs += Now() - t0;
     }
 
+    // Whether the card can paint it; then `move.was` says whether it needs the photo below, and `parts` which places are to be drawn with which positions, if not all alike.
+    bool ViewRenderer::Asked(Piece& p) const
+    {
+        ViewLayer const layer = ViewLayer(p.key >> 62);
+        p.move = m_way.ask(layer, *p.src, p.region, LevelOf(p.key), p.at);
+        p.parts.clear();
+        if (p.move.can || p.move.never || !m_way.parts) return p.move.can;
+        p.parts = m_way.parts(layer, *p.src, p.region, LevelOf(p.key), p.at);
+        for (CardPart const& part : p.parts)
+            if (!p.move.can || part.move.was) p.move = part.move;
+        return p.move.can;
+    }
+
     bool ViewRenderer::DrawOnCard(std::vector<Piece*> const& some)
     {
         m_ctx->Flush();
         for (Piece* const p : some)
         {
             Tile& tile = m_tiles.at(p->key);
-            PixelRect const part{p->at.x - p->tile.x, p->at.y - p->tile.y, p->at.w, p->at.h};
-            if (!m_pass->Draw(p->move, m_way.on(*p->src, p->region, LevelOf(p->key), p->tile), uint32_t(p->tile.w), uint32_t(p->tile.h), tile.own,
-                              tile.plain && p->move.was ? &tile.plain : nullptr, tile.shown, part))
+            SourceRect const on = m_way.on(*p->src, p->region, LevelOf(p->key), p->tile);
+            auto const draw = [&](CardMove const& move, PixelRect const& at) {
+                PixelRect const part{at.x - p->tile.x, at.y - p->tile.y, at.w, at.h};
+                return at.w <= 0 || m_pass->Draw(move, on, uint32_t(p->tile.w), uint32_t(p->tile.h), tile.own, tile.plain && move.was ? &tile.plain : nullptr, tile.shown, part);
+            };
+            bool const drawn = p->parts.empty() ? draw(p->move, p->at)
+                                                : std::all_of(p->parts.begin(), p->parts.end(), [&](CardPart const& c) { return draw(c.move, Both(c.at, p->at)); });
+            if (!drawn)
             {
                 m_passFailed = true;
                 break;
