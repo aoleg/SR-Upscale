@@ -76,7 +76,7 @@ namespace srup_app
         {
             inside += medium[i] > 0;
             both += medium[i] > 0 && sky[i] > 0;
-            (sky[i] > 0 ? light : others).push_back(photo.CellLight(i));
+            if (!photo.OnBorder(i)) (sky[i] > 0 ? light : others).push_back(photo.CellLight(i));
         }
         if (light.empty()) return false;
         int32_t const cx = std::clamp(int32_t(x * n), 0, n - 1), cy = std::clamp(int32_t(y * n), 0, n - 1);
@@ -93,7 +93,7 @@ namespace srup_app
             for (size_t i = 0; i < kAll; ++i)
             {
                 float& v = areas[area * kAll + i];
-                if (v > 0 && !(sky[i] > 0) && photo.CellLight(i) < middle - kNoSky * contrast) v = -v;
+                if (v > 0 && !(sky[i] > 0) && (photo.OnBorder(i) || photo.CellLight(i) < middle - kNoSky * contrast)) v = -v;
                 v = std::max(v, sky[i]);
             }
         return true;

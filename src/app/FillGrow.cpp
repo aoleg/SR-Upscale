@@ -84,8 +84,11 @@ namespace srup_app
             }
         std::array<int64_t, 256> of{};
         int64_t inner = 0;
-        for (int32_t y = h / kBorder; y < h - h / kBorder; ++y)
-            for (int32_t x = w / kBorder; x < w - w / kBorder; ++x) ++of[m_light[size_t(y) * w + x]], ++inner;
+        m_border = FindBorder(m_light, w, h);
+        PhotoBorder in = m_border;
+        if (in.cells.empty()) in = {w / kBorder, h / kBorder, w - 2 * (w / kBorder), h - 2 * (h / kBorder), {}}; // there may be one all the same
+        for (int32_t y = in.y; y < in.y + in.h; ++y)
+            for (int32_t x = in.x; x < in.x + in.w; ++x) ++of[m_light[size_t(y) * w + x]], ++inner;
         auto const at = [&](float part) {
             int64_t left = int64_t(part * double(inner - 1));
             int32_t v = 0;
