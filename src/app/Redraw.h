@@ -97,13 +97,15 @@ namespace srup_app
 
     // ---- soft drawings ---------------------------------------------------------------------------------------------
 
-    // Of a photo that is itself a little blurred, the enlarged cut-out often comes out hazy where the plain 4x tile is clear. It can be told by the
-    // fine detail, the picture without its blur of 1.5 pixels, once both are brought back to the size of the photo: there 9 of 10 faces of a
-    // blurred photo are under this limit, and 1 of 200 others. At 2x and 4x the two are much closer together.
+    // Of a photo that is itself a little blurred, the enlarged cut-out can come out softer than a plain 4x tile of the same cut-out, which would
+    // then take its place. Told by the fine detail, the picture without its blur of 1.5 pixels, with both brought back to the size of the photo.
+    // Off: the tile of a cut-out is itself softer than one of a whole photo, so the two lie close together. In 10 faces of a blurred photo the
+    // drawing had 0.87 to 0.96 of its detail, in the same 10 without the blur 0.94 to 1.08, and none looked better replaced.
+    inline constexpr bool kReplaceSoft = false;
     inline constexpr double kSoftDetail = 0.86; // of the plain tile's
     // How strong it is in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts; nullptr: all alike.
     double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight);
-    inline bool CanBeSoft(RedrawMethod method) { return method == RedrawMethod::Faithful; }
+    inline bool CanBeSoft(RedrawMethod method, bool replace = kReplaceSoft) { return replace && method == RedrawMethod::Faithful; }
 
     // ---- what is kept ----------------------------------------------------------------------------------------------
 
