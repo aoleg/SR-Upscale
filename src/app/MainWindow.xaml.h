@@ -27,6 +27,7 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
 #include "TestSources.h"
@@ -35,6 +36,7 @@
 #include "TouchPaneHost.h"
 #include "TouchRules.h"
 #include "TouchShow.h"
+#include "RedrawVeil.h"
 #include "TouchView.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
@@ -67,6 +69,11 @@ namespace winrt::SRUpscale::implementation
     };
     DroppedResult ReadDroppedResult(std::wstring const& path); // any thread
     bool HasResultRecord(std::wstring const& path);           // any thread
+}
+
+namespace srup_app
+{
+    class FaceNet;
 }
 
 namespace winrt::SRUpscale::implementation
@@ -120,6 +127,7 @@ namespace winrt::SRUpscale::implementation
         void OnSeedChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnDiceClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnComboChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnSmallFacesToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnToneToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnToneDownloadClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnColorModelListOpened(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&) { m_colorListOpen = true; }
@@ -377,6 +385,30 @@ namespace winrt::SRUpscale::implementation
             srup_app::SkinStep skinStep;
             uint64_t skinFamily = 0; // of the job that `skin` is of
         };
+        // The small faces of a photo (MainWindow.SmallFaces.cpp)
+        struct FaceSearchUnderWay // ends with whoever wanted it
+        {
+            std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+            ~FaceSearchUnderWay() { *stop = true; }
+        };
+        struct PhotoFaces
+        {
+            std::weak_ptr<srup_image const> of;                 // the photo, as it goes into the model
+            std::optional<std::vector<srup_app::FaceBox>> found; // all of them, in the photo itself
+            std::shared_ptr<srup_app::SmallFaces const> plan;   // what is rebuilt of them, for ...
+            double scale = 0;
+            std::unique_ptr<FaceSearchUnderWay> search;
+            bool failed = false;                                // they could not be looked for
+        };
+        struct FaceFile // the network's file, read once
+        {
+            explicit FaceFile(std::wstring p) : path(std::move(p)) {}
+            std::shared_ptr<srup_app::FaceNet const> Net();
+            std::wstring const path;
+            std::mutex lock;
+            std::shared_ptr<srup_app::FaceNet const> net;
+            bool failed = false;
+        };
         struct ItemWork : Version // the version of the settings as they are, or were when it was made (`key`)
         {
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
@@ -400,6 +432,7 @@ namespace winrt::SRUpscale::implementation
             std::vector<std::weak_ptr<srup_app::AdapterFields const>> lastPasses; // of signals and styles, the newest last (LimitPasses)
             bool skinMaking = false;     // a step is being made
             bool skinFailed = false;     // of the last result written: its skin could not be looked for
+            PhotoFaces faces;
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
         // tones the job is made for, and whether a guided colorizer is to colour it.
@@ -473,6 +506,7 @@ namespace winrt::SRUpscale::implementation
         void LoadColorModels();
         void UpdateColorUi();
         void UpdateToneUi(); // Recover tones: its controls, and why they are off
+        void UpdateSmallFacesUi(); // Rebuild small faces: the same (MainWindow.SmallFaces.cpp)
         void OnToneStrengthChanged(); // Highlights or Shadows: other tiles, a moment after the last change
         void OnColorStepsChanged(); // another choice in Recover tones or Restore colors
         void EnsureColorEstimate(uint64_t id);
@@ -531,6 +565,13 @@ namespace winrt::SRUpscale::implementation
         srup_app::SkinWork SkinFor(uint64_t id);
         srup_app::SkinStep SkinShown(uint64_t id, srup_app::PostOptions const& post);
         void UpdateSkinNote();
+        // Rebuild small faces (MainWindow.SmallFaces.cpp)
+        bool WantsSmallFaces(uint64_t id);
+        std::shared_ptr<srup_app::SmallFaces const> SmallFacesOf(uint64_t id);
+        bool SmallFacesWait(uint64_t id);
+        void SmallFacesDrawn(uint64_t id, std::shared_ptr<srup_app::SmallFaces const> const& of, std::vector<srup_app::RedrawnCutPtr> windows);
+        void SmallFacesChanged(uint64_t id);
+        void LookForFaces(uint64_t id, PhotoFaces& f, std::vector<srup_app::RedrawnCutPtr> windows, double enlarged);
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
         // its tones, then its faded colours, those of the photo with its tones recovered; or a guided colorizer's first pass.
@@ -832,6 +873,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
+        std::shared_ptr<FaceFile> m_faceFile;                 // Rebuild small faces; when it is wanted first
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         struct SelectionFound
         {
@@ -988,6 +1030,7 @@ namespace winrt::SRUpscale::implementation
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
                         uint8_t* to, size_t stride) const;
+        srup_app::TouchShow::UnderAt UnderTouch() const;
         void RepaintTouch(srup_app::SourceRect const& changed);
         void ClearTouchView();
         void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);
@@ -1005,6 +1048,11 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
+        void DrawMasks(); // of the Restore brush
+        std::pair<std::wstring, std::wstring> RedrawOff();
+        bool RedrawWorks();
+        srup_app::RedrawMethod RedrawMethodNow();
+        srup_app::Adapters::Entry const* BlurrySignal() const;
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);
         struct LayersWish
         {
@@ -1027,6 +1075,13 @@ namespace winrt::SRUpscale::implementation
         void PreviewAfterFrame();
         bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
+        srup_app::RedrawVeil m_veil; // the masks of the Restore brush, on top of it
+        struct MasksAsked            // the last ones that were to be drawn exactly
+        {
+            uint64_t item = 0, redraw = 0, strokes = 0;
+            srup_app::TouchPlace place;
+            std::shared_ptr<std::atomic<bool>> stop;
+        } m_masksAsked;
         srup_app::DragPace m_dragPace;
         std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
@@ -1061,6 +1116,7 @@ namespace winrt::SRUpscale::implementation
         void TimeMove(MoveTime at);
         std::array<std::chrono::steady_clock::time_point, 4> m_moveTimes{};
         bool m_moveTimed = false; // one is on its way
+        std::chrono::steady_clock::time_point m_frameAsked{}; // RequestRender, for FrameTimes.h
         srup_app::TouchLayers m_live;
         std::chrono::steady_clock::time_point m_previewNotBefore{}; // no tile before then: the user may go on
         bool m_previewDue = false;                                  // the timer runs for that, and there are tiles to compute
@@ -1199,6 +1255,14 @@ namespace winrt::SRUpscale::implementation
         // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
         // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
         std::shared_ptr<srup_app::HostImage> m_afterPlain;
+        std::shared_ptr<std::mutex> m_plainLock = std::make_shared<std::mutex>(); // the compositor's thread reads it (RecolorPart)
+        // Big copies are the compositor's thread's as well: the first task of a generation makes the one that is needed. A patch comes only when the
+        // tasks before its own have ended, so nobody reads the side any more when it is written to.
+        uint64_t m_nextAsked = 0; // in this generation
+        bool AfterKept() const;   // for its version: what changes goes into a copy
+        std::shared_ptr<srup_app::ImagePyramid const> AskForNext(); // the side to copy, or nullptr
+        void TakeAfter(std::shared_ptr<srup_app::ImagePyramid> next);
+        static winrt::fire_and_forget GiveBack(std::shared_ptr<void const> picture); // to free a large one takes milliseconds: not on this thread
         int64_t m_patchesDue = 0; // patches still to come: at 0 it is complete, and the "after" side as well
         bool m_recolorAll = false; // then its colours are brought up to date once (OnColorsChanged)
         bool m_afterWhole = false; // apart from those, the "after" side has all it is to show (SyncAfter): it can be kept

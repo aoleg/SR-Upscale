@@ -9,7 +9,7 @@
     <UserControl.Resources>
         <Style x:Key="TouchToolStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="Height" Value="54" />
+            <Setter Property="Height" Value="48" />
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="Padding" Value="0" />
         </Style>
@@ -122,15 +122,18 @@
                                   Margin="0,-4,-12,-4" Toggled="OnOriginalToggled" />
                 </Grid>
             </Grid>
-            <Grid ColumnSpacing="2" XYFocusKeyboardNavigation="Enabled">
+            <!-- In two rows: seven names side by side would be cut in a narrow pane. -->
+            <Grid ColumnSpacing="2" RowSpacing="2" XYFocusKeyboardNavigation="Enabled">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <ToggleButton x:Name="TouchMoveButton" x:Uid="TouchMoveButton" Grid.Column="0" Tag="0" Click="OnToolClick"
                               Style="{StaticResource TouchToolStyle}">
                     <StackPanel Spacing="5">
@@ -163,7 +166,7 @@
                         <TextBlock x:Uid="TouchEraserText" FontSize="11" HorizontalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton x:Name="TouchDodgeButton" x:Uid="TouchDodgeButton" Grid.Column="4" Tag="4" Click="OnToolClick"
+                <ToggleButton x:Name="TouchDodgeButton" x:Uid="TouchDodgeButton" Grid.Row="1" Grid.Column="0" Tag="4" Click="OnToolClick"
                               Style="{StaticResource TouchToolStyle}">
                     <StackPanel Spacing="5">
                         <PathIcon Width="18" Height="18" HorizontalAlignment="Center"
@@ -171,12 +174,19 @@
                         <TextBlock x:Uid="TouchDodgeText" FontSize="11" HorizontalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton x:Name="TouchBurnButton" x:Uid="TouchBurnButton" Grid.Column="5" Tag="5" Click="OnToolClick"
+                <ToggleButton x:Name="TouchBurnButton" x:Uid="TouchBurnButton" Grid.Row="1" Grid.Column="1" Tag="5" Click="OnToolClick"
                               Style="{StaticResource TouchToolStyle}">
                     <StackPanel Spacing="5">
                         <PathIcon Width="18" Height="18" HorizontalAlignment="Center"
                                   Data="F1 M9.05,11.34 L8.91,11.59 8.33,12.31 8.07,12.61 7.86,12.91 7.7,13.2 7.59,13.53 7.56,13.93 7.6,14.3 7.71,14.63 7.89,14.92 8.13,15.17 8.43,15.37 8.81,15.53 9.17,15.6 9.38,15.55 9.64,15.44 9.86,15.29 10.05,15.1 10.21,14.87 10.34,14.6 10.44,14.28 10.49,13.91 10.47,13.49 10.39,13.09 10.23,12.71 10,12.33 9.71,11.95 9.36,11.6 9.05,11.34 Z M9.75,3.52 L9.63,3.75 9.32,4.22 8.97,4.67 8.2,5.52 7.38,6.38 6.59,7.27 6.23,7.73 5.91,8.22 5.64,8.74 5.41,9.28 5.25,9.87 5.16,10.47 5.12,11.05 5.16,11.62 5.25,12.17 5.39,12.7 5.59,13.2 5.84,13.67 6.14,14.1 6.45,14.45 6.39,13.94 6.45,13.3 6.45,13.29 6.62,12.74 6.87,12.28 7.16,11.88 7.44,11.54 7.94,10.93 8.13,10.62 8.26,10.28 C8.31,10.1 8.44,9.96 8.62,9.89 8.79,9.83 8.99,9.85 9.14,9.95 L9.67,10.33 10.15,10.74 10.59,11.18 10.97,11.66 11.28,12.18 11.5,12.75 11.64,13.35 11.65,13.99 11.65,13.99 11.58,14.52 11.44,15.02 11.29,15.33 11.69,15.13 12.06,14.88 12.4,14.59 12.7,14.26 12.96,13.91 13.18,13.52 13.36,13.11 13.5,12.67 13.59,12.21 13.63,11.73 13.62,11.23 13.55,10.72 13.55,10.72 13.44,10.19 13.28,9.7 12.86,8.79 12.38,7.93 12.13,8.25 11.59,8.72 10.95,9.08 C10.75,9.17 10.52,9.14 10.35,9.01 10.18,8.88 10.1,8.66 10.13,8.45 L10.25,7.56 10.28,6.67 10.24,5.8 10.12,4.95 9.94,4.13 9.75,3.52 Z M9.55,1.04 C9.75,1.04 9.94,1.15 10.05,1.33 L10.45,2.11 10.79,2.95 11.07,3.83 11.27,4.74 11.4,5.69 11.45,6.67 11.43,7.24 11.59,7.04 11.9,6.49 C12,6.29 12.2,6.16 12.43,6.17 12.65,6.17 12.86,6.3 12.95,6.5 L13.39,7.33 13.89,8.24 14.37,9.29 14.57,9.88 14.71,10.52 14.71,10.52 14.71,10.52 14.71,10.52 14.71,10.52 14.78,11.15 14.8,11.76 14.75,12.37 14.63,12.95 14.46,13.51 14.23,14.04 13.94,14.55 13.6,15.01 13.21,15.43 12.77,15.81 12.28,16.14 11.75,16.41 11.17,16.62 10.57,16.77 9.93,16.86 9.25,16.87 9.25,16.87 9.25,16.87 9.25,16.87 9.25,16.87 8.55,16.81 7.88,16.66 7.25,16.43 6.67,16.12 6.13,15.75 5.65,15.31 5.22,14.82 4.84,14.28 4.53,13.69 4.29,13.07 4.1,12.42 3.99,11.75 3.95,11.05 3.99,10.34 4.11,9.62 4.31,8.91 4.31,8.9 4.58,8.24 4.91,7.62 5.28,7.06 5.68,6.53 6.52,5.57 7.35,4.71 8.08,3.92 8.38,3.54 8.62,3.16 8.8,2.8 8.92,2.44 8.98,2.08 8.96,1.7 C8.92,1.42 9.09,1.16 9.35,1.07 9.42,1.04 9.49,1.03 9.55,1.04 Z" />
                         <TextBlock x:Uid="TouchBurnText" FontSize="11" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton x:Name="TouchRedrawButton" x:Uid="TouchRedrawButton" Grid.Row="1" Grid.Column="2" Tag="6" Click="OnToolClick"
+                              Style="{StaticResource TouchToolStyle}">
+                    <StackPanel Spacing="5">
+                        <FontIcon Glyph="&#xE76E;" FontSize="18" HorizontalAlignment="Center" />
+                        <TextBlock x:Uid="TouchRedrawText" FontSize="11" HorizontalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
             </Grid>
@@ -237,6 +247,30 @@
                     <NumberBox x:Name="TouchFeatherValueBox" x:Uid="TouchFeatherValueBox" Grid.Column="2" Minimum="0" Maximum="100" SmallChange="1"
                                LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten" ValueChanged="OnToolBox" />
                 </Grid>
+                <Grid x:Name="TouchMethodRow" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="56" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TouchMethodLabel" x:Uid="TouchMethodLabel" VerticalAlignment="Center" />
+                    <Grid Grid.Column="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="TouchMethodFaithfulButton" x:Uid="TouchMethodFaithfulButton" Grid.Column="0" Tag="0" Click="OnMethodClick"
+                                      HorizontalAlignment="Stretch" MinWidth="0" Padding="0,5,0,6" CornerRadius="4,0,0,4" />
+                        <ToggleButton x:Name="TouchMethodCleanButton" x:Uid="TouchMethodCleanButton" Grid.Column="1" Tag="1" Click="OnMethodClick"
+                                      HorizontalAlignment="Stretch" MinWidth="0" Padding="0,5,0,6" CornerRadius="0" />
+                        <ToggleButton x:Name="TouchMethodBlurredButton" x:Uid="TouchMethodBlurredButton" Grid.Column="2" Tag="2" Click="OnMethodClick"
+                                      HorizontalAlignment="Stretch" MinWidth="0" Padding="0,5,0,6" CornerRadius="0,4,4,0" />
+                    </Grid>
+                </Grid>
+                <TextBlock x:Name="TouchMethodHelp" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="TouchRedrawNote" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Grid x:Name="TouchToneStrengthRow" x:Uid="TouchToneStrengthRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="76" />
@@ -284,7 +318,7 @@
                                 <ToggleButton x:Name="TouchHoldButton" x:Uid="TouchHoldButton" Click="OnHoldClick" Width="40" Height="32" Padding="0">
                                     <FontIcon Glyph="&#xE71B;" FontSize="16" />
                                 </ToggleButton>
-                                <ToggleButton x:Name="TouchPickButton" x:Uid="TouchPickButton" Tag="6" Click="OnToolClick" Width="40" Height="32"
+                                <ToggleButton x:Name="TouchPickButton" x:Uid="TouchPickButton" Tag="7" Click="OnToolClick" Width="40" Height="32"
                                               Padding="0">
                                     <PathIcon Width="18" Height="18" HorizontalAlignment="Center"
                                               Data="F1 M10.31,7.09 L4.58,12.9 4.16,14.47 5.73,14.06 11.5,8.28 10.31,7.09 Z M13.86,4.01 L13.68,4.03 13.5,4.08 13.34,4.16 13.19,4.28 11.18,6.3 12.21,7.33 14.54,5.6 14.65,5.47 14.73,5.31 14.78,5.13 14.8,4.95 14.78,4.77 14.73,4.59 14.65,4.43 14.53,4.28 14.38,4.16 14.22,4.08 14.04,4.03 13.86,4.01 Z M13.86,2.84 L14.26,2.88 14.65,2.99 15.02,3.19 15.35,3.46 15.35,3.46 15.62,3.79 15.82,4.16 15.93,4.55 15.97,4.95 15.93,5.35 15.82,5.74 15.62,6.11 15.35,6.44 15.29,6.5 13.04,8.17 13.14,8.33 C13.23,8.54 13.18,8.79 13.01,8.96 12.84,9.14 12.59,9.18 12.38,9.09 L12.36,9.08 6.44,14.99 6.18,15.15 3.48,15.87 C3.28,15.92 3.06,15.86 2.92,15.71 2.77,15.57 2.71,15.35 2.76,15.15 L3.48,12.45 3.63,12.19 9.48,6.26 9.04,5.81 C8.81,5.59 8.81,5.21 9.04,4.99 9.26,4.76 9.64,4.76 9.86,4.99 L10.35,5.47 12.37,3.46 12.37,3.46 12.7,3.19 13.07,2.99 13.46,2.88 13.86,2.84 Z" />

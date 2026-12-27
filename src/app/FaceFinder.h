@@ -2,8 +2,9 @@
 // THIRD_PARTY_NOTICES.md), run on the processor. Plain C++ without WinRT and without the engine, testable on its own.
 //
 // It looks at a copy of the photo enlarged three times, 24 million pixels too: the copy goes through the network from the top down, a strip at a
-// time, and of each step's outcome only the rows stay that the next ones still need. So there are no pieces with borders where a face could be
-// found twice or missed, the outcome is that of the whole copy at once, and the memory grows with the photo's width alone.
+// time, and of each step's outcome only the rows stay that the next ones still need. The copy of a wide photo goes through in bands from left to
+// right, which overlap by more than the network sees around a cell. So there are no pieces with borders where a face could be found twice or missed,
+// the outcome is that of the whole copy at once, to the bit, and the memory has a limit whatever the size and the shape of the photo.
 #pragma once
 
 #include <cstddef>
@@ -20,11 +21,11 @@
 
 namespace srup_app
 {
-    // A photo, read row by row, from several threads at once: `row` writes w pixels RGB, 0 to 255.
+    // A photo, read row by row, from several threads at once: `row` writes the pixels x0..x1 of a row, RGB, 0 to 255.
     struct FacePhoto
     {
         int32_t w = 0, h = 0;
-        std::function<void(int32_t y, float* rgb)> row;
+        std::function<void(int32_t y, int32_t x0, int32_t x1, float* rgb)> row;
     };
     // Of pixels that stay where they are meanwhile. 8 bits: `channels` bytes a pixel, red first or (`bgr`) blue first.
     FacePhoto PhotoOf(uint8_t const* px, int32_t w, int32_t h, size_t stride, int channels, bool bgr);
@@ -32,10 +33,12 @@ namespace srup_app
 
     struct FaceSearch
     {
-        double enlarged = 3;     // how much larger the copy is; at least 1, for what is smaller should be a mean and is none here
+        double enlarged = 3;     // how much larger the copy is. Below 1 it is smaller, each of its pixels a mean of the photo's: 0.75 for what was
+                                 // drawn at 4x, to look at 3x of the photo again
         float sure = 0.5f;       // the least score
         float overlap = 0.3f;    // of two boxes with more in common than this (of what they cover together) the surer one stays
-        size_t threads = 8;
+        size_t threads = 8;      // 0: as 1
+        int32_t widest = 12288;  // pixels of the copy that go through side by side: what the memory grows with. Wider copies go in bands.
         bool plain = false;      // without AVX2 (for the tests)
         StopAsked stop;
     };
@@ -46,11 +49,15 @@ namespace srup_app
         // Reads the model file, a safetensors file of kind "face-finder", format 1. nullptr: `error` says why, for the log.
         static std::shared_ptr<FaceNet const> Load(std::wstring const& path, std::string& error);
 
-        // Any thread, several at once. The surest face first. false: stopped, or the photo is empty, and `found` is empty.
+        // Any thread, several at once. The surest face first. false: stopped, or the photo is empty, and `found` is empty. Find and FindAll throw
+        // std::bad_alloc where the memory is not there.
         bool Find(FacePhoto const& photo, FaceSearch const& how, std::vector<FaceBox>& found) const;
 
         // The same for several pictures, side by side: the second search in the windows that were drawn again.
         bool FindAll(std::vector<FacePhoto> const& photos, FaceSearch const& how, std::vector<std::vector<FaceBox>>& found) const;
+
+        // The memory that Find takes for such a photo, in bytes
+        size_t Memory(PixelSize photo, FaceSearch const& how) const;
 
         // The network's own answers for a picture whose sides are multiples of 32, not enlarged: for each cell of 8, then 16, then 32 pixels six
         // numbers: class and object before the sigmoid, then the box. For the tests.

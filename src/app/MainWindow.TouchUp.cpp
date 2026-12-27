@@ -147,6 +147,15 @@ namespace winrt::SRUpscale::implementation
                 WriteViews(request, {kept(self->m_after), kept(self->m_standIn), &before, &standIn, &after});
                 TouchNote("the viewer's pictures are written");
             }
+            // The frame as it is on screen, whoever has painted it.
+            if (std::filesystem::path const request = std::filesystem::path(TouchTestPath()) += L".screen"; self && self->m_renderer && std::filesystem::exists(request, error))
+            {
+                HostImage screen;
+                self->m_renderer->Shoot(&screen);
+                self->RenderViewer();
+                self->m_renderer->Shoot(nullptr);
+                WriteViews(request, {&screen});
+            }
             // A slider cannot be held from outside: "1" is the press, "0" the release (TouchPaneHost::TouchSliderHeld).
             if (std::filesystem::path const hold = std::filesystem::path(TouchTestPath()) += L".hold"; self && std::filesystem::exists(hold, error))
             {
@@ -210,7 +219,7 @@ namespace winrt::SRUpscale::implementation
         TouchNote("a move is on screen after " + ms(MoveTime::Moved, MoveTime::Shown) + " ms: the frame after " + ms(MoveTime::Moved, MoveTime::Frame) + ", position " +
                   ms(MoveTime::Frame, MoveTime::Placed) + ", drawn " + ms(MoveTime::Placed, MoveTime::Shown) + " (painted " + std::to_string(int(s.paintMs * 10) / 10.0).substr(0, 5) +
                   " for " + std::to_string(s.painted / 1000) + "k pixels, " + std::to_string(s.uploads) + " uploads " + std::to_string(s.uploadMs).substr(0, 4) + "), level " +
-                  std::to_string(s.level));
+                  std::to_string(s.level) + ", " + std::to_string(s.onCard / 1000) + "k by the card, which took " + std::to_string(s.cardMs).substr(0, 4) + " ms for one before");
     }
 
     // Below Saturation, Vibrance, Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors): which it is, or -1. Not

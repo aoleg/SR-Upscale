@@ -4,7 +4,8 @@
 //   result = normal + W x (fit - normal),  fit = redrawn + blur(normal - redrawn)
 //
 // So broad tones and colors stay those of the normal result, and where the weight W is 0 not one bit changes. The normal result is read once, and
-// the outcome does not depend on the order of the windows or of their masks. Where masks overlap, it is their weighted mean.
+// the outcome does not depend on the order of the windows or of their masks. Where masks overlap, it is their weighted mean; what is laid back as
+// whole windows has only the place that the masks leave.
 #pragma once
 
 #include <cstddef>
@@ -36,7 +37,8 @@ namespace srup_app
         std::shared_ptr<FloatImage const> redrawn; // at.w x at.h
         double sigma = 0;                          // of the blur, in pixels of the result; 0: none, the redrawn tones as they are
         std::vector<LayMask> masks;                // cut to the window: keep them inside
-        bool whole = false;                        // or all of it: the whole windows together are one place, soft only at the edge of them all
+        bool whole = false;                        // all of it, below its masks and those of others: the whole windows together are one place, soft
+                                                   // only at the edge of them all
     };
 
     // Step 1, for each window alone: what its blur needs of the normal result. `normal`: the pixels under the window, RGB, rows `stride` floats
@@ -57,7 +59,8 @@ namespace srup_app
     {
         double edge = 16;    // of the whole windows: how far inside their common edge the weight reaches 1. The edge of the picture is none.
         size_t threads = 8;
-        StopAsked stop;      // asked before the picture is changed; from then on it is carried through
+        StopAsked stop;      // LayBack asks it before the picture is changed; from then on it is carried through. LayOn does not: between two pieces
+                             // it would leave half a face. Its caller asks before the first one.
     };
 
     // Step 2: all of them at once onto a piece of the normal result: w x h pixels, whose first one lies at (left, top) of the whole result of
@@ -67,6 +70,7 @@ namespace srup_app
     // Both steps for a whole result in memory. false: stopped, and the picture is as it was.
     bool LayBack(FloatImage& result, std::vector<LayWindow> const& windows, LayOptions const& options = {});
 
-    // The pixels that a window may change
-    PixelRect LayReach(LayWindow const& window);
+    // The pixels that may be others when a window comes or goes. Of a whole one that is more than its own: beside it the soft edge of a neighbor ends.
+    // Not cut to the picture. `edge`: as in LayOptions.
+    PixelRect LayReach(LayWindow const& window, double edge = LayOptions{}.edge);
 }

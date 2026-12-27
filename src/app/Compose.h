@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -30,6 +31,13 @@ namespace srup_app
         std::vector<PixelRect> tiles;        // where it has pixels of a tile, ...
         TouchMade touched;                   // ... and what these were made with, of the touch-up (TouchShow.h)
         bool over = false;                   // where it has nothing (alpha 0), what is on screen stays
+        // Made for it on the compositor's thread, so that the one that draws only has to take it over (AfterPicture.h): a copy of the side `nextFor`,
+        // or a clear one where there is none; `laid`: with this patch on it already, `whole`: of this patch alone, in the place of any.
+        std::shared_ptr<ImagePyramid> next;
+        std::weak_ptr<ImagePyramid const> nextFor;
+        bool laid = false, whole = false;
+        std::shared_ptr<HostImage> nextPlain; // a clear one for `plain`
+        bool strengthInside = false;          // of `plain`: Recolor strength is in the tiles already (TouchedPicture)
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the

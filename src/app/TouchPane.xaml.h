@@ -39,6 +39,7 @@ namespace winrt::SRUpscale::implementation
 
         // The tools and their controls; Strength of the hint color too
         void OnToolClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnMethodClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnAreaClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFillDownloadClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnToolSlider(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
@@ -80,7 +81,7 @@ namespace winrt::SRUpscale::implementation
         };
         Microsoft::UI::Xaml::Controls::Slider const& TouchSizeSlider() const { return m_sizeSlider; }
         std::array<ToneRow, 8> ToneRows();
-        std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 6> Tools();
+        std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 7> Tools();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 12> Presets();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, srup_app::kOwnColors> Owns();
         std::array<Microsoft::UI::Xaml::Controls::NumberBox, 14> Boxes();

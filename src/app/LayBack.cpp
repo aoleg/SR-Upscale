@@ -175,9 +175,13 @@ namespace srup_app
         return m;
     }
 
-    PixelRect LayReach(LayWindow const& window)
+    PixelRect LayReach(LayWindow const& window, double edge)
     {
-        if (window.whole) return window.at;
+        if (window.whole)
+        {
+            int32_t const far = static_cast<int32_t>(std::ceil(std::max(edge, 0.0)));
+            return {window.at.x - far, window.at.y - far, window.at.w + 2 * far, window.at.h + 2 * far};
+        }
         PixelRect all;
         for (LayMask const& m : window.masks) all = Union(all, Common(Bounds(m), window.at));
         return all;
@@ -299,9 +303,8 @@ namespace srup_app
                 PixelRect const r = Common(f->at, seen);
                 if (!r.w) continue;
                 Part p{f, r, Tones(f->tones.empty() ? 0 : f->at.w, std::max(f->step, 1)), Tones(f->tones.empty() ? 0 : f->at.h, std::max(f->step, 1)), {}};
-                if (!f->whole)
-                    for (LayMask const& m : f->masks)
-                        if (PixelRect const b = Common(Bounds(m), r); b.w) p.masks.push_back({&m, b});
+                for (LayMask const& m : f->masks)
+                    if (PixelRect const b = Common(Bounds(m), r); b.w) p.masks.push_back({&m, b});
                 if (f->whole || !p.masks.empty()) parts.push_back(std::move(p));
             }
             if (parts.empty()) return;
@@ -335,31 +338,12 @@ namespace srup_app
                         if (y < p->seen.y || y >= Bottom(p->seen)) continue;
                         LayFit const& f = *p->fit;
                         int32_t from = Right(p->seen), to = p->seen.x;
-                        if (f.whole)
-                            from = p->seen.x, to = Right(p->seen);
-                        else
-                        {
-                            for (auto const& [m, b] : p->masks)
-                                if (y >= b.y && y < Bottom(b)) from = std::min(from, b.x), to = std::max(to, Right(b));
-                            if (from >= to) continue;
-                        }
-                        // The weights of this window
-                        float* const mine = s.mine.data();
+                        for (auto const& [m, b] : p->masks)
+                            if (y >= b.y && y < Bottom(b)) from = std::min(from, b.x), to = std::max(to, Right(b));
+                        int32_t const maskFrom = from, maskTo = to;
+                        if (f.whole) from = p->seen.x, to = Right(p->seen);
+                        if (from >= to) continue;
                         int32_t const wide = to - from;
-                        std::memset(mine, 0, size_t(wide) * sizeof(float));
-                        if (f.whole) // most for the window whose border is far, so that two are mixed in a narrow strip only
-                            for (int32_t x = from; x < to; ++x)
-                            {
-                                float const d = std::min(farFromBorder(f, x, y), 1024.0f) / 64, d2 = d * d;
-                                mine[x - from] = d2 * d2;
-                            }
-                        else
-                            for (auto const& [m, b] : p->masks)
-                                if (y >= b.y && y < Bottom(b))
-                                {
-                                    // (it may write 3 values too far, so onto what comes there: only zeros, and the scratch is longer)
-                                    AddMask(*m, y, b.x, Right(b), mine + (b.x - from));
-                                }
                         // What it changes: redrawn + tones - normal
                         float const* const redrawn = f.redrawn->Row(y - f.at.y) + size_t(from - f.at.x) * 3;
                         float const* const normal = row + size_t(from - seen.x) * 3;
@@ -385,24 +369,41 @@ namespace srup_app
                                 pixels[3 * i + 2] = redrawn[3 * i + 2] + (c[2] + u * (c[5] - c[2])) - normal[3 * i + 2];
                             }
                         }
-                        float *sum = s.sum.data(), *change = s.change.data();
+                        any = true;
+                        // The weights of its pixels x0..x1, and what they change
+                        float* const mine = s.mine.data();
+                        auto const lay = [&](int32_t x0, int32_t x1, float* sum, float* change) {
+                            float const* const by = pixels + size_t(x0 - from) * 3;
+                            sum += x0 - seen.x, change += size_t(x0 - seen.x) * 3;
+                            for (int32_t i = 0; i < x1 - x0; ++i)
+                            {
+                                float const v = mine[i];
+                                sum[i] += v;
+                                change[3 * i] += v * by[3 * i], change[3 * i + 1] += v * by[3 * i + 1], change[3 * i + 2] += v * by[3 * i + 2];
+                            }
+                        };
+                        if (maskFrom < maskTo)
+                        {
+                            std::memset(mine, 0, size_t(maskTo - maskFrom) * sizeof(float));
+                            // (AddMask may write 3 values too far, so onto what comes there: only zeros, and the scratch is longer)
+                            for (auto const& [m, b] : p->masks)
+                                if (y >= b.y && y < Bottom(b)) AddMask(*m, y, b.x, Right(b), mine + (b.x - maskFrom));
+                            lay(maskFrom, maskTo, s.sum.data(), s.change.data());
+                        }
                         if (f.whole)
                         {
-                            sum = s.whole.data(), change = s.wholeChange.data();
-                            if (!anyWhole) std::memset(sum, 0, n * sizeof(float)), std::memset(change, 0, 3 * n * sizeof(float));
+                            if (!anyWhole) std::memset(s.whole.data(), 0, n * sizeof(float)), std::memset(s.wholeChange.data(), 0, 3 * n * sizeof(float));
                             anyWhole = true;
-                        }
-                        any = true;
-                        sum += from - seen.x, change += size_t(from - seen.x) * 3;
-                        for (int32_t i = 0; i < wide; ++i)
-                        {
-                            float const v = mine[i];
-                            sum[i] += v;
-                            change[3 * i] += v * pixels[3 * i], change[3 * i + 1] += v * pixels[3 * i + 1], change[3 * i + 2] += v * pixels[3 * i + 2];
+                            for (int32_t x = from; x < to; ++x) // most for the window whose border is far, so that two are mixed in a narrow strip only
+                            {
+                                float const d = std::min(farFromBorder(f, x, y), 1024.0f) / 64, d2 = d * d;
+                                mine[x - from] = d2 * d2;
+                            }
+                            lay(from, to, s.whole.data(), s.wholeChange.data());
                         }
                     }
                     if (!any) continue;
-                    if (anyWhole) // together they are one place more, whose weight falls towards their common edge
+                    if (anyWhole) // together they are one place more, below the masks, whose weight falls towards their common edge
                     {
                         std::fill_n(s.soft.data(), n, 1.0f);
                         for (PixelRect const& g : gaps)
@@ -420,7 +421,7 @@ namespace srup_app
                         for (size_t i = 0; i < n; ++i)
                         {
                             if (!(s.whole[i] > 0)) continue;
-                            float const v = std::floor(s.soft[i] / kWeightStep + 0.5f) * kWeightStep, part = v / s.whole[i];
+                            float const v = std::floor(s.soft[i] / kWeightStep + 0.5f) * kWeightStep * std::max(0.0f, 1.0f - s.sum[i]), part = v / s.whole[i];
                             s.sum[i] += v;
                             for (size_t c = 3 * i; c < 3 * i + 3; ++c) s.change[c] += part * s.wholeChange[c];
                         }
@@ -456,11 +457,19 @@ namespace srup_app
                 fits[i] = FitWindow(w, result.Row(w.at.y) + size_t(w.at.x) * 3, size_t(result.w) * 3);
                 return;
             }
-            std::vector<float> under(size_t(w.at.w) * w.at.h * 3); // the outermost pixels go on outside
+            // Past the edge of the picture the outermost difference between the two goes on, whatever was drawn there
+            std::vector<float> under(size_t(w.at.w) * w.at.h * 3);
             for (int32_t y = 0; y < w.at.h; ++y)
                 for (int32_t x = 0; x < w.at.w; ++x)
-                    std::memcpy(under.data() + (size_t(y) * w.at.w + x) * 3,
-                                result.Row(std::clamp(w.at.y + y, 0, result.h - 1)) + size_t(std::clamp(w.at.x + x, 0, result.w - 1)) * 3, 3 * sizeof(float));
+                {
+                    int32_t const px = std::clamp(w.at.x + x, 0, result.w - 1), py = std::clamp(w.at.y + y, 0, result.h - 1);
+                    float const* const normal = result.Row(py) + size_t(px) * 3;
+                    float* const to = under.data() + (size_t(y) * w.at.w + x) * 3;
+                    std::memcpy(to, normal, 3 * sizeof(float));
+                    if (px == w.at.x + x && py == w.at.y + y) continue;
+                    float const *const there = w.redrawn->Row(py - w.at.y) + size_t(px - w.at.x) * 3, *const here = w.redrawn->Row(y) + size_t(x) * 3;
+                    for (int c = 0; c < 3; ++c) to[c] += here[c] - there[c];
+                }
             fits[i] = FitWindow(w, under.data(), size_t(w.at.w) * 3);
         });
         if (Stopped(options.stop)) return false;

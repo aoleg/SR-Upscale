@@ -630,6 +630,7 @@ namespace winrt::SRUpscale::implementation
         OpenHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
+        UpdateSmallFacesUi();
         UpdateTouchUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)

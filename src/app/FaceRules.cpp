@@ -20,7 +20,8 @@ namespace srup_app
             explicit Places(float overlap) : m_overlap(std::max(overlap, 0.01f)), m_sizes(static_cast<int>(std::ceil(-std::log2(m_overlap)))) {}
             static bool Usable(FaceBox const& b)
             {
-                return b.x1 > b.x0 && b.y1 > b.y0 && std::isfinite(b.x0) && std::isfinite(b.y0) && std::isfinite(b.x1) && std::isfinite(b.y1);
+                return b.x1 > b.x0 && b.y1 > b.y0 && std::isfinite(b.x0) && std::isfinite(b.y0) && std::isfinite(b.x1) && std::isfinite(b.y1) &&
+                       std::max(b.x1 - b.x0, b.y1 - b.y0) < 0x1p30f; // (larger ones would lie in cells without number)
             }
             bool Has(FaceBox const& b) const
             {
@@ -190,8 +191,9 @@ namespace srup_app
                 struct Try
                 {
                     int32_t x, y;
-                    uint32_t count, number;
-                    bool operator<(Try const& o) const { return count != o.count ? count < o.count : number > o.number; }
+                    uint32_t count;
+                    // Of two with as many heads the upper one, then the left one: not the one whose heads came first
+                    bool operator<(Try const& o) const { return count != o.count ? count < o.count : y != o.y ? y > o.y : x > o.x; }
                 };
                 constexpr size_t kMostTries = 4000;
                 if (order.size() > 400) return {};
@@ -214,7 +216,7 @@ namespace srup_app
                             {
                                 int32_t const y = std::clamp(int32_t(needs[j].y0), 0, H - sh);
                                 PixelRect const w{x, y, sw, sh};
-                                if (Holds(w, needs[i]) && Holds(w, needs[j])) tries.push_back({x, y, 0, uint32_t(tries.size())});
+                                if (Holds(w, needs[i]) && Holds(w, needs[j])) tries.push_back({x, y, 0});
                             }
                     if (tries.size() > kMostTries) return {};
                 }
@@ -326,8 +328,8 @@ namespace srup_app
         return out;
     }
 
-    size_t LayHeads(FaceWindow const& window, std::vector<HeadBox> const& heads, double scale, std::shared_ptr<FloatImage const> const& redrawn,
-                    std::shared_ptr<FloatImage const> const& plain, std::vector<LayWindow>& out)
+    size_t LayHeads(FaceWindow const& window, std::vector<HeadBox> const& heads, PixelSize photo, double scale, std::shared_ptr<FloatImage const> const& redrawn,
+                    std::shared_ptr<FloatImage const> const& plain, bool whole, std::vector<LayWindow>& out)
     {
         if (window.heads.empty() || !redrawn) return 0;
         LayWindow sharp;
@@ -339,9 +341,11 @@ namespace srup_app
         sharp.sigma = (n % 2 ? heights[n / 2] : (heights[n / 2 - 1] + heights[n / 2]) / 2) / 5;
         LayWindow soft = sharp;
         sharp.redrawn = redrawn, soft.redrawn = plain;
+        sharp.whole = whole;
         for (uint32_t i : window.heads)
         {
             HeadBox const& h = heads[i];
+            if (!LiesIn(h, window.at, photo)) continue;
             bool other = false;
             if (plain && plain->w == redrawn->w && plain->h == redrawn->h)
             {
@@ -352,7 +356,7 @@ namespace srup_app
             (other ? soft : sharp).masks.push_back(HeadMask(h.x0 * scale, h.y0 * scale, h.x1 * scale, h.y1 * scale));
         }
         size_t const count = soft.masks.size();
-        if (!sharp.masks.empty()) out.push_back(std::move(sharp));
+        if (whole || !sharp.masks.empty()) out.push_back(std::move(sharp));
         if (count) out.push_back(std::move(soft));
         return count;
     }

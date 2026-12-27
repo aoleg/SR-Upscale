@@ -63,7 +63,32 @@ namespace winrt::SRUpscale::implementation
         state.redo = look.contents && again != StepName::None;
         state.reset = look.contents && !touch.Empty();
         state.tones = touch.tones;
+        std::tie(state.redrawOff, state.blurredOff) = RedrawOff();
         ShowTouchState(std::move(state), back, again);
+    }
+
+    // The signal for the Restore brush's Blurred, or nullptr.
+    Adapters::Entry const* MainWindow::BlurrySignal() const { return m_adapters && AdaptersRun() ? m_adapters->LatestRedraw() : nullptr; }
+
+    // Why the Restore brush, and why its Blurred alone, can do nothing with the photo shown; empty: it can. Not known yet: nothing is said.
+    std::pair<std::wstring, std::wstring> MainWindow::RedrawOff()
+    {
+        if (!m_adapters || m_scanPending) return {};
+        if (ColorizeDevice() < 0) return {std::wstring(Str(L"RedrawOffGpu")), {}};
+        if (!AdaptersRun()) return {std::wstring(Str(L"RedrawOffModel")), {}};
+        Adapters::Entry const* const blurry = BlurrySignal();
+        if (!blurry) return {{}, std::wstring(Str(L"RedrawOffSignal"))};
+        if (PaintPass(m_current) == blurry) return {{}, std::wstring(Str(L"RedrawOffDrawn"))};
+        return {};
+    }
+
+    bool MainWindow::RedrawWorks() { return RedrawOff().first.empty(); }
+
+    // What the next stroke is redrawn with.
+    RedrawMethod MainWindow::RedrawMethodNow()
+    {
+        int32_t const method = Ctx().settings.touch.method;
+        return method == 1 ? RedrawMethod::Clean : method == 2 && RedrawOff().second.empty() ? RedrawMethod::Blurred : RedrawMethod::Faithful;
     }
 
     // The tool that works on the photo now; Move wherever they have nothing to do.
@@ -265,10 +290,9 @@ namespace winrt::SRUpscale::implementation
         if (place.Ok() && ((Draws(tool) && m_pointerOver && !moves) || drawing))
         {
             TouchPanel const& values = Ctx().settings.touch;
-            bool const tones = tool == ViewTool::Dodge || tool == ViewTool::Burn;
             // The stroke keeps the size it has on the photo; between strokes the ring has the one on the screen.
             int32_t const radius = drawing ? m_stroke->style.radius : RadiusFor(place, values.size, ViewerPanel().CompositionScaleX());
-            int32_t const feather = drawing ? m_stroke->style.feather : tones ? values.toneFeather : values.feather;
+            int32_t const feather = drawing ? m_stroke->style.feather : values.FeatherOf(tool);
             RingSize const size = RingFor(place, radius, feather);
             ring = drawing || Reaches(place, m_pointerAt, size);
             if (ring) PlaceRing(size);

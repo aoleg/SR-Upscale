@@ -216,9 +216,11 @@ float TouchCurve::operator()(float l) const {
     return l;
 }
 
+int touch_reach(const TouchMeasure& m) { return std::max(1, static_cast<int>(std::lround(0.01 * std::max(m.w, m.h)))); }
+
 TouchSurroundings touch_surroundings(const TouchMeasure& m, const TouchCurve& curve) {
     constexpr double kEdge = 20;  // variance of L*: clearly less is smoothed, clearly more is an edge
-    const int w = m.w, h = m.h, r = std::max(1, static_cast<int>(std::lround(0.01 * std::max(w, h))));
+    const int w = m.w, h = m.h, r = touch_reach(m);
     const size_t n = m.light.size();
     TouchSurroundings s{std::vector<float>(n), std::vector<float>(n)};
     // A viewer asks for them at each move of a slider: one team for all the passes, for starting threads would take as long as they do.

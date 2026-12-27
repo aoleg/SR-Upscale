@@ -18,8 +18,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "CardPace.h"
 #include "ImageDecode.h"
 #include "Sizes.h"
+#include "SliderPass.h"
 #include "Team.h"
 #include "TouchShow.h"
 #include "ViewMath.h"
@@ -53,15 +55,41 @@ namespace srup_app
         using Paint = std::function<bool(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to,
                                          size_t stride)>;
         void SetPaint(Paint paint) { m_paint = std::move(paint); }
+        // The graphics card's own way for what the sliders do, while one moves (SliderPass.h): where `ask` says that it can, Paint is not called, and the tile keeps
+        // its own pixels beside those that are shown. When the slider is let go Paint makes all of them again: a few of the card's differ by more than one step.
+        // `on`: where pixels of a level lie, of all that is shown, 0 to 1. `plain`: TouchShow::Plain; on several threads at once.
+        struct OnCard
+        {
+            std::function<CardMove(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at)> ask;
+            std::function<SourceRect(ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at)> on;
+            std::function<bool(ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb)> plain;
+            MoveNumbers numbers;
+        };
+        void SetOnCard(OnCard way, SliderWay choice)
+        {
+            m_way = std::move(way);
+            m_choice = choice;
+            m_cardPace.Choose(m_choice, m_software);
+        }
+        // Whether it is taken now, and whether in the last frame of this drag the processor had the larger part all the same (strokes).
+        bool MovesOnCard() const { return m_way.ask && !m_passFailed && m_cardPace.Card(); }
+        bool MostByProcessor() const { return m_beside; }
+        // A slider is about to move: the next frame makes ready what the first move would wait for.
+        void PrepareMove() { m_prepare = true; }
+        // The next frame as it is on screen, for tests.
+        void Shoot(HostImage* into) { m_shot = into; }
         // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next.
         void Repaint(ViewLayer layer, PixelRect const& part);
         // For as long as every frame has all of the picture painted anew, since a slider moves: then only what is in view is painted, nothing that the
         // upscaled side hides, and of a picture that is shown reduced by more than 1.41 the next smaller level, which has 0.7 pixels for one of the
         // screen or more. Off: the first frame makes up for all of it.
-        // `down`: of the picture after that, if it has at least half a pixel for each of the screen (DragPace).
+        // `down`: of the picture after that, if it has at least half a pixel for each of the screen (DragPace). On the card's way the first of these waits for
+        // `down` too: it is fast enough for all pixels.
         void Moving(bool on, bool down)
         {
-            m_repaint = m_repaint || (m_moving && !on);
+            if (m_moving && !on) LeaveCard();
+            if (on && !m_moving) m_beside = false;
+            m_cardPace.Frame(on);
             m_moving = on, m_down = down;
         }
         // A stream of frames (the video player) drawn in place of the pyramids: `before` stretched over the displayed
@@ -90,6 +118,8 @@ namespace srup_app
             int tilesDrawn = 0;
             size_t painted = 0;    // pixels that Paint was asked for
             double paintMs = 0;
+            size_t onCard = 0;     // of `painted`: by the card, without Paint
+            double cardMs = 0;     // how long it has worked for one of the last frames, 0 if none is known
             bool lighter = false;  // a quarter of the pixels: Moving's `down`
             int level = 0;         // pyramid level drawn
             size_t cacheBytes = 0; // tiles held on the graphics card
@@ -105,6 +135,9 @@ namespace srup_app
             PixelRect fresh;        // ... but for this part of it, which has been since (Moving)
             uint64_t lastFrame = 0;
             size_t bytes = 0;
+            // On the card's way: its own pixels, the same without sliders if it was made with some, and those that are shown: `bitmap` is these then.
+            SliderPass::Picture own, plain, shown;
+            bool byCard = false; // some of them were made by it
         };
 
         bool CreateDevice();
@@ -130,11 +163,22 @@ namespace srup_app
             bool hidden = false; // but for a line at the edge of the picture: as it is will do
             std::unique_ptr<uint8_t[]> px;
             bool painted = false;
+            CardMove move;
+            bool done = false; // it is there, by the card
+            size_t Count() const { return size_t(at.w) * size_t(at.h); }
         };
         // Of the tiles [tx0, tx1] x [ty0, ty1] of a level what is not there as it is to be shown; `seen`: what of the level is in view.
         void FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
                         PixelRect const& seen);
         void MakePieces();
+        void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
+        bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
+        void MakePlain(std::vector<Piece*> const& pieces);
+        void PrepareTiles();
+        void DropPlain();
+        void LeaveCard();
+        static void Done(Tile& tile, PixelRect const& at); // these pixels are as they are to be shown
+        bool ReadTarget(HostImage& out);
         bool AfterHides(SourceRect const& part) const; // this part of the displayed image, which goes from 0 to 1
         void DropLayer(uint64_t layer); // its cached tiles
         void Trim();
@@ -166,6 +210,15 @@ namespace srup_app
         std::vector<Piece> m_pieces;
         bool m_finding = false; // DrawLayer draws nothing, it only finds the pieces
         bool m_repaint = false; // some of what is there is to be painted anew
+        OnCard m_way;
+        SliderWay m_choice = SliderWay::Automatic;
+        CardPace m_cardPace;
+        std::unique_ptr<SliderPass> m_pass;
+        bool m_passFailed = false; // until there is another device
+        bool m_software = false;   // the device is a program on the processor
+        bool m_onCard = false;     // this frame
+        bool m_beside = false, m_prepare = false;
+        HostImage* m_shot = nullptr;
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0;
