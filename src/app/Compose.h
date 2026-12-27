@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -30,6 +31,13 @@ namespace srup_app
         std::vector<PixelRect> tiles;        // where it has pixels of a tile, ...
         TouchMade touched;                   // ... and what these were made with, of the touch-up (TouchShow.h)
         bool over = false;                   // where it has nothing (alpha 0), what is on screen stays
+        // Made for it on the compositor's thread, so that the one that draws only has to take it over (AfterPicture.h): a copy of the side `nextFor`,
+        // or a clear one where there is none; `laid`: with this patch on it already, `whole`: of this patch alone, in the place of any.
+        std::shared_ptr<ImagePyramid> next;
+        std::weak_ptr<ImagePyramid const> nextFor;
+        bool laid = false, whole = false;
+        std::shared_ptr<HostImage> nextPlain; // a clear one for `plain`
+        bool strengthInside = false;          // of `plain`: Recolor strength is in the tiles already (TouchedPicture)
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the
@@ -73,7 +81,7 @@ namespace srup_app
     };
 
     // The whole result as 8-bit RGB (rows of width * 3 bytes), every tile present. Without operations it is the
-    // engine's own final blend, byte for byte.
+    // engine's own final blend, byte for byte (but where a part of it has been redrawn).
     EngineError ComposeResult(EngineJob const& job, PostOptions const& post, std::vector<uint8_t>& rgb, srup_cancel* cancel = nullptr);
     // The same in float, in bands: band(y0, y1, image, top) gets the rows y0..y1 of the result, and `reach` more above and below them
     // where there are any; `top` is the first row of `image`. Not cut to 0..1. From several threads, a few bands at once.
@@ -86,7 +94,7 @@ namespace srup_app
     FloatImage ReducedCopy(uint8_t const* rgb, int32_t width, int32_t height, int32_t longest);
 
     // AdaIN's statistics (UI design 5.3): the model output's over the tiles present, and the input's over the same area
-    // (with every tile present, the whole picture), sampled.
+    // (with every tile present, the whole picture), sampled. Without what has been redrawn: a stroke on one face must not change the others.
     ColorStats MeasureColorStats(EngineJob const& job);
 
     // One worker thread running functions in the order given: the viewer's patches must not overtake one another.

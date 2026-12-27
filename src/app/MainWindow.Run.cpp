@@ -5,11 +5,13 @@
 // (Grey.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "AfterPicture.h"
 #include "TextFit.h"
 
 #include "AppContext.h"
 #include "Buckets.h"
 #include "CrashLog.h"
+#include "FrameTimes.h"
 #include "Measures.h"
 #include "Grey.h"
 #include "ImageInfo.h"
@@ -101,13 +103,15 @@ namespace winrt::SRUpscale::implementation
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
         std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& toneJson,
-                                std::string const& colorJson, std::string const& colorizeJson, EngineJob const* first, std::string const& touchJson)
+                                std::string const& colorJson, std::string const& colorizeJson, EngineJob const* first, std::string const& touchJson,
+                                std::string const& facesJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
                             Number(automatic ? 0.0 : o.sharpen) + ", \"method\": \"" + SharpenKey(o.sharpenMethod) + "\"}, \"color_fix\": \"" +
                             (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\"" +
                             (touchJson.empty() ? std::string() : ", \"touch_up\": " + touchJson) +
+                            (facesJson.empty() ? std::string() : ", \"small_faces\": " + facesJson) +
                             (toneJson.empty() ? std::string() : ", \"tone\": " + toneJson) + ", \"color_restore\": " +
                             colorJson + (colorizeJson.empty() ? std::string() : ", \"colorize\": " + colorizeJson) +
                             // 16x: what came before the upscale the record tells of (its "upscale" has the second pass)
@@ -1996,8 +2000,10 @@ namespace winrt::SRUpscale::implementation
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
+        auto const smallFaces = SmallFacesOf(id);
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
-                                                w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string());
+                                                w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string(),
+                                                smallFaces ? SmallFacesJson(*smallFaces) : std::string());
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2531,6 +2537,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_renderer || m_closing) return;
         DrawLayers(); // first: a job takes them from there
+        DrawMasks();
         SyncAfterTiles();
         AfterSettles();
     }
@@ -2645,7 +2652,7 @@ namespace winrt::SRUpscale::implementation
             m_afterStep = {};
             m_afterStats = std::make_shared<ColorStats>();
             m_afterStatsTiles = 0;
-            m_afterPlain = nullptr;
+            GiveBack(std::exchange(m_afterPlain, nullptr));
             m_plainKey.clear();
             m_sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
             m_afterPart = 0;
@@ -2666,7 +2673,7 @@ namespace winrt::SRUpscale::implementation
         // Only Restore colors, Skin tones or Sharpen changed: the side before them is still good, and recoloured at once.
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
         // A kept side's is not written over, and one of another touch-up is not recolored where a tile is missing.
-        if ((plainKey.empty() || plainKey != m_plainKey) && (m_afterPlain.use_count() > 1 || jobId != m_afterJobId)) m_afterPlain = nullptr;
+        if ((plainKey.empty() || plainKey != m_plainKey) && (m_afterPlain.use_count() > 1 || jobId != m_afterJobId)) GiveBack(std::exchange(m_afterPlain, nullptr));
         bool const recolors = o.colorRestore != ColorRestoreMode::Never || (skin.map && skin.correction.state != SRUP_SKIN_NONE);
         m_plainKey = recolors ? plainKey : std::wstring(); // what the patches from now on keep
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
@@ -2700,11 +2707,13 @@ namespace winrt::SRUpscale::implementation
         AfterIsWhole(false);
         if (!keepShown || !m_after)
         {
-            m_after = nullptr;
-            m_afterPlain = nullptr;
+            auto old = std::exchange(m_after, nullptr);
+            auto oldPlain = std::exchange(m_afterPlain, nullptr);
             m_afterSettled = 0;
             m_touchShow.AfterIs({}, {});
             if (m_renderer) m_renderer->SetAfter(nullptr);
+            GiveBack(std::move(old));
+            GiveBack(std::move(oldPlain));
             RequestRender();
         }
         if (!m_image || !HasImage(m_view)) return;
@@ -2720,10 +2729,13 @@ namespace winrt::SRUpscale::implementation
         {
             if (recolor) PostRecolor(it->second.job->IsPlanned()); // no patches follow for that one
             // Every tile present, nearest the middle of the view first, several at once.
+            double const z = m_view.zoom * m_shownReduction;
+            auto const middle = [&](double at, int32_t size) { return z > 0 ? int32_t(std::clamp(at / z, 0.0, double(size - 1))) : size / 2; };
             auto const& job = it->second.job;
             srup_grid const& g = job->Grid();
             std::vector<int32_t> order(size_t(g.tile_count));
-            Ctx().engine.srup_grid_order_nearest(&g, g.output_width / 2, g.output_height / 2, order.data(), g.tile_count);
+            Ctx().engine.srup_grid_order_nearest(&g, middle(m_view.viewW / 2 - m_view.ox, g.output_width), middle(m_view.viewH / 2 - m_view.oy, g.output_height), order.data(),
+                                                 g.tile_count);
             std::vector<srup_rect> changed;
             for (int32_t index : order)
             {
@@ -2904,20 +2916,41 @@ namespace winrt::SRUpscale::implementation
         patch->w = x1 - x0;
         patch->h = y1 - y0;
         patch->over = true; // the picture before m_afterPlain's stays where a tile is still missing
-        std::vector<uint8_t> pixels(size_t(patch->w) * patch->h * 4);
-        for (uint32_t y = 0; y < patch->h; ++y)
-            std::memcpy(pixels.data() + size_t(y) * patch->w * 4, plain.Row(y0 + y) + size_t(x0) * 4, size_t(patch->w) * 4);
         ColorStep const color = PostFor(m_current).color;
         uint64_t const generation = m_afterGeneration->load();
         uint32_t const plainW = plain.w, plainH = plain.h;
-        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), patch, pixels = std::move(pixels), color, generation,
-                          current = m_afterGeneration, plainW, plainH, then = std::move(then)] {
+        // (weak: whether anything but a kept side has the pixels is asked elsewhere)
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), patch, source = std::weak_ptr<HostImage const>(m_afterPlain), lock = m_plainLock, color,
+                          generation, current = m_afterGeneration, plainW, plainH, then = std::move(then), under = AskForNext()]() mutable {
             if (current->load() != generation) return;
+            std::vector<uint8_t> pixels(size_t(patch->w) * patch->h * 4);
+            if (auto const plain = source.lock())
+            {
+                constexpr uint32_t kRows = 32; // so short is the wait of a tile that comes meanwhile (OnAfterPatch)
+                for (uint32_t y = 0; y < patch->h; y += kRows)
+                {
+                    std::lock_guard guard(*lock);
+                    for (uint32_t r = y; r < std::min(patch->h, y + kRows); ++r)
+                        std::memcpy(pixels.data() + size_t(r) * patch->w * 4, plain->Row(patch->y + r) + size_t(patch->x) * 4, size_t(patch->w) * 4);
+                }
+            }
+            else return; // the picture is another by now
             RecolorPlain(color, pixels.data(), size_t(patch->w) * 4, int32_t(plainW), int32_t(plainH), *patch);
-            dispatcher.TryEnqueue([weak, patch, generation, then] {
+            if (current->load() != generation) return;
+            patch->next = WithPatch(nullptr, *patch, plainW, plainH);
+            patch->whole = patch->next != nullptr;
+            if (!patch->whole && under)
+            {
+                patch->next = WithPatch(under.get(), *patch, plainW, plainH);
+                patch->nextFor = std::exchange(under, nullptr);
+            }
+            patch->laid = patch->next != nullptr;
+            if (current->load() != generation) return;
+            dispatcher.TryEnqueue([weak, patch = std::move(patch), generation, then]() mutable {
                 auto self = weak.get();
                 if (!self) return;
                 self->OnAfterPatch(generation, *patch);
+                GiveBack(std::move(patch));
                 if (then && generation == self->m_afterGeneration->load()) then();
             });
         });
@@ -3008,9 +3041,20 @@ namespace winrt::SRUpscale::implementation
         int32_t const threads = Ctx().settings.threadCount;
         bool const withPlain = !m_plainKey.empty(); // kept for PostRecolor while there are colours to change
         m_patchesDue += int64_t(changed.size());
-        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction,
-                          generation, current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over, touched = MadeOf(it->second)]() mutable {
+        uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        bool const first = !m_after && m_nextAsked != generation, firstPlain = withPlain && !m_afterPlain && m_nextAsked != generation;
+        auto under = AskForNext();
+        m_nextAsked = generation;
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction, generation,
+                          current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over, touched = MadeOf(it->second), under = std::move(under), w, h, first,
+                          firstPlain, inside = m_plainKey.ends_with(L"|s")]() mutable {
             if (current->load() != generation) return;
+            // What the patches lie on, where it is not there yet: whichever comes first brings it along.
+            std::shared_ptr<ImagePyramid> ground = under ? CopyOfPyramid(*under) : first ? std::make_shared<ImagePyramid>() : nullptr;
+            if (first && !AllocatePyramid(*ground, w, h, 512)) ground = nullptr;
+            std::shared_ptr<HostImage> nextPlain = firstPlain ? std::make_shared<HostImage>() : nullptr;
+            if (nextPlain && !nextPlain->AllocateClear(w, h)) nextPlain = nullptr;
+            std::weak_ptr<ImagePyramid const> const copied = std::exchange(under, nullptr);
             if (post.colorFix == ColorFix::AdaIN)
             {
                 if (!stats->valid) *stats = MeasureColorStats(*job); // the tiles present so far: approximate until complete
@@ -3023,12 +3067,25 @@ namespace winrt::SRUpscale::implementation
                 {
                     if (current->load() != generation) return;
                     auto patch = std::make_shared<AfterPatch>();
-                    if (!ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok() || current->load() != generation) continue;
+                    bool made = false;
+                    try
+                    {
+                        made = ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok();
+                    }
+                    catch (std::bad_alloc const&) // like one that failed: leaving the thread it would end the program
+                    {
+                    }
+                    if (!made || current->load() != generation) continue;
                     patch->due = true;
                     patch->over = over;
                     patch->touched = touched;
-                    dispatcher.TryEnqueue([weak, patch, generation] {
+                    patch->next = ground;
+                    patch->nextFor = copied;
+                    patch->nextPlain = nextPlain;
+                    patch->strengthInside = inside;
+                    dispatcher.TryEnqueue([weak, patch = std::move(patch), generation]() mutable {
                         if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
+                        GiveBack(std::move(patch));
                     });
                 }
             };
@@ -3039,63 +3096,85 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
+    bool MainWindow::AfterKept() const
+    {
+        return m_after && std::any_of(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.after == m_after; });
+    }
+
+    // Once in a generation: a kept side is copied by the first task that needs it.
+    std::shared_ptr<ImagePyramid const> MainWindow::AskForNext()
+    {
+        uint64_t const generation = m_afterGeneration->load();
+        if (m_nextAsked == generation || !AfterKept()) return nullptr;
+        m_nextAsked = generation;
+        return m_after;
+    }
+
+    void MainWindow::TakeAfter(std::shared_ptr<ImagePyramid> next)
+    {
+        auto old = std::exchange(m_after, std::move(next));
+        m_renderer->ReplaceAfter(m_after);
+        GiveBack(std::move(old));
+    }
+
+    fire_and_forget MainWindow::GiveBack(std::shared_ptr<void const> picture)
+    {
+        if (!picture) co_return;
+        co_await resume_background();
+        picture = nullptr;
+    }
+
     void MainWindow::OnAfterPatch(uint64_t generation, AfterPatch const& patch)
     {
         if (generation != m_afterGeneration->load() || !m_renderer || patch.w == 0) return;
+        FrameTimes::Scope const laying(Frames(), FrameTimes::Kind::Lay);
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        auto const fits = [](auto const& picture, uint32_t pw, uint32_t ph) { return picture && picture->Width() == pw && picture->Height() == ph; };
+        bool laid = false;
         if (!m_after)
         {
-            auto pyramid = std::make_shared<ImagePyramid>();
-            if (!AllocatePyramid(*pyramid, w, h, 512)) return;
+            auto pyramid = !patch.laid && fits(patch.next, w, h) ? patch.next : std::make_shared<ImagePyramid>();
+            if (pyramid != patch.next && !AllocatePyramid(*pyramid, w, h, 512)) return;
             m_after = pyramid;
             m_afterPlain = nullptr;
             m_touchShow.AfterIs({}, {w, h});
             m_renderer->SetAfter(m_after);
         }
-        else if (std::any_of(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.after == m_after; }))
+        else if (patch.laid && (patch.whole || patch.nextFor.lock() == m_after) && fits(patch.next, m_after->Width(), m_after->Height()))
         {
-            // Kept for its version: what changes now goes into a copy.
-            auto copy = std::make_shared<ImagePyramid>();
-            if (CopyPyramid(*m_after, *copy))
-            {
-                m_after = copy;
-                m_renderer->ReplaceAfter(copy);
-            }
+            TakeAfter(patch.next);
+            laid = true;
+        }
+        else if (AfterKept())
+        {
+            if (!patch.laid && patch.next && patch.nextFor.lock() == m_after) TakeAfter(patch.next);
+            else if (auto copy = std::make_shared<ImagePyramid>(); CopyPyramid(*m_after, *copy)) TakeAfter(copy);
             else std::erase_if(m_sides, [&](AfterSide const& s) { return s.after == m_after; });
         }
         HostImage& level = m_after->levels[0];
         if (patch.x + patch.w > level.w || patch.y + patch.h > level.h) return;
-        auto const lay = [&](HostImage& image, std::vector<uint8_t> const& bgra) {
-            for (uint32_t y = 0; y < patch.h; ++y)
-            {
-                uint8_t* const to = image.Row(patch.y + y) + size_t(patch.x) * 4;
-                uint8_t const* const from = bgra.data() + size_t(y) * patch.w * 4;
-                if (!patch.over)
-                {
-                    std::memcpy(to, from, size_t(patch.w) * 4);
-                    continue;
-                }
-                for (size_t x = 0; x < size_t(patch.w) * 4; x += 4)
-                    if (from[x + 3] == 255 || to[x + 3] == 0) std::memcpy(to + x, from + x, 4);
-            }
-        };
-        lay(level, patch.bgra);
+        if (!laid) LayPatch(level, patch, patch.bgra);
         if (!patch.tiles.empty()) // (without any it is recolored from pixels that were there)
         {
             m_touchShow.AfterGot(patch.tiles, patch.touched);
             m_afterSettled = 0;
         }
         if (patch.due) --m_patchesDue;
-        if (!patch.plain.empty())
+        if (!patch.plain.empty() && patch.strengthInside == m_plainKey.ends_with(L"|s")) // (a late one may come from before that changed)
         {
             if (!m_afterPlain || m_afterPlain->w != level.w || m_afterPlain->h != level.h)
             {
-                auto plain = std::make_shared<HostImage>();
-                m_afterPlain = plain->AllocateClear(level.w, level.h) ? plain : nullptr;
+                bool const there = patch.nextPlain && patch.nextPlain->w == level.w && patch.nextPlain->h == level.h;
+                auto plain = there ? patch.nextPlain : std::make_shared<HostImage>();
+                m_afterPlain = there || plain->AllocateClear(level.w, level.h) ? plain : nullptr;
             }
-            if (m_afterPlain) lay(*m_afterPlain, patch.plain);
+            if (m_afterPlain)
+            {
+                std::lock_guard guard(*m_plainLock);
+                LayPatch(*m_afterPlain, patch, patch.plain);
+            }
         }
-        UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
+        if (!laid) UpdatePyramid(*m_after, patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         m_renderer->InvalidateAfter(patch.x, patch.y, patch.x + patch.w, patch.y + patch.h);
         RequestRender();
         if (patch.due && m_patchesDue == 0) TouchNote("the tiles there are on screen");

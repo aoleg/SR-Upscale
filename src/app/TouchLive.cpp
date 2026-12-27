@@ -191,6 +191,7 @@ namespace srup_app
 
     void LayStroke(TouchSample& on, TouchSample const& stroke, TouchTool tool)
     {
+        if (tool == TouchTool::Redraw) return; // not on the layers
         if (on.Empty()) on.w = stroke.w, on.h = stroke.h;
         if (tool == TouchTool::Dodge || tool == TouchTool::Burn)
         {

@@ -1,6 +1,6 @@
 # The release archive: every file of the release folder except what is local to one machine (settings files,
 # logs, the models folder) and what was put there by an earlier build or a download: of res\signals the signals this
-# version ships (those of SIGNALS), of res\color and res\skin the one small model it uses, no styles, adapters or colorizers. With
+# version ships (those of SIGNALS), of res\color, res\skin and res\faces the one small model it uses, no styles, adapters or colorizers. With
 # OLD_COLOR, the build that compares, everything in those folders. Never the selection model (res\selection), which is a download.
 # All under a top folder named like the archive.
 # Run by the package_release target:
@@ -17,7 +17,7 @@ foreach(f IN LISTS files)
     string(TOLOWER "${f}" lf)
     set(local FALSE)
     get_filename_component(name "${f}" NAME)
-    if(lf MATCHES "^(models|res/selection)/" OR lf MATCHES "\\.(ini|log|tmp|running|part)$" OR lf MATCHES "(^|/)thumbs\\.db$")
+    if(lf MATCHES "^(models|res/selection)/" OR lf MATCHES "\\.(ini|log|tmp|running|part)$" OR lf MATCHES "(^|/)(thumbs\\.db|frame-times\\.txt)$")
         set(local TRUE)
     elseif(NOT OLD_COLOR)
         if(lf MATCHES "^res/(adapters|colorize|styles)/")
@@ -25,6 +25,8 @@ foreach(f IN LISTS files)
         elseif(lf MATCHES "^res/color/" AND NOT lf STREQUAL "res/color/faded-prints-1.safetensors")
             set(local TRUE)
         elseif(lf MATCHES "^res/skin/" AND NOT lf STREQUAL "res/skin/skin-1.safetensors")
+            set(local TRUE)
+        elseif(lf MATCHES "^res/faces/" AND NOT lf STREQUAL "res/faces/faces-1.safetensors")
             set(local TRUE)
         elseif(lf MATCHES "^res/signals/" AND NOT EXISTS "${SIGNALS}/${name}")
             set(local TRUE)
@@ -48,9 +50,11 @@ if(NOT OLD_COLOR)
         endif()
     endforeach()
 endif()
-if(NOT EXISTS "${stage}/${NAME}/res/skin/skin-1.safetensors")
-    message(FATAL_ERROR "res/skin/skin-1.safetensors is not in ${SRC}: build the release preset first")
-endif()
+foreach(f res/skin/skin-1.safetensors res/faces/faces-1.safetensors)
+    if(NOT EXISTS "${stage}/${NAME}/${f}")
+        message(FATAL_ERROR "${f} is not in ${SRC}: build the release preset first")
+    endif()
+endforeach()
 # An empty models folder, so that the application's default models folder exists in a fresh copy (its contents are
 # never packed).
 file(MAKE_DIRECTORY "${stage}/${NAME}/models")

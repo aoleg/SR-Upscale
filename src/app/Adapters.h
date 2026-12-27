@@ -70,6 +70,8 @@ namespace srup_app
         Entry const* LatestUpscale() const { return Latest(SRUP_ADAPTER_UPSCALE, true); }
         // And of those that color what the touch-up's strokes and fills ask for (StrokeWishes.h).
         Entry const* LatestStrokes() const { return Latest(SRUP_ADAPTER_STROKES, true); }
+        // And of those that draw a blurred photo anew, in its colors (RedrawsPhoto); only for the model in use.
+        Entry const* LatestRedraw() const;
 
         // The file's SHA-256 for the parameter record, read once (about 300 MB: not on the UI thread). Any thread.
         std::string Sha256(std::wstring const& path);

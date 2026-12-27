@@ -220,6 +220,7 @@ namespace winrt::SRUpscale::implementation
         ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
         ColorInputCombo().SelectedIndex(static_cast<int32_t>(o.colorInput));
         SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
+        UpdateSmallFacesUi();
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);
@@ -483,7 +484,8 @@ namespace winrt::SRUpscale::implementation
         ToolTipService::SetToolTip(ToneRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
-        UpdateTouchUi(); // whether the model takes the color of strokes depends on the same things
+        UpdateSmallFacesUi(); // these two depend on the same things
+        UpdateTouchUi();
     }
 
     void MainWindow::OnToneToggled(IInspectable const&, RoutedEventArgs const&)

@@ -300,6 +300,7 @@ namespace srup_app
         kd("film_grain", s.options.filmGrain);
         ki("recolor_strength", s.options.recolorStrength);
         kv("skin_tones", SkinTonesKey(s.options.skinTones));
+        kb("rebuild_small_faces", s.options.smallFaces);
         kb("tone", s.options.tone);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
@@ -417,6 +418,7 @@ namespace srup_app
             else if (key == "recolor_strength" && ParseInt(v, i)) s.options.recolorStrength = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100));
             else if (key == "color_input") s.options.colorInput = ColorInputFromKey(v, s.options.colorInput);
             else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
+            else if (key == "rebuild_small_faces") b(s.options.smallFaces);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
