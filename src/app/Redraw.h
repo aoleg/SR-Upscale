@@ -35,12 +35,18 @@ namespace srup_app
     RedrawSteps StepsOf(RedrawMethod method);
     inline constexpr RedrawSteps kPlainTile{}; // the cut-out as it is at 4x: what a stroke gets where the enlarged one comes out as haze
 
+    // The tiles for a picture of w x h that is drawn at 4x for a place. One tile: as `settings` say. Several: fitted ones, which go over into each
+    // other along all of their overlap. The change-over of SRUP_TILING_AREA is 64 pixels wide, at 8x eight of the photo, and where the model draws
+    // grain in one tile and none in the next, that shows as an edge. `grid`: srup_grid_compute_ex.
+    inline constexpr double kRedrawOverlap = 0.35;
+    void SetRedrawTiles(srup_job_settings& settings, int32_t w, int32_t h, decltype(&srup_grid_compute_ex) grid);
+
     // ---- which parts of the photo ----------------------------------------------------------------------------------
 
     inline constexpr int32_t kRedrawCut = 128;    // the least side of a cut-out: at 8x one tile of the model
     inline constexpr int32_t kRedrawMargin = 14;  // of real surroundings around the place
     inline constexpr int32_t kRedrawMostCut = 512; // the most: a longer place is drawn in several cut-outs that go over into each other
-    inline constexpr int64_t kRedrawMostPixels = int64_t(1) << 20; // of all cut-outs of one stroke: about 80 tiles, some 20 seconds
+    inline constexpr int64_t kRedrawMostPixels = int64_t(1) << 20; // of all cut-outs of one stroke: about 100 tiles, some 30 seconds
 
     // How much of the redrawn detail each pixel is to have, 0..1.
     struct RedrawMask
