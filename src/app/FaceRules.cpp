@@ -135,7 +135,8 @@ namespace srup_app
                 for (HeadBox const& q : heads)
                 {
                     Need const o{std::clamp(q.x0, 0.0, double(W)), std::clamp(q.y0, 0.0, double(H)), std::clamp(q.x1, 0.0, double(W)), std::clamp(q.y1, 0.0, double(H))};
-                    Need const n{std::max(o.x0 - rule.margin, 0.0), std::max(o.y0 - rule.margin, 0.0), std::min(o.x1 + rule.margin, double(W)), std::min(o.y1 + rule.margin, double(H))};
+                    double const mx = std::max(rule.margin, kPastHead * q.Width()), my = std::max(rule.margin, kPastHead * q.Height());
+                    Need const n{std::max(o.x0 - mx, 0.0), std::max(o.y0 - my, 0.0), std::min(o.x1 + mx, double(W)), std::min(o.y1 + my, double(H))};
                     uint32_t const i = uint32_t(own.size());
                     own.push_back(o), needs.push_back(n);
                     if (n.x1 - std::floor(n.x0) > sw || n.y1 - std::floor(n.y0) > sh) alone.push_back(i); // (a window begins at a whole pixel)
@@ -298,6 +299,13 @@ namespace srup_app
                 return out;
             }
         };
+    }
+
+    bool LiesIn(HeadBox const& h, PixelRect const& w, PixelSize photo)
+    {
+        double const x = kPastHead * h.Width(), y = kPastHead * h.Height();
+        return (w.x <= 0 || h.x0 - x >= w.x) && (w.y <= 0 || h.y0 - y >= w.y) && (w.x + w.w >= static_cast<int32_t>(photo.w) || h.x1 + x <= w.x + w.w) &&
+               (w.y + w.h >= static_cast<int32_t>(photo.h) || h.y1 + y <= w.y + w.h);
     }
 
     std::vector<FaceWindow> CoverHeads(std::vector<HeadBox> const& heads, PixelSize photo, CoverRule const& rule)

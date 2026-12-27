@@ -36,11 +36,17 @@ namespace srup_app
     // finds of one person the faces may lie side by side.
     size_t AddNewFaces(std::vector<FaceBox>& known, std::vector<FaceBox> more, float overlap = 0.2f);
 
+    // How far the ellipse of a head (HeadMask) reaches past its box, for each pixel of the box's width or height
+    constexpr double kPastHead = 0.62 * 1.15 - 0.5;
+    // Whether the whole ellipse lies in a window, or ends with the photo: only then is a head laid back whole. For the finds of the second search: a
+    // face at the border of its window is half a face, and often one that a neighbor has.
+    bool LiesIn(HeadBox const& head, PixelRect const& window, PixelSize photo);
+
     // Few square windows of the photo that hold every head with some of its surroundings
     struct CoverRule
     {
         int32_t side = 128; // of a window, in pixels of the photo; a smaller photo has smaller ones
-        double margin = 14; // around a head, except where the photo ends
+        double margin = 14; // around a head, except where the photo ends; more for large heads, whose ellipse reaches farther
     };
     struct FaceWindow
     {
