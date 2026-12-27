@@ -202,6 +202,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_touchMoving) return;
         if (m_movingTimer && !m_slider.held) m_movingTimer.Stop(); // (held, it looks for the end)
         MovingTouch const moved = *std::exchange(m_touchMoving, std::nullopt);
+        RequestRender(); // as fine as it can be again (PhotoMoves)
         if (moved.item == m_current && EditTouch(moved.state ? moved.state->touch : TouchUp{}, moved.slider, how)) return;
         ShowTouch(); // moved back to where it was
     }
