@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace srup_app
 {
@@ -16,6 +17,14 @@ namespace srup_app
         constexpr double kLeft = 0.1;      // so much of a stroke must be left by the Eraser
 
         bool Colors(TouchAction const& a) { return (a.tool == TouchTool::Brush || a.tool == TouchTool::Fill) && a.strength > 0; }
+        // Those that put color on the photo, or take it off.
+        std::vector<TouchActionPtr> Paint(std::vector<TouchActionPtr> const& actions)
+        {
+            std::vector<TouchActionPtr> paint;
+            std::copy_if(actions.begin(), actions.end(), std::back_inserter(paint), [](TouchActionPtr const& a) { return Colors(*a) || a->tool == TouchTool::Eraser; });
+            return paint;
+        }
+        bool Same(TouchActionPtr const& a, TouchActionPtr const& b) { return a == b || a->hash == b->hash; }
 
         // fn(pixel, how far it is covered) for each pixel that the action covers.
         template <typename F>
@@ -64,6 +73,44 @@ namespace srup_app
             for (float const v : of) sum += v;
             return sum;
         }
+    }
+
+    TouchDrawn PaintedStrokes::Drawn(StopAsked const& stop) const
+    {
+        TouchLayers layers;
+        layers.Set(Paint(actions), place, stop);
+        return layers.Now();
+    }
+
+    TouchDrawn NewPaint(std::vector<TouchActionPtr> const& had, std::vector<TouchActionPtr> const& now, TouchPlace const& place, StopAsked const& stop)
+    {
+        std::vector<TouchActionPtr> const a = Paint(had), b = Paint(now);
+        auto const first = std::mismatch(b.begin(), b.end(), a.begin(), a.end(), Same).first;
+        return first == b.end() ? TouchDrawn() : PaintedStrokes{{first, b.end()}, place}.Drawn(stop);
+    }
+
+    std::vector<float> PaintedColors(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
+    {
+        constexpr float kSeen = 0.5f; // CIELAB: less is no step of the photo's 8 bits
+        size_t const w = place.input.w, n = w * place.input.h;
+        TouchDrawn const drawn = PaintedStrokes{actions, place}.Drawn(stop);
+        std::vector<float> planes;
+        bool seen = false;
+        for (TouchDrawn::Block const& b : drawn.Blocks())
+        {
+            if (!b.color) continue;
+            if (planes.empty()) planes.assign(2 * n, 0.0f);
+            for (int32_t y = 0; y < b.at.h; ++y)
+                for (int32_t x = 0; x < b.at.w; ++x)
+                {
+                    float const* const c = b.color + (size_t(y) * b.at.w + x) * 3;
+                    size_t const i = (size_t(b.at.y) + y) * w + size_t(b.at.x) + x;
+                    planes[i] = c[0], planes[n + i] = c[1];
+                    seen = seen || std::hypot(c[0], c[1]) >= kSeen;
+                }
+        }
+        if (!seen || Stopped(stop)) planes.clear();
+        return planes;
     }
 
     uint64_t WishKey(std::vector<TouchActionPtr> const& actions)
@@ -238,7 +285,6 @@ namespace srup_app
                                           std::shared_ptr<AdapterFields const> const& answer, StopAsked const& stop)
     {
         constexpr size_t kMost = 8;
-        auto const same = [](TouchActionPtr const& a, TouchActionPtr const& b) { return a == b || a->hash == b->hash; };
         m_strokes.Set(actions, place, stop);
         if (Stopped(stop)) return {};
         Drawn d;
@@ -254,7 +300,7 @@ namespace srup_app
         {
             Known known{actions, d.strokes, answer};
             std::erase_if(m_known, [&](Known const& k) {
-                return k.answer == answer && k.actions.size() == actions.size() && std::equal(k.actions.begin(), k.actions.end(), actions.begin(), same);
+                return k.answer == answer && k.actions.size() == actions.size() && std::equal(k.actions.begin(), k.actions.end(), actions.begin(), Same);
             });
             m_known.push_back(known);
             if (m_known.size() > kMost) m_known.erase(m_known.begin());
@@ -263,7 +309,7 @@ namespace srup_app
         }
         Known const* most = nullptr;
         for (Known const& k : m_known)
-            if (k.actions.size() <= actions.size() && (!most || k.actions.size() >= most->actions.size()) && std::equal(k.actions.begin(), k.actions.end(), actions.begin(), same))
+            if (k.actions.size() <= actions.size() && (!most || k.actions.size() >= most->actions.size()) && std::equal(k.actions.begin(), k.actions.end(), actions.begin(), Same))
                 most = &k;
         if (!most) return d;
         m_since.Over(Colored(*most));

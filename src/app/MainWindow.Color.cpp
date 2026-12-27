@@ -258,6 +258,8 @@ namespace winrt::SRUpscale::implementation
         if (!painter || !painter->Paints() || it == m_work.end()) return key;
         UpscaleOptions const& o = it->second.job ? it->second.options : Ctx().settings.options;
         if (o.colorInput != ColorInput::Auto) key += std::string("|") + ColorInputKey(o.colorInput);
+        if (LinesBy(id) == painter) // with the strokes on it, it is another photo
+            key += "|lines " + std::to_string((it->second.job ? it->second.touch : TouchOf(id))->wishes);
         if (RedrawsPhoto(painter->info)) // drawn as freely as Creativity says, of the photo healed as far as the sliders say
             key += "|" + std::to_string(PassCreativity(o)) + (tone ? "|" + std::to_string(o.toneHighlights) + "," + std::to_string(o.toneShadows) : std::string());
         return key;
@@ -603,6 +605,13 @@ namespace winrt::SRUpscale::implementation
             if (EngineApi const& api = Ctx().engine; RedrawsPhoto(pass.adapter->info) && w.source && api.srup_image_deep(w.source.get()))
                 request.exact = [&api, from = SourceOf(api, w.source, w.input, w.options, w.measures, w.alpha)] { return ReadPhoto(api, from).px; };
             if (w.touch && w.touch->key.tones) request.touch = w.touch, request.light = w.light;
+            if (pass.adapter->Paints() && LinesBy(id))
+            {
+                request.touch = w.touch ? w.touch : TouchOf(id);
+                request.light = w.light;
+                request.place = PlaceOf(Ctx().engine, SourceOf(Ctx().engine, w.source, w.input, w.options, w.measures, nullptr));
+                request.lines = true;
+            }
             if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES)
             {
                 request.touch = w.touch ? w.touch : TouchOf(id);
@@ -686,7 +695,7 @@ namespace winrt::SRUpscale::implementation
     {
         auto it = m_work.find(id);
         if (it == m_work.end() || !JobWaits(it->second) || InputsReady(id, it->second)) return HealJob(id, std::move(then));
-        if ((!it->second.toneId.empty() && !TonePass(id)) || (!it->second.paintId.empty() && !PaintPass(id)) || (!it->second.strokesId.empty() && !StrokePass(id)))
+        if ((!it->second.toneId.empty() && !TonePass(id)) || (!it->second.paintId.empty() && !PaintPass(id)) || (!it->second.strokesId.empty() && !LinesBy(id) && !StrokePass(id)))
         {
             EngineError e; // its file was removed since
             e.status = SRUP_E_NOT_FOUND;
@@ -731,7 +740,7 @@ namespace winrt::SRUpscale::implementation
             healing->layers = nullptr;
         });
         bool const inputStands = !InputWaits(w); // the job's own picture: only its tiles are to be others
-        Engine::Fields const strokes = w.strokesId.empty() || inputStands ? nullptr : w.fields[StrokeKey(id, w.strokesId)];
+        Engine::Fields const strokes = w.strokesId.empty() || inputStands || LinesBy(id) ? nullptr : w.fields[StrokeKey(id, w.strokesId)];
         LayersWish layers = inputStands ? LayersWish{} : LayersFor(id, w.touch, strokes);
         healing->layers = std::move(layers.held);
         Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
@@ -1089,6 +1098,7 @@ namespace winrt::SRUpscale::implementation
         // A touch-up, or a tool that makes strokes, needs a picture here in any case: on the photo itself it may be hidden (Show original).
         bool const drawn = picture && (shown || Draws(ActiveTool()));
         bool bare = true;
+        Engine::Fields lines; // colors that were made with strokes on the photo: they have these in them
         ItemWork nothing; // a photo with a touch-up shows it at once, before anything has been made of it
         if (picture && (drawn || (it != m_work.end() && (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))))
         {
@@ -1102,7 +1112,7 @@ namespace winrt::SRUpscale::implementation
                     made = std::find_if(w.fields.begin(), w.fields.end(), [&](auto const& f) { return f.second == w.painted; });
                 if (made == w.fields.end() || (second && pass.adapter->info.kind == SRUP_ADAPTER_TONE)) continue; // the first pass has the tones
                 fields += std::to_wstring(reinterpret_cast<uintptr_t>(made->second.get())) + L",";
-                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[made->first], o);
+                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[made->first], o), lines = !second && made->second->strokes ? made->second : nullptr;
                 else if (pass.adapter->info.kind == SRUP_ADAPTER_GUIDED)
                 {
                     color.grey = true; // its colours, as the overlay below, on the photo's tones alone
@@ -1160,7 +1170,7 @@ namespace winrt::SRUpscale::implementation
         if (key.empty() || part != m_afterSourcePart) drawn && !second ? SetStandIn(m_image, region) : SetStandIn(nullptr, {});
         TouchMade made; // what it is made with, but for the sliders of `touch`
         if (second) made = MadeOf(it->second);
-        else made.laid = color.colorize != nullptr;
+        else made.laid = color.colorize != nullptr, made.inside = lines ? TouchPaint(lines->strokes, &lines->strokes->actions) : nullptr;
         m_afterSourcePlace = place;
         m_afterSourcePart = part;
         if (key.empty() || (!color.Active() && !touch.state)) // the photo or the first result as it is
@@ -1169,7 +1179,7 @@ namespace winrt::SRUpscale::implementation
             if (!key.empty()) SetStandIn(source, region, made, second != nullptr);
             return;
         }
-        MakeStandIn({source, region, color, touch, place, made, m_standInAsked, second != nullptr});
+        MakeStandIn({source, region, color, touch, place, made, m_standInAsked, second != nullptr, lines});
     }
 
     // The one before was told to stop.
@@ -1180,11 +1190,12 @@ namespace winrt::SRUpscale::implementation
             SourceRect placed;
             work.touch.stop = [stop] { return stop->load(); };
             std::shared_ptr<ImagePyramid> colored = *stop ? nullptr : ColorSource(*work.source, work.region, work.color, placed, work.touch);
-            if (colored && work.touch.state)
+            if (colored && (work.touch.state || work.colored))
                 try
                 {
+                    if (work.colored && (work.made.drawn = work.colored->strokes->Drawn(work.touch.stop), *stop)) co_return;
                     LightOf const of{work.touch.light, work.touch.input, work.source, work.region};
-                    if (!(work.made.sliders = of.Position(Ctx().engine, work.touch.state->touch.tones))) colored = nullptr;
+                    if (work.touch.state && !(work.made.sliders = of.Position(Ctx().engine, work.touch.state->touch.tones))) colored = nullptr;
                 }
                 catch (std::bad_alloc const&)
                 {

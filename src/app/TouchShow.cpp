@@ -215,6 +215,35 @@ namespace srup_app
         }
     }
 
+    // For a picture with strokes inside its colors: of what was in it nothing, and of what is wanted now only the paint that is new. The light as always.
+    void TouchShow::OnlyNew(TouchMade const& made, TouchPlace const& at, PixelRect const& r, TouchSample& was, TouchSample& now, TouchSample& work) const
+    {
+        if (!made.inside) return;
+        was.color.clear(), now.color.clear();
+        if (!SampleTouch(NewIn(m_new, made.inside), at, r, work) || work.color.empty()) return;
+        now.w = r.w, now.h = r.h;
+        now.color.swap(work.color);
+    }
+
+    // (A tile of the next coloring: what lay on the tile before it goes on lying there until its own is told, or new paint would blink.)
+    TouchDrawn const& TouchShow::NewIn(std::vector<New> const& told, TouchPaint const& had)
+    {
+        static TouchDrawn const none;
+        auto const it = std::find_if(told.begin(), told.end(), [&](New const& n) { return n.had == had; });
+        return it != told.end() ? it->drawn : told.empty() ? none : told.back().drawn;
+    }
+
+    std::vector<TouchPaint> TouchShow::Inside() const
+    {
+        std::vector<TouchPaint> all;
+        auto const add = [&](TouchMade const& made) {
+            if (made.inside && std::find(all.begin(), all.end(), made.inside) == all.end()) all.push_back(made.inside);
+        };
+        add(m_standIn), add(m_after);
+        for (Part const& p : m_parts) add(p.made);
+        return all;
+    }
+
     void TouchShow::Clear()
     {
         TouchShow next;
@@ -251,15 +280,18 @@ namespace srup_app
         return same ? Changed{} : Everywhere();
     }
 
-    TouchShow::Changed TouchShow::Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes)
+    TouchShow::Changed TouchShow::Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes, std::vector<New> paint)
     {
         Changed changed = AreaBetween(m_now, drawn);
+        for (New const& n : paint) Join(changed, AreaBetween(NewIn(m_new, n.had), n.drawn));
+        for (New const& n : m_new) Join(changed, AreaBetween(n.drawn, NewIn(paint, n.had)));
+        Join(changed, AreaBetween(NewIn(m_new, nullptr), NewIn(paint, nullptr))); // of those that are not told of yet
         if (!m_original) Join(changed, AreaBetween(m_hints, hints));
         auto const has = [&](Finished const& f) { return f.number <= strokes; };
         for (Finished const& f : m_finished)
             if (has(f)) Join(changed, AreaOf(f.drawn));
         std::erase_if(m_finished, has);
-        m_now = std::move(drawn), m_hints = std::move(hints);
+        m_now = std::move(drawn), m_hints = std::move(hints), m_new = std::move(paint);
         return changed;
     }
 
@@ -489,9 +521,10 @@ namespace srup_app
             ToLinear(own, q.w, q.h, rgb.data());
 
             SampleTouch(*here.below, at, q, w.now);
+            SampleTouch(c.made->drawn, at, q, w.was);
+            OnlyNew(*c.made, at, q, w.was, w.now, w.stroke);
             for (auto const& [drawn, tool] : here.strokes)
                 if (SampleTouch(*drawn, at, q, w.stroke)) LayStroke(w.now, w.stroke, tool);
-            SampleTouch(c.made->drawn, at, q, w.was);
             SliderPositionPtr const& was = c.made->sliders;
             if (SamePosition(was, here.sliders))
             {
@@ -561,7 +594,8 @@ namespace srup_app
                 if (here.Nothing()) continue;
                 Pixels const own{from.px + static_cast<size_t>(y) * from.stride, from.stride};
                 uint8_t* const out = to + static_cast<size_t>(y) * stride;
-                if (here.moved)
+                bool const inside = std::any_of(here.cells.begin(), here.cells.end(), [](Cell const& c) { return c.made->inside != nullptr; });
+                if (here.moved || (inside && here.cells.size() > 1)) // (each piece by itself)
                 {
                     leave(y);
                     PaintMoved(here, at, band, own, out, stride, under, work);
@@ -571,6 +605,7 @@ namespace srup_app
                 SampleTouch(*here.below, at, band, now);
                 if (here.same) was = now;
                 else SampleCells(here.cells, at, band, was);
+                if (inside) OnlyNew(*here.cells[0].made, at, band, was, now, work.stroke);
                 for (auto const& [drawn, tool] : here.strokes)
                     if (SampleTouch(*drawn, at, band, work.stroke)) LayStroke(now, work.stroke, tool);
                 if (Same(was.color, now.color) && Same(was.light, now.light)) continue;

@@ -54,7 +54,16 @@ namespace srup_app
             bool const style = e.Paints() && !e.Signal();
             if (holds == Folder::Signals ? e.Signal() : holds == Folder::Styles ? style : !e.Signal() && !style) Add(std::move(e));
         }
+        std::vector<Entry> kept;
+        for (Entry const& e : m_entries)
+            if (!Has(ReplacedBy(e.info.id), e.info.variant)) kept.push_back(e);
+        m_entries = std::move(kept);
         return m_entries.size();
+    }
+
+    std::string_view ReplacedBy(std::string_view id)
+    {
+        return id == "signal-modern-1" ? "signal-modern-2" : id == "signal-vintage-2" ? "signal-vintage-3" : std::string_view();
     }
 
     void Adapters::Add(Entry e)

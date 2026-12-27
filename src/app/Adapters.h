@@ -96,6 +96,9 @@ namespace srup_app
         bool redraws = false;     // draws the photo anew (RedrawsPhoto): never the choice of a new installation
         bool RunsOn(int32_t model) const { return !variant || variant == model; }
     };
+    // The signal that has taken the place of the shipped signal `id`; "" when none has. An update leaves the old file on the disk: it is not listed
+    // when the new one is there (Scan), and never offered as a download.
+    std::string_view ReplacedBy(std::string_view id);
     // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both by
     // name, the versions of a look in their order.
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries);

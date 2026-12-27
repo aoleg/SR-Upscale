@@ -24,12 +24,19 @@ namespace srup_app
     using SliderPositionPtr = std::shared_ptr<SliderPosition const>;
     inline bool SamePosition(SliderPositionPtr const& a, SliderPositionPtr const& b) { return a == b || (a && b && a->sliders == b->sliders); }
 
+    // Strokes that the model had before it when it colored a photo.
+    using TouchPaint = std::shared_ptr<std::vector<TouchActionPtr> const>;
+
     // What the pixels of a picture were made with.
     struct TouchMade
     {
         TouchDrawn drawn;
         SliderPositionPtr sliders;
         bool laid = false; // its colors were laid on the light that the sliders had given (a signal's), else they are the photo's own and follow it
+        // Its colors were made with these in sight: they are the coloring, and nothing of them lies on it, though `drawn` has them. Only paint that is new
+        // since then is laid over it (NewPaint), until its next coloring is there. (What it was like without them, nobody knows: nothing is taken away.)
+        // Not Dodge and Burn. nullptr: the colors of `drawn` lie on the picture.
+        TouchPaint inside;
         TouchMade() = default;
         TouchMade(TouchDrawn d, SliderPositionPtr s = {}, bool l = false) : drawn(std::move(d)), sliders(std::move(s)), laid(l) {}
     };
@@ -79,8 +86,16 @@ namespace srup_app
 
         // The touch-up as it is now, drawn exactly. It has the finished strokes up to the number `strokes` (StrokeEnds); later ones stay on top.
         // `hints`: what the "before" side shows of it, when that is something else: the strokes themselves, not what the model has made of them.
+        // `paint`: for the pictures with strokes inside their colors (Inside), what is new since each was made.
+        struct New
+        {
+            TouchPaint had;
+            TouchDrawn drawn;
+        };
         Changed Now(TouchDrawn drawn, uint64_t strokes) { return Now(drawn, drawn, strokes); }
-        Changed Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes);
+        Changed Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes, std::vector<New> paint = {});
+        // What the pictures have inside their colors, each once. One that Now has not told of is only a moment ahead: it gets the last of what was told.
+        std::vector<TouchPaint> Inside() const;
         // The sliders as they are now.
         Changed Sliders(SliderPositionPtr now);
         SliderPositionPtr const& SlidersNow() const { return m_sliders; }
@@ -135,6 +150,7 @@ namespace srup_app
         std::vector<Cell> Cells(TouchPlace const& at, PixelRect const& r) const;
         static void SampleCells(std::vector<Cell> const& cells, TouchPlace const& at, PixelRect const& r, TouchSample& out);
         Here At(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
+        void OnlyNew(TouchMade const& made, TouchPlace const& at, PixelRect const& r, TouchSample& was, TouchSample& now, TouchSample& work) const;
         void Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
                   float const* plain) const;
         bool Below(TouchPlace const& at, PixelRect const& r, UnderAt const& under, SliderPositionPtr const& with, Work& work, std::vector<float>& out) const;
@@ -144,6 +160,8 @@ namespace srup_app
         SourceRect m_shown;
         PixelSize m_photo;
         TouchDrawn m_now, m_hints;
+        std::vector<New> m_new;
+        static TouchDrawn const& NewIn(std::vector<New> const& told, TouchPaint const& had);
         SliderPositionPtr m_sliders;
         TouchMade m_standIn, m_after, m_under;
         std::vector<Finished> m_finished; // not in m_now yet

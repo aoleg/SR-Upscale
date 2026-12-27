@@ -207,7 +207,9 @@ namespace srup_app
         if (stopped()) return error;
         TouchDrawn const drawn = there ? *there : layers.Now();
         made.drawn = drawn;
-        bool const hints = drawn.HasHints();
+        if (signal && signal->strokes) made.inside = TouchPaint(signal->strokes, &signal->strokes->actions);
+        bool const inside = made.inside != nullptr;
+        bool const hints = !inside && drawn.HasHints();
         bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
         ToneSliders tones = touch.tones;
         if (neutral) tones.saturation = tones.vibrance = 0; // no color there to be made stronger or paler
@@ -222,7 +224,11 @@ namespace srup_app
 
         int32_t const columns = (photo.w + kTouchBlock - 1) / kTouchBlock, rows = (photo.h + kTouchBlock - 1) / kTouchBlock;
         std::vector<TouchDrawn::Block> at(size_t(columns) * rows);
-        for (TouchDrawn::Block const& b : drawn.Blocks()) at[size_t(b.at.y / kTouchBlock) * columns + b.at.x / kTouchBlock] = b;
+        for (TouchDrawn::Block b : drawn.Blocks())
+        {
+            if (inside) b.color = nullptr;
+            at[size_t(b.at.y / kTouchBlock) * columns + b.at.x / kTouchBlock] = b;
+        }
         bool const hold = signal && (whole || hints), share = signal && hints && !whole;
         Side const across{signal ? signal->width : 1, photo.w}, down{signal ? signal->height : 1, photo.h};
         std::vector<TouchHints::Block> packed(hints ? at.size() : 0);

@@ -184,6 +184,11 @@ AdapterRecipe read_recipe(const std::string& text) {
             draw.done();
             r.neutral = f.whole("neutral", 0, 1) != 0;
         }
+        if (!r.neutral && f.has("strokes")) {
+            Fields shown(f.get("strokes"), "recipe.strokes");
+            r.strokes_shown = shown.number("shown", 0.05, 1.0);
+            shown.done();
+        }
         f.done();
         return r;
     }

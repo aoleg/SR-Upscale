@@ -231,6 +231,7 @@ namespace srup_app
         srup_status const st = api.srup_adapter_identify(path.c_str(), &info);
         if (st != SRUP_OK) return st == SRUP_E_UNSUPPORTED_SETTING ? Verdict::NeedsNewer : Verdict::Unusable;
         bool const signal = info.form == SRUP_ADAPTER_SIGNAL;
+        if (!ReplacedBy(info.id).empty()) return Verdict::Unusable;
         if (info.kind == SRUP_ADAPTER_PAINT) f.group = signal ? PageGroup::Colors : PageGroup::Styles;
         else if (info.kind == SRUP_ADAPTER_TONE && signal) f.group = PageGroup::Tones;
         else return Verdict::Unusable; // a signal for the tiles, which comes with the application

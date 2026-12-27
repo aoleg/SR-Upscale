@@ -234,10 +234,14 @@ namespace winrt::SRUpscale::implementation
         }
         // A signal or style that is neither here nor to be had, but a later version of it is here: that one, and said.
         std::string const colorMade = s.options.colorModel;
-        if (m_adapters && !FindDownload(colorMade)) s.options.colorModel = InstalledVersion(m_adapters->Entries(), colorMade);
+        if (m_adapters && (!FindDownload(colorMade) || !ReplacedBy(colorMade).empty())) s.options.colorModel = InstalledVersion(m_adapters->Entries(), colorMade);
         std::wstring colorOther;
         if (s.options.colorRestore != ColorRestoreMode::Never && s.options.colorModel != colorMade)
             colorOther = std::wstring(StrF(L"MsgColorOther", {to_hstring(colorMade), to_hstring(s.options.colorModel)}));
+        // An update can put a new version of a signal in the place of the old one, under its id. (Under 2 MB; a style's 300 MB are not read here.)
+        else if (Adapters::Entry const* const now = m_adapters ? m_adapters->Find(colorMade) : nullptr;
+                 now && now->Signal() && s.options.colorRestore != ColorRestoreMode::Never && !r.colorSha256.empty() && r.colorSha256 != m_adapters->Sha256(now->path))
+            colorOther = std::wstring(StrF(L"MsgColorNewer", {to_hstring(now->info.name)}));
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         // The tile plan the picture was made with, so that the same settings make the same tiles; said when it changes the
@@ -332,8 +336,7 @@ namespace winrt::SRUpscale::implementation
         // The strokes and sliders of Touch-up. Colored by another signal, or not at all: the picture made now will be another one.
         std::wstring const touchNote = RestoreTouch(id, d);
         TouchStatePtr const touchNow = TouchOf(id);
-        Adapters::Entry const* const strokesBy = touchNow && touchNow->wishes ? StrokeSignal(touchNow) : nullptr;
-        bool const sameStrokes = !touchNow || !touchNow->wishes || (strokesBy ? strokesBy->info.id : std::string()) == r.touch.signal;
+        bool const sameStrokes = !touchNow || !touchNow->wishes || StrokesAs(r);
 
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now.
