@@ -118,8 +118,19 @@ namespace winrt::SRUpscale::implementation
         auto const menuOpened = [weak = get_weak()] {
             if (auto const self = weak.get(); self && self->m_host) self->m_host->TouchMenuOpened();
         };
-        m_ownMenu = ContextMenu::Make(TouchOwnRow().Resources().Lookup(box_value(L"OwnColorMenu")).as<MenuFlyout>(), TouchOwnRow(), menuOpened);
-        for (ToggleButton const& own : Owns()) m_ownMenu->Add(own, [this, index = TagOf(own)] { m_menuOwn = index; });
+        auto const menu = TouchOwnRow().Resources().Lookup(box_value(L"OwnColorMenu")).as<MenuFlyout>();
+        m_ownMenu = ContextMenu::Make(menu, TouchOwnRow(), menuOpened);
+        auto const entry = [one = menu.Items().GetAt(0), all = menu.Items().GetAt(1)](bool forAll) {
+            Show(one, !forAll);
+            Show(all, forAll);
+            return forAll ? all : one;
+        };
+        for (ToggleButton const& own : Owns())
+            m_ownMenu->Add(own, [this, entry, index = TagOf(own)] {
+                m_menuOwn = index;
+                entry(false);
+            });
+        m_ownMenu->Add(TouchAddColorButton(), [this, entry] { entry(true).IsEnabled(m_host && !m_host->TouchValues().own.empty()); });
     }
 
     std::array<TouchPane::ToneRow, 6> TouchPane::ToneRows()
@@ -546,6 +557,15 @@ namespace winrt::SRUpscale::implementation
     }
 
     void TouchPane::OnRemoveOwnClick(IInspectable const&, RoutedEventArgs const&) { RemoveOwn(m_menuOwn); }
+
+    // All of "Your colors". The color that is chosen stays.
+    void TouchPane::OnRemoveOwnsClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_host) return;
+        m_host->TouchValues().own.clear();
+        ShowColors();
+        m_host->SaveTouchValues();
+    }
 
     void TouchPane::OnOwnKeyDown(IInspectable const& sender, Input::KeyRoutedEventArgs const& e)
     {

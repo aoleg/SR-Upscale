@@ -327,8 +327,12 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Grid x:Name="TouchOwnRow" ColumnSpacing="4" TabFocusNavigation="Once" XYFocusKeyboardNavigation="Enabled">
                             <Grid.Resources>
+                                <!-- One for a color, one for the "+": InitializeComponent shows that of the button. -->
                                 <MenuFlyout x:Key="OwnColorMenu">
                                     <MenuFlyoutItem x:Uid="TouchRemoveColorItem" Click="OnRemoveOwnClick">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Uid="TouchRemoveColorsItem" Click="OnRemoveOwnsClick">
                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                 </MenuFlyout>

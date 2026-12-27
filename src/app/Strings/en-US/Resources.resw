@@ -944,6 +944,7 @@
   <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose another color</value></data>
   <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose another color</value></data>
   <data name="TouchRemoveColorItem.Text" xml:space="preserve"><value>Remove</value></data>
+  <data name="TouchRemoveColorsItem.Text" xml:space="preserve"><value>Remove all</value></data>
   <data name="TouchHintBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
   <data name="TouchHintBrightnessRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>A darker color comes out duller: a dark orange makes a brown. Light and dark stay as they are in the photo</value></data>
   <data name="TouchHintBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness, hint color</value></data>
