@@ -897,6 +897,23 @@
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Burn</value></data>
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Darken</value></data>
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Darken</value></data>
+  <data name="TouchRedrawText.Text" xml:space="preserve"><value>Restore</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
+  <data name="TouchMethodLabel.Text" xml:space="preserve"><value>Method</value></data>
+  <data name="TouchMethodFaithfulButton.Content" xml:space="preserve"><value>Faithful</value></data>
+  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: faithful</value></data>
+  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
+  <data name="TouchMethodHelpFaithful" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
+  <data name="TouchMethodCleanButton.Content" xml:space="preserve"><value>Clean</value></data>
+  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: clean</value></data>
+  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
+  <data name="TouchMethodHelpClean" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
+  <data name="TouchMethodBlurredButton.Content" xml:space="preserve"><value>Blurred</value></data>
+  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: blurred</value></data>
+  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
+  <data name="TouchMethodHelpBlurred" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
   <data name="TouchAreaLabel.Text" xml:space="preserve"><value>Area</value></data>
   <data name="TouchAreaSmallButton.Content" xml:space="preserve"><value>Small</value></data>
   <data name="TouchAreaSmallButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: small</value></data>

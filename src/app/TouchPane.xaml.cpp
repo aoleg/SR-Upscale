@@ -152,9 +152,9 @@ namespace winrt::SRUpscale::implementation
                  {TouchTintLabel(), TouchTintSlider(), TouchTintFill(), TouchTintValueBox(), &T::tint, N::Tint}}};
     }
 
-    std::array<ToggleButton, 6> TouchPane::Tools()
+    std::array<ToggleButton, 7> TouchPane::Tools()
     {
-        return {TouchMoveButton(), TouchFillButton(), TouchBrushButton(), TouchEraserButton(), TouchDodgeButton(), TouchBurnButton()};
+        return {TouchMoveButton(), TouchFillButton(), TouchBrushButton(), TouchEraserButton(), TouchDodgeButton(), TouchBurnButton(), TouchRedrawButton()};
     }
 
     // In the order of HintPresets().
@@ -224,7 +224,7 @@ namespace winrt::SRUpscale::implementation
         enable(TouchResetButton(), state.reset);
         SetName(TouchUndoButton(), state.undoName.empty() ? Str(L"UndoPlain") : hstring(state.undoName));
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
-        bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat;
+        bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
         m_state = state;
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
         if (fill)
@@ -246,7 +246,8 @@ namespace winrt::SRUpscale::implementation
         double const all = m_contents ? 1 : kDimmed, color = m_contents && m_colorFits ? 1 : kDimmed;
         for (UIElement const& e : std::initializer_list<UIElement>{TouchOriginalLabel(), TouchAreaLabel(), TouchSizeLabel(), TouchFeatherLabel(), TouchToneStrengthLabel(),
                                                                    TouchColorGroupLabel(), TouchColorSummary(), TouchWholeGroupLabel(), TouchWholeSummary(),
-                                                                   TouchAreaHelp(), TouchFillNote(), TouchFlatNote()})
+                                                                   TouchAreaHelp(), TouchFillNote(), TouchFlatNote(), TouchMethodLabel(), TouchMethodHelp(),
+                                                                   TouchRedrawNote()})
             e.Opacity(all);
         for (UIElement const& e : std::initializer_list<UIElement>{TouchColorFill(), TouchColorName(), TouchOwnLabel(), TouchHintBrightnessLabel(),
                                                                    TouchHintBrightnessTrack(), TouchHintSaturationLabel(), TouchHintSaturationTrack(),
@@ -278,7 +279,7 @@ namespace winrt::SRUpscale::implementation
         ViewTool const tool = Shown();
         if (!m_host || !Draws(tool)) return;
         TouchPanel& v = m_host->TouchValues();
-        int32_t& value = !feather ? v.size : IsTone(tool) ? v.toneFeather : v.feather;
+        int32_t& value = !feather ? v.size : v.FeatherOf(tool);
         int32_t const next = feather ? StepFeather(value, by) : StepSize(value, by);
         if (next == value) return;
         value = next;
@@ -332,6 +333,13 @@ namespace winrt::SRUpscale::implementation
         Show(TouchSizeRow(), Draws(tool));
         Show(TouchFeatherRow(), Draws(tool));
         Show(TouchToneStrengthRow(), tone);
+        std::wstring const off = m_state ? m_state->redrawOff : std::wstring(), blurredOff = m_state ? m_state->blurredOff : std::wstring();
+        bool const redraws = tool == ViewTool::Redraw && off.empty();
+        Show(TouchMethodRow(), redraws);
+        Show(TouchMethodHelp(), redraws);
+        if (std::wstring const& why = off.empty() ? blurredOff : off; !why.empty()) TouchRedrawNote().Text(why);
+        Show(TouchRedrawNote(), tool == ViewTool::Redraw && !(off.empty() && blurredOff.empty()));
+        TouchMethodBlurredButton().IsEnabled(blurredOff.empty());
         // "Strength" needs a wider column, and the three sliders stay in line.
         for (ColumnDefinition const& column : {TouchSizeLabelColumn(), TouchFeatherLabelColumn()})
             column.Width(GridLengthHelper::FromPixels(tone ? 76 : 56));
@@ -355,7 +363,7 @@ namespace winrt::SRUpscale::implementation
         // The slider of the size has steps of its own: put to the exact place of its number, an arrow key would never get it away from a small one.
         if (SliderToSize(TouchSizeSlider().Value()) != v.size) TouchSizeSlider().Value(SizeToSlider(v.size));
         TouchSizeValueBox().Value(v.size);
-        int32_t const feather = IsTone(Shown()) ? v.toneFeather : v.feather;
+        int32_t const feather = v.FeatherOf(Shown());
         TouchFeatherSlider().Value(feather);
         TouchFeatherValueBox().Value(feather);
         TouchToneStrengthSlider().Value(v.toneStrength);
@@ -365,13 +373,18 @@ namespace winrt::SRUpscale::implementation
         m_setting = false;
         for (ToggleButton const& button : {TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton()})
             button.IsChecked(TagOf(button) == v.area);
+        // The one for blurred faces stays remembered where it cannot be used; the first stands in for it (MainWindow::RedrawMethodNow).
+        int32_t const method = v.method == 2 && m_state && !m_state->blurredOff.empty() ? 0 : v.method;
+        for (ToggleButton const& button : {TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodBlurredButton()})
+            button.IsChecked(TagOf(button) == method);
+        TouchMethodHelp().Text(Str(method == 0 ? L"TouchMethodHelpFaithful" : method == 1 ? L"TouchMethodHelpClean" : L"TouchMethodHelpBlurred"));
     }
 
     int32_t& TouchPane::NumberOf(IInspectable const& control)
     {
         TouchPanel& v = m_host->TouchValues();
         if (control == TouchSizeSlider() || control == TouchSizeValueBox()) return v.size;
-        if (control == TouchFeatherSlider() || control == TouchFeatherValueBox()) return IsTone(Shown()) ? v.toneFeather : v.feather;
+        if (control == TouchFeatherSlider() || control == TouchFeatherValueBox()) return v.FeatherOf(Shown());
         if (control == TouchStrengthSlider() || control == TouchStrengthValueBox()) return v.strength;
         return v.toneStrength;
     }
@@ -422,6 +435,14 @@ namespace winrt::SRUpscale::implementation
         if (!another) return;
         m_host->TouchAreaChanged();
         m_host->SaveTouchValues();
+    }
+
+    void TouchPane::OnMethodClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        if (!m_host) return;
+        bool const another = std::exchange(m_host->TouchValues().method, TagOf(sender)) != TagOf(sender);
+        ShowNumbers(); // also for the same one: the click has taken the mark off
+        if (another) m_host->SaveTouchValues(); // for the next stroke
     }
 
     void TouchPane::OnFillDownloadClick(IInspectable const&, RoutedEventArgs const&)

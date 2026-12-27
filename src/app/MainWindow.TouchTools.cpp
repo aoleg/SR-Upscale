@@ -265,10 +265,9 @@ namespace winrt::SRUpscale::implementation
         if (place.Ok() && ((Draws(tool) && m_pointerOver && !moves) || drawing))
         {
             TouchPanel const& values = Ctx().settings.touch;
-            bool const tones = tool == ViewTool::Dodge || tool == ViewTool::Burn;
             // The stroke keeps the size it has on the photo; between strokes the ring has the one on the screen.
             int32_t const radius = drawing ? m_stroke->style.radius : RadiusFor(place, values.size, ViewerPanel().CompositionScaleX());
-            int32_t const feather = drawing ? m_stroke->style.feather : tones ? values.toneFeather : values.feather;
+            int32_t const feather = drawing ? m_stroke->style.feather : values.FeatherOf(tool);
             RingSize const size = RingFor(place, radius, feather);
             ring = drawing || Reaches(place, m_pointerAt, size);
             if (ring) PlaceRing(size);
