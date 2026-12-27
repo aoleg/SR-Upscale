@@ -272,7 +272,7 @@ namespace srup_app
         std::string colors;
         for (PanelColor const& c : p.own) colors += (colors.empty() ? "" : ";") + ColorText(c);
         line("open", yes(p.open));
-        line("tool", kTools[std::min(size_t(p.tool), std::size(kTools) - 1)]);
+        line("tool", std::string(kTools[std::min(size_t(p.tool), std::size(kTools) - 1)]));
         line("hold", yes(p.hold));
         line("pane_width", std::string(width, end.ptr));
         line("color", ColorText(p.color));

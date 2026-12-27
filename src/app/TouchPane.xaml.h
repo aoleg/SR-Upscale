@@ -122,6 +122,7 @@ namespace winrt::SRUpscale::implementation
         int32_t m_ownClicked = -1; // the one that was clicked last, for a double-click, and when, in GetTickCount64
         uint64_t m_ownClickedAt = 0;
         bool m_setting = false;  // the panel itself sets sliders and boxes
+        bool m_contents = true;  // as TouchPaneState has it
         bool m_colorFits = true; // the chosen tool uses the hint color
     };
 }
