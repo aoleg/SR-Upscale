@@ -30,7 +30,7 @@ namespace srup_app
     enum class StepName : uint8_t
     {
         None,
-        Brush, Eraser, Dodge, Burn, Fill,    // one more action
+        Brush, Eraser, Dodge, Burn, Fill, Redraw, // one more action
         HeldColor, HeldStrength,             // of the last strokes and fills, with Hold
         LastArea,                            // of the last fill
         AutoLevels, Brightness, Contrast, Highlights, Shadows, Saturation, Vibrance, Warmth, Tint,

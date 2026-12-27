@@ -536,6 +536,18 @@ namespace srup_app
 
     // ---- from the strokes to the windows ---------------------------------------------------------------------------
 
+    std::vector<RedrawWish> RedrawWishesOf(std::vector<TouchActionPtr> const& actions)
+    {
+        std::vector<RedrawWish> out;
+        for (TouchActionPtr const& a : actions)
+        {
+            if (a->tool == TouchTool::Redraw) out.push_back({a, a->method, {}});
+            if (a->tool == TouchTool::Eraser)
+                for (RedrawWish& w : out) w.later.push_back(a);
+        }
+        return out;
+    }
+
     std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge)
     {
         if (tooLarge) tooLarge->clear();

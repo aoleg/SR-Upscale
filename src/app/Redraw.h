@@ -23,14 +23,7 @@ namespace srup_app
 {
     // ---- the methods -----------------------------------------------------------------------------------------------
 
-    enum class RedrawMethod : uint8_t // the numbers are for saved pictures
-    {
-        Faithful = 1, // enlarged 2x plainly, then upscaled 4x: the closest to the photo; keeps glasses and mustaches
-        Clean = 2,    // upscaled 4x, halved, upscaled 4x again: the clearest eyes and skin; it draws the first pass's mistakes well
-        Blurred = 3,  // drawn anew by the signal for blurry prints, then upscaled 4x; only its lightness is used
-    };
-
-    struct RedrawSteps
+    struct RedrawSteps // of a RedrawMethod (TouchUp.h)
     {
         bool signal = false;  // the signal comes first
         int32_t enlarge = 1;  // then the plain enlargement (2, or 1: none), ...
@@ -161,6 +154,7 @@ namespace srup_app
         RedrawMethod method = RedrawMethod::Faithful;
         std::vector<TouchActionPtr> later; // the strokes of the Eraser after it; others are left alone
     };
+    std::vector<RedrawWish> RedrawWishesOf(std::vector<TouchActionPtr> const& actions); // of a touch-up, in its order
     struct RedrawPlace // what is redrawn and laid back in one piece
     {
         size_t wish = 0; // of which stroke

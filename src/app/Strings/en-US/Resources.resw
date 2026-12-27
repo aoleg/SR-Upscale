@@ -1059,6 +1059,7 @@
   <data name="StepDodge" xml:space="preserve"><value>dodge stroke</value></data>
   <data name="StepBurn" xml:space="preserve"><value>burn stroke</value></data>
   <data name="StepFill" xml:space="preserve"><value>fill</value></data>
+  <data name="StepRedraw" xml:space="preserve"><value>restore stroke</value></data>
   <data name="StepHeldColor" xml:space="preserve"><value>color of what you painted</value></data>
   <data name="StepHeldStrength" xml:space="preserve"><value>strength of what you painted</value></data>
   <data name="StepLastArea" xml:space="preserve"><value>area of the last fill</value></data>
