@@ -145,6 +145,9 @@ EXPORTS
     srup_selection_photo_destroy
     srup_selection_init
     srup_selection_click
+    srup_sky_model_load
+    srup_sky_model_destroy
+    srup_sky_find
     srup_record_extra_init
     srup_job_record
     srup_record_json

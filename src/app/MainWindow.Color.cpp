@@ -1226,7 +1226,17 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         if (!m_running) RunStatusText().Text(Str(L"RunStatusLoading"));
-        LoadSelectedModel([this, id, then, step](bool ok) {
+        auto const work = m_work.find(id);
+        bool const has = work != m_work.end() && work->second.job;
+        std::weak_ptr<EngineJob> const job = has ? FirstJob(work->second) : nullptr;
+        LoadSelectedModel([this, id, then, step, has, job, base = has ? work->second.base : std::wstring()](bool ok) {
+            if (auto const w = m_work.find(id); ok && has && (w == m_work.end() || !w->second.job || FirstJob(w->second) != job.lock() || w->second.base != base))
+            {
+                EngineError gone; // the settings are others by now: nobody else would say that nothing is written
+                gone.status = SRUP_CANCELLED;
+                UpdateRunEstimate();
+                return then(gone);
+            }
             if (ok && (NeedsPass(id) || NeedsColoring(id) || RedrawLacks(id)))
             {
                 step();

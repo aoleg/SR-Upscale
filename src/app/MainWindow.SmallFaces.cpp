@@ -55,6 +55,10 @@ namespace winrt::SRUpscale::implementation
         return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && RedrawWorks();
     }
 
+    // What the drawings of its small faces go by: the second search looks through these, and those made with something else can show other faces. (What the
+    // Restore brush has is not in them.)
+    std::wstring MainWindow::FacesMadeWith(ItemWork const& w) { return DrawnWith(w) + L"|" + (w.touched ? w.touched->key.OfPhoto().Text() : std::wstring()); }
+
     // The faces to rebuild in this photo, for the scale of its job. nullptr: none are wanted, or they are not known yet; then the search has begun, and
     // SmallFacesChanged is told. After that they can become more once: SmallFacesDrawn. Without `look` no search begins.
     std::shared_ptr<SmallFaces const> MainWindow::SmallFacesOf(uint64_t id, bool look)
@@ -71,14 +75,14 @@ namespace winrt::SRUpscale::implementation
         if (f.failed) return nullptr;
         double const scale = FirstJob(w)->Grid().scale;
         PixelSize const input{uint32_t(FirstJob(w)->Grid().width), uint32_t(FirstJob(w)->Grid().height)};
-        std::wstring const settings = DrawnWith(w);
+        std::wstring const settings = FacesMadeWith(w);
         if (f.plan && f.scale == scale && f.settings == settings) return f.plan;
         if (f.plan) f.plan = nullptr, f.search = nullptr; // what the second search has found was in other drawings
         f.settings = settings;
         // A saved picture that was opened again has the faces it was made with, whatever would be found today. Of the same part of the photo, that is.
-        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces)
+        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces && !made->second.own.contains(settings))
             if (RecordSettings const& r = made->second.settings; (r.options.twice ? 4 : r.options.scale) == scale && r.smallFaces->input == input &&
-                                                                 r.options.resize == w.options.resize && r.options.buckets == w.options.buckets)
+                                                                 r.options.resize == w.options.resize && (r.options.resize.mode != ResizeMode::Auto || r.options.buckets == w.options.buckets))
             {
                 f.search = nullptr;
                 f.scale = scale;

@@ -327,7 +327,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::TrimVersions(uint64_t besides)
     {
         auto it = m_work.find(m_current);
-        auto none = [&] { return it->second.kept.empty() && it->second.parts.empty() && m_sides.empty() && m_undoTiles->Bytes() == 0; };
+        auto none = [&] { return it->second.kept.empty() && it->second.parts.empty() && m_sides.empty() && m_undoTiles->Bytes() == 0 && m_redrawStore->Idle() == 0; };
         if (it == m_work.end() || none())
         {
             if (m_versionTimer) m_versionTimer.Stop();
@@ -354,6 +354,11 @@ namespace winrt::SRUpscale::implementation
             {
                 m_undoTiles->Trim(undo - std::min(undo, wanted - free));
                 free += undo - m_undoTiles->Bytes();
+            }
+            if (uint64_t const idle = m_redrawStore->Idle(); idle && free < wanted) // the drawings of strokes and faces that are not in the picture
+            {
+                m_redrawStore->Trim(idle - std::min(idle, wanted - free));
+                free += idle - m_redrawStore->Idle();
             }
             while (!w.kept.empty() && free < wanted)
             {

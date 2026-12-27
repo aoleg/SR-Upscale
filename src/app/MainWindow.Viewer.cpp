@@ -247,7 +247,9 @@ namespace winrt::SRUpscale::implementation
         if (w <= 0 || h <= 0 || !m_renderer) return;
         if (w != m_view.viewW || h != m_view.viewH) LeaveStroke(); // a message has come above the photo: under the pointer is another place now
         m_renderer->Resize(static_cast<uint32_t>(w), static_cast<uint32_t>(h), sx, sy);
+        bool const held = !m_previewHeld.empty() && m_previewHeld == PreviewView();
         ResizeView(m_view, w, h);
+        if (held) m_previewHeld = PreviewView(); // the message that says what was cancelled must not start it again
         UpdateZoomUi();
         UpdateToolPointer();
         RequestRender();

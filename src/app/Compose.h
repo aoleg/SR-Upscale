@@ -96,6 +96,7 @@ namespace srup_app
 
     // AdaIN's statistics (UI design 5.3): the model output's over the tiles present, and the input's over the same area
     // (with every tile present, the whole picture), sampled. Without what has been redrawn: a stroke on one face must not change the others.
+    // (At 16x that is part of the picture the second pass was made of, and moves the colors of the whole by a hair.)
     ColorStats MeasureColorStats(EngineJob const& job);
 
     // One worker thread running functions in the order given: the viewer's patches must not overtake one another.

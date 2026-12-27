@@ -135,6 +135,7 @@ namespace srup_app
         void Keep(RedrawKey key, RedrawnCutPtr cut);
         void Trim(uint64_t most); // the oldest go first
         uint64_t Bytes() const;
+        uint64_t Idle() const; // of those that nobody uses
 
     private:
         mutable std::mutex m_lock;

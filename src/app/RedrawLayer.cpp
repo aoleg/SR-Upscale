@@ -1,6 +1,7 @@
 #include "RedrawLayer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <utility>
 
@@ -14,6 +15,13 @@ namespace srup_app
             return x0 < x1 && y0 < y1 ? srup_rect{x0, y0, x1 - x0, y1 - y0} : srup_rect{};
         }
         srup_rect RectOf(PixelRect const& r) { return {r.x, r.y, r.w, r.h}; }
+        srup_rect Around(srup_rect const& a, srup_rect const& b)
+        {
+            int32_t const x0 = std::min(a.x, b.x), y0 = std::min(a.y, b.y), x1 = std::max(a.x + a.width, b.x + b.width), y1 = std::max(a.y + a.height, b.y + b.height);
+            return {x0, y0, x1 - x0, y1 - y0};
+        }
+        int64_t AreaOf(srup_rect const& r) { return int64_t(r.width) * r.height; }
+        constexpr int32_t kPart = 512; // so large at most is what is composed at once: several threads share a picture then
 
         // So far around a pixel lie tiles that it depends on (srup.h: srup_job_blend, srup_job_hold_colors, srup_job_hold_hints). More than it needs in
         // some jobs: a drawing is seen a little later then.
@@ -35,7 +43,46 @@ namespace srup_app
         }
     }
 
-    RedrawLayer::RedrawLayer(EngineJob const& job, std::vector<Piece> pieces, Of of)
+    std::vector<srup_rect> Joined(std::vector<srup_rect> rects, int32_t most)
+    {
+        constexpr int64_t kSlack = 128 * 128; // each one costs something of its own
+        std::vector<srup_rect> joined;
+        while (!rects.empty())
+        {
+            srup_rect r = rects.back();
+            rects.pop_back();
+            if (r.width <= 0 || r.height <= 0) continue;
+            for (size_t i = 0; i < joined.size();)
+            {
+                srup_rect const both = Around(r, joined[i]);
+                if (AreaOf(both) > AreaOf(r) + AreaOf(joined[i]) + kSlack)
+                {
+                    ++i;
+                    continue;
+                }
+                r = both; // larger now: those before it are asked again
+                joined[i] = joined.back();
+                joined.pop_back();
+                i = 0;
+            }
+            joined.push_back(r);
+        }
+        std::vector<srup_rect> out;
+        for (srup_rect const& r : joined)
+        {
+            int32_t const nx = (r.width + most - 1) / most, ny = (r.height + most - 1) / most;
+            auto const cut = [](int32_t n, int32_t of, int32_t at) { return int32_t(int64_t(n) * at / of); };
+            for (int32_t j = 0; j < ny; ++j)
+                for (int32_t i = 0; i < nx; ++i)
+                {
+                    int32_t const x0 = cut(r.width, nx, i), y0 = cut(r.height, ny, j);
+                    out.push_back({r.x + x0, r.y + y0, cut(r.width, nx, i + 1) - x0, cut(r.height, ny, j + 1) - y0});
+                }
+        }
+        return out;
+    }
+
+    RedrawLayer::RedrawLayer(EngineJob const& job, std::vector<Piece> pieces, Of of, RedrawLayer const* before)
         : m_job(job.Id()), m_scale(job.Grid().scale), m_size{uint32_t(job.Grid().output_width), uint32_t(job.Grid().output_height)}, m_of(std::move(of)),
           m_pieces(std::move(pieces))
     {
@@ -48,8 +95,16 @@ namespace srup_app
             tiles.push_back(job.Api().srup_grid_tile(&g, i, 0, &info) == SRUP_OK ? info.visible : srup_rect{});
         }
         int32_t const reach = ReachOf(job);
+        if (before && before->m_job != m_job) before = nullptr;
         for (Piece const& p : m_pieces)
         {
+            size_t same = 0;
+            while (before && same < before->m_pieces.size() && !(p.drawn && before->m_pieces[same].drawn == p.drawn && SamePlace(*before->m_pieces[same].place, *p.place))) ++same;
+            if (before && same < before->m_pieces.size())
+            {
+                m_slots.push_back(before->m_slots[same]);
+                continue;
+            }
             auto slot = std::make_shared<Slot>();
             PixelRect const at = WindowAt(*p.place, m_scale);
             srup_rect const seen{at.x - reach, at.y - reach, at.w + 2 * reach, at.h + 2 * reach};
@@ -86,6 +141,14 @@ namespace srup_app
         for (Piece const& p : m_pieces)
             if (p.place->Found()) out.push_back(p.drawn);
         return out;
+    }
+
+    std::optional<SmallFaces> RedrawLayer::FacesSettled() const
+    {
+        if (!m_of.faces || !m_of.faces->searched || !Whole()) return std::nullopt;
+        std::vector<bool> laid;
+        for (RedrawnCutPtr const& cut : Faces()) laid.push_back(cut && !cut->haze);
+        return laid.size() == m_of.faces->windows.size() ? Settled(*m_of.faces, laid) : std::nullopt;
     }
 
     size_t RedrawLayer::FacesRebuilt() const
@@ -150,16 +213,33 @@ namespace srup_app
     {
         std::vector<srup_rect> out;
         for (size_t i = 0; i < m_pieces.size(); ++i)
-            if (auto const& t = m_slots[i]->tiles; std::find(t.begin(), t.end(), tile) != t.end() && Ready(job, i)) out.push_back(Reach(i));
-        return out;
+            if (auto const& t = m_slots[i]->tiles; std::find(t.begin(), t.end(), tile) != t.end() && Ready(job, i)) AddChanges(i, {0, 0, int32_t(m_size.w), int32_t(m_size.h)}, out);
+        return Joined(std::move(out), kPart);
+    }
+
+    void RedrawLayer::AddChanges(size_t i, srup_rect const& within, std::vector<srup_rect>& to) const
+    {
+        srup_rect const at = Both(Reach(i), within);
+        if (at.width == 0) return;
+        RedrawPlace const& p = *m_pieces[i].place;
+        if (!p.Found()) return to.push_back(at);
+        if (m_pieces[i].drawn && m_pieces[i].drawn->haze) return; // the upscale stays
+        for (HeadBox const& h : p.heads) // (LayHeads; what a stroke takes away only makes it less)
+        {
+            LayMask const m = HeadMask(h.x0 * m_scale, h.y0 * m_scale, h.x1 * m_scale, h.y1 * m_scale);
+            double const w = m.rx * m.none, t = m.ry * m.none;
+            int32_t const x0 = int32_t(std::floor(m.cx - w)), y0 = int32_t(std::floor(m.cy - t));
+            srup_rect const r = Both({x0, y0, int32_t(std::ceil(m.cx + w)) - x0, int32_t(std::ceil(m.cy + t)) - y0}, at);
+            if (r.width > 0) to.push_back(r);
+        }
     }
 
     std::vector<srup_rect> RedrawLayer::In(EngineJob const& job, srup_rect const& region) const
     {
         std::vector<srup_rect> out;
         for (size_t i = 0; i < m_pieces.size(); ++i)
-            if (srup_rect const r = Both(Reach(i), region); r.width > 0 && Ready(job, i)) out.push_back(r);
-        return out;
+            if (Both(Reach(i), region).width > 0 && Ready(job, i)) AddChanges(i, region, out);
+        return Joined(std::move(out), kPart);
     }
 
     EngineError RedrawLayer::Fit(EngineJob const& job, size_t i, srup_cancel* cancel) const
@@ -189,7 +269,9 @@ namespace srup_app
         std::vector<LayFit> fits; // (they share their pixels)
         for (size_t i = 0; i < m_pieces.size(); ++i)
         {
-            if (Both(Reach(i), region).width == 0 || !Ready(job, i)) continue;
+            std::vector<srup_rect> here;
+            if (Both(Reach(i), region).width > 0 && Ready(job, i)) AddChanges(i, region, here);
+            if (here.empty()) continue;
             if (EngineError const e = Fit(job, i, cancel); !e.Ok()) return e;
             fits.insert(fits.end(), m_slots[i]->fit.begin(), m_slots[i]->fit.end());
         }
@@ -209,12 +291,12 @@ namespace srup_app
                 Piece const& p = from.m_pieces[i];
                 if (!p.drawn || (&from == now && !from.Ready(job, i))) continue; // (its last tile brings it: ReadyWith)
                 if (one && std::any_of(other->m_pieces.begin(), other->m_pieces.end(), [&](Piece const& q) { return q.drawn == p.drawn && SamePlace(*p.place, *q.place); })) continue;
-                if (srup_rect const r = Both(from.Reach(i), all); r.width > 0) out.push_back(r);
+                from.AddChanges(i, all, out); // all of its heads, also when only one came or went: how the others are laid on goes by them all
             }
         };
         if (before) add(*before, now);
         if (now) add(*now, before);
-        return out;
+        return Joined(std::move(out), kPart);
     }
 
     std::shared_ptr<RedrawLayer const> LayerFor(EngineJob const& job, RedrawAsk const& ask, RedrawLayer const* before, RedrawStore& store,
@@ -236,7 +318,11 @@ namespace srup_app
             if (wishes[i].off) continue;
             bool const none = std::find(large.begin(), large.end(), i) != large.end();
             if (!none) of.strokes.push_back(wishes[i].stroke->hash);
-            else if (tooLarge) tooLarge->push_back(wishes[i].stroke);
+            else
+            {
+                ++of.tooLarge;
+                if (tooLarge) tooLarge->push_back(wishes[i].stroke);
+            }
         }
         std::vector<RedrawLayer::Piece> pieces;
         for (RedrawPlace& place : places)
@@ -252,6 +338,6 @@ namespace srup_app
             p.place = std::make_shared<RedrawPlace const>(std::move(place));
             pieces.push_back(std::move(p));
         }
-        return std::make_shared<RedrawLayer const>(job, std::move(pieces), std::move(of));
+        return std::make_shared<RedrawLayer const>(job, std::move(pieces), std::move(of), before);
     }
 }

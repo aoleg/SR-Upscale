@@ -24,6 +24,7 @@
 #include "safetensors.h"
 #include "selection_net_kernels.h"
 #include "skin_finder_kernels.h"
+#include "with_room.h"
 
 namespace srup {
 
@@ -61,8 +62,15 @@ constexpr int kBits = 22;
 struct Taps {
     int most = 0;  // shares of one pixel
     std::vector<int> first, count, share;
-    Taps(int from, int to) : first(static_cast<size_t>(to)), count(static_cast<size_t>(to)) {
-        const double scale = static_cast<double>(from) / to, wide = std::max(scale, 1.0), narrow = 1.0 / wide;
+    Taps(int from, int to, Shrink how) : first(static_cast<size_t>(to)), count(static_cast<size_t>(to)) {
+        const double scale = static_cast<double>(from) / to, unit = std::max(scale, 1.0), narrow = 1.0 / unit;
+        const double wide = unit * (how == Shrink::Area ? 0.5 : how == Shrink::Bicubic ? 2.0 : 1.0);
+        const auto weight = [&](double x) {
+            if (how == Shrink::Area) return x > -0.5 && x <= 0.5 ? 1.0 : 0.0;
+            x = std::abs(x);
+            if (how == Shrink::Bilinear) return std::max(0.0, 1.0 - x);
+            return x < 1.0 ? (1.5 * x - 2.5) * x * x + 1.0 : x < 2.0 ? (((x - 5.0) * x + 8.0) * x - 4.0) * -0.5 : 0.0;
+        };
         most = static_cast<int>(std::ceil(wide)) * 2 + 1;
         share.assign(static_cast<size_t>(to) * most, 0);
         std::vector<double> k(static_cast<size_t>(most));
@@ -70,8 +78,11 @@ struct Taps {
             const double c = (i + 0.5) * scale;
             const int a = std::max(static_cast<int>(c - wide + 0.5), 0), n = std::min(static_cast<int>(c + wide + 0.5), from) - a;
             double sum = 0.0;
-            for (int j = 0; j < n; ++j) sum += k[static_cast<size_t>(j)] = std::max(0.0, 1.0 - std::abs((j + a - c + 0.5) * narrow));
-            for (int j = 0; j < n; ++j) share[static_cast<size_t>(i) * most + j] = static_cast<int>(0.5 + k[static_cast<size_t>(j)] / sum * (1 << kBits));
+            for (int j = 0; j < n; ++j) sum += k[static_cast<size_t>(j)] = weight((j + a - c + 0.5) * narrow);
+            for (int j = 0; j < n; ++j) {
+                const double v = k[static_cast<size_t>(j)] / sum * (1 << kBits);
+                share[static_cast<size_t>(i) * most + j] = static_cast<int>(v < 0.0 ? v - 0.5 : v + 0.5);
+            }
             first[static_cast<size_t>(i)] = a, count[static_cast<size_t>(i)] = n;
         }
     }
@@ -119,9 +130,9 @@ void place(const std::vector<float>& fourier, float x, float y, float* out) {
 
 }  // namespace
 
-std::vector<uint8_t> selection_copy(const uint8_t* rgb, int w, int h, size_t stride, bool gray, int side) {
+std::vector<uint8_t> selection_copy(const uint8_t* rgb, int w, int h, size_t stride, bool gray, int side, Shrink how) {
     const size_t c = gray ? 1 : 3, line = static_cast<size_t>(side) * c;
-    const Taps tx(w, side), ty(h, side);
+    const Taps tx(w, side, how), ty(h, side, how);
     std::vector<uint8_t> narrow(static_cast<size_t>(h) * line), out(static_cast<size_t>(side) * side * 3);
     constexpr int kRows = 16;  // of the photo, for a thread at a time
     parallel_strided((h + kRows - 1) / kRows, threads(), [&](int part) {
@@ -336,23 +347,6 @@ struct SelectionNet::Impl {
         download(w.first, kAreas, score);
         SRUP_CUDA(cudaStreamSynchronize(s));
     }
-
-    // Runs f; when the device has no room for its working memory, once more after the other networks beside the upscaler have given back
-    // what they keep only to be faster (the upscaler's own such memory: srup_engine_trim, the caller's to ask for). No upscaler on this card checks or grows its memory meanwhile (it waits, some hundredths of a second).
-    template <typename F>
-    void with_room(int device, F&& f) {
-        GrowthGate gate(device);
-        SpillGuard spill_guard;  // an allocation over the dedicated-memory budget fails instead of spilling
-        try {
-            f();
-            return;
-        } catch (const DeviceOutOfMemory&) {
-            cudaStreamSynchronize(s);
-            (void)cudaGetLastError();
-        }
-        trim_others(device);
-        f();
-    }
 };
 
 SelectionNet::SelectionNet(const std::filesystem::path& path, int device) : impl_(std::make_unique<Impl>()), device_(device) {
@@ -458,7 +452,7 @@ SelectionNet::Photo SelectionNet::prepare(const uint8_t* rgb, int width, int hei
     const std::vector<uint8_t> picture = selection_copy(rgb, width, height, stride, gray, kPicture);
     Photo photo;
     photo.values.resize(kValues);
-    impl_->with_room(device_, [&] { impl_->look(picture, photo.values.data()); });
+    with_room(device_, impl_->s, [&] { impl_->look(picture, photo.values.data()); });
     return photo;
 }
 
@@ -472,7 +466,7 @@ SelectionNet::Click SelectionNet::click(const Photo& photo, float x, float y, fl
     constexpr size_t kMap = static_cast<size_t>(kSide) * kSide;
     std::vector<float> found(kAreas * kMap);
     float score[kAreas];
-    impl_->with_room(device_, [&] { impl_->ask(photo, first, found.data(), score); });
+    with_room(device_, impl_->s, [&] { impl_->ask(photo, first, found.data(), score); });
 
     std::array<size_t, kAreas> inside{};
     std::array<int, kAreas> order{};

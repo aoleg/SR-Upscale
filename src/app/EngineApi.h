@@ -158,7 +158,10 @@
     X(srup_selection_prepare)                                                                                          \
     X(srup_selection_photo_destroy)                                                                                    \
     X(srup_selection_init)                                                                                             \
-    X(srup_selection_click)
+    X(srup_selection_click)                                                                                            \
+    X(srup_sky_model_load)                                                                                             \
+    X(srup_sky_model_destroy)                                                                                          \
+    X(srup_sky_find)
 
 namespace srup_app
 {

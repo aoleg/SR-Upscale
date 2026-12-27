@@ -49,7 +49,8 @@ extern "C" {
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints), and what their sliders do as they
                                  move (srup_touch_position_create, srup_touch_move), also with a shader (srup_touch_move_numbers);
-                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click);
+                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click), and its sky
+                                 (srup_sky_model_load, srup_sky_find);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
@@ -1362,6 +1363,18 @@ SRUP_API void srup_selection_init(srup_selection* s);
    further from 0 is surer. Between the middles of the cells the maps are to be interpolated. */
 SRUP_API srup_status srup_selection_click(srup_selection_model* m, const srup_selection_photo* photo, float x, float y,
                                           srup_selection* out, float* maps, size_t count);
+
+/* The sky of a photo (API version 13), for what a click on it does not find: a small network of its own. A CUDA device; 5 MB of
+   weights there, and about 160 MB of working memory only during a call, some hundredths of a second. */
+typedef struct srup_sky_model srup_sky_model;
+
+/* As srup_selection_model_load; metadata srup.kind "sky", 2 MB. */
+SRUP_API srup_status srup_sky_model_load(const wchar_t* path, int32_t device, srup_sky_model** out);
+SRUP_API void srup_sky_model_destroy(srup_sky_model* m);
+/* rgb and stride: as in srup_selection_prepare, with the colors that the photo has. map: SRUP_SELECTION_SIDE x SRUP_SELECTION_SIDE
+   values (count: all of them) like those of srup_selection_click: above 0 is sky. One call at a time per model. */
+SRUP_API srup_status srup_sky_find(srup_sky_model* m, const uint8_t* rgb, int32_t width, int32_t height, int64_t stride, float* map,
+                                   size_t count);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

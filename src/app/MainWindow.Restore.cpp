@@ -197,6 +197,10 @@ namespace winrt::SRUpscale::implementation
         }
         m_restoreAfterScan = 0;
         found->second.applied = true;
+        std::wstring const baseWas = JobKeyBase(id);
+        TouchStatePtr const touchWas = TouchOf(id);
+        std::wstring facesWas;
+        if (auto const w = m_work.find(id); w != m_work.end() && w->second.job) facesWas = FacesMadeWith(w->second);
         if (auto const w = m_work.find(id); w != m_work.end()) w->second.faces.plan = nullptr, w->second.faces.search = nullptr; // SmallFacesOf asks the record first
         DroppedResult const& d = found->second;
         RecordSettings const& r = d.settings;
@@ -338,6 +342,9 @@ namespace winrt::SRUpscale::implementation
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
+        // With other settings than its own the photo keeps the small faces it had for them; with the same ones it has the record's now.
+        if (!facesWas.empty() && (JobKeyBase(id) != baseWas || !SamePhoto(TouchOf(id), touchWas))) found->second.own.insert(facesWas);
+        else found->second.own.erase(facesWas);
         SwitchVersion(m_current); // of a file already in the list: its upscale so far stays among the earlier ones
         SyncAfter();
         UpdateRunEstimate();

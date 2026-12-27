@@ -72,7 +72,8 @@ namespace winrt::SRUpscale::implementation
         bool parsed = false;
         srup_app::RecordSettings settings;
         std::wstring original; // "" when not found beside it with the recorded hash
-        bool applied = false;  // its settings were taken over
+        bool applied = false;  // its settings were taken over, and with them its small faces, but not for ...
+        std::set<std::wstring> own; // ... what the photo was upscaled with before (FacesMadeWith): Undo brings that back with its own
     };
     DroppedResult ReadDroppedResult(std::wstring const& path); // any thread
     bool HasResultRecord(std::wstring const& path);           // any thread
@@ -408,7 +409,7 @@ namespace winrt::SRUpscale::implementation
             std::optional<std::vector<srup_app::FaceBox>> found; // all of them, in the photo itself
             std::shared_ptr<srup_app::SmallFaces const> plan;   // what is rebuilt of them, for ...
             double scale = 0;                                   // ... this one, ...
-            std::wstring settings;                              // ... and drawings made with these (DrawnWith): they were looked through
+            std::wstring settings;                              // ... and drawings made with these (FacesMadeWith): they were looked through
             std::unique_ptr<FaceSearchUnderWay> search;
             bool failed = false;                                // they could not be looked for
         };
@@ -604,6 +605,7 @@ namespace winrt::SRUpscale::implementation
         };
         std::wstring RedrawWishOf(uint64_t id, bool look = true);
         static std::wstring DrawnWith(ItemWork const& w); // the settings that its drawings are known again by (RedrawKey)
+        static std::wstring FacesMadeWith(ItemWork const& w); // the same with the touch-up of its photo: what the second search looked through
         srup_app::Adapters::Entry const* BlurredBy(uint64_t id);
         srup_app::Redrawer::Signal SignalFor(uint64_t id, ItemWork& w);
         static bool SecondStale(ItemWork& w);
@@ -612,7 +614,7 @@ namespace winrt::SRUpscale::implementation
         void MakeLayer(uint64_t id, ItemWork& w, std::wstring const& wish);
         void OnLayerMade(uint64_t id, std::shared_ptr<ItemWork::RedrawMaking> const& making, std::shared_ptr<srup_app::RedrawLayer const> layer,
                          std::vector<srup_app::TouchActionPtr> const& tooLarge);
-        void LayRedrawn(uint64_t id, std::shared_ptr<srup_app::RedrawLayer const> layer);
+        void LayRedrawn(uint64_t id, std::shared_ptr<srup_app::RedrawLayer const> layer, bool goesOn = false);
         static bool LayerComes(ItemWork const& w);
         void RenewSecond(uint64_t id);
         void GoOnRedraw(uint64_t id);
@@ -626,6 +628,7 @@ namespace winrt::SRUpscale::implementation
         bool RedrawWaited(uint64_t id) const; // 0: any
         void TellRedraw(uint64_t id, srup_app::EngineError const& e);
         void StopRedrawRun(uint64_t id); // 0: whichever
+        void CancelRedraws(bool ofRun); // whoever waits for the run, or a Save as and a Copy
         void EndRedrawOfRun(); // the run has ended: a Save as or a Copy goes on waiting
         void StopRedraw(uint64_t id);
         void NextRedraw(); // a moment later: the card is free for whoever waits
@@ -637,7 +640,7 @@ namespace winrt::SRUpscale::implementation
         void ShowLaid();
         std::wstring RedrawText(uint64_t id, std::wstring const& name);
         bool RedrawProgress();
-        std::wstring RedrawNote(ItemWork const& w);
+        std::wstring RedrawNote(uint64_t id, ItemWork const& w);
         bool RedrawOfOtherModel(uint64_t id, ItemWork const& w); // it has places to redraw, for a model that is not the one chosen now
         bool OfThisModel(ItemWork const& w) const; // its job is of the model chosen now
         bool StrokesLeftOut(ItemWork const& w); // the brush was used, and with this model or card nothing can be redrawn
@@ -830,6 +833,7 @@ namespace winrt::SRUpscale::implementation
         void StopPreview(bool redraw = true); // redraw: the places being redrawn for the preview too
         void UpdatePreview();
         bool PreviewUnderWay() const;
+        bool RedrawComes(); // its places are being got ready, and nobody has said to hold
         void HoldPreview();
         std::wstring PreviewView() const;
         size_t RoomForPreview(srup_grid const& g) const;

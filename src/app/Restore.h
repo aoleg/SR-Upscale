@@ -59,7 +59,7 @@ namespace srup_app
         // is always at full strength. Of a result made black-and-white it is 0, which is not the setting (MainWindow.Restore.cpp).
         int32_t recolorStrength = -1;
         TouchRecord touch; // options.touch_up
-        // options.small_faces: the faces that were rebuilt, for the scale of `options`; nullptr with options.smallFaces on: no model looked for them.
+        // options.small_faces: the faces that were drawn again, with those left as they were (out of focus), for the scale of `options`; nullptr with options.smallFaces on: no model looked for them.
         // Without the entry the switch is off: a picture made before there was such a thing comes out as it was.
         std::shared_ptr<SmallFaces const> smallFaces;
     };
