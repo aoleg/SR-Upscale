@@ -65,9 +65,9 @@ echo Laying out RELEASE%OLD%...
 rem res\ mirrors the build output, without debug symbols, link by-products, settings files, logs, the licence files
 rem (the root ones are copied by build.cmd, the Windows App SDK ones go to licenses\) and empty folders. srupengine.dll
 rem is copied by the engine build as well and is left in place when this build has none.
-rem The folders of signals, styles and color models also hold what the user downloaded: nothing is deleted there. What
-rem ships goes in by itself, below. (A signal that is retired one day has to be deleted here by its name.)
-robocopy "%OUT%" "%REL%\res" /S /PURGE /XF *.pdb *.lib *.exp *.ilk *.ini *.settings.txt *-log.txt LICENSE THIRD_PARTY_NOTICES.md srupengine.dll /XD licenses signals styles color skin adapters colorize /NFL /NDL /NJH /NJS /NP
+rem The folders of signals, styles, the selection model and color models also hold what the user downloaded: nothing is deleted
+rem there. What ships goes in by itself, below. (A signal that is retired one day has to be deleted here by its name.)
+robocopy "%OUT%" "%REL%\res" /S /PURGE /XF *.pdb *.lib *.exp *.ilk *.ini *.settings.txt *-log.txt LICENSE THIRD_PARTY_NOTICES.md srupengine.dll /XD licenses signals styles selection color skin adapters colorize /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 exit /b 1
 set "ASSETS=%APPDIR%..\..\assets"
 set "COLORS=faded-prints-1.safetensors"

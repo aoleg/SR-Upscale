@@ -1,0 +1,25 @@
+// The selection model: the network that finds the object at a point of a photo, for Fill (Touch-up). One file of 63 MB that does not
+// come with the application: it is a download from the project's page (ModelPage.h) into the application's own selection\ folder. Here
+// is what its file says of itself; the engine runs it (srup.h, srup_selection_model_load).
+// Plain C++ with no WinRT dependency.
+#pragma once
+
+#include <string>
+
+namespace srup_app
+{
+    struct SelectionFile
+    {
+        std::string id;          // "selection-1"
+        std::string name;        // "Selection model" (UTF-8)
+        std::string description; // may be empty
+    };
+
+    // Whether the file is a selection model this version can run, from its header only, and what it says of itself. `newer`: it
+    // is one, but needs a newer version.
+    bool IdentifySelectionModel(std::wstring const& path, SelectionFile& f, bool* newer = nullptr);
+
+    // The path of the newest version (LaterVersion) among the *.safetensors files of `folder` that this version can run; ""
+    // when there is none.
+    std::wstring FindSelectionModel(std::wstring const& folder);
+}

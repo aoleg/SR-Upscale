@@ -395,9 +395,13 @@ namespace winrt::SRUpscale::implementation
         PageScroll().Visibility(page.files.empty() ? Visibility::Collapsed : Visibility::Visible);
         PageRing().IsActive(reading);
         PageRing().Visibility(reading ? Visibility::Visible : Visibility::Collapsed);
+        hstring noSelection; // with the line on a newer version, which may be what a selection model there needs
+        if (m_selectionAsked && std::none_of(page.files.begin(), page.files.end(), [](DownloadFile const* f) { return f->group == PageGroup::Selection; }))
+            noSelection = Str(L"PageNoSelection") + (page.newer > 0 ? L" " + Str(L"PageNewer") : hstring());
         hstring const note = reading                          ? Str(L"PageReading")
                              : page.state == PageState::Failed ? StrF(L"PageFailed", {page.error})
                              : page.state == PageState::Unread ? hstring()
+                             : !noSelection.empty()            ? noSelection
                              : page.newer > 0                  ? Str(L"PageNewer")
                              : page.files.empty()              ? Str(L"PageEmpty")
                                                                : hstring();
@@ -512,6 +516,7 @@ namespace winrt::SRUpscale::implementation
     void SettingsDialog::ShowDownloads(std::optional<PageGroup> wanted)
     {
         m_wanted = wanted;
+        m_selectionAsked = wanted == PageGroup::Selection;
         SectionBar().SelectedItem(ModelsSectionItem());
         Opened([weak = get_weak()](auto const&, auto const&) {
             auto self = weak.get();

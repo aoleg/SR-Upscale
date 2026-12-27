@@ -492,6 +492,13 @@ namespace winrt::SRUpscale::implementation
         void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, srup_app::UpscaleOptions const& o);
         std::wstring SignalFolder() const;
         std::wstring StyleFolder() const;
+        std::wstring SelectionFolder() const;
+        // The selection model, which Fill needs: the newest version in that folder, looked for when first asked and remembered until
+        // a download, or the next look at the models folder (RescanModels: also when Settings closes). UI thread.
+        bool HasSelectionModel() const;
+        std::wstring const& SelectionModelFile() const; // its path; "" when there is none
+        void RenewSelectionModel();
+        void OnSelectionModelChanged();
         void RenewColorChoice(); // once: a choice of an earlier version
         static std::wstring EarlierMethodName(std::string id);
         void OnToneChanged();
@@ -807,6 +814,12 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
+        struct SelectionFound
+        {
+            std::wstring path; // "" when there is none
+            std::string id;
+        };
+        mutable std::optional<SelectionFound> m_selectionModel; // Fill; empty until its folder is looked at (SelectionModelFile)
         std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for a heading, "?..." for a download)
         std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)
         bool m_colorListOpen = false;                         // dropped down, or closed by the choice being handled
@@ -816,7 +829,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::ModelCatalog m_catalog;
         bool m_scanPending = false;
         std::unique_ptr<srup_app::Downloader> m_downloader; // made at the first download
-        srup_app::PageView m_page;                          // the project's page of signals and styles
+        srup_app::PageView m_page;                          // the project's page of signals, styles and the selection model
         std::shared_ptr<srup_app::ModelPage> m_pageReader;  // made when it is first asked for
         std::function<void(bool)> m_modelsListener;          // the open Settings dialog
         int32_t m_comboIndex = -1;                           // the model shown in the drop-down (commands never stay)

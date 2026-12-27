@@ -78,6 +78,7 @@ The idea came from [AGSoft Kandinsky Image SR Upscale](https://github.com/Art-xm
 - **[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen)** 0.2.44 (Comfy-Org, Apache-2.0): the INT8 path. Its kernels quantize the activations and run the INT8 matrix multiplies of the INT8 model, and its SageAttention kernels do the optional INT8 attention.
 - **[libwebp](https://chromium.googlesource.com/webm/libwebp)** 1.6.0 (Google, BSD-3-Clause): the lossless WebP encoder, linked in statically.
 - **[MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter)** (Google, Apache-2.0): the small network that finds skin for Skin tones. Only its weights; the code that runs them is part of the engine.
+- **[SAM 2.1](https://github.com/facebookresearch/sam2)** (Meta, Apache-2.0): the network that finds the object you click with Fill. Only its weights, and they are an optional download; the code that runs them is part of the engine.
 - **Windows App SDK (WinUI 3)** (Microsoft): the desktop app. Chosen for native DPI scaling and a native dark theme, with nothing foreign-looking like Qt. It ships self-contained in `res\`, so nothing gets installed.
 - **[Beyond Fixed Luminance: Towards Panchromatic and Orthochromatic Image Colorization](https://arxiv.org/abs/2608.10798)** by Swarnim Maheshwari, Syed Imam Ali and Vineeth N. Balasubramanian (ECCV 2026). Not code, a paper. Early film didn't see red, so it recorded skin too dark, and a colorizer that trusts the lightness of the photo gets it wrong. The paper explains the problem and shows a way out.
 

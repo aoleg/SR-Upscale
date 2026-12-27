@@ -218,6 +218,7 @@
     <ClInclude Include="RunPipeline.h" />
     <ClInclude Include="Downloader.h" />
     <ClInclude Include="ModelPage.h" />
+    <ClInclude Include="SelectionModel.h" />
     <ClInclude Include="ModelsHost.h" />
     <ClInclude Include="QueueRow.h"><DependentUpon>QueueRow.idl</DependentUpon></ClInclude>
   </ItemGroup>
@@ -268,6 +269,7 @@
     <ClCompile Include="RunPipeline.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Downloader.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ModelPage.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SelectionModel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SettingsDialog.xaml.cpp"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClCompile>
     <ClCompile Include="TouchPane.xaml.cpp"><DependentUpon>TouchPane.xaml</DependentUpon></ClCompile>
     <ClCompile Include="StepText.cpp" />
@@ -423,7 +425,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(SrupAdapter)" DestinationFolder="$(OutDir)adapters\" SkipUnchangedFiles="true" />
   </Target>
-  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each). Styles are never shipped: they are downloads. -->
+  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each). Styles and the selection model are never shipped: they are downloads. -->
   <Target Name="SrupCopySignals" AfterTargets="Build">
     <ItemGroup>
       <SrupSignal Include="$(MSBuildThisFileDirectory)..\..\assets\signals\*.safetensors" />

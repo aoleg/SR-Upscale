@@ -1,7 +1,8 @@
 # The release archive: every file of the release folder except what is local to one machine (settings files,
 # logs, the models folder) and what was put there by an earlier build or a download: of res\signals the signals this
 # version ships (those of SIGNALS), of res\color and res\skin the one small model it uses, no styles, adapters or colorizers. With
-# OLD_COLOR, the build that compares, everything in those folders. All under a top folder named like the archive.
+# OLD_COLOR, the build that compares, everything in those folders. Never the selection model (res\selection), which is a download.
+# All under a top folder named like the archive.
 # Run by the package_release target:
 #   cmake -DSRC=<release folder> -DOUT_DIR=<folder> -DNAME=<name> -DSIGNALS=<assets\signals> [-DOLD_COLOR=ON] -P package.cmake
 if(NOT IS_DIRECTORY "${SRC}")
@@ -16,7 +17,7 @@ foreach(f IN LISTS files)
     string(TOLOWER "${f}" lf)
     set(local FALSE)
     get_filename_component(name "${f}" NAME)
-    if(lf MATCHES "^models/" OR lf MATCHES "\\.(ini|log|tmp|running|part)$" OR lf MATCHES "(^|/)thumbs\\.db$")
+    if(lf MATCHES "^(models|res/selection)/" OR lf MATCHES "\\.(ini|log|tmp|running|part)$" OR lf MATCHES "(^|/)thumbs\\.db$")
         set(local TRUE)
     elseif(NOT OLD_COLOR)
         if(lf MATCHES "^res/(adapters|colorize|styles)/")

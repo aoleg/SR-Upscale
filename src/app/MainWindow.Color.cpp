@@ -102,8 +102,8 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::Superseded(DownloadFile const& f) const
     {
-        if (f.group != PageGroup::Tones) return false;
-        Adapters::Entry const* const here = m_adapters ? m_adapters->LatestTone(true) : nullptr;
+        if (f.group != PageGroup::Tones && f.group != PageGroup::Selection) return false;
+        Adapters::Entry const* const here = f.group == PageGroup::Tones && m_adapters ? m_adapters->LatestTone(true) : nullptr;
         return (here && LaterVersion(here->info.id, f.id)) ||
                std::any_of(m_page.files.begin(), m_page.files.end(), [&](DownloadFile const* o) { return o->group == f.group && LaterVersion(o->id, f.id); });
     }

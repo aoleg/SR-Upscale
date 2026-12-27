@@ -493,6 +493,12 @@ Source: https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter , 
 
 `res\skin\skin-1.safetensors` holds this model's weights for Skin tones in the desktop application, changed by converting them to safetensors, folding its fixed linear steps into the convolutions beside them and storing the numbers in half precision. The code that runs it (`src/engine/skin_finder*`) is a new implementation in C++ and CUDA; no MediaPipe source code is included. The weights contain no pictures.
 
+## SAM 2.1 (the network that finds an object)
+
+Source: https://github.com/facebookresearch/sam2 , the model "SAM 2.1 (Segment Anything Model 2.1), Hiera tiny", "SAM 2: Segment Anything in Images and Videos", Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman Rädle, Chloe Rolland, Laura Gustafson, Eric Mintun, Junting Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-Yuan Wu, Ross Girshick, Piotr Dollár and Christoph Feichtenhofer, arXiv 2408.00714, 2024. Copyright (c) Meta Platforms, Inc. and affiliates; licensed under the Apache License, Version 2.0 (the text is reproduced in full under comfy-kitchen above).
+
+`selection-1.safetensors` holds this model's weights for Fill, a tool of Touch-up in the desktop application, changed by converting them to safetensors, storing the numbers in half precision and leaving out the parts for video. It is an optional download (Settings > Models), saved in `res\selection`, and not part of the release. The code that runs it (`src/engine/selection_net*`) is a new implementation in C++ and CUDA; no SAM 2 source code is included. The weights contain no pictures.
+
 ## Desktop application (SR Upscale)
 
 The components below are used by the desktop application (`res\SRUpscale.App.exe`, started through `SRUpscale.exe` at the top of the folder) and, where stated, shipped beside it in the `res` folder.
