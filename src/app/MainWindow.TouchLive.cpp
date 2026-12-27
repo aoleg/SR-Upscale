@@ -41,7 +41,9 @@ namespace winrt::SRUpscale::implementation
         };
         ViewRenderer::OnCard way;
         way.ask = [this, place](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) {
-            return m_image && m_shownRegion.w > 0 && m_shownRegion.h > 0 ? m_touchShow.ForCard(layer, place(picture, fills, level), at) : CardMove{};
+            if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return CardMove{};
+            TouchPlace const here = place(picture, fills, level);
+            return m_veil.Lies(layer, here, at) ? CardMove{} : m_touchShow.ForCard(layer, here, at); // the masks of Restore are laid on by the processor
         };
         way.on = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) { return m_touchShow.OnShown(place(picture, fills, level), at); };
         way.plain = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb) {
@@ -59,8 +61,10 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
         HostImage const& from = picture.levels[size_t(level)];
-        return m_touchShow.Paint(layer, LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h}), at,
-                                 {from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride}, to, stride, UnderTouch());
+        TouchPlace const place = LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h});
+        Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
+        bool const painted = m_touchShow.Paint(layer, place, at, own, to, stride, UnderTouch());
+        return m_veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride) || painted; // the masks of Restore on top
     }
 
     // Where a hint is taken away its place gets the color of the photo, or of the edited photo, which has a signal's.
@@ -90,6 +94,8 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ClearTouchView()
     {
         m_touchShow.Clear();
+        m_veil.Clear();
+        m_masksAsked = {};
         m_shownRegion = {};
         m_inputPixel = 1;
         if (m_afterSourceStop) *m_afterSourceStop = true;
@@ -340,6 +346,35 @@ namespace winrt::SRUpscale::implementation
         TouchNote(m_layersAsked.answer ? "the model's colors are shown" : "the strokes are drawn exactly");
     }
 
+    // The same for the masks of the Restore brush, which are in no picture.
+    void MainWindow::DrawMasks()
+    {
+        if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return;
+        TouchStatePtr const touch = ShownTouch();
+        uint64_t const redraw = touch ? touch->key.redraw : 0, strokes = m_veil.LastStroke();
+        TouchPlace const place = redraw ? InputPlace() : TouchPlace{};
+        if (m_masksAsked.item == m_current && m_masksAsked.redraw == redraw && m_masksAsked.strokes == strokes && m_masksAsked.place == place) return;
+        if (m_masksAsked.stop) *m_masksAsked.stop = true;
+        m_masksAsked = {m_current, redraw, strokes, place, std::make_shared<std::atomic<bool>>(false)};
+        if (!redraw) return RepaintTouch(m_veil.Now({}, strokes));
+        m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), strokes, touch, place, stop = m_masksAsked.stop] {
+            if (*stop) return;
+            try
+            {
+                auto masks = std::make_shared<std::vector<RedrawVeil::Mask>>(RedrawVeil::Draw(touch->touch.actions, place, [stop] { return stop->load(); }));
+                dispatcher.TryEnqueue([weak, strokes, masks, stop] {
+                    auto const self = weak.get();
+                    if (!self || self->m_closing || *stop) return;
+                    self->RepaintTouch(self->m_veil.Now(std::move(*masks), strokes));
+                    self->TouchNote("the masks are drawn exactly");
+                });
+            }
+            catch (std::bad_alloc const&) // the stroke as it was painted stays
+            {
+            }
+        });
+    }
+
     // The strokes of `touch` for its job, when they are those of the viewer; `answer`: with the colors that the model gave for them.
     MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch, Engine::Fields const& answer)
     {
@@ -354,6 +389,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ShowTouch()
     {
         DrawLayers();      // the strength of what is held
+        DrawMasks();
         SyncAfterSource(); // the first change of a photo gives the "after" side a picture of its own
         UpdateTouchUi();
         RequestRender(); // ShowSliders
@@ -383,9 +419,12 @@ namespace winrt::SRUpscale::implementation
         StopPreview(); // the tiles it has stay
         TouchPanel const& values = Ctx().settings.touch;
         bool const tones = tool == ViewTool::Dodge || tool == ViewTool::Burn;
+        if (tool == ViewTool::Redraw && !RedrawWorks()) return;
         StrokeNow s;
         s.item = m_current;
-        s.style.tool = tool == ViewTool::Brush ? TouchTool::Brush : tool == ViewTool::Eraser ? TouchTool::Eraser : tool == ViewTool::Dodge ? TouchTool::Dodge : TouchTool::Burn;
+        s.style.tool = tool == ViewTool::Brush ? TouchTool::Brush : tool == ViewTool::Eraser ? TouchTool::Eraser : tool == ViewTool::Dodge ? TouchTool::Dodge :
+                       tool == ViewTool::Redraw ? TouchTool::Redraw : TouchTool::Burn;
+        if (tool == ViewTool::Redraw) s.style.method = RedrawMethodNow();
         if (tool == ViewTool::Brush) s.style.a = values.color.hint.a, s.style.b = values.color.hint.b;
         s.style.strength = uint8_t(tones ? values.toneStrength : tool == ViewTool::Brush ? values.strength : 100);
         s.style.feather = uint8_t(values.FeatherOf(tool));
@@ -418,7 +457,8 @@ namespace winrt::SRUpscale::implementation
                 m_live = TouchLayers();
                 m_live.Set({}, place);
                 TouchAction style = s.style;
-                if (style.tool == TouchTool::Eraser) style.tool = TouchTool::Brush, style.a = style.b = 0; // on nothing: how much it takes away (TouchLive.h)
+                if (style.tool == TouchTool::Eraser || style.tool == TouchTool::Redraw) // on nothing: how much it takes away (TouchLive.h), or its mask
+                    style.tool = TouchTool::Brush, style.a = style.b = 0, style.strength = 100;
                 m_live.Begin(style);
                 s.place = place;
                 s.drawn = 0;
@@ -440,7 +480,10 @@ namespace winrt::SRUpscale::implementation
                 changed.w = x1 - changed.x;
                 changed.h = y1 - changed.y;
             }
-            if (changed.w > 0 || anew) RepaintTouch(m_touchShow.Stroke(m_live.Now(), s.style.tool, anew ? PixelRect{} : changed));
+            if (changed.w <= 0 && !anew) return;
+            PixelRect const part = anew ? PixelRect{} : changed;
+            if (s.style.tool == TouchTool::Redraw || s.style.tool == TouchTool::Eraser) RepaintTouch(m_veil.Stroke(m_live.Now(), s.style.tool, part));
+            if (s.style.tool != TouchTool::Redraw) RepaintTouch(m_touchShow.Stroke(m_live.Now(), s.style.tool, part));
         }
         catch (std::bad_alloc const&)
         {
@@ -468,6 +511,8 @@ namespace winrt::SRUpscale::implementation
             else if (m_steps.Settle(CurrentStep()); m_fills.Stroke(std::move(s.style), m_steps.Last())) next = TouchWithFills();
         }
         m_touchShow.StrokeEnds(); // it stays on top until it is drawn exactly
+        m_veil.StrokeEnds();
+        if (s.style.tool == TouchTool::Redraw) RepaintTouch(m_veil.Everything()); // fainter from now on
         TouchNote("a stroke has ended");
         if (next)
         {
@@ -486,6 +531,7 @@ namespace winrt::SRUpscale::implementation
             if (!fits) ShowMessage(Str(L"MsgTouchUpFull"), Microsoft::UI::Xaml::Controls::InfoBarSeverity::Warning);
         }
         DrawLayers(); // without it
+        DrawMasks();
         RequestPreview();
         UpdateToolPointer();
     }
@@ -503,6 +549,7 @@ namespace winrt::SRUpscale::implementation
         m_stroke.reset();
         m_live = TouchLayers();
         RepaintTouch(m_touchShow.StrokeDropped());
+        RepaintTouch(m_veil.StrokeDropped());
         TakeFillAnswers();
         RequestPreview();
         UpdateToolPointer();

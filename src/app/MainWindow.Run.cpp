@@ -2533,6 +2533,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_renderer || m_closing) return;
         DrawLayers(); // first: a job takes them from there
+        DrawMasks();
         SyncAfterTiles();
         AfterSettles();
     }

@@ -112,6 +112,14 @@ namespace srup_app
         return all;
     }
 
+    RedrawVeil::Changed RedrawVeil::Everything() const
+    {
+        Changed all = AreaOf(m_stroke);
+        for (Mask const& m : m_masks) Join(all, AreaOf(m.drawn));
+        for (Finished const& f : m_finished) Join(all, AreaOf(f.drawn));
+        return all;
+    }
+
     uint64_t RedrawVeil::StrokeEnds()
     {
         if (!m_drawing) return m_strokes;

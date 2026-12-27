@@ -35,6 +35,7 @@
 #include "TouchPaneHost.h"
 #include "TouchRules.h"
 #include "TouchShow.h"
+#include "RedrawVeil.h"
 #include "TouchView.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
@@ -1008,6 +1009,11 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
+        void DrawMasks(); // of the Restore brush
+        std::pair<std::wstring, std::wstring> RedrawOff();
+        bool RedrawWorks();
+        srup_app::RedrawMethod RedrawMethodNow();
+        srup_app::Adapters::Entry const* BlurrySignal() const;
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);
         struct LayersWish
         {
@@ -1030,6 +1036,13 @@ namespace winrt::SRUpscale::implementation
         void PreviewAfterFrame();
         bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
+        srup_app::RedrawVeil m_veil; // the masks of the Restore brush, on top of it
+        struct MasksAsked            // the last ones that were to be drawn exactly
+        {
+            uint64_t item = 0, redraw = 0, strokes = 0;
+            srup_app::TouchPlace place;
+            std::shared_ptr<std::atomic<bool>> stop;
+        } m_masksAsked;
         srup_app::DragPace m_dragPace;
         std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer

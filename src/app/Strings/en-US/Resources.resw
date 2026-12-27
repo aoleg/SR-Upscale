@@ -887,6 +887,10 @@
   <data name="TouchFillDownload.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Download the selection model</value></data>
   <data name="TouchFlatModel" xml:space="preserve"><value>Without the 4B model, the color is only laid over the photo as you paint it.</value></data>
   <data name="TouchFlatGpu" xml:space="preserve"><value>Without a graphics card, the color is only laid over the photo as you paint it.</value></data>
+  <data name="RedrawOffGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
+  <data name="RedrawOffModel" xml:space="preserve"><value>Needs the 4B model.</value></data>
+  <data name="RedrawOffSignal" xml:space="preserve"><value>Blurred needs the signal for blurry prints, which is missing from res\signals.</value></data>
+  <data name="RedrawOffDrawn" xml:space="preserve"><value>Blurred is off: the whole photo is drawn with it already.</value></data>
   <data name="TouchFlatSignal" xml:space="preserve"><value>The color is only laid over the photo as you paint it: the color strokes file is missing from res\signals.</value></data>
   <data name="TouchBrushText.Text" xml:space="preserve"><value>Brush</value></data>
   <data name="TouchBrushButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brush</value></data>
