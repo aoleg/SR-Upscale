@@ -158,6 +158,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RenderViewer()
     {
+        if (m_renderer && !m_renderer->RoomForFrame()) return; // the request stays: asked again with the framework's next frame
         TimeMove(MoveTime::Frame);
         auto const begun = std::chrono::steady_clock::now();
         Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
