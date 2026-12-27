@@ -7,12 +7,14 @@
 #include <vector>
 
 #include "touch.h"
+#include "touch_chroma.h"
 
 namespace srup {
 
 struct TouchSliders {
     TouchTones tones;
-    float warmth = 0, tint = 0;  // -100..100
+    float warmth = 0, tint = 0;          // all -100..100
+    float saturation = 0, vibrance = 0;
 };
 
 // Where a picture lies on the one that was measured: that one goes from 0 to 1 in both directions. It may reach beyond.
@@ -35,10 +37,11 @@ private:
     friend class TouchMove;
     TouchTones tones_;
     TouchCurve curve_;
-    bool curved_ = false, colored_ = false;
+    bool curved_ = false, tinted_ = false, scaled_ = false;
     std::vector<Step> there_, back_, gain_;
     float steep_from_ = 0, steep_to_ = 0;  // the steps of there_ between which only the curve itself is right
     float to_a_ = 0, to_b_ = 0;  // Warmth and Tint
+    TouchChroma chroma_;         // Saturation and Vibrance
     std::shared_ptr<const TouchSurroundings> around_;
     int w_ = 0, h_ = 0;              // the reduced plane
     double across_ = 1, down_ = 1;  // how many of its cells the picture measured has: the last ones may be parts of one
@@ -49,7 +52,7 @@ public:
     // nullptr: none. `laid`: the colors of the picture were laid on its light, whatever that is (srup_paint_apply), after the tones: a* and b* stay
     // while the light changes. Else they are the photo's own and follow the light.
     TouchMove(const TouchPosition* was, const TouchPosition* now, bool laid);
-    bool nothing() const { return !tones_ && !undo_ && !lay_; }
+    bool nothing() const { return !tones_ && !undo_ && !lay_ && !scales_; }
 
     // `rgb`: interleaved linear light, 1 = white, `stride` pixels from one row to the next, 0: w. `at`: where it lies. `plain`: the same picture without
     // any sliders at the same pixels, packed, or nullptr: it says what the pixels do not say any more, that is what the position before has pushed
@@ -61,7 +64,9 @@ private:
     struct There;
     void four(float* rgb, const float* plain, const float* const around[4]) const;
     const TouchPosition *was_, *now_;
-    bool laid_, tones_, undo_, lay_;  // the tones are others; Warmth and Tint are to be taken away, and laid on
+    bool laid_, tones_;           // the tones are others
+    bool undo_, lay_;             // Warmth and Tint are to be taken away, and laid on,
+    bool scales_, pale_, strong_;  // and Saturation and Vibrance: one of the two; the one, the other
 };
 
 }  // namespace srup

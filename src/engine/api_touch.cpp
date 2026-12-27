@@ -135,8 +135,9 @@ srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_t
         srup_touch_colors_init(&c);
         t = read_struct(tones, t), c = read_struct(colors, c);
         if (!slider(c.warmth) || !slider(c.tint)) bad("srup_touch_position_create: warmth and tint go from -100 to 100");
+        if (!slider(c.saturation) || !slider(c.vibrance)) bad("srup_touch_position_create: saturation and vibrance go from -100 to 100");
         if (c.color || c.light) bad("srup_touch_position_create: color and light laid on by hand are no part of it");
-        const TouchSliders s{read_tones(t, "srup_touch_position_create"), c.warmth, c.tint};
+        const TouchSliders s{read_tones(t, "srup_touch_position_create"), c.warmth, c.tint, c.saturation, c.vibrance};
         *out = new srup_touch_position{TouchPosition(m->measure, s, s.tones.local() ? m->surroundings(s.tones) : nullptr)};
         return SRUP_OK;
     });

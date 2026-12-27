@@ -80,7 +80,10 @@ TouchPosition::TouchPosition(const TouchMeasure& m, const TouchSliders& s, std::
         none = 0;
     });
     to_a_ = (3.0f * s.warmth + 20.0f * s.tint) / 100.0f, to_b_ = 20.0f * s.warmth / 100.0f;
-    colored_ = s.warmth != 0.0f || s.tint != 0.0f;
+    tinted_ = s.warmth != 0.0f || s.tint != 0.0f;
+    chroma_ = TouchChroma(s.saturation, s.vibrance);
+    scaled_ = !chroma_.same();
+    if (scaled_) TouchGamut::get();  // here, not in the middle of a picture
     across_ = static_cast<double>(m.width) / m.cell, down_ = static_cast<double>(m.height) / m.cell;
 }
 
@@ -178,15 +181,15 @@ struct TouchMove::There {
 
 namespace {
 
-// CIELAB's f (cielab.h). The cube root: the bits of the number by three, then Halley's step: right to 1 in 10000, far less than a byte.
-inline V f_of(V v) {
-    const V x = most(v, 0.008f);
+// The cube root of a number that is not very small: its bits by three, then Halley's step: right to 1 in 10000, far less than a byte.
+inline V cube_root(V x) {
     const V bits = _mm_cvtepi32_ps(_mm_castps_si128(x.v));
-    V g = _mm_castsi128_ps(_mm_add_epi32(_mm_cvttps_epi32((bits * (1.0f / 3.0f)).v), _mm_set1_epi32(709921077)));
+    const V g = _mm_castsi128_ps(_mm_add_epi32(_mm_cvttps_epi32((bits * (1.0f / 3.0f)).v), _mm_set1_epi32(709921077)));
     const V cube = g * g * g;
-    g = g * (cube + x + x) / (cube + cube + x);
-    return pick(v > 0.008856f, g, 7.787f * v + 16.0f / 116.0f);
+    return g * (cube + x + x) / (cube + cube + x);
 }
+// CIELAB's f (cielab.h).
+inline V f_of(V v) { return pick(v > 0.008856f, cube_root(most(v, 0.008f)), 7.787f * v + 16.0f / 116.0f); }
 inline V light_of_f(V f) { return pick(f > 0.206893f, f * f * f, (f - 16.0f / 116.0f) * (1.0f / 7.787f)); }
 inline V lightness(V light) { return 116.0f * f_of(light) - 16.0f; }
 
@@ -212,14 +215,97 @@ struct Lab {
     }
 };
 
+// Saturation and Vibrance (touch_chroma.h) on four colors.
+struct Chroma {
+    const TouchChroma& s;
+    V l, chroma, more, dark;  // dark: the share that nearly black colors get of what makes them stronger
+    V ca, cb;                 // the hue
+    V gray;                   // too little of a color to have one
+    Chroma(const TouchChroma& sliders, const Lab& p) : s(sliders), l(116.0f * p.f - 16.0f), chroma(root(p.a * p.a + p.b * p.b)) {
+        const V one = 1.0f / most(chroma, 1e-6f);
+        ca = p.a * one, cb = p.b * one, gray = chroma < 0.01f;
+        constexpr float kNone = 0.70710678f;
+        more = s.more > 0.0f ? s.more * (1.0f - 0.5f * fade((ca * 0.57357644f + cb * 0.81915204f - kNone) * (1.0f / (1.0f - kNone)))) : V(0.0f);
+        dark = fade(l * (1.0f / 12.0f));
+    }
+    // How many times stronger the sliders ask a color of this chroma to be, and by how much that falls as it gets stronger, both as logarithms.
+    V asked(V c, V& falls) const {
+        V k = s.gain, to = c * k;
+        falls = 0.0f;
+        if (s.more > 0.0f) {
+            const V v = to * to * (1.0f / 900.0f) + 1.0f;
+            k = k * (1.0f + more / v), falls = 2.0f * (v - 1.0f) * more / (v * (v + more));
+        }
+        if (s.less > 0.0f) {
+            const V v = to * to * (1.0f / 1600.0f), left = 1.0f + (1.0f - s.less) * v;
+            k = k * left / (1.0f + v), falls = 2.0f * s.less * v / ((1.0f + v) * left);
+        }
+        return k;
+    }
+    // The strongest that sRGB shows (TouchGamut::most).
+    V end() const {
+        const V j = least(most(l, 0.0f), 100.0f) * ((TouchGamut::kLights - 1) / 100.0f), u = cb / most(size(ca) + size(cb), 1e-6f);
+        const V turn = pick(ca < 0.0f, 2.0f - u, pick(cb < 0.0f, 4.0f + u, u)) * static_cast<float>(TouchGamut::kHues / 4);
+        const __m128i j0 = _mm_cvttps_epi32(least(j, TouchGamut::kLights - 2.0f).v), i0 = _mm_cvttps_epi32(least(turn, TouchGamut::kHues - 1.0f).v);
+        const V v = j - V(_mm_cvtepi32_ps(j0)), w = turn - V(_mm_cvtepi32_ps(i0));
+        alignas(16) int32_t row[4], column[4];
+        _mm_store_si128(reinterpret_cast<__m128i*>(row), j0), _mm_store_si128(reinterpret_cast<__m128i*>(column), i0);
+        __m128 at[4];
+        for (int k = 0; k < 4; ++k) {
+            const float* p = TouchGamut::get().table() + static_cast<size_t>(row[k]) * (TouchGamut::kHues + 1) + column[k];
+            at[k] = _mm_loadh_pi(_mm_loadl_pi(_mm_setzero_ps(), reinterpret_cast<const __m64*>(p)), reinterpret_cast<const __m64*>(p + TouchGamut::kHues + 1));
+        }
+        _MM_TRANSPOSE4_PS(at[0], at[1], at[2], at[3]);
+        const V up = V(at[0]) + w * (V(at[1]) - V(at[0])), down = V(at[2]) + w * (V(at[3]) - V(at[2]));
+        return pick((l > 0.0f) & (l < 100.0f), up + v * (down - up), 0.0f);
+    }
+    // What a* and b* are to be multiplied by.
+    V lay() const {
+        V falls, k = asked(chroma, falls);
+        const V up = k > 1.0f;
+        if (any(up)) {
+            const V held = 1.0f + dark * (k - 1.0f), x = least(chroma / most(end(), 1e-3f), 1.0f), cube = x * x * x;
+            k = pick(up, 1.0f / cube_root(cube + (1.0f - cube) / (held * held * held)), k);
+        }
+        return pick(gray, std::min(s.gain, 1.0f), k);
+    }
+    // The same to take them away again; `apart`: how many times farther from each other two colors are then.
+    V take(V& apart) const {
+        constexpr float kLeast = 0.05f;  // of what is left at less than this nothing can be told
+        V c = chroma, by = 1.0f;
+        V cube = 1.0f;
+        if (s.gain * (1.0f + s.more) > 1.0f) {
+            const V x = least(chroma / most(end(), 1e-3f), 1.0f);
+            cube = x * x * x;
+        }
+        for (int step = 0; step < 2; ++step) {  // Newton's, on the logarithms
+            V falls;
+            const V k = most(asked(c, falls), kLeast), up = k > 1.0f;
+            const V held = 1.0f + dark * (k - 1.0f), own = held * held * held * (1.0f - cube), all = own + cube;
+            const V to = chroma * pick(up, 1.0f / cube_root(all), 1.0f / k);
+            const V rest = 1.0f - falls * pick(up, own / all * dark * k / held, 1.0f);
+            apart = pick(up, 1.0f + (held * held * held - 1.0f) * cube / all, 1.0f) / rest;
+            c = most(c + (to - c) / rest, 0.25f * c);
+        }
+        by = pick(gray, 1.0f / std::clamp(s.gain, kLeast, 1.0f), c / most(chroma, 1e-6f));
+        apart = apart * by;
+        return by;
+    }
+};
+
 }  // namespace
 
 TouchMove::TouchMove(const TouchPosition* was, const TouchPosition* now, bool laid) : was_(was), now_(now), laid_(laid) {
     const auto tones = [](const TouchPosition* p) { return p ? p->tones_ : TouchTones(); };
     const TouchTones a = tones(was), b = tones(now);
     tones_ = a.auto_levels != b.auto_levels || a.brightness != b.brightness || a.contrast != b.contrast || a.highlights != b.highlights || a.shadows != b.shadows;
-    undo_ = was && was->colored_, lay_ = now && now->colored_;
-    if (!tones_ && undo_ && lay_ && was->to_a_ == now->to_a_ && was->to_b_ == now->to_b_) undo_ = lay_ = false;
+    // Warmth and Tint come after Saturation and Vibrance, and these after the tones: what stays before all that is another need not be touched.
+    pale_ = was && was->scaled_, strong_ = now && now->scaled_;
+    if (!tones_ && pale_ && strong_ && was->chroma_.gain == now->chroma_.gain && was->chroma_.more == now->chroma_.more && was->chroma_.less == now->chroma_.less)
+        pale_ = strong_ = false;
+    scales_ = pale_ || strong_;
+    undo_ = was && was->tinted_, lay_ = now && now->tinted_;
+    if (!tones_ && !scales_ && undo_ && lay_ && was->to_a_ == now->to_a_ && was->to_b_ == now->to_b_) undo_ = lay_ = false;
 }
 
 // `around`: at these pixels, for the position before and for the one now, the two numbers that make a pixel's surroundings; nullptr: no Highlights
@@ -228,13 +314,26 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
     Rgb c = load(px);
     V y = c.light();
 
-    // Saturation and Vibrance: they come before Warmth and Tint, so they are taken away after these here, ...
+    // Saturation and Vibrance come before Warmth and Tint: they are taken away after these, and laid on before them.
+    const bool off = undo_ || pale_, on = strong_ || lay_;
+    V faint = 0.0f;  // where they have left too little of a color to tell what it was
     const auto uncolor = [&](Lab& p) {
-        const V share = p.share();
-        p.a = p.a - share * was_->to_a_, p.b = p.b - share * was_->to_b_;
+        if (undo_) {
+            const V share = p.share();
+            p.a = p.a - share * was_->to_a_, p.b = p.b - share * was_->to_b_;
+        }
+        if (!pale_) return;
+        V apart, by = Chroma(was_->chroma_, p).take(apart);
+        if (plain) faint = fade((apart - 2.0f) * (1.0f / 3.0f));
+        else by = least(by, 4.0f);
+        p.a = p.a * by, p.b = p.b * by;
     };
-    // ... and laid on before them here.
     const auto color = [&](Lab& p) {
+        if (strong_) {
+            const V by = Chroma(now_->chroma_, p).lay();
+            p.a = p.a * by, p.b = p.b * by;
+        }
+        if (!lay_) return;
         const V share = p.share();
         p.a = p.a + share * now_->to_a_, p.b = p.b + share * now_->to_b_;
     };
@@ -248,23 +347,20 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
         if (undo_ || laid_) lost = most(lost, fade(1.0f - least(least(c.r, c.g), c.b) * (1.0f / 0.0009f)));
     }
 
-    if (!tones_ && !any(lost > 0.0f)) {
-        Lab p(c, y);
-        if (undo_) uncolor(p);
-        if (lay_) color(p);
-        store(p.rgb(y), px);
-        return;
+    Lab lab{};
+    if (laid_ || off || !tones_) {
+        lab = Lab(c, y);
+        if (off) uncolor(lab);
+        if (!tones_ && !any(most(lost, faint) > 0.0f)) {
+            if (on) color(lab);
+            store(lab.rgb(y), px);
+            return;
+        }
+        if (!laid_ && off) c = lab.rgb(y);
     }
-
     Rgb seen{};  // the picture without any sliders
     V seen_y = 0.0f;
     if (plain) seen = load(plain), seen_y = seen.light();
-    Lab lab{};
-    if (laid_ || undo_) {
-        lab = Lab(c, y);
-        if (undo_) uncolor(lab);
-        if (!laid_) c = lab.rgb(y);
-    }
 
     // Back to the photo's light.
     V before = y, apart = 1.0f;
@@ -285,7 +381,7 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
     }
     if (plain) lost = most(lost, fade((apart - 2.0f) * (1.0f / 3.0f)));  // where one step of a byte was several
     // And forward from there.
-    const bool some = plain && any(lost > 0.0f);
+    const bool some = plain && any(lost > 0.0f), paler = plain && any(faint > 0.0f);
     if (some && laid_) before = before + lost * (seen_y - before);
     const auto forward = [&](V light) {
         if (!now_ || !(now_->curved_ || around[2])) return light;
@@ -298,12 +394,13 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
 
     if (laid_) {
         const V after = forward(before);
-        if (some) {
+        if (some || paler) {
             const Lab s(seen, seen_y);
-            lab.a = lab.a + lost * (s.a - lab.a), lab.b = lab.b + lost * (s.b - lab.b);
+            const V share = most(lost, faint);
+            lab.a = lab.a + share * (s.a - lab.a), lab.b = lab.b + share * (s.b - lab.b);
         }
         lab.f = f_of(after);
-        if (lay_) color(lab);
+        if (on) color(lab);
         store(lab.rgb(after), px);
         return;
     }
@@ -317,8 +414,10 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
         back = least(back, least(most(half + root(half * half + k * most(c.top() - y, 0.0f)), kMost), 4.0f * kMost));
     }
     V flat = c.gray();
-    if (some) {
-        c = mix(spread(c, y, 1.0f / back, before), seen, lost);
+    if (some || paler) {
+        c = spread(c, y, 1.0f / back, before);
+        if (paler) c = mix(c, spread(seen, seen_y, least((most(before, 0.0f) + kFloor) / (most(seen_y, 0.0f) + kFloor), 4.0f), before), faint);
+        if (some) c = mix(c, seen, lost);
         y = before = c.light();
         back = 1.0f;
         flat = c.gray();
@@ -328,7 +427,7 @@ void TouchMove::four(float* px, const float* plain, const float* const around[4]
     if (any(by > kMost)) by = least(by, limit(before + (c.top() - y) / back));
     c = spread(c, y, by / back, after);
     c = {pick(flat, after, c.r), pick(flat, after, c.g), pick(flat, after, c.b)};
-    if (lay_) {
+    if (on) {
         Lab p(c, after);
         color(p);
         c = p.rgb(after);
@@ -380,7 +479,7 @@ struct TouchMove::Around {
 
 void TouchMove::apply(float* rgb, int stride, int w, int h, const TouchArea& at, const float* plain) const {
     if (nothing() || w <= 0 || h <= 0) return;
-    const bool needed = tones_ || (undo_ && plain);
+    const bool needed = tones_ || ((undo_ || pale_) && plain);
     Around was(needed ? was_ : nullptr, at, w), now(needed ? now_ : nullptr, at, w);
     for (int y = 0; y < h; ++y) {
         const double middle = at.y + (y + 0.5) * at.h / h;

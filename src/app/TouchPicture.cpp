@@ -84,6 +84,8 @@ namespace srup_app
         api.srup_touch_colors_init(&c);
         c.warmth = float(sliders.warmth);
         c.tint = float(sliders.tint);
+        c.saturation = float(sliders.saturation);
+        c.vibrance = float(sliders.vibrance);
         auto position = std::make_shared<SliderPosition>();
         position->sliders = sliders;
         srup_touch_position* made = nullptr;

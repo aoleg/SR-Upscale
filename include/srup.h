@@ -1197,9 +1197,9 @@ SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* 
    made with one position of them, or without any, as it is with another. From a picture without any the result is that of the two
    functions above, but for less than one step of 8 bits. From one position to another it is as near as the pixels allow.
 
-   One position: the tones and, of `colors`, warmth and tint, which has no color and no light then. x, y, full_width and full_height do not
-   count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0. The measure is not needed afterwards. Any
-   number of calls may use a position at once. */
+   One position: the tones and, of `colors`, saturation, vibrance, warmth and tint, which has no color and no light then. x, y, full_width and
+   full_height do not count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0, and some 50 once in a process
+   for saturation or vibrance. The measure is not needed afterwards. Any number of calls may use a position at once. */
 typedef struct srup_touch_position srup_touch_position;
 SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors,
                                                 srup_touch_position** out);
