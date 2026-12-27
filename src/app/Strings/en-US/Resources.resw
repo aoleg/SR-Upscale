@@ -587,6 +587,11 @@
   <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the job; the part made so far is kept</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
+  <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
+  <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
+  <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
+  <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
+  <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
