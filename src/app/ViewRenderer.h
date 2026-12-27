@@ -86,8 +86,6 @@ namespace srup_app
             if (!held) m_prepare = false;
         }
         void Portion(double ms) { m_portion = ms; } // for tests
-        // Whether the screen has room for another frame. If not, Render would hold the thread until it has: one asks again a little later.
-        bool RoomForFrame();
         // The next frame as it is on screen, for tests.
         void Shoot(HostImage* into) { m_shot = into; }
         void Budget(size_t bytes) { m_budget = bytes; } // also for tests
@@ -244,9 +242,6 @@ namespace srup_app
         bool m_rest = false, m_more = false;
         double m_portion = 5, m_portionFrom = 0; // ms
         HostImage* m_shot = nullptr;
-        winrt::handle m_room; // the swap chain's: signaled as often as it has room for a frame; none where Windows does not tell it
-        bool m_hasRoom = false;
-        UINT m_chainFlags = 0;
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;
         size_t m_cacheBytes = 0, m_budget = 256ull << 20; // on the graphics card: more than that is only what is in view

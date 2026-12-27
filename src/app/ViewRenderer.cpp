@@ -16,7 +16,6 @@ namespace srup_app
         constexpr uint64_t kSourceLayer = uint64_t(ViewLayer::Before), kAfterSourceLayer = uint64_t(ViewLayer::StandIn), kAfterLayer = uint64_t(ViewLayer::After);
         constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
         constexpr int32_t kRows = 64;    // of a tile that a thread paints at a time
-        constexpr UINT kFrames = 2, kBuffers = kFrames + 1; // that wait for the screen, and with the one on it
         constexpr int32_t kLaterRows = 176; // of a tile that can wait: a millisecond or less for all threads
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
@@ -103,9 +102,6 @@ namespace srup_app
         if (m_ctx) m_ctx->SetTarget(nullptr);
         m_ctx = nullptr;
         m_swapChain = nullptr;
-        m_room.close();
-        m_hasRoom = false;
-        m_chainFlags = 0;
         m_d2d = nullptr;
         m_factory = nullptr;
         m_d3d = nullptr;
@@ -148,22 +144,11 @@ namespace srup_app
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = 1;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED; // each frame is cleared opaque first (SetBackground)
         desc.Scaling = DXGI_SCALING_STRETCH;
-        // Present would hold the thread for as long as the screen is behind, and it is while the model has the graphics card: the clicks would wait with it.
-        desc.Flags = m_chainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-        desc.BufferCount = kBuffers;
-        bool const tells = SUCCEEDED(factory->CreateSwapChainForComposition(m_d3d.get(), &desc, nullptr, m_swapChain.put()));
-        if (auto const chain = tells ? m_swapChain.try_as<IDXGISwapChain2>() : nullptr; chain && SUCCEEDED(chain->SetMaximumFrameLatency(kFrames)))
-            m_room.attach(chain->GetFrameLatencyWaitableObject());
-        if (!m_room) // as before then
-        {
-            m_swapChain = nullptr;
-            desc.Flags = m_chainFlags = 0;
-            desc.BufferCount = 2;
-            if (FAILED(factory->CreateSwapChainForComposition(m_d3d.get(), &desc, nullptr, m_swapChain.put()))) return;
-        }
+        if (FAILED(factory->CreateSwapChainForComposition(m_d3d.get(), &desc, nullptr, m_swapChain.put()))) return;
         if (auto native = m_panel.try_as<ISwapChainPanelNative>()) native->SetSwapChain(m_swapChain.get());
         CreateTarget();
     }
@@ -183,12 +168,6 @@ namespace srup_app
         }
     }
 
-    bool ViewRenderer::RoomForFrame()
-    {
-        if (!m_room) return true;
-        return m_hasRoom = m_hasRoom || WaitForSingleObject(m_room.get(), 0) != WAIT_TIMEOUT;
-    }
-
     void ViewRenderer::Resize(uint32_t width, uint32_t height, float scaleX, float scaleY)
     {
         width = std::max(1u, width);
@@ -201,7 +180,7 @@ namespace srup_app
         if (!m_swapChain) return; // created on the first render
         m_ctx->SetTarget(nullptr);
         m_target = nullptr;
-        if (FAILED(m_swapChain->ResizeBuffers(0, m_width, m_height, DXGI_FORMAT_UNKNOWN, m_chainFlags)))
+        if (FAILED(m_swapChain->ResizeBuffers(2, m_width, m_height, DXGI_FORMAT_UNKNOWN, 0)))
         {
             ReleaseDevice();
             return;
@@ -969,12 +948,7 @@ namespace srup_app
             while (m_pass->Took(m_stats.cardMs)) m_cardPace.CardTook(m_stats.cardMs);
         HRESULT hr = m_ctx->EndDraw();
         if (HostImage* const shot = std::exchange(m_shot, nullptr); shot && (FAILED(hr) || !ReadTarget(*shot))) *shot = {};
-        if (SUCCEEDED(hr))
-        {
-            RoomForFrame(); // (each frame takes one of the places)
-            hr = m_swapChain->Present(1, 0);
-            m_hasRoom = false;
-        }
+        if (SUCCEEDED(hr)) hr = m_swapChain->Present(1, 0);
         bool presented = true;
         if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
         {
