@@ -53,6 +53,27 @@ namespace srup_app
             }
             return {};
         }
+
+        // Whether nothing else could be drawn after this either.
+        bool EndsAll(EngineError const& e)
+        {
+            return e.Cancelled() || e.noModel || e.status == SRUP_E_DEVICE_LOST || e.status == SRUP_E_DEVICE_OUT_OF_MEMORY || e.status == SRUP_E_HOST_OUT_OF_MEMORY;
+        }
+    }
+
+    RedrawKey KeyOf(EngineJob const& job, Redrawer::Place const& place, std::wstring const& settings, Redrawer::Signal const& signal)
+    {
+        std::wstring made = settings;
+        if (StepsOf(place.method).signal)
+        {
+            std::string const id = signal.info.id;
+            made += L"|signal " + std::wstring(id.begin(), id.end()) + L"," + std::to_wstring(signal.info.recipe_version) + L"," + signal.file + L"," + signal.officialVae +
+                    (signal.grey ? L",grey" : L"");
+        }
+        EngineApi const& api = job.Api();
+        srup_image const* const image = job.Image().get();
+        return KeyOf(api.srup_image_rgb8(image), {uint32_t(api.srup_image_width(image)), uint32_t(api.srup_image_height(image))}, place.cut, place.method, job.Grid().scale,
+                     place.plain, made);
     }
 
     struct Redrawer::Work
@@ -63,6 +84,8 @@ namespace srup_app
         int32_t scale = 0;
         size_t next = 0, left = 0;            // UI thread: the place to begin with, and how many are not there yet
         size_t underWay = 0;
+        std::vector<size_t> failed;
+        EngineError reason; // of the first of them
         std::map<Task const*, uint64_t> runs; // UI thread: the requests on the engine
         std::atomic<bool> stopped{false};
     };
@@ -134,7 +157,7 @@ namespace srup_app
         work->runs.clear();
         if (m_work == work) m_work = nullptr;
         // Posted, so that nobody is told in the middle of a call of his own.
-        if (work->callbacks.done) m_post([done = std::move(work->callbacks.done), error] { done(error); });
+        if (work->callbacks.done) m_post([done = std::move(work->callbacks.done), error, failed = std::move(work->failed)] { done(error, failed); });
         work->callbacks = {};
     }
 
@@ -162,10 +185,10 @@ namespace srup_app
                 error = NoMemory();
             }
             // `this` is asked for only while the request is not over: its destructor ends it, on the thread that this runs on.
-            post([this, work, error, then] {
+            post([this, work, task, error, then] {
                 if (work->stopped) return;
                 if (error.Ok()) then();
-                else Finish(work, error);
+                else Failed(work, task, error);
             });
         });
     }
@@ -185,7 +208,7 @@ namespace srup_app
                 return CaptureError(api, SRUP_E_INVALID_ARGUMENT);
             if (!task->plain)
             {
-                task->key = KeyOf(rgb, size, place.cut, place.method, work->scale, place.plain, work->request.settings);
+                task->key = KeyOf(job, place, work->request.settings, work->request.signal);
                 if (task->known = store->Find(task->key); task->known) return {};
                 task->made = std::make_shared<RedrawnCut>();
             }
@@ -217,7 +240,7 @@ namespace srup_app
                 work->runs.erase(task.get());
                 EngineError error = e;
                 if (e.Ok() && !(fields && fields->drawn)) error.status = SRUP_E_INVALID_ARGUMENT; // not a signal that draws photos
-                if (!error.Ok()) return Finish(work, error);
+                if (!error.Ok()) return Failed(work, task, error);
                 task->picture = fields->drawn;
                 task->gentle = fields->gentle;
                 Draw(work, task);
@@ -242,7 +265,7 @@ namespace srup_app
             callbacks.done = [this, work, task](EngineError const& e) {
                 if (work->stopped) return;
                 work->runs.erase(task.get());
-                if (!e.Ok()) return Finish(work, e);
+                if (!e.Ok()) return Failed(work, task, e);
                 OnWorker(work, task, [store = m_store, work, task]() -> EngineError {
                     std::shared_ptr<EngineJob> const job = std::exchange(task->job, nullptr);
                     EngineApi const& api = job->Api();
@@ -279,11 +302,23 @@ namespace srup_app
     void Redrawer::Drawn(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task)
     {
         RedrawnCutPtr const cut = task->known ? task->known : RedrawnCutPtr(task->made);
-        --work->underWay;
-        --work->left;
         if (auto const told = work->callbacks.cut) told(task->place, cut); // it may start another request, or end this one
-        if (work->stopped) return;
-        if (work->left == 0) return Finish(work, {});
+        if (!work->stopped) Ended(work);
+    }
+
+    void Redrawer::Failed(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task, EngineError const& error)
+    {
+        if (EndsAll(error)) return Finish(work, error);
+        if (work->failed.empty()) work->reason = error;
+        work->failed.push_back(task->place);
+        Ended(work);
+    }
+
+    // One place is done with.
+    void Redrawer::Ended(std::shared_ptr<Work> const& work)
+    {
+        --work->underWay;
+        if (--work->left == 0) return Finish(work, work->reason);
         if (work->next < work->request.places.size()) Next(work);
     }
 }
