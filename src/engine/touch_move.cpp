@@ -133,8 +133,8 @@ TouchNumbers TouchMove::numbers() const {
         std::copy(std::begin(all), std::end(all), to);
     };
     end_of(was_, n.was), end_of(now_, n.now);
-    const bool steps[] = {laid_, tones_, undo_, lay_, pale_, strong_};
-    for (int i = 0; i < 6; ++i) n.steps[i] = steps[i] ? 1.0f : 0.0f;
+    const bool steps[] = {laid_, tones_, undo_, lay_, was_ && was_->scaled_, now_ && now_->scaled_, scales_};
+    for (int i = 0; i < 7; ++i) n.steps[i] = steps[i] ? 1.0f : 0.0f;
     if (was_ && was_->curved_) n.back = was_->back_.data(), n.back_count = static_cast<int>(was_->back_.size());
     return n;
 }

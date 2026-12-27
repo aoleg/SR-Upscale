@@ -1239,7 +1239,8 @@ typedef struct srup_touch_numbers {
                                6 high L*, 7 the slope at the low one; 8 to 10 where these go, 11 the slope at the middle and 12 at the high one; 13 the
                                stops of highlights, 14 of shadows, 15 one of the two is not 0; 16 what is added to a* and 17 to b*; 20 the gain of all
                                colors, 21 more for pale ones, 22 less for strong ones; the others 0 */
-    float steps[8];         /* 1 or 0: 0 laid, 1 the tones are others, 2 a* and b* are taken away, 3 added, 4 colors made weaker, 5 stronger; the others 0 */
+    float steps[8];         /* 1 or 0: 0 laid, 1 the tones are others, 2 a* and b* are taken away, 3 added, 4 colors made weaker, 5 stronger, 6 these two are not
+                               the same: else they are left out, but where a picture without sliders is given; 7: 0 */
     int32_t back_count;
     const float* back;      /* the way back along the curve of `was`, back_count times 4: the light there was, how much more at the next, how much farther
                                apart two pixels were, how much more at the next; at place i for the light that is now (i / 1024)^2. NULL: there is no curve */

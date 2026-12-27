@@ -81,7 +81,7 @@ namespace srup_app
         return CaptureError(api, api.srup_touch_tones_apply(&light, &t, rgb, w, h));
     }
 
-    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough)
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough, bool later)
     {
         error = {};
         if (sliders == ToneSliders{}) return nullptr;
@@ -96,7 +96,7 @@ namespace srup_app
         position->sliders = sliders;
         position->rough = rough && (sliders.highlights != 0 || sliders.shadows != 0);
         srup_touch_position* made = nullptr;
-        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, rough ? 1 : 0, &made));
+        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, (rough ? 1 : 0) | (later ? 2 : 0), &made));
         if (!error.Ok()) return nullptr;
         position->ready = {made, [destroy = api.srup_touch_position_destroy](srup_touch_position const* p) { destroy(const_cast<srup_touch_position*>(p)); }};
         return position;
@@ -111,6 +111,15 @@ namespace srup_app
             o.x = at.x, o.y = at.y, o.w = at.w, o.h = at.h;
             o.plain = plain;
             return api.srup_touch_move(was, now, &o, rgb, w, h) == SRUP_OK;
+        };
+    }
+
+    MoveNumbers NumbersOf(EngineApi const& api)
+    {
+        return [&api](srup_touch_position const* was, srup_touch_position const* now, bool laid, srup_touch_numbers& out) {
+            out = {};
+            out.size = sizeof(out);
+            return api.srup_touch_move_numbers(was, now, laid ? 1 : 0, &out) == SRUP_OK;
         };
     }
 
