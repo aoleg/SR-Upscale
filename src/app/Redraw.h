@@ -101,8 +101,8 @@ namespace srup_app
     // fine detail, the picture without its blur of 1.5 pixels, once both are brought back to the size of the photo: there 9 of 10 faces of a
     // blurred photo are under this limit, and 1 of 200 others. At 2x and 4x the two are much closer together.
     inline constexpr double kSoftDetail = 0.86; // of the plain tile's
-    // How strong it is in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts.
-    double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight = nullptr);
+    // How strong it is in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts; nullptr: all alike.
+    double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight);
     inline bool CanBeSoft(RedrawMethod method) { return method == RedrawMethod::Faithful; }
 
     // ---- what is kept ----------------------------------------------------------------------------------------------
