@@ -273,6 +273,24 @@ namespace srup_app
         return it == m_photos.end() ? nullptr : by < 0 ? it->second.NextUndo() : it->second.NextRedo();
     }
 
+    uint64_t EditSteps::Last() const
+    {
+        auto const it = m_photos.find(m_photo);
+        Step const* const last = it == m_photos.end() ? nullptr : it->second.NextUndo();
+        return last ? last->number : 0;
+    }
+
+    bool EditSteps::OtherSince(uint64_t last, SettingsStep const& now) const
+    {
+        if (!m_undo) return false;
+        if (!(now == m_settled)) return true;
+        auto const only_tones = [](TouchUp const& a, TouchUp const& b) { return a.actions.size() == b.actions.size() && SameFirst(a.actions, b.actions, a.actions.size()); };
+        if (m_moves && !(m_moves->from == m_moves->to)) return only_tones(m_moves->from, m_moves->to);
+        auto const it = m_photos.find(m_photo);
+        Step const* const step = it == m_photos.end() ? nullptr : it->second.NextUndo();
+        return step && step->number > last && (step->settings || only_tones(step->touchFrom, step->touchTo));
+    }
+
     void EditSteps::Took(int by, SettingsStep const& now)
     {
         if (auto const it = m_photos.find(m_photo); it != m_photos.end()) by < 0 ? it->second.Undo() : it->second.Redo();

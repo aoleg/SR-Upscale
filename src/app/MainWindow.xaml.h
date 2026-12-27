@@ -1079,6 +1079,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::EngineError error;
         };
         std::vector<FillAnswer> m_fillAnswers; // that came during a stroke
+        uint64_t m_heldMoved = 0;              // when the slider for the strength moved with Hold while a click waited, in GetTickCount64
         struct FillPress
         {
             uint64_t ms = 0, item = 0;

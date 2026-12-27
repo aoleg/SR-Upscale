@@ -236,6 +236,7 @@ namespace srup_app
             bool settings = false; // a change of the settings: from, to; else of the touch-up
             TouchUp touchFrom, touchTo;
             S from{}, to{};
+            uint64_t number = 0; // a later one has a higher one
         };
 
         // Both do nothing when the two are equal. Else what was undone is gone, and with more than kMost steps the oldest.
@@ -281,11 +282,13 @@ namespace srup_app
         void Push(Step s)
         {
             m_steps.resize(m_at);
+            s.number = ++m_number;
             m_steps.push_back(std::move(s));
             if (m_steps.size() > kMost) m_steps.erase(m_steps.begin());
             m_at = m_steps.size();
         }
         std::vector<Step> m_steps;
         size_t m_at = 0; // how many of them are done
+        uint64_t m_number = 0;
     };
 }

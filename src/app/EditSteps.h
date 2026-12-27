@@ -89,6 +89,12 @@ namespace srup_app
         Step const* Look(int by, SettingsStep const& now);
         void Took(int by, SettingsStep const& now); // `now`: the settings as they could be set
 
+        // For what is done while a click of Fill waits (FillClicks.h). The number of the last step that is done; 0: none.
+        uint64_t Last() const;
+        // Whether the step to take back came after that one and is of no stroke or fill: a slider for the whole photo, or a setting.
+        bool OtherSince(uint64_t last, SettingsStep const& now) const;
+        bool IsMoving(StepName slider) const { return m_moves && m_moves->slider == slider; }
+
     private:
         struct Moving
         {

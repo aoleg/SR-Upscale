@@ -64,13 +64,13 @@ namespace winrt::SRUpscale::implementation
         m_fillPress = press;
         if (twice) return;
         SyncFill();
-        SettleMoving(); // its step comes before this one
+        SettleSteps();  // these come before this one
         StopPreview();  // it would keep the card until its next tile is there, and with this fill the tile is of no use
         PixelSize const size{m_image->Width(), m_image->Height()};
         TouchPoint point = TouchPointAt(place, at);
         point.x = std::clamp(point.x, 0, int32_t(4 * size.w) - 1); // the right and the bottom edge belong to the last pixel
         point.y = std::clamp(point.y, 0, int32_t(4 * size.h) - 1);
-        FillClick const& click = m_fills.Add({m_current, m_image, size, point, values.color, values.strength, values.area}, TouchSeen().actions);
+        FillClick const& click = m_fills.Add({m_current, m_image, size, point, values.color, values.strength, values.area}, TouchSeen().actions, m_steps.Last());
         TouchNote("a click of Fill");
         FindObject(click);
         UpdateToolPointer();

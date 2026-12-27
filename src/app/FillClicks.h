@@ -58,8 +58,8 @@ namespace srup_app
         using Actions = std::vector<TouchActionPtr>;
         explicit FillClicks(FillsFound const& found) : m_found(found) {}
 
-        // `now`: what the photo has. The click gets its number.
-        FillClick const& Add(FillClick click, Actions const& now);
+        // `now`: what the photo has. The click gets its number. step: the last one in the history (EditSteps::Last) before this is done.
+        FillClick const& Add(FillClick click, Actions const& now, uint64_t step);
         bool Any() const { return !m_done.empty(); }
         std::shared_ptr<ImagePyramid const> Photo() const { return m_done.empty() ? nullptr : Click(m_done.front())->photo; }
         FillClick* Waiting(uint64_t number); // nullptr: it was taken back. Good until the next call
@@ -69,13 +69,14 @@ namespace srup_app
         void Leave(uint64_t number);
 
         // What is done while one waits. false: it is no action.
-        bool Stroke(TouchAction stroke);
-        void Held(HeldChange change); // a strength behind a strength takes its place: the slider is on its way
+        bool Stroke(TouchAction stroke, uint64_t step);
+        void Held(HeldChange change, uint64_t step, bool drag); // drag: the slider for the strength is on its way, all its moves are one
 
         // What the photo is to have after any of these: all but the fills that still wait.
         Actions const& Now() const { return m_now; }
 
         StepName LastName() const; // of what TakeBack takes back
+        uint64_t LastStep() const; // the step before it
         void TakeBack();           // the last thing that was done, the clicks among them
         void Drop();
 
@@ -90,6 +91,7 @@ namespace srup_app
         {
             std::variant<Filled, TouchAction, HeldChange> what;
             bool nothing = false; // a change to what is so already. It may be one when the click before it finds nothing
+            uint64_t step = 0;
         };
         static FillClick const* Click(Did const& d) { return &std::get<Filled>(d.what).click; }
         bool Do(TouchUp& t, Did const& d) const; // false: nothing has changed

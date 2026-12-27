@@ -112,11 +112,11 @@ namespace srup_app
         std::erase_if(m_now, [](TouchActionPtr const& a) { return a->map == NotFound(); });
     }
 
-    FillClick const& FillClicks::Add(FillClick click, Actions const& now)
+    FillClick const& FillClicks::Add(FillClick click, Actions const& now, uint64_t step)
     {
         if (m_done.empty()) m_before.actions = now, m_item = click.item;
         click.number = ++m_clicks;
-        m_done.push_back({Filled{std::move(click), {}, false}, false});
+        m_done.push_back({Filled{std::move(click), {}, false}, false, step});
         Renew();
         return *Click(m_done.back());
     }
@@ -141,20 +141,24 @@ namespace srup_app
         Answer(number, {});
     }
 
-    bool FillClicks::Stroke(TouchAction stroke)
+    bool FillClicks::Stroke(TouchAction stroke, uint64_t step)
     {
         if (m_done.empty() || !MakeAction(stroke)) return false;
-        m_done.push_back({std::move(stroke), false});
+        m_done.push_back({std::move(stroke), false, step});
         Renew();
         return true;
     }
 
-    void FillClicks::Held(HeldChange change)
+    void FillClicks::Held(HeldChange change, uint64_t step, bool drag)
     {
         if (m_done.empty()) return;
-        if (HeldChange const* const last = std::get_if<HeldChange>(&m_done.back().what); last && last->strength && change.strength) m_done.pop_back();
+        if (HeldChange const* const last = std::get_if<HeldChange>(&m_done.back().what); drag && last && last->strength && change.strength)
+        {
+            step = m_done.back().step;
+            m_done.pop_back();
+        }
         TouchUp t = After(m_done.size());
-        Did d{std::move(change), false};
+        Did d{std::move(change), false, step};
         d.nothing = !Do(t, d);
         m_done.push_back(std::move(d));
         Renew();
@@ -173,6 +177,12 @@ namespace srup_app
         }
         HeldChange const& change = std::get<HeldChange>(last->what);
         return change.color ? StepName::HeldColor : change.strength ? StepName::HeldStrength : StepName::LastArea;
+    }
+
+    uint64_t FillClicks::LastStep() const
+    {
+        auto const last = std::find_if(m_done.rbegin(), m_done.rend(), [](Did const& d) { return !d.nothing; });
+        return last == m_done.rend() ? 0 : last->step;
     }
 
     void FillClicks::TakeBack()

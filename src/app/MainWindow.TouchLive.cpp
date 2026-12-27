@@ -355,7 +355,7 @@ namespace winrt::SRUpscale::implementation
         {
             s.style.points = thinned->points;
             if (!waits) next = WithAction(TouchSeen(), std::move(s.style));
-            else if (m_fills.Stroke(std::move(s.style))) next = TouchWithFills();
+            else if (m_steps.Settle(CurrentStep()); m_fills.Stroke(std::move(s.style), m_steps.Last())) next = TouchWithFills();
         }
         m_touchShow.StrokeEnds(); // it stays on top until it is drawn exactly
         TouchNote("a stroke has ended");

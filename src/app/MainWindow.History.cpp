@@ -85,9 +85,9 @@ namespace winrt::SRUpscale::implementation
         if (m_gesture.Taps()) DropStroke();            // a finger that rests on the photo fills nothing after this
         if (EditsOff() || m_settingsOpen) return;
         SettleMoving();
-        if (m_fills.Any()) // or a click that waits for its object, or what was done since
+        if (by > 0 && m_fills.Any()) return; // a click that waits is a new step already
+        if (m_fills.Any() && !m_steps.OtherSince(m_fills.LastStep(), CurrentStep())) // it, or a stroke and the like since
         {
-            if (by > 0) return; // the click is a new step already
             m_fills.TakeBack();
             if (!m_fills.Any()) RequestPreview(); // the click has stopped it
             UpdateToolPointer();
@@ -211,7 +211,11 @@ namespace winrt::SRUpscale::implementation
         std::optional<TouchUp> next;
         if (m_fills.Any())
         {
-            m_fills.Held(std::move(change));
+            bool const drag = moving && ((m_touchMoving && m_touchMoving->slider == StepName::HeldStrength) || m_steps.IsMoving(StepName::HeldStrength) ||
+                                         GetTickCount64() - m_heldMoved < 750); // (as long as its step would be open)
+            if (!drag) SettleSteps();
+            if (moving) m_heldMoved = GetTickCount64();
+            m_fills.Held(std::move(change), m_steps.Last(), drag);
             next = TouchWithFills();
         }
         else if (!change.area || m_fillsFound.Complete(change, m_current, now)) next = ChangeHeld(now, change);
