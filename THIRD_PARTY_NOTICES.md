@@ -499,6 +499,36 @@ Source: https://github.com/facebookresearch/sam2 , the model "SAM 2.1 (Segment A
 
 `selection-1.safetensors` holds this model's weights for Fill, a tool of Touch-up in the desktop application (made from the `model.safetensors` of the model's Hugging Face page, SHA-256 `48c14467e5cf9e51870511feb72c89688e82dd74523142c0538b663e193ac2a7`), changed by converting them to safetensors with other names, folding fixed linear steps into the weights beside them, storing the matrices in half precision and leaving out the parts for video. It is an optional download (Settings > Models), saved in `res\selection`, and not part of the release. The code that runs it (`src/engine/selection_net*`) is a new implementation in C++ and CUDA; no SAM 2 source code is included. The weights contain no pictures.
 
+## Sky-Segmentation-and-Post-processing (the network that finds the sky)
+
+Source: https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing , the model `skysegsmall_sim-opt-fp16` (`skysegsmall_sim-opt-fp16.bin`, SHA-256 `ff1e18f71dc0a0cf8a56b634c59f68d296deffd015cbed27a6d5e302f991faf2`), a small U2-Net. Copyright (c) 2021 xiongzhu666; licensed under the MIT License, reproduced below.
+
+`sky-1.safetensors` holds this model's weights for Fill, a tool of Touch-up in the desktop application, changed by converting them to safetensors with other names and in another order, and folding the last convolution into the ones before it. The code that runs it (`src/engine/sky_net*`) is a new implementation in C++ and CUDA; no source code of the project is included. The weights contain no pictures.
+
+```
+MIT License
+
+Copyright (c) 2021 xiongzhu666
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Desktop application (SR Upscale)
 
 The components below are used by the desktop application (`res\SRUpscale.App.exe`, started through `SRUpscale.exe` at the top of the folder) and, where stated, shipped beside it in the `res` folder.
