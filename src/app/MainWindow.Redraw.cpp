@@ -92,7 +92,7 @@ namespace winrt::SRUpscale::implementation
             return RedrawNext::Comes;
         }
         if (SmallFacesWait(id)) return RedrawNext::Comes; // SmallFacesChanged
-        if ((!m_running || id == m_runItem) && SecondStale(w) && w.redrawFailed != wish) RenewSecond(id);
+        if (MayRenewSecond(m_running, id == m_runItem, m_runRequest != 0) && SecondStale(w) && w.redrawFailed != wish) RenewSecond(id);
         return RedrawNext::Nothing;
     }
 
@@ -186,7 +186,7 @@ namespace winrt::SRUpscale::implementation
         if (!planned) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);
-            DispatcherQueue().TryEnqueue([weak = get_weak(), id, wish = w.redrawFailed] {
+            DispatcherQueue().TryEnqueue([weak = get_weak(), id, wish = *w.redrawFailed] {
                 EngineError e;
                 e.status = SRUP_E_HOST_OUT_OF_MEMORY;
                 if (auto self = weak.get(); self && !self->m_closing) self->RedrawFails(id, wish, e);
@@ -235,7 +235,14 @@ namespace winrt::SRUpscale::implementation
         if (next == RedrawNext::Nothing)
         {
             StopRedrawRun(id); // what it draws is not wanted any more
-            if (waited) TellRedraw(id, {});
+            if (!waited) return;
+            EngineError e;
+            if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && SecondStale(it->second)) // it cannot be made again now (SyncRedraw):
+            {                                                                                                    // "all is there" would be asked about for ever
+                e.status = SRUP_E_INTERNAL;
+                e.message = "the second pass has to be made again";
+            }
+            TellRedraw(id, e);
             return;
         }
         if (next != RedrawNext::Draw) return;
@@ -246,13 +253,13 @@ namespace winrt::SRUpscale::implementation
     // `then` runs once everything is there (RedrawLacks), or was cancelled or failed. With the model loaded.
     void MainWindow::WithRedraw(uint64_t id, std::function<void(EngineError const&)> then)
     {
-        RedrawWaiter waiter{id, nullptr, std::move(then)};
+        RedrawWaiter waiter{id, nullptr, false, std::move(then)};
         if (auto const it = m_work.find(id); it != m_work.end() && it->second.job)
         {
-            it->second.redrawFailed.clear();
+            it->second.redrawFailed.reset();
             waiter.job = FirstJob(it->second);
         }
-        m_redrawWaiters.push_back(std::move(waiter));
+        m_redrawWaiters.Add(std::move(waiter));
         StepRedraw(id);
         UpdateUpscaleUi(); // Cancel
     }
@@ -298,6 +305,13 @@ namespace winrt::SRUpscale::implementation
             if (useful && !waits) return;
         }
         if (!RedrawWaited(id) && PreviewPaused()) return;
+        uint64_t const drawn = m_redrawRun ? m_redrawRun->item : 0;
+        if (!m_redrawWaiters.GivesWay(drawn, id)) // NextRedraw comes back to it
+        {
+            m_redrawOwed = m_redrawOwed || !RedrawWaited(id);
+            return;
+        }
+        if (drawn && drawn != id) m_redrawOwed = true; // the photo shown, as nobody waits for it
 
         auto const run = std::make_shared<RedrawRun>();
         run->item = id;
@@ -355,6 +369,7 @@ namespace winrt::SRUpscale::implementation
         for (size_t const place : failed) OnRedrawn(run, place, nullptr); // the file goes on without them, and says so (RedrawNote)
         if (!failed.empty()) TouchNote("a place could not be drawn: " + ended.message);
         m_redrawRun = nullptr;
+        NextRedraw();
         EngineError e = failed.empty() ? ended : EngineError{};
         if (e.Ok() && !run->left.empty()) // never the same request over and over
         {
@@ -382,19 +397,27 @@ namespace winrt::SRUpscale::implementation
         UpdateUpscaleUi();
     }
 
-    bool MainWindow::RedrawWaited(uint64_t id) const
-    {
-        return std::any_of(m_redrawWaiters.begin(), m_redrawWaiters.end(), [&](RedrawWaiter const& w) { return !id || w.item == id; });
-    }
+    bool MainWindow::RedrawWaited(uint64_t id) const { return m_redrawWaiters.Waited(id); }
 
     void MainWindow::TellRedraw(uint64_t id, EngineError const& e)
     {
-        std::vector<RedrawWaiter> told;
-        for (RedrawWaiter& w : m_redrawWaiters)
-            if (!id || w.item == id) told.push_back(std::move(w));
-        std::erase_if(m_redrawWaiters, [&](RedrawWaiter const& w) { return !id || w.item == id; });
-        for (RedrawWaiter const& w : told)
+        for (RedrawWaiter const& w : m_redrawWaiters.Take([&](RedrawWaiter const& w) { return !id || w.item == id; }))
             if (w.then) w.then(e);
+    }
+
+    // The files that are waited for take their turns, in the order they came; then the photo shown. Posted: whoever has freed the card is not done yet.
+    void MainWindow::NextRedraw()
+    {
+        if (std::exchange(m_redrawNextDue, true)) return;
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            auto const self = weak.get();
+            if (!self) return;
+            self->m_redrawNextDue = false;
+            if (self->m_closing) return;
+            for (uint64_t const id : self->m_redrawWaiters.Items())
+                if (!self->m_redrawRun && self->RedrawWaited(id)) self->StepRedraw(id);
+            if (!self->m_redrawRun && !self->m_running && std::exchange(self->m_redrawOwed, false)) self->RequestPreview(); // (after a run it is asked for)
+        });
     }
 
     // The passes on the card for this file, or whichever are under way (0). What was drawn stays.
@@ -403,6 +426,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_redrawRun || (id && m_redrawRun->item != id)) return;
         m_redrawRun = nullptr;
         if (m_redrawer) m_redrawer->Cancel();
+        NextRedraw();
     }
 
     // The same, and who waits hears that it was cancelled.
@@ -422,7 +446,7 @@ namespace winrt::SRUpscale::implementation
             return it == m_work.end() || !it->second.job || FirstJob(it->second) != job;
         };
         std::vector<uint64_t> stale;
-        for (RedrawWaiter const& w : m_redrawWaiters)
+        for (RedrawWaiter const& w : m_redrawWaiters.All())
             if (gone(w.item, w.job)) stale.push_back(w.item);
         if (m_redrawRun && gone(m_redrawRun->item, m_redrawRun->job)) stale.push_back(m_redrawRun->item);
         for (uint64_t const id : stale) StopRedraw(id);

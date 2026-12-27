@@ -585,7 +585,7 @@ namespace winrt::SRUpscale::implementation
             w.redrawn = nullptr; // (of the job before; what was drawn is in the store)
             w.secondOf = nullptr;
             w.redrawMaking = nullptr;
-            w.redrawFailed.clear();
+            w.redrawFailed.reset();
             w.family = job->Id();
             w.seed = seed;
             w.options = options;
@@ -1426,6 +1426,7 @@ namespace winrt::SRUpscale::implementation
             UpdateRunProgress();
             return;
         }
+        if (auto const w = m_work.find(id); e.Ok() && w != m_work.end() && w->second.job && FirstWaits(w->second)) return RunItem(id); // planned anew meanwhile
         if (e.Ok() && NeedsColoring(id))
         {
             // A colour adapter: the colours of the finished upscale are the file's last step. Then here again.
@@ -1985,14 +1986,16 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const adapter = AdapterFor(id);
         bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
         bool const lacks = RedrawLacks(id, false); // (no search for faces begins here: whoever saves has seen to that)
-        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks)
+        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks || w.job->IsPlanned())
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
             m_writesPending.insert(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
-            e.message = lacks ? "a place of this picture has not been redrawn" : "the adapter has not run on this picture";
+            e.message = lacks               ? "a place of this picture has not been redrawn"
+                        : w.job->IsPlanned() ? "the second pass has not been made"
+                                             : "the adapter has not run on this picture";
             DispatcherQueue().TryEnqueue([weak = get_weak(), id, pendingId, path, key = w.key, e, saveAs] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, {});
             });

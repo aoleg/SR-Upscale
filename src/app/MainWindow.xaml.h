@@ -29,6 +29,7 @@
 #include "Sizes.h"
 #include "RedrawLayer.h"
 #include "RedrawRun.h"
+#include "RedrawTurns.h"
 #include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
@@ -444,7 +445,7 @@ namespace winrt::SRUpscale::implementation
                 std::wstring wish; // RedrawWishOf
             };
             std::shared_ptr<RedrawMaking> redrawMaking; // `redrawn` on its way
-            std::wstring redrawFailed;                  // the wish that could not be done: not again by itself
+            std::optional<std::wstring> redrawFailed;   // the wish that could not be done, "" too: not again by itself
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
         // tones the job is made for, and whether a guided colorizer is to colour it.
@@ -596,12 +597,6 @@ namespace winrt::SRUpscale::implementation
             size_t total = 0;                               // the places, with those that were there before
             size_t Done() const { return total - std::min(total, left.size()); }
         };
-        struct RedrawWaiter
-        {
-            uint64_t item = 0;
-            std::shared_ptr<srup_app::EngineJob> job;
-            std::function<void(srup_app::EngineError const&)> then;
-        };
         std::wstring RedrawWishOf(uint64_t id, bool look = true);
         srup_app::Adapters::Entry const* BlurredBy(uint64_t id);
         srup_app::Redrawer::Signal SignalFor(uint64_t id, ItemWork& w);
@@ -626,6 +621,7 @@ namespace winrt::SRUpscale::implementation
         void TellRedraw(uint64_t id, srup_app::EngineError const& e);
         void StopRedrawRun(uint64_t id); // 0: whichever
         void StopRedraw(uint64_t id);
+        void NextRedraw(); // a moment later: the card is free for whoever waits
         void DropStaleRedraws();
         double FarFromView(uint64_t id, srup_app::EngineJob const& job, srup_rect const& r) const;
         void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted) const;
@@ -638,7 +634,9 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::RedrawStore> m_redrawStore = std::make_shared<srup_app::RedrawStore>();
         std::unique_ptr<srup_app::Redrawer> m_redrawer; // set with the engine
         std::shared_ptr<RedrawRun> m_redrawRun;
-        std::vector<RedrawWaiter> m_redrawWaiters; // a Save as, a Copy or the run
+        srup_app::RedrawWaiters m_redrawWaiters; // a Save as, a Copy or the run
+        bool m_redrawNextDue = false;            // NextRedraw is on its way
+        bool m_redrawOwed = false;               // the photo shown had to let another file go first
         std::shared_ptr<srup_app::RedrawLayer const> m_redrawnShown; // what the "after" side has of it, or gets from the patches under way
         std::vector<uint64_t> m_laid;                                // the strokes that need no mask on the "after" side
         std::set<uint64_t> m_tooLargeTold;                           // strokes: said once
