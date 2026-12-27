@@ -234,8 +234,8 @@ namespace winrt::SRUpscale::implementation
         m_afterStats = std::make_shared<ColorStats>();
         m_afterStatsTiles = w.job->Grid().tile_count;
         AfterIsWhole(true);
-        m_after = std::move(side.after);
-        m_afterPlain = std::move(side.plain);
+        auto old = std::exchange(m_after, std::move(side.after));
+        GiveBack(std::exchange(m_afterPlain, std::move(side.plain)));
         m_afterSignature = signature;
         m_afterPlace = place;
         m_afterBase = base;
@@ -247,13 +247,22 @@ namespace winrt::SRUpscale::implementation
         m_afterPart = side.part;
         m_touchShow.AfterIs(MadeOf(w), {m_after->Width(), m_after->Height()});
         m_renderer->SetAfter(m_after);
+        GiveBack(std::move(old)); // after the viewer has let go of it
         RequestRender();
         return true;
     }
 
+    void MainWindow::GiveUpSides(size_t oldest)
+    {
+        if (!oldest) return;
+        auto const end = m_sides.begin() + std::ptrdiff_t(oldest);
+        GiveBack(std::make_shared<std::vector<AfterSide>>(std::make_move_iterator(m_sides.begin()), std::make_move_iterator(end)));
+        m_sides.erase(m_sides.begin(), end);
+    }
+
     void MainWindow::DropVersions()
     {
-        m_sides.clear();
+        GiveUpSides(m_sides.size());
         m_undoTiles->Clear();
         for (auto& [id, w] : m_work)
         {
@@ -310,7 +319,7 @@ namespace winrt::SRUpscale::implementation
         dropGone();
         size_t const most = size_t(std::max(0, Ctx().settings.earlierVersions));
         if (w.kept.size() > most) w.kept.erase(w.kept.begin(), w.kept.end() - std::ptrdiff_t(most));
-        if (m_sides.size() > most) m_sides.erase(m_sides.begin(), m_sides.end() - std::ptrdiff_t(most));
+        if (m_sides.size() > most) GiveUpSides(m_sides.size() - most);
         HostMemory const memory = ReadHostMemory();
         if (memory.total)
         {
@@ -319,7 +328,7 @@ namespace winrt::SRUpscale::implementation
             while (!m_sides.empty() && free < wanted)
             {
                 free += SideBytes(*m_sides.front().after, m_sides.front().plain.get());
-                m_sides.erase(m_sides.begin());
+                GiveUpSides(1);
             }
             if (uint64_t const undo = m_undoTiles->Bytes(); undo && free < wanted) // the touch-ups before this one: they are computed again
             {
