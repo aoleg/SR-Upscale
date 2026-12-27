@@ -65,6 +65,7 @@ add_library(srup_engine STATIC
     skin_finder_kernels.cu
     api_selection.cpp
     selection_net.cpp
+    selection_net_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp

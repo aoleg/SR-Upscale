@@ -129,6 +129,12 @@ EXPORTS
     srup_skin_correction_init
     srup_skin_measure
     srup_skin_apply
+    srup_selection_model_load
+    srup_selection_model_destroy
+    srup_selection_prepare
+    srup_selection_photo_destroy
+    srup_selection_init
+    srup_selection_click
     srup_record_extra_init
     srup_job_record
     srup_record_json
