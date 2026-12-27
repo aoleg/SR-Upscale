@@ -55,6 +55,8 @@ namespace srup_app
         // Restore colors: options.colorRestore, colorModel and keepTint hold the record's; the weight it applied to the
         // picture (information only, -1 when the record has none: off, or made before colour restoration).
         double colorWeight = -1;
+        bool paintedFromGrey = false; // by a signal or style that saw the photo in black and white, and did not draw it anew
+        std::string colorSha256; // of the signal's or style's file that painted it: one with the same id can be another file since
         // Recolor strength, 0..100; -1 when the record says nothing of it: not painted, or painted from a black-and-white copy, which
         // is always at full strength. Of a result made black-and-white it is 0, which is not the setting (MainWindow.Restore.cpp).
         int32_t recolorStrength = -1;

@@ -1,6 +1,7 @@
 // The selection model: the network that finds the object at a point of a photo, for Fill (Touch-up). One file of 62 MB that does not
 // come with the application: it is a download from the project's page (ModelPage.h) into the application's own selection\ folder. Here
 // is what its file says of itself; the engine runs it (srup.h, srup_selection_model_load).
+// The sky model (srup.h, srup_sky_find) lies beside it, a file of the same kind of 2 MB. It is a help, not a need: without it Fill works too.
 // Plain C++ with no WinRT dependency.
 #pragma once
 
@@ -22,4 +23,7 @@ namespace srup_app
     // The path of the newest version (LaterVersion) among the *.safetensors files of `folder` that this version can run; ""
     // when there is none.
     std::wstring FindSelectionModel(std::wstring const& folder);
+
+    // The same for the sky model. The two are told apart by what their files say, not by their names, and neither is ever taken for the other.
+    std::wstring FindSkyModel(std::wstring const& folder);
 }

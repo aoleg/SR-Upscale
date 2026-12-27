@@ -80,7 +80,7 @@ namespace srup_app
     char const* SkinTonesKey(SkinTones level);
     SkinTones SkinTonesFromKey(std::string_view key, SkinTones otherwise);
 
-    // Colors: whether the color model gets a photo with its own colours (MainWindow.Paint.cpp). Auto: as each photo and model need it.
+    // "Treat as" (TreatAs.h): whether the color model gets a photo with its own colours (AsIs: "Color"). Auto: as each photo and model need it.
     enum class ColorInput { Auto = 0, BlackAndWhite = 1, AsIs = 2 };
     // "auto", "black_and_white", "as_is": in the settings file and in the record.
     char const* ColorInputKey(ColorInput input);

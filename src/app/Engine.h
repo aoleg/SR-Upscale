@@ -264,6 +264,9 @@ namespace srup_app
             // stroke to the next. Its planes are then a* and b*, each times the weight, and the weight (srup_engine_color_strokes).
             TouchPlace place;
             std::shared_ptr<PlainColors> plain;
+            // For SRUP_ADAPTER_PAINT with a photo that it colors from black and white: the strokes and fills of `touch` lie on that photo, at `place`, when
+            // the model colors it, and the answer is all of its colors (srup_engine_paint_strokes).
+            bool lines = false;
             std::function<void(int32_t done, int32_t total)> step;
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };
@@ -348,6 +351,7 @@ namespace srup_app
         EngineError PassOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float>& seen, std::vector<float>& made,
                                  AdapterFields& fields);
         EngineError StrokesOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float> const& rgb, int32_t w, int32_t h, AdapterFields& fields);
+        EngineError LinesOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
         EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
         EngineError FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made, AdapterFields& fields) const;
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,

@@ -358,7 +358,9 @@
                                     <TextBlock x:Uid="ColorInputLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <ComboBox x:Name="ColorInputCombo" x:Uid="ColorInputCombo" Grid.Column="1" HorizontalAlignment="Stretch"
                                               SelectionChanged="OnComboChanged">
-                                        <ComboBoxItem x:Uid="ColorInputAuto" />
+                                        <ComboBoxItem x:Name="TreatAutoItem" x:Uid="ColorInputAuto">
+                                            <TextBlock x:Name="TreatAutoText" TextTrimming="CharacterEllipsis" />
+                                        </ComboBoxItem>
                                         <ComboBoxItem x:Uid="ColorInputGrey" />
                                         <ComboBoxItem x:Uid="ColorInputAsIs" />
                                     </ComboBox>

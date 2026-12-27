@@ -49,8 +49,10 @@ extern "C" {
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints), and what their sliders do as they
                                  move (srup_touch_position_create, srup_touch_move), also with a shader (srup_touch_move_numbers);
-                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click);
-                                 colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
+                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click), and its sky
+                                 (srup_sky_model_load, srup_sky_find);
+                                 colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes),
+                                 or a photo colored once with the strokes on it (srup_engine_paint_strokes, strokes_shown);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
@@ -859,6 +861,9 @@ typedef struct srup_adapter_info {
     uint32_t scales; /* SRUP_ADAPTER_UPSCALE: the scales it was made for (SRUP_SCALE_X1, ...), else 0 (API version 9) */
     int32_t variant;    /* srup_variant: the model it was made for, SRUP_VARIANT_4B so far (API version 10) */
     int32_t pass_input; /* srup_pass_input: what its pass over the photo must see (API version 10) */
+    /* > 0: it was taught with black-and-white photos that have lines of color on them, shown at this share of their color
+       (srup_engine_paint_strokes; API version 13): SRUP_ADAPTER_STROKES, and those of SRUP_ADAPTER_PAINT whose recipe has "strokes". */
+    float strokes_shown;
 } srup_adapter_info;
 SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
 /* Reads and checks the file's header; no GPU, no weights. SRUP_E_UNSUPPORTED_FILE: not an adapter, or a damaged one;
@@ -1010,6 +1015,14 @@ SRUP_API void srup_stroke_wish_init(srup_stroke_wish* w); /* no color, strength 
 SRUP_API srup_status srup_engine_color_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_stroke_wish* wishes,
                                                int32_t wish_count, float* plain, int32_t* plain_known, float* layer, size_t count,
                                                srup_cancel* cancel);
+
+/* A black-and-white photo colored ONCE, with the colors on it that a user has painted (API version 13): the engine's adapter, SRUP_ADAPTER_STROKES or
+   SRUP_ADAPTER_PAINT but for one that makes black-and-white photos, sees the photo without its colors and those on it, and what it makes of that is the
+   coloring of the whole photo. As srup_engine_adapter_pass in all else; the fields are then made with the info of an adapter that paints.
+   strokes: the a* plane, then the b* plane, of srup_adapter_first_size: what the paint shows there, 0 where there is none, -128..128. The model is
+   shown the share of it that it was taught with (strokes_shown; an adapter that never saw a line: all). */
+SRUP_API srup_status srup_engine_paint_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const float* strokes,
+                                               float* seen, float* made, size_t count, srup_cancel* cancel);
 
 /* How a restoration changes the lightness: L* x[i] becomes y[i], straight between the points. */
 typedef struct srup_restore_curve {
@@ -1362,6 +1375,18 @@ SRUP_API void srup_selection_init(srup_selection* s);
    further from 0 is surer. Between the middles of the cells the maps are to be interpolated. */
 SRUP_API srup_status srup_selection_click(srup_selection_model* m, const srup_selection_photo* photo, float x, float y,
                                           srup_selection* out, float* maps, size_t count);
+
+/* The sky of a photo (API version 13), for what a click on it does not find: a small network of its own. A CUDA device; 5 MB of
+   weights there, and about 160 MB of working memory only during a call, some hundredths of a second. */
+typedef struct srup_sky_model srup_sky_model;
+
+/* As srup_selection_model_load; metadata srup.kind "sky", 2 MB. */
+SRUP_API srup_status srup_sky_model_load(const wchar_t* path, int32_t device, srup_sky_model** out);
+SRUP_API void srup_sky_model_destroy(srup_sky_model* m);
+/* rgb and stride: as in srup_selection_prepare, with the colors that the photo has. map: SRUP_SELECTION_SIDE x SRUP_SELECTION_SIDE
+   values (count: all of them) like those of srup_selection_click: above 0 is sky. One call at a time per model. */
+SRUP_API srup_status srup_sky_find(srup_sky_model* m, const uint8_t* rgb, int32_t width, int32_t height, int64_t stride, float* map,
+                                   size_t count);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

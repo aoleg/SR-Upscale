@@ -1956,6 +1956,29 @@ srup_status srup_engine_color_strokes(srup_engine* e, const float* rgb, int32_t 
     });
 }
 
+srup_status srup_engine_paint_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const float* strokes, float* seen,
+                                      float* made, size_t count, srup_cancel* cancel) {
+    return api_guard([&] {
+        if (!e || !rgb || !strokes || !seen || !made) throw ApiError(SRUP_E_INVALID_ARGUMENT, "engine, rgb, strokes, seen or made is null");
+        if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, "the picture is empty");
+        auto size = [&](const AdapterRecipe& r) {
+            if (r.kind != AdapterKind::Strokes && (r.kind != AdapterKind::Paint || r.neutral))
+                throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + e->adapter->info.id + "\" does not color photos with strokes on them");
+            int w = 0, h = 0;
+            adapter_first_size(r, width, height, w, h);
+            const size_t n = static_cast<size_t>(w) * h;
+            if (count < 3 * n) throw ApiError(SRUP_E_INVALID_ARGUMENT, "seen and made need 3 floats for each pixel of srup_adapter_first_size");
+            if (!std::all_of(strokes, strokes + 2 * n, [](float v) { return v >= -128 && v <= 128; }))
+                throw ApiError(SRUP_E_INVALID_ARGUMENT, "a* and b* of the strokes go from -128 to 128");
+            return std::pair(adapter_padded(w), adapter_padded(h));
+        };
+        adapter_run(e, false, cancel, size, [&](EngineSlot& sl, Vae& vae, GrowthGate&) {
+            adapter_paint_strokes(*sl.up->transformer(), vae, e->adapter->info.recipe, rgb, width, height, strokes, seen, made);
+        });
+        return SRUP_OK;
+    });
+}
+
 // ---- colouring the finished upscale: an earlier method (old_color.h; without it these are in api_old_color_off.cpp) ----
 #if SRUP_OLD_COLOR
 

@@ -129,6 +129,7 @@ EXPORTS
     srup_touch_move_numbers
     srup_stroke_wish_init
     srup_engine_color_strokes
+    srup_engine_paint_strokes
     srup_skin_model_load
     srup_skin_model_destroy
     srup_skin_map_info_init
@@ -145,6 +146,9 @@ EXPORTS
     srup_selection_photo_destroy
     srup_selection_init
     srup_selection_click
+    srup_sky_model_load
+    srup_sky_model_destroy
+    srup_sky_find
     srup_record_extra_init
     srup_job_record
     srup_record_json

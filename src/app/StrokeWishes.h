@@ -1,6 +1,9 @@
-// Brush, Fill and Eraser as questions to the model (srup_engine_color_strokes): "this thing in this color". And its answer as the layer that is
-// shown and upscaled instead of the strokes themselves. Which signal, and when it runs: MainWindow.TouchUp.cpp (StrokePass). Plain C++. Memory
-// that is not there: std::bad_alloc.
+// Brush, Fill and Eraser on their way to the model. Two ways, by what colors the photo (MainWindow::LinesBy):
+//   A photo that is colored from black and white: the strokes are laid on the black-and-white photo, see-through as their strength says, and the
+//   model colors that picture once (PaintedColors, srup_engine_paint_strokes). Its answer is the coloring of the photo, and nothing is mixed.
+//   Any other photo: questions (WishesOf, srup_engine_color_strokes), "this thing in this color", and the answer as the layer that is shown and
+//   upscaled instead of the strokes themselves (StrokeLayers).
+// Which signal, and when it runs: MainWindow.TouchUp.cpp. Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
 #include <memory>
@@ -11,6 +14,23 @@
 
 namespace srup_app
 {
+    // Brush, Fill and Eraser as an overlay on a photo without colors: a*, then b*, planes of place.input, each the color times how far it covers. As
+    // the "before" side shows them there. Empty: nothing of it could be seen (all erased, or gray on gray), and the photo is one without strokes.
+    std::vector<float> PaintedColors(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
+    // What a coloring was made with (AdapterFields::strokes): the actions, and where the job's input lies on the photo. (Drawn it would be 12 bytes for
+    // each pixel under a stroke, and many colorings are kept.)
+    struct PaintedStrokes
+    {
+        std::vector<TouchActionPtr> actions;
+        TouchPlace place;
+        // As drawn there, without Dodge and Burn: for the viewer, whose picture of that coloring has them already (TouchMade::inside).
+        TouchDrawn Drawn(StopAsked const& stop = {}) const;
+    };
+
+    // Of the strokes `now` those that a coloring made with `had` has not got: from the first one on that is another. Drawn as above, for a picture with
+    // the others in its colors: one that was taken back or rubbed out since is not told, for nobody knows what is under it.
+    TouchDrawn NewPaint(std::vector<TouchActionPtr> const& had, std::vector<TouchActionPtr> const& now, TouchPlace const& place, StopAsked const& stop = {});
+
     // What is asked for, the oldest first, in the pixels of the pass.
     struct StrokeWishes
     {

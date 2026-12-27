@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <utility>
 
+#include "FillSky.h"
 #include "Grey.h"
+#include "SelectionModel.h"
 
 namespace srup_app
 {
@@ -17,6 +20,7 @@ namespace srup_app
         constexpr double kSpeck = 0.01; // of the area: a smaller piece that is not with the click, and not the largest, goes
         constexpr double kHole = 0.002; // a smaller hole is closed,
         constexpr int32_t kHoleMost = 24; // but in a large area, such as the sky, no larger one than this: things there that the network has left out are faint
+        constexpr float kNoSkyThere = -20; // of the sky model's values, on a border: surer than it ever is
         constexpr float kSure = 3;      // only when no value in it is this far from 0 (2.8 and 2.5 were the most there): a bird in the sky stays
 
         // Pieces of cells that are all inside or all outside and touch: with a side, or with a corner over which the outline leaves them
@@ -183,8 +187,21 @@ namespace srup_app
             }
             m_where = where;
         }
-        if (m_seen && m_photo.lock() == photo && m_seenBy == where.file) return e;
+        if (m_seen && m_photo.lock() == photo && m_seenBy == where.file)
+        {
+            // The upscaler may have given its memory back since. While it has not, the network alone is good enough for a click.
+            if (m_skyDue)
+                try
+                {
+                    m_sky = SkyOf(where, PhotoForFinder(*photo));
+                }
+                catch (std::bad_alloc const&) // still due
+                {
+                }
+            return e;
+        }
         m_seen.reset();
+        m_sky.clear();
         RgbPhoto const rgb = PhotoForFinder(*photo);
         m_light = GrowPhoto(rgb.px.data(), rgb.w, rgb.h); // first: without memory for it the photo has not been seen yet
         // Without its tone, as the network was tested: a tone is no color of the things.
@@ -195,7 +212,43 @@ namespace srup_app
         m_seen = {seen, m_api.srup_selection_photo_destroy};
         m_photo = photo;
         m_seenBy = where.file;
+        m_sky = SkyOf(where, rgb);
         return e;
+    }
+
+    // Nothing that goes wrong here is told: the click works without it. What a later try may mend is due; a missing or a wrong file is not.
+    std::vector<float> ObjectFinder::SkyOf(Where const& where, RgbPhoto photo)
+    try
+    {
+        auto const passes = [](srup_status s) { return s == SRUP_E_DEVICE_OUT_OF_MEMORY || s == SRUP_E_HOST_OUT_OF_MEMORY; };
+        m_skyDue = false;
+        std::wstring const file = FindSkyModel(std::filesystem::path(where.file).parent_path().wstring());
+        if (file.empty()) return {};
+        StretchForSky(photo.px, m_light);
+        std::vector<float> map(size_t(kFillSide) * kFillSide);
+        srup_sky_model* model = nullptr;
+        srup_status status = m_api.srup_sky_model_load(file.c_str(), where.device, &model);
+        if (status != SRUP_OK)
+        {
+            m_skyDue = passes(status);
+            return {};
+        }
+        PhotoBorder const& in = m_light.Border(); // the model takes a border for sky, and then little else
+        size_t const row = size_t(photo.w) * 3;
+        status = m_api.srup_sky_find(model, photo.px.data() + size_t(in.y) * row + size_t(in.x) * 3, in.w, in.h, in.cells.empty() ? 0 : int64_t(row), map.data(), map.size());
+        m_api.srup_sky_model_destroy(model);
+        m_skyDue = passes(status);
+        if (status != SRUP_OK) return {};
+        return InsideBorder(map, in, photo.w, photo.h, kNoSkyThere);
+    }
+    catch (std::bad_alloc const&)
+    {
+        m_skyDue = true;
+        return {};
+    }
+    catch (std::exception const&)
+    {
+        return {};
     }
 
     EngineError ObjectFinder::Look(Where const& where, std::shared_ptr<ImagePyramid const> const& photo)
@@ -216,8 +269,10 @@ namespace srup_app
         m_api.srup_selection_init(&found);
         e = CaptureError(m_api, m_api.srup_selection_click(m_model, m_seen.get(), x, y, &found, maps.data(), maps.size()));
         if (!e.Ok()) return e;
+        bool const sky = !m_sky.empty() && JoinSky(maps.data(), m_sky.data(), m_light, x, y);
         for (size_t i = 0; i < out.size(); ++i) out[i] = FillMapOf(maps.data() + i * kArea, x, y);
-        GrowAreas(out.data(), out.size(), m_light);
+        if (sky) GrowJoined(out.data(), out.size(), m_light, m_sky.data());
+        else GrowAreas(out.data(), out.size(), m_light);
         return e;
     }
 

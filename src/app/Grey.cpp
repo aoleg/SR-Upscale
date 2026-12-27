@@ -82,18 +82,20 @@ namespace srup_app
         meanCr /= double(n);
         double const tint = std::hypot(meanCb, meanCr);
         double const ub = tint > 1e-6 ? meanCb / tint : 1.0, ur = tint > 1e-6 ? meanCr / tint : 0.0;
-        double sum = 0.0, across = 0.0, farSide = 0.0;
+        double sum = 0.0, across = 0.0, farSide = 0.0, most = 0.0;
         ForEachBlock(rgb, width, height, stride, leftOut, [&](double y, double cb, double cr) {
             int const band = BandOf(y);
             sum += std::hypot(cb - bandCb[band], cr - bandCr[band]);
             across += std::fabs(ub * cr - ur * cb);
             farSide += std::max(0.0, -(ub * cb + ur * cr));
+            most = std::max(most, cb * cb + cr * cr);
         });
         m.bandResidue = sum / double(n);
         m.toneResidue = (across + kBwFarSideWeight * farSide) / double(n);
         m.residue = std::min(m.bandResidue, m.toneResidue);
         m.blackAndWhite = m.residue <= kBwResidueMax;
         m.colourless = m.blackAndWhite && m.bandResidue <= kBwBandMax;
+        m.neutral = m.colourless && most <= kBwNeutralMax * kBwNeutralMax;
         return m;
     }
 

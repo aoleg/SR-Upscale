@@ -453,6 +453,7 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
         if (const StrokeRule& s = a.recipe.strokes; a.recipe.kind == AdapterKind::Strokes)
             numbers = {s.shown, s.mark_a, s.mark_b, double(s.cell), s.mark_below, s.mark_none};
         if (a.recipe.kind == AdapterKind::Upscale) numbers = {a.recipe.keep_sigma, a.recipe.keep_gain};
+        r.strokes_shown = static_cast<float>(a.recipe.kind == AdapterKind::Strokes ? a.recipe.strokes.shown : a.recipe.strokes_shown);
         r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
         for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
         r.variant = SRUP_VARIANT_4B;  // no other is read (adapter.cpp)

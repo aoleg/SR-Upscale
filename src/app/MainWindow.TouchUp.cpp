@@ -4,9 +4,11 @@
 // waits like that of a photo with Recover tones (InputWaits), also when nothing else is on: HealJob makes it of the photo as EditedInput
 // (PhotoEdits.h) gives it. What the steps after the upscale have to know of the color laid on by hand comes with it (TouchedPicture).
 //
-// Brush and Fill do not color the photo themselves: they tell the 4B model which color is wanted (StrokeWishes.h). A signal of its own answers in
-// one more pass, StrokePass, after the other steps before the upscale have been asked for; what it gives is laid on the photo in place of the strokes.
-// The viewer has the strokes until then. With another model, or without that signal, they are laid on as they are.
+// Brush and Fill do not color the photo themselves: they tell the 4B model which color is wanted (StrokeWishes.h). A photo that is colored from black
+// and white is colored with them on it: that is its one coloring (LinesBy), in the pass of the painting adapter (PaintPass), for each touch-up another
+// one. For any other photo a signal of its own answers in one more pass, StrokePass, after the other steps before the upscale have been asked for; what
+// it gives is laid on the photo in place of the strokes. The viewer has the strokes until then. With another model, or without that signal, they are
+// laid on as they are.
 //
 // A build with the earlier color methods (OldColor.h) has none of it: they put their colors over the finished upscale.
 #include "pch.h"
@@ -249,8 +251,35 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* item = m_queue.Find(id);
         auto const it = m_work.find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
+        if (LinesBy(id)) return nullptr;
         if (!it->second.job) return StrokeSignal(TouchOf(id));
         return !it->second.strokesId.empty() && AdaptersRun() ? m_adapters->Find(it->second.strokesId) : nullptr;
+    }
+
+    // One that has not learned lines (strokes_shown) is asked as well, and the panel says so: no other signal colors the photo in its place.
+    Adapters::Entry const* MainWindow::LinesBy(uint64_t id)
+    {
+        auto const it = m_work.find(id);
+        if (it == m_work.end()) return nullptr;
+        ItemWork& w = it->second;
+        // (A job goes on with the look it was made for, whatever model is chosen by then.)
+        Adapters::Entry const* const painter = w.job && m_adapters && !w.paintId.empty() ? m_adapters->Find(w.paintId) : PaintPass(id);
+        if (!painter) return nullptr;
+        TouchStatePtr const touch = w.job ? w.touch : TouchOf(id);
+        return touch && touch->wishes && ColoredFromGrey(w, painter->info) ? painter : nullptr;
+    }
+
+    // (Of a photo that is drawn anew the record does not say whether it was colored from black and white: either will do.)
+    Adapters::Entry const* MainWindow::StrokesBy(RecordSettings const& r) const
+    {
+        Adapters::Entry const* const painter = PainterIn(Ctx().settings.options);
+        return painter && (r.paintedFromGrey || painter->info.id == r.touch.signal) ? painter : StrokeSignal();
+    }
+
+    bool MainWindow::StrokesAs(RecordSettings const& r) const
+    {
+        Adapters::Entry const* const by = StrokesBy(r);
+        return (by ? by->info.id : std::string()) == r.touch.signal;
     }
 
     // Another one for each stroke, and for all that ColorKey has: the signal sees the photo as the others do.
@@ -264,6 +293,7 @@ namespace winrt::SRUpscale::implementation
     // For the strokes of `touch`, whatever its sliders say: they may be on their way.
     Engine::Fields MainWindow::StrokeAnswer(uint64_t id, TouchStatePtr const& touch)
     {
+        if (LinesBy(id)) return nullptr; // it is in the photo's colors
         auto const it = m_work.find(id);
         bool const job = it != m_work.end() && it->second.job;
         Adapters::Entry const* const signal = job ? StrokePass(id) : StrokeSignal(touch);
@@ -352,7 +382,7 @@ namespace winrt::SRUpscale::implementation
             std::wstring const before = sliders();
             TakeTouch(id, w);
             if (sliders() != before) w.passDeclined.clear(); // a pass of a new choice
-            else std::erase_if(w.passDeclined, [](std::string const& key) { return key.find(kStrokesKey) != std::string::npos; });
+            else std::erase_if(w.passDeclined, [](std::string const& key) { return key.find(kStrokesKey) != std::string::npos || key.find("|lines ") != std::string::npos; });
             w.healing = nullptr;
             w.healFailed = false;
             w.second = nullptr;

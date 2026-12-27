@@ -318,6 +318,9 @@ namespace srup_app
                     r.colorWeight = std::clamp(w->number, 0.0, 1.0);
             }
         }
+        r.colorSha256 = StringOr(root.Path({"options", "colorize", "sha256"}));
+        if (JsonValue const* cz = root.Path({"options", "colorize"}))
+            r.paintedFromGrey = o.colorRestore != ColorRestoreMode::Never && cz->Find("before_upscale") && !cz->Find("contrast") && !cz->Find("redrawn");
         // Of a guided colorizer's result: with the colours it made.
         o.contrast = std::clamp(NumberOr(root.Path({"options", "colorize", "contrast"}), UpscaleOptions{}.contrast), 0.0, 1.0);
         o.filmGrain = std::clamp(NumberOr(root.Path({"options", "colorize", "film_grain"}), 0.0), 0.0, 1.0);
