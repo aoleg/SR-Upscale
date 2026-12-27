@@ -16,12 +16,13 @@ namespace srup_app
 
         // Lightness is 0..255. The numbers were found on 22 photos with their sky marked by hand, and on 173 clicks on other things.
 
-        // What a sky is. The clicks on skies had 184 and more, a grain of 17 and less, and a range of 59 and less; faces, coats, snow, walls and
-        // water that are as light and as smooth do not reach the top of the photo.
+        // What a sky is. There may be twigs in what was found already, so this is told from its smooth cells: in a sky they are light and much
+        // alike (the range was 55 and less), with a tree some of them are dark (71 and more). Faces, coats, snow and water that are as light and as
+        // smooth do not reach the top of the photo, and few walls do.
         constexpr size_t kLeast = 200;      // cells well inside, to tell anything from
-        constexpr float kLight = 175;       // their middle lightness
-        constexpr float kCoarse = 18;       // their middle deviation within a cell: the photo's grain
-        constexpr float kRange = 62;        // between the darkest and the lightest twentieth of them
+        constexpr float kRange = 62;        // between the darkest and the lightest twentieth of the smooth ones, at least a third of them
+        constexpr float kLight = 175;       // the middle lightness
+        constexpr float kCoarse = 18;       // the middle deviation within a cell: the photo's grain
         constexpr int32_t kTopRows = 20;    // a border of paper may lie above it
         constexpr int32_t kTopColumns = 26; // of the photo's width, a tenth
         constexpr size_t kUpper = kAll * 35 / 100; // half of it lies in this part of the photo
@@ -36,7 +37,7 @@ namespace srup_app
         constexpr float kDim = 20;                 // sky among twigs is blurred with them, and up to this much darker,
         constexpr float kContrast = 180;           // in a photo where the darker things are so much darker than the sky; else less in proportion
         constexpr int32_t kGap = 4;                // so many cells in a row may be all branch
-        constexpr size_t kPiece = 25;              // a smaller piece left over inside is taken too: a blot, or a knot of twigs
+        constexpr size_t kPiece = 100;             // a smaller piece left over inside is taken too: a blot, or a knot of twigs
 
         // How fast the sky may change from cell to cell. Among twigs one sees it badly: there it is held back.
         constexpr float kSlope = 2, kSlopeDown = 0.7f, kSlopeUp = 0.5f;
@@ -122,6 +123,7 @@ namespace srup_app
         };
 
         static size_t At(int32_t x, int32_t y) { return size_t(y) * n + x; }
+        static float Smooth(float grain) { return 2 * grain + 1.5f; } // a cell with less deviation is; 1.5 for a photo without grain
         static bool Inside(int32_t x, int32_t y) { return x >= 0 && y >= 0 && x < n && y < n; }
 
         template <class Fn>
@@ -173,14 +175,26 @@ namespace srup_app
                         break;
                     }
             if (top < kTopColumns) return false;
-            auto const quantile = [](std::vector<float>& v, double part) {
+            auto const quantile = [](auto&& v, double part) {
                 auto const at = v.begin() + ptrdiff_t(part * double(v.size() - 1));
                 std::nth_element(v.begin(), at, v.end());
                 return *at;
             };
+            // Twigs may be in what was found. Then the smooth cells alone tell what the sky is like; a fifth of the cells is without twigs.
+            float smooth = Smooth(quantile(std::vector<float>(deviations), 0.2));
+            std::vector<float> evenMeans, evenDeviations;
+            for (size_t i = 0; i < means.size(); ++i)
+                if (deviations[i] < smooth)
+                {
+                    evenMeans.push_back(means[i]);
+                    evenDeviations.push_back(deviations[i]);
+                }
+            if (evenMeans.size() * 3 < means.size() || quantile(evenMeans, 0.95) - quantile(evenMeans, 0.05) > kRange) return false;
+            if (evenMeans.size() * 2 > means.size()) smooth = 256; // hardly any: all of them tell
+            else means.swap(evenMeans), deviations.swap(evenDeviations);
             float const light = quantile(means, 0.5);
             m_grain = quantile(deviations, 0.5);
-            if (light < kLight || m_grain > kCoarse || quantile(means, 0.95) - quantile(means, 0.05) > kRange) return false;
+            if (light < kLight || m_grain > kCoarse) return false;
             m_dim = kDim * std::clamp((light - quantile(outside, 0.25)) / kContrast, 0.0f, 1.0f);
 
             m_state.assign(kAll, Out);
@@ -190,9 +204,9 @@ namespace srup_app
                 if (m_map[i] >= 4)
                 {
                     m_state[i] = Found;
-                    if (core[i]) m_sky[i] = m_photo.m_cells[i].mean;
+                    if (core[i] && m_photo.m_cells[i].deviation < smooth) m_sky[i] = m_photo.m_cells[i].mean;
                 }
-            // At the edge of what was found, branches are in the cells already: how light the sky is there comes from further in.
+            // Where branches are in the cells already, as at the edge of what was found, how light the sky is comes from the cells around.
             for (int32_t round = 0; round < 6; ++round)
             {
                 std::vector<float> next = m_sky;
@@ -202,7 +216,7 @@ namespace srup_app
                 m_sky.swap(next);
             }
             for (size_t i = 0; i < kAll; ++i)
-                if (m_sky[i] < 0) m_state[i] = Out; // a thin piece away from all others
+                if (m_sky[i] < 0) m_state[i] = Out; // far from any such cell: what is found there stays, but tells nothing
             return true;
         }
 
@@ -279,7 +293,7 @@ namespace srup_app
                 unclear = 3 * (1 - seen);
             }
             GrowPhoto::Cell const& cell = m_photo.m_cells[At(x, y)];
-            bool const smooth = cell.deviation < 2 * m_grain + 1.5f;
+            bool const smooth = cell.deviation < Smooth(m_grain);
             if (smooth && std::abs(cell.mean - sky) > kOff + 0.5f * m_grain) return false;
             Pixels own;
             Add(own, x, y);
