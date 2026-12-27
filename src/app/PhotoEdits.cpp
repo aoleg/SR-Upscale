@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <limits>
+#include <new>
 
 namespace srup_app
 {
@@ -39,14 +41,15 @@ namespace srup_app
         return s;
     }
 
-    FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from)
+    // `values`: of `picture`, the file or the engine's input; T: with 8 or 16 bits.
+    template <class T>
+    static FloatImage FloatPhoto(EngineApi const& api, PhotoSource const& from, srup_image const* picture, T const* values)
     {
+        constexpr float white = std::numeric_limits<T>::max();
         int32_t const w = api.srup_image_width(from.input.get()), h = api.srup_image_height(from.input.get());
-        bool const resized = from.file && from.file != from.input;
-        srup_image const* const picture = resized ? from.file.get() : from.input.get();
         int32_t const fw = api.srup_image_width(picture), fh = api.srup_image_height(picture);
-        uint8_t const* const bytes = api.srup_image_rgb8(picture);
-        if (resized && !from.automatic) return ResizeRgbF(bytes, fw, fh, from.region, w, h);
+        bool const resized = picture != from.input.get();
+        if (resized && !from.automatic) return ResizeRgbF(values, fw, fh, from.region, w, h);
         if (resized)
         {
             SourceRect const& r = from.region;
@@ -56,8 +59,8 @@ namespace srup_app
                 std::vector<float> row(size_t(fw) * 3);
                 for (int32_t y = y0; y < y1; ++y)
                 {
-                    uint8_t const* s = bytes + size_t(y) * fw * 3;
-                    for (size_t i = 0; i < row.size(); ++i) row[i] = s[i] / 255.0f;
+                    T const* s = values + size_t(y) * fw * 3;
+                    for (size_t i = 0; i < row.size(); ++i) row[i] = s[i] / white;
                     if (alpha) // over white
                         for (int32_t x = 0; x < fw; ++x)
                         {
@@ -74,8 +77,20 @@ namespace srup_app
         out.w = w;
         out.h = h;
         out.px.resize(size_t(w) * h * 3);
-        for (size_t i = 0; i < out.px.size(); ++i) out.px[i] = bytes[i] / 255.0f;
+        for (size_t i = 0; i < out.px.size(); ++i) out.px[i] = values[i] / white;
         return out;
+    }
+
+    FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from)
+    {
+        srup_image const* const picture = from.file ? from.file.get() : from.input.get();
+        uint16_t const* deep = nullptr;
+        if (api.srup_image_deep(picture))
+        {
+            EngineError const e = CaptureError(api, api.srup_image_rgb16(picture, &deep));
+            if (e.status == SRUP_E_HOST_OUT_OF_MEMORY) throw std::bad_alloc(); // never the 8 bits instead: the result must not depend on it
+        }
+        return deep ? FloatPhoto(api, from, picture, deep) : FloatPhoto(api, from, picture, api.srup_image_rgb8(picture));
     }
 
     TouchPlace PlaceOf(EngineApi const& api, PhotoSource const& from)
@@ -101,7 +116,7 @@ namespace srup_app
         }
     }
 
-    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
+    FloatImage EditedPhoto(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
     {
         error = {};
         if (touched) *touched = {};
@@ -112,8 +127,6 @@ namespace srup_app
         EngineImage const drawn = edits.paint ? edits.paint->drawn : nullptr;
         TouchUp const* const touch = edits.touch ? &edits.touch->touch : nullptr;
         bool const after = touch && (touch->tones.After() || !touch->actions.empty()); // steps that follow the pass
-        if (drawn && !after) return drawn;
-        if (!edits.Any()) return from.input;
         std::shared_ptr<srup_touch_measure const> light;
         if (touch && touch->tones.Before() && !drawn) // before the photo's own buffer is there: it takes one of its own
         {
@@ -151,6 +164,18 @@ namespace srup_app
             if (!error.Ok()) return {};
             if (touched) *touched = std::move(made);
         }
+        return photo;
+    }
+
+    EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
+    {
+        error = {};
+        if (touched) *touched = {};
+        bool const after = edits.touch && (edits.touch->touch.tones.After() || !edits.touch->touch.actions.empty());
+        if (edits.paint && edits.paint->drawn && !after) return edits.paint->drawn;
+        if (!edits.Any()) return from.input;
+        FloatImage photo = EditedPhoto(api, from, edits, error, touched, stop);
+        if (!error.Ok()) return {};
         std::vector<uint8_t> bytes(photo.px.size());
         for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(std::clamp(photo.px[i] * 255.0f + 0.5f, 0.0f, 255.0f));
         std::vector<float>().swap(photo.px);

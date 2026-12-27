@@ -50,6 +50,7 @@ extern "C" {
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
                                  the object at a point of a photo (srup_selection_model_load, srup_selection_click);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
+                                 the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -326,6 +327,14 @@ SRUP_API srup_status srup_image_from_pixels(int32_t width, int32_t height, srup_
 SRUP_API int32_t srup_image_width(const srup_image* img);
 SRUP_API int32_t srup_image_height(const srup_image* img);
 SRUP_API const uint8_t* srup_image_rgb8(const srup_image* img); /* interleaved RGB, stride 3 * width */
+/* 1 for a grey or RGB file with more than 8 bits for a channel; 0 for any other, for CMYK and for an image made of pixels. */
+SRUP_API int32_t srup_image_deep(const srup_image* img);
+/* The same picture with 16 bits for each channel (interleaved RGB, 65535 = white), for edits, which would show the steps of 8 bits. Of
+   an image that is deep the file is read again at the first call, and the pixels are kept with the image (6 bytes for each). *rgb is
+   NULL when it is not deep, and when its file is gone, is locked or has changed: srup_image_rgb8 is all there is then. The two differ
+   by up to one step of 8 bits, for srup_image_rgb8 is cut, not rounded. Jobs are made of srup_image_rgb8 in any case. Any thread;
+   SRUP_E_HOST_OUT_OF_MEMORY when there is too little memory, and the next call tries again. */
+SRUP_API srup_status srup_image_rgb16(const srup_image* img, const uint16_t** rgb);
 SRUP_API const char* srup_image_sha256(const srup_image* img);  /* 64 hex digits, or "" */
 SRUP_API int32_t srup_image_note_count(const srup_image* img);  /* colour notes (profile not applied, ...) */
 SRUP_API const char* srup_image_note(const srup_image* img, int32_t i);

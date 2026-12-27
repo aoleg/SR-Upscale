@@ -12,12 +12,22 @@ struct IWICImagingFactory;  // wincodec.h
 
 namespace srup {
 
+// How the colours of a file became sRGB: as they are, or with its profile, which is a grey curve, a matrix with curves, or tables, which
+// go through the Windows colour system.
+enum class ColorWay : uint8_t { Plain, Gray, Matrix, Tables };
+
 struct RgbImage {
     int width = 0, height = 0;
     std::vector<uint8_t> rgb;  // interleaved R, G, B
     // what happened to colours that the user should know about (a profile that could not be applied, CMYK without
     // a profile); empty for ordinary files
     std::vector<std::string> notes;
+    bool deep = false;  // its file has more than 8 bits for a channel, and is grey or RGB: load_image_srgb16_memory
+    ColorWay way = ColorWay::Plain;
+};
+struct RgbImage16 {
+    int width = 0, height = 0;
+    std::vector<uint16_t> rgb;
 };
 
 // Failures that the C interface reports with their own codes.
@@ -62,6 +72,9 @@ std::vector<uint8_t> read_file_bytes(const std::filesystem::path& path, uint64_t
 RgbImage load_image_srgb(const std::filesystem::path& path);
 // Decodes an image file held in memory; name (the file name) is used in colour notes.
 RgbImage load_image_srgb_memory(const uint8_t* data, size_t size, const std::string& name);
+// The same picture with 16 bits for each channel, of a file that load_image_srgb_memory has called deep. The colours go the way that they
+// went there, which is not decided anew: with more bits the rules could decide otherwise.
+RgbImage16 load_image_srgb16_memory(const uint8_t* data, size_t size, const std::string& name, ColorWay way);
 void save_png(const std::filesystem::path& path, const RgbImage& image);
 
 // Planar float32 [3, H, W] with values v / 255 (as the reference's NumPy conversion).

@@ -25,6 +25,8 @@ EXPORTS
     srup_image_width
     srup_image_height
     srup_image_rgb8
+    srup_image_deep
+    srup_image_rgb16
     srup_image_sha256
     srup_image_note_count
     srup_image_note

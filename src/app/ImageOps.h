@@ -197,8 +197,9 @@ namespace srup_app
     // The pre-resize (UI design 3.3): `region` of the 8-bit RGB source resampled to dw x dh with a Lanczos-3 filter,
     // widened when reducing so that it averages, as image editors do. Rounds to the nearest 8-bit value.
     std::vector<uint8_t> ResizeRgb8(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh);
-    // The same, not rounded and not cut: 0..1, and a little past it beside sharp edges.
+    // The same, not rounded and not cut: 0..1, and a little past it beside sharp edges. Also of a source with 16 bits (65535 = white).
     FloatImage ResizeRgbF(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh);
+    FloatImage ResizeRgbF(uint16_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh);
 
     // The engine's 8-bit conversion (truncating, as the reference does): v -> uint8(min(max(v * 255, 0), 255)).
     inline uint8_t ToByte(float v)

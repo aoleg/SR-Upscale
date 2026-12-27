@@ -22,7 +22,9 @@ namespace winrt::SRUpscale::implementation
         // 8 for the side on screen and what the colours are laid on, 8 for a colour adapter's colours.
         constexpr uint64_t kResultBytes = 24;
 
-        uint64_t InputBytes(srup_grid const& g) // of a job: its padded copy (float), and the picture itself, also healed
+        // Of a job: its padded copy (float), and the picture itself, also healed. (The 16 bits that edits read from a file which has them are not in
+        // it: 6 bytes for each of its pixels, a small part of what an upscale of it takes.)
+        uint64_t InputBytes(srup_grid const& g)
         {
             return uint64_t(g.padded_width) * uint64_t(g.padded_height) * 12 + uint64_t(g.width) * uint64_t(g.height) * 6;
         }

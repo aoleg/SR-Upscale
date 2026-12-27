@@ -5,6 +5,7 @@
 #include <cmath>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -658,9 +659,9 @@ namespace srup_app
         }
     }
 
-    // row(y, values): each finished row, dw * 3 values of 0..255, from several threads.
-    template <class Row>
-    static void Resize(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh, Row const& row)
+    // row(y, values): each finished row, dw * 3 values of the source's range, from several threads. T: of 8 or 16 bits.
+    template <class T, class Row>
+    static void Resize(T const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh, Row const& row)
     {
         if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
         Taps const tx = MakeTaps(region.x, region.w, sw, dw);
@@ -677,7 +678,7 @@ namespace srup_app
         ParallelFor(rows, [&](int32_t a, int32_t b) {
             for (int32_t r = a; r < b; ++r)
             {
-                uint8_t const* s = src + size_t(rowLo + r) * sw * 3;
+                T const* s = src + size_t(rowLo + r) * sw * 3;
                 float* d = mid.data() + size_t(r) * dw * 3;
                 for (int32_t x = 0; x < dw; ++x)
                 {
@@ -685,7 +686,7 @@ namespace srup_app
                     float const* wt = tx.weights.data() + size_t(x) * tx.stride;
                     for (int32_t k = 0; k < tx.count[x]; ++k)
                     {
-                        uint8_t const* p = s + size_t(std::clamp(tx.first[x] + k, 0, sw - 1)) * 3;
+                        T const* p = s + size_t(std::clamp(tx.first[x] + k, 0, sw - 1)) * 3;
                         acc[0] += wt[k] * p[0];
                         acc[1] += wt[k] * p[1];
                         acc[2] += wt[k] * p[2];
@@ -722,16 +723,27 @@ namespace srup_app
         return out;
     }
 
-    FloatImage ResizeRgbF(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    template <class T>
+    static FloatImage ResizeToFloat(T const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
     {
+        constexpr float white = std::numeric_limits<T>::max();
         FloatImage out;
         out.w = dw;
         out.h = dh;
         out.px.resize(size_t(dw) * dh * 3);
         Resize(src, sw, sh, region, dw, dh, [&](int32_t y, float const* values) {
             float* d = out.Row(y);
-            for (size_t i = 0; i < size_t(dw) * 3; ++i) d[i] = values[i] / 255.0f;
+            for (size_t i = 0; i < size_t(dw) * 3; ++i) d[i] = values[i] / white;
         });
         return out;
+    }
+
+    FloatImage ResizeRgbF(uint8_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    {
+        return ResizeToFloat(src, sw, sh, region, dw, dh);
+    }
+    FloatImage ResizeRgbF(uint16_t const* src, int32_t sw, int32_t sh, SourceRect region, int32_t dw, int32_t dh)
+    {
+        return ResizeToFloat(src, sw, sh, region, dw, dh);
     }
 }

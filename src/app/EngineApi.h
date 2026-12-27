@@ -36,6 +36,8 @@
     X(srup_image_width)                                                                                                \
     X(srup_image_height)                                                                                               \
     X(srup_image_rgb8)                                                                                                 \
+    X(srup_image_deep)                                                                                                 \
+    X(srup_image_rgb16)                                                                                                \
     X(srup_image_sha256)                                                                                               \
     X(srup_image_note_count)                                                                                           \
     X(srup_image_note)                                                                                                 \

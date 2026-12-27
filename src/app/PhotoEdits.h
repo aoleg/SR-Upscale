@@ -45,7 +45,8 @@ namespace srup_app
     PhotoSource SourceOf(EngineApi const& api, EngineImage file, EngineImage input, UpscaleOptions const& o, PictureMeasures const& measures,
                          std::shared_ptr<std::vector<uint8_t> const> alpha);
     // The photo at the size of the engine's input, 0..1 and a little past it beside sharp edges where it was resized. The one place that
-    // knows how deep the file's pixels are.
+    // knows how deep the file's pixels are: of a file with 16 bits it takes these, which are read from it again the first time. Throws
+    // std::bad_alloc.
     FloatImage ReadPhoto(EngineApi const& api, PhotoSource const& from);
     // Where the engine's input lies on the original photo.
     TouchPlace PlaceOf(EngineApi const& api, PhotoSource const& from);
@@ -53,6 +54,9 @@ namespace srup_app
     // given: what the touch-up made of it. Told to stop: nullptr and SRUP_CANCELLED.
     EngineImage EditedInput(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched = nullptr,
                             StopAsked const& stop = {});
+    // The same before it is rounded to the engine's 8 bits.
+    FloatImage EditedPhoto(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched = nullptr,
+                           StopAsked const& stop = {});
 
     // ResampleBox8 in float, given the picture row by row, in any order and from several threads.
     class BoxResampler

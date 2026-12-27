@@ -1142,6 +1142,7 @@ srup_status srup_image_load(const wchar_t* path, srup_image** out) {
         } catch (const std::exception& ex) {
             throw ApiError(SRUP_E_IMAGE_DECODE, ex.what());
         }
+        img->path = path;
         *out = img.release();
         return SRUP_OK;
     });
@@ -1176,6 +1177,30 @@ srup_status srup_image_from_pixels(int32_t width, int32_t height, srup_pixel_for
 int32_t srup_image_width(const srup_image* img) { return img ? img->img.width : 0; }
 int32_t srup_image_height(const srup_image* img) { return img ? img->img.height : 0; }
 const uint8_t* srup_image_rgb8(const srup_image* img) { return img ? img->img.rgb.data() : nullptr; }
+int32_t srup_image_deep(const srup_image* img) { return img && img->img.deep ? 1 : 0; }
+
+srup_status srup_image_rgb16(const srup_image* img, const uint16_t** rgb) {
+    return api_guard([&] {
+        if (!img || !rgb) throw ApiError(SRUP_E_INVALID_ARGUMENT, "img or rgb is null");
+        *rgb = nullptr;
+        if (!img->img.deep || img->path.empty()) return SRUP_OK;
+        std::call_once(img->rgb16_once, [&] {  // too little memory leaves it open: the next call tries again
+            try {
+                const std::vector<uint8_t> bytes = read_file_bytes(img->path, kMaxImageFileBytes);
+                Sha256 h;
+                h.update(bytes.data(), bytes.size());
+                if (h.hex() != img->sha256) return;  // another file by now
+                RgbImage16 deep = load_image_srgb16_memory(bytes.data(), bytes.size(), file_name_utf8(img->path.c_str()), img->img.way);
+                if (deep.width == img->img.width && deep.height == img->img.height) img->rgb16 = std::move(deep.rgb);
+            } catch (const std::bad_alloc&) {
+                throw;
+            } catch (const std::exception&) {  // gone, or locked: the 8 bits are there
+            }
+        });
+        if (!img->rgb16.empty()) *rgb = img->rgb16.data();
+        return SRUP_OK;
+    });
+}
 const char* srup_image_sha256(const srup_image* img) { return img ? img->sha256.c_str() : ""; }
 int32_t srup_image_note_count(const srup_image* img) { return img ? static_cast<int32_t>(img->img.notes.size()) : 0; }
 const char* srup_image_note(const srup_image* img, int32_t i) {

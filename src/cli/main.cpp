@@ -1258,8 +1258,17 @@ std::unique_ptr<srup_image, void (*)(srup_image*)> image_of(const std::vector<fl
     return {img, srup_image_destroy};
 }
 
-// What the steps so far have made of the photo, for the next one: float all the way, rounded once for each job (remake_job).
-std::vector<float> edited_photo(Prepared& p) { return p.edited.empty() ? float_rgb(p.img.get()) : std::move(p.edited); }
+// What the steps so far have made of the photo, for the next one: float all the way, rounded once for each job (remake_job). The first one
+// starts from the 16 bits of a file that has them.
+std::vector<float> edited_photo(Prepared& p) {
+    if (!p.edited.empty()) return std::move(p.edited);
+    const uint16_t* deep = nullptr;
+    api_check(srup_image_rgb16(p.img.get(), &deep), "the photo with 16 bits");
+    if (!deep) return float_rgb(p.img.get());
+    std::vector<float> rgb(static_cast<size_t>(p.W0) * p.H0 * 3);
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = deep[i] / 65535.0f;
+    return rgb;
+}
 
 // The picture's job made anew, of `rgb` in place of the photo.
 void remake_job(Prepared& p, std::vector<float> rgb, bool gentle = false) {
@@ -2020,7 +2029,7 @@ int cmd_upscale(const std::vector<std::string>& args) {
         std::vector<float> f = float_rgb(p.img.get());
         if (tone.given()) {  // what comes after it is made of the photo with its tones recovered in full
             run_photo_adapter(tone, le.eng.get(), adapter_vae_option(o), f, p.W0, p.H0);
-            heal_prepared(p, tone, f);
+            heal_prepared(p, tone, edited_photo(p));
             lay_photo_adapter(tone, 1.0f, 1.0f, f, p.W0, p.H0);
             cut_colors(f);
         }
