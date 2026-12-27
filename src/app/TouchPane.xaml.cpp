@@ -179,6 +179,9 @@ namespace winrt::SRUpscale::implementation
         TouchPanel const& v = m_host->TouchValues();
         TouchColorGroup().IsExpanded(v.colorsOpen);
         TouchWholeGroup().IsExpanded(v.wholeOpen);
+        TouchHoldButton().IsChecked(v.hold);
+        m_fillWaits = v.tool == ViewTool::Fill; // (ShowState knows whether it can be used)
+        if (!m_fillWaits) ChooseTool(v.tool, false);
         ShowTool();
         ShowValues();
         ShowTones();
@@ -227,6 +230,7 @@ namespace winrt::SRUpscale::implementation
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
         bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat;
         m_state = state;
+        if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
         if (fill)
         {
             // What disappears now (the button for the download, or the areas) must not have the focus: it would leave the panel.
@@ -373,6 +377,9 @@ namespace winrt::SRUpscale::implementation
         auto const tool = static_cast<ViewTool>(TagOf(button));
         bool const again = tool == ViewTool::Pick && m_tool == tool; // a second click on the eyedropper leaves it
         ChooseTool(again ? m_before : tool, button.FocusState() == FocusState::Pointer);
+        if (!m_host || tool == ViewTool::Pick) return;
+        m_fillWaits = false;
+        if (std::exchange(m_host->TouchValues().tool, tool) != tool) m_host->SaveTouchValues();
     }
 
     void TouchPane::OnToolSlider(IInspectable const& sender, Primitives::RangeBaseValueChangedEventArgs const& e)
@@ -535,7 +542,9 @@ namespace winrt::SRUpscale::implementation
 
     void TouchPane::OnHoldClick(IInspectable const&, RoutedEventArgs const&)
     {
-        if (m_host) m_host->TouchHoldChanged(TouchHoldButton().IsChecked().GetBoolean());
+        if (!m_host) return;
+        m_host->TouchValues().hold = TouchHoldButton().IsChecked().GetBoolean();
+        m_host->SaveTouchValues();
     }
 
     void TouchPane::OnPresetClick(IInspectable const& sender, RoutedEventArgs const&)

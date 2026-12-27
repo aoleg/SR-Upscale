@@ -205,7 +205,7 @@ namespace winrt::SRUpscale::implementation
     // are one.
     void MainWindow::HoldTouch(HeldChange change, StepName slider)
     {
-        if (!m_hold || m_gesture.Strokes() || EditsOff()) return;
+        if (!Ctx().settings.touch.hold || m_gesture.Strokes() || EditsOff()) return;
         bool const moving = slider != StepName::None;
         if (!moving || (m_touchMoving && m_touchMoving->slider != slider)) SettleMoving();
         TouchUp const now = TouchSeen();

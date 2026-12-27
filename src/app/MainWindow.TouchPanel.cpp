@@ -46,7 +46,6 @@ namespace winrt::SRUpscale::implementation
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
-        void TouchHoldChanged(bool pressed) override { w.m_hold = pressed; }
         void TouchColorChosen(bool moving) override
         {
             HeldChange change;

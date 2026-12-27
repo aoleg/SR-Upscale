@@ -114,6 +114,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::ViewTool m_before = srup_app::ViewTool::Move; // the one that comes back after the eyedropper
         std::optional<srup_app::TouchPaneState> m_state; // as shown last
         srup_app::ToneSliders m_tones;                   // in the controls; ahead of m_state while a slider moves
+        bool m_fillWaits = false; // the tool of the settings is Fill, and its model is not there: Move until it is, or until another tool is chosen
         SRUpscale::ColorDialog m_picker{nullptr}; // while it is open, and while it waits for the eyedropper
         bool m_pickerWaits = false;
         int32_t m_menuOwn = -1;  // the color that the menu is open for

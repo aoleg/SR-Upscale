@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <iterator>
+
+#include "TouchView.h" // ViewTool
 
 namespace srup_app
 {
@@ -89,6 +92,8 @@ namespace srup_app
         }
 
         bool LooksLike(PanelColor const& a, PanelColor const& b) { return RgbOf(a) == RgbOf(b); }
+
+        constexpr std::string_view kTools[] = {"move", "fill", "brush", "eraser", "dodge", "burn"}; // in the order of ViewTool
     }
 
     // ---- colors ------------------------------------------------------------------------------------------------
@@ -267,6 +272,8 @@ namespace srup_app
         std::string colors;
         for (PanelColor const& c : p.own) colors += (colors.empty() ? "" : ";") + ColorText(c);
         line("open", yes(p.open));
+        line("tool", kTools[std::min(size_t(p.tool), std::size(kTools) - 1)]);
+        line("hold", yes(p.hold));
         line("pane_width", std::string(width, end.ptr));
         line("color", ColorText(p.color));
         line("color_base", p.base ? ColorText(*p.base) : "");
@@ -296,6 +303,11 @@ namespace srup_app
             if (int64_t i = 0; WholeNumber(v, i)) out = int32_t(std::clamp(i, low, high));
         };
         if (key == "open") yes(p.open);
+        else if (key == "tool")
+        {
+            if (auto const it = std::find(std::begin(kTools), std::end(kTools), v); it != std::end(kTools)) p.tool = static_cast<ViewTool>(it - std::begin(kTools));
+        }
+        else if (key == "hold") yes(p.hold);
         else if (key == "pane_width")
         {
             double d = 0;

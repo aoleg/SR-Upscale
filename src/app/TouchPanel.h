@@ -59,9 +59,13 @@ namespace srup_app
 
     inline constexpr size_t kOwnColors = 5;
 
+    enum class ViewTool : uint8_t; // TouchView.h
+
     struct TouchPanel
     {
         bool open = false;
+        ViewTool tool{};      // the one chosen last, never the eyedropper; at first Move
+        bool hold = false;    // the button Hold: a new color, strength or area goes to what is held, too
         double paneWidth = 0; // in effective pixels; 0: the default
         PanelColor color = HintPresets()[3].color; // Olive
         std::optional<PanelColor> base;            // the color that Adjust has made `color` of; none: it is as it was chosen

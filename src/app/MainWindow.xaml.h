@@ -1089,7 +1089,6 @@ namespace winrt::SRUpscale::implementation
             int32_t strength = 0, area = 0;
         };
         std::optional<FillPress> m_fillPress; // the last click, for the second one of a double-click
-        bool m_hold = false; // the button Hold is pressed: a new color, strength or area goes to what is held, too
 
         // The tools, and the state of the panel (MainWindow.TouchTools.cpp).
         srup_app::TouchBlock TouchBlocked();
