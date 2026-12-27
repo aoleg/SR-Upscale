@@ -35,6 +35,8 @@ namespace winrt::SRUpscale::implementation
                std::to_wstring(reinterpret_cast<uintptr_t>(any ? faces.get() : nullptr)); // (the layer keeps them: no others get this address)
     }
 
+    std::wstring MainWindow::DrawnWith(ItemWork const& w) { return w.first ? FirstPassSettings(w.base) : w.base; }
+
     // The signal for the strokes with Blurred; nullptr: there is none, or the whole photo is drawn with it already.
     Adapters::Entry const* MainWindow::BlurredBy(uint64_t id)
     {
@@ -59,7 +61,7 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = it->second;
         std::wstring const wish = RedrawWishOf(id, look);
         if (wish.empty() ? w.redrawn != nullptr : !w.redrawn || w.redrawn->For().wish != wish || !w.redrawn->Whole()) return true;
-        return SmallFacesWait(id, look) || SecondStale(w);
+        return SmallFacesWait(id, look) || (w.redrawn && w.redrawn->FacesSettled()) || SecondStale(w);
     }
 
     // ---- the layer ---------------------------------------------------------------------------------------------
@@ -73,11 +75,18 @@ namespace winrt::SRUpscale::implementation
         if (JobWaits(w)) return RedrawNext::Comes; // of the photo as it is to be: OnJobHealed
         std::wstring const wish = RedrawWishOf(id);
         if (w.redrawMaking && w.redrawMaking->wish == wish) return RedrawNext::Comes;
-        w.redrawMaking = nullptr;
+        bool const making = std::exchange(w.redrawMaking, nullptr) != nullptr;
         if (wish.empty())
         {
-            if (!RedrawWaited(id)) StopRedrawRun(id);
+            bool const drawing = m_redrawRun && m_redrawRun->item == id && !RedrawWaited(id);
+            bool const had = making || drawing || w.redrawn;
+            if (drawing) StopRedrawRun(id);
             if (w.redrawn) LayRedrawn(id, nullptr);
+            if (id == m_current && !m_running)
+            {
+                if (had) RequestPreview();                      // 16x: the second pass waited for it
+                if (had || w.faces.search) UpdateRunEstimate(); // the line spoke of it
+            }
         }
         else if (!w.redrawn || w.redrawn->For().wish != wish)
         {
@@ -92,7 +101,13 @@ namespace winrt::SRUpscale::implementation
             return RedrawNext::Comes;
         }
         if (SmallFacesWait(id)) return RedrawNext::Comes; // SmallFacesChanged
-        if ((!m_running || id == m_runItem) && SecondStale(w) && w.redrawFailed != wish) RenewSecond(id);
+        if (std::optional<SmallFaces> settled = w.redrawn ? w.redrawn->FacesSettled() : std::nullopt) // the same drawings, and no pass on the card
+        {
+            w.faces.plan = std::make_shared<SmallFaces const>(std::move(*settled));
+            MakeLayer(id, w, RedrawWishOf(id));
+            return RedrawNext::Comes;
+        }
+        if (MayRenewSecond(m_running, id == m_runItem, m_runRequest != 0) && SecondStale(w) && w.redrawFailed != wish) RenewSecond(id);
         return RedrawNext::Nothing;
     }
 
@@ -123,7 +138,7 @@ namespace winrt::SRUpscale::implementation
             ask.signal = SignalFor(id, w);
         }
         if (auto faces = SmallFacesOf(id); faces && !faces->windows.empty()) ask.faces = std::move(faces);
-        ask.settings = w.base;
+        ask.settings = DrawnWith(w);
         ask.wish = wish;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<ItemWork::RedrawMaking> making,
            std::shared_ptr<EngineJob> job, RedrawAsk ask, std::shared_ptr<RedrawLayer const> before, std::shared_ptr<RedrawStore> store, EngineImage source,
@@ -167,8 +182,10 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::LayRedrawn(uint64_t id, std::shared_ptr<RedrawLayer const> layer)
     {
+        bool const none = !layer;
         m_work[id].redrawn = std::move(layer);
         if (id == m_current) ShowRedrawn();
+        if (none) m_redrawStore->Trim(RedrawStore::kMost); // while the layer had them, they did not count
     }
 
     // The job is another one, and the layer for it a moment away: what is on screen stays until then, or the detail would go and come.
@@ -186,7 +203,7 @@ namespace winrt::SRUpscale::implementation
         if (!planned) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);
-            DispatcherQueue().TryEnqueue([weak = get_weak(), id, wish = w.redrawFailed] {
+            DispatcherQueue().TryEnqueue([weak = get_weak(), id, wish = *w.redrawFailed] {
                 EngineError e;
                 e.status = SRUP_E_HOST_OUT_OF_MEMORY;
                 if (auto self = weak.get(); self && !self->m_closing) self->RedrawFails(id, wish, e);
@@ -235,24 +252,39 @@ namespace winrt::SRUpscale::implementation
         if (next == RedrawNext::Nothing)
         {
             StopRedrawRun(id); // what it draws is not wanted any more
-            if (waited) TellRedraw(id, {});
+            if (!waited) return;
+            EngineError e;
+            if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && SecondStale(it->second)) // it cannot be made again now (SyncRedraw):
+            {                                                                                                    // "all is there" would be asked about for ever
+                e.status = SRUP_E_INTERNAL;
+                e.message = "the second pass has to be made again";
+            }
+            TellRedraw(id, e);
             return;
         }
         if (next != RedrawNext::Draw) return;
         ItemWork const& w = m_work[id];
+        if (waited && !OfThisModel(w)) // chosen during the run: the card would draw with the other one. (Its file is made again: OnRunDone.)
+        {
+            EngineError e;
+            e.status = SRUP_E_INTERNAL;
+            e.message = "another model was chosen";
+            e.touchUp = true;
+            return TellRedraw(id, e);
+        }
         if (waited || w.redrawFailed != w.redrawn->For().wish) StartRedraw(id, waited || w.first);
     }
 
     // `then` runs once everything is there (RedrawLacks), or was cancelled or failed. With the model loaded.
-    void MainWindow::WithRedraw(uint64_t id, std::function<void(EngineError const&)> then)
+    void MainWindow::WithRedraw(uint64_t id, std::function<void(EngineError const&)> then, bool ofRun)
     {
-        RedrawWaiter waiter{id, nullptr, std::move(then)};
+        RedrawWaiter waiter{id, nullptr, ofRun, std::move(then)};
         if (auto const it = m_work.find(id); it != m_work.end() && it->second.job)
         {
-            it->second.redrawFailed.clear();
+            it->second.redrawFailed.reset();
             waiter.job = FirstJob(it->second);
         }
-        m_redrawWaiters.push_back(std::move(waiter));
+        m_redrawWaiters.Add(std::move(waiter));
         StepRedraw(id);
         UpdateUpscaleUi(); // Cancel
     }
@@ -298,6 +330,13 @@ namespace winrt::SRUpscale::implementation
             if (useful && !waits) return;
         }
         if (!RedrawWaited(id) && PreviewPaused()) return;
+        uint64_t const drawn = m_redrawRun ? m_redrawRun->item : 0;
+        if (!m_redrawWaiters.GivesWay(drawn, id)) // NextRedraw comes back to it
+        {
+            m_redrawOwed = m_redrawOwed || !RedrawWaited(id);
+            return;
+        }
+        if (drawn && drawn != id) m_redrawOwed = true; // the photo shown, as nobody waits for it
 
         auto const run = std::make_shared<RedrawRun>();
         run->item = id;
@@ -306,7 +345,7 @@ namespace winrt::SRUpscale::implementation
         run->total = all ? pieces.size() : wanted.size();
         Redrawer::Request request;
         request.job = run->job;
-        request.settings = w.base;
+        request.settings = DrawnWith(w);
         request.tilePipeline = Ctx().settings.tilePipeline;
         for (size_t const i : wanted)
         {
@@ -355,6 +394,7 @@ namespace winrt::SRUpscale::implementation
         for (size_t const place : failed) OnRedrawn(run, place, nullptr); // the file goes on without them, and says so (RedrawNote)
         if (!failed.empty()) TouchNote("a place could not be drawn: " + ended.message);
         m_redrawRun = nullptr;
+        NextRedraw();
         EngineError e = failed.empty() ? ended : EngineError{};
         if (e.Ok() && !run->left.empty()) // never the same request over and over
         {
@@ -382,19 +422,27 @@ namespace winrt::SRUpscale::implementation
         UpdateUpscaleUi();
     }
 
-    bool MainWindow::RedrawWaited(uint64_t id) const
-    {
-        return std::any_of(m_redrawWaiters.begin(), m_redrawWaiters.end(), [&](RedrawWaiter const& w) { return !id || w.item == id; });
-    }
+    bool MainWindow::RedrawWaited(uint64_t id) const { return m_redrawWaiters.Waited(id); }
 
     void MainWindow::TellRedraw(uint64_t id, EngineError const& e)
     {
-        std::vector<RedrawWaiter> told;
-        for (RedrawWaiter& w : m_redrawWaiters)
-            if (!id || w.item == id) told.push_back(std::move(w));
-        std::erase_if(m_redrawWaiters, [&](RedrawWaiter const& w) { return !id || w.item == id; });
-        for (RedrawWaiter const& w : told)
+        for (RedrawWaiter const& w : m_redrawWaiters.Take([&](RedrawWaiter const& w) { return !id || w.item == id; }))
             if (w.then) w.then(e);
+    }
+
+    // The files that are waited for take their turns, in the order they came; then the photo shown. Posted: whoever has freed the card is not done yet.
+    void MainWindow::NextRedraw()
+    {
+        if (std::exchange(m_redrawNextDue, true)) return;
+        DispatcherQueue().TryEnqueue([weak = get_weak()] {
+            auto const self = weak.get();
+            if (!self) return;
+            self->m_redrawNextDue = false;
+            if (self->m_closing) return;
+            for (uint64_t const id : self->m_redrawWaiters.Items())
+                if (!self->m_redrawRun && self->RedrawWaited(id)) self->StepRedraw(id);
+            if (!self->m_redrawRun && !self->m_running && std::exchange(self->m_redrawOwed, false)) self->RequestPreview(); // (after a run it is asked for)
+        });
     }
 
     // The passes on the card for this file, or whichever are under way (0). What was drawn stays.
@@ -403,6 +451,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_redrawRun || (id && m_redrawRun->item != id)) return;
         m_redrawRun = nullptr;
         if (m_redrawer) m_redrawer->Cancel();
+        NextRedraw();
     }
 
     // The same, and who waits hears that it was cancelled.
@@ -414,6 +463,16 @@ namespace winrt::SRUpscale::implementation
         TellRedraw(id, cancelled);
     }
 
+    void MainWindow::EndRedrawOfRun()
+    {
+        EngineError cancelled;
+        cancelled.status = SRUP_CANCELLED;
+        for (RedrawWaiter const& w : m_redrawWaiters.Take([](RedrawWaiter const& w) { return w.ofRun; }))
+            if (w.then) w.then(cancelled);
+        if (m_redrawRun && !RedrawWaited(m_redrawRun->item)) StopRedrawRun(0);
+        NextRedraw();
+    }
+
     // The settings are others: what is under way for a job that is gone.
     void MainWindow::DropStaleRedraws()
     {
@@ -422,7 +481,7 @@ namespace winrt::SRUpscale::implementation
             return it == m_work.end() || !it->second.job || FirstJob(it->second) != job;
         };
         std::vector<uint64_t> stale;
-        for (RedrawWaiter const& w : m_redrawWaiters)
+        for (RedrawWaiter const& w : m_redrawWaiters.All())
             if (gone(w.item, w.job)) stale.push_back(w.item);
         if (m_redrawRun && gone(m_redrawRun->item, m_redrawRun->job)) stale.push_back(m_redrawRun->item);
         for (uint64_t const id : stale) StopRedraw(id);
@@ -462,6 +521,10 @@ namespace winrt::SRUpscale::implementation
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         auto const now = it->second.first ? nullptr : it->second.redrawn;
         if (now == m_redrawnShown) return;
+        // First: with other operations by now, the side on screen is put away (KeepSide), and that with what it really has.
+        DrawLayers();
+        SyncAfterTiles();
+        if (now == m_redrawnShown) return;
         std::vector<srup_rect> changed = RedrawLayer::Differ(m_redrawnShown.get(), now.get(), *it->second.job);
         m_redrawnShown = now;
         ComposeAfter(m_current, std::move(changed), true);
@@ -489,7 +552,9 @@ namespace winrt::SRUpscale::implementation
             ItemWork const& w = it->second;
             if (JobWaits(w) || w.key != JobKey() || LayerComes(w) || (w.before && w.job->IsPlanned())) return; // what was there stays for now
             auto const layer = !w.first ? w.redrawn : w.job->IsPlanned() ? nullptr : w.secondOf;
-            auto const lies = [&](size_t i) { // on the job whose tiles are shown
+            auto const lies = [&](size_t i) { // on the job whose tiles are shown; or it could not be drawn, and nothing is to come there
+                bool const failed = layer->Pieces()[i].failed;
+                if (!w.first && failed) return std::all_of(layer->TilesOf(i).begin(), layer->TilesOf(i).end(), [&](int32_t t) { return w.job->TileDone(t); });
                 if (!w.first) return layer->Ready(*w.job, i);
                 srup_grid const& g = w.job->Grid();
                 int32_t const by = g.output_width / std::max(1, w.first->Grid().output_width);
@@ -502,7 +567,7 @@ namespace winrt::SRUpscale::implementation
                     srup_rect const& v = info.visible;
                     if (v.x < (r.x + r.width) * by && r.x * by < v.x + v.width && v.y < (r.y + r.height) * by && r.y * by < v.y + v.height) return false;
                 }
-                return layer->Pieces()[i].drawn != nullptr;
+                return failed || layer->Pieces()[i].drawn;
             };
             if (layer)
                 for (uint64_t const stroke : layer->For().strokes)
@@ -512,6 +577,13 @@ namespace winrt::SRUpscale::implementation
                     // (while something is being composed, only those that were there before are on screen for sure)
                     if (all && (m_patchesDue == 0 || std::find(m_laid.begin(), m_laid.end(), stroke) != m_laid.end())) now.push_back(stroke);
                 }
+            // Nor is anything to come for those that are left out: the mask would lie on the finished picture for ever.
+            std::wstring const wish = RedrawWishOf(m_current, false);
+            bool const none = StrokesLeftOut(w) || (!wish.empty() && w.redrawFailed == wish);
+            if (w.touch && (none || (layer && layer->For().wish == wish)))
+                for (TouchActionPtr const& a : w.touch->touch.actions)
+                    if (a->tool == TouchTool::Redraw && (none || std::find(layer->For().strokes.begin(), layer->For().strokes.end(), a->hash) == layer->For().strokes.end()))
+                        now.push_back(a->hash);
         }
         m_laid = now;
         RepaintTouch(m_veil.Laid(std::move(now)));
@@ -532,6 +604,7 @@ namespace winrt::SRUpscale::implementation
         }
         auto const it = m_work.find(id);
         if (it == m_work.end() || !it->second.faces.search || !WantsSmallFaces(id)) return {};
+        if (!m_running && !m_previewHeld.empty() && !RedrawWaited(id)) return {}; // cancelled: nothing follows from it
         return name.empty() ? std::wstring(Str(L"SmallFacesLooking")) : std::wstring(StrF(L"RunStatusFindingFaces", {name}));
     }
 
@@ -556,20 +629,45 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
+    bool MainWindow::RedrawComes()
+    {
+        auto const it = m_work.find(m_current);
+        if (!m_previewHeld.empty() || m_ejected || m_modelState != ModelState::Loaded || it == m_work.end()) return false;
+        return it->second.redrawMaking || (it->second.faces.search && WantsSmallFaces(m_current));
+    }
+
     bool MainWindow::StrokesLeftOut(ItemWork const& w) { return w.touch && w.touch->key.redraw && !RedrawWorks(); }
 
+    bool MainWindow::OfThisModel(ItemWork const& w) const { return w.base.starts_with(Ctx().settings.model + L"|"); }
+
+    bool MainWindow::RedrawOfOtherModel(uint64_t id, ItemWork const& w)
+    {
+        if (OfThisModel(w)) return false;
+        QueueItem const* const item = m_queue.Find(id);
+        bool const faces = item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && !(w.faces.plan && w.faces.plan->heads.empty());
+        if (!faces && !(w.touch && w.touch->key.redraw)) return false;
+        auto const& models = m_catalog.transformers;
+        return RedrawWorks() || std::any_of(models.begin(), models.end(), [&](ModelFile const& of) { return of.info.variant == SRUP_VARIANT_4B && w.base.starts_with(of.path + L"|"); });
+    }
+
     // What is to be said of a finished picture: how many small faces were rebuilt, and what could not be drawn. "": nothing.
-    std::wstring MainWindow::RedrawNote(ItemWork const& w)
+    std::wstring MainWindow::RedrawNote(uint64_t id, ItemWork const& w)
     {
         if (StrokesLeftOut(w)) return RedrawOff().first;
         RedrawLayer const* const layer = w.redrawn.get();
-        if (!layer || !layer->Whole()) return {};
         std::wstring out;
         auto const add = [&](hstring const& text) { out += (out.empty() ? L"" : L" ") + std::wstring(text); };
+        if (w.faces.failed && WantsSmallFaces(id)) add(Str(L"SmallFacesFailed"));
+        if (!layer || !layer->Whole())
+        {
+            if (std::wstring const wish = RedrawWishOf(id, false); !wish.empty() && w.redrawFailed == wish) add(Str(L"RedrawStopped"));
+            return out;
+        }
         if (size_t const n = layer->FacesRebuilt()) add(n == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(n)}));
         if (size_t const n = layer->FacesLeft()) add(n == 1 ? Str(L"SmallFacesLeftOne") : StrF(L"SmallFacesLeft", {std::to_wstring(n)}));
         if (layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
+        if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));
         if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawBlurredOffOne") : StrF(L"RedrawBlurredOff", {std::to_wstring(off)}));
         return out;
     }

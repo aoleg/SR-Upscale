@@ -516,6 +516,13 @@ namespace srup_app
         return key;
     }
 
+    std::wstring FirstPassSettings(std::wstring settings)
+    {
+        size_t const scale = settings.find(L'|'); // right after the model's path
+        if (scale != std::wstring::npos && settings.compare(scale, 4, L"|16|") == 0) settings.replace(scale, 4, L"|4|");
+        return settings;
+    }
+
     RedrawnCutPtr RedrawStore::Find(RedrawKey const& key)
     {
         std::lock_guard<std::mutex> guard(m_lock);
@@ -556,6 +563,14 @@ namespace srup_app
             gone.push_back(std::move(*it));
             it = m_kept.erase(it);
         }
+    }
+
+    uint64_t RedrawStore::Idle() const
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        uint64_t bytes = 0;
+        for (auto const& k : m_kept) bytes += k.second.use_count() == 1 ? k.second->Bytes() : 0;
+        return bytes;
     }
 
     uint64_t RedrawStore::Bytes() const

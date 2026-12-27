@@ -585,7 +585,7 @@ namespace winrt::SRUpscale::implementation
             w.redrawn = nullptr; // (of the job before; what was drawn is in the store)
             w.secondOf = nullptr;
             w.redrawMaking = nullptr;
-            w.redrawFailed.clear();
+            w.redrawFailed.reset();
             w.family = job->Id();
             w.seed = seed;
             w.options = options;
@@ -702,7 +702,7 @@ namespace winrt::SRUpscale::implementation
             UpdateTouchUi();
             return;
         }
-        bool const preview = !m_running && !m_videoRunning && PreviewUnderWay();
+        bool const preview = !m_running && !m_videoRunning && (PreviewUnderWay() || RedrawComes());
         bool const waited = ColoringWaited();
         if (!m_running && !m_videoRunning && m_colorings.empty() && !waited && !preview) return;
         e.Handled(true);
@@ -1140,7 +1140,7 @@ namespace winrt::SRUpscale::implementation
                 if (!m_running || generation != m_runGeneration || m_runItem != id) return;
                 if (e.Ok()) make();
                 else OnRunDone(id, generation, e);
-            });
+            }, true);
         };
         if (w.first->TilesDone() == w.first->Grid().tile_count) return second();
         callbacks.done = [this, id, generation, second](EngineError const& e) {
@@ -1406,6 +1406,12 @@ namespace winrt::SRUpscale::implementation
             return PumpRun();
         }
         if (TilesInstead(id, e)) return RunItem(id);
+        if (auto const w = m_work.find(id); (e.Ok() || e.touchUp) && w != m_work.end() && w->second.job && RedrawOfOtherModel(id, w->second))
+        {
+            // Another model was chosen while the file was under way, and what is to be redrawn of it needs the one that made it: again, as in PumpRun.
+            m_pipeline.Reprepare(id);
+            return PrepareAhead(id);
+        }
         if (e.Ok() && NeedsPass(id))
         {
             // The pass at the file's start is not finished, or was asked for only since: then here again.
@@ -1422,10 +1428,11 @@ namespace winrt::SRUpscale::implementation
                 auto const made = m_work.find(id);
                 if (drawn.Ok() && made != m_work.end() && made->second.job && FirstWaits(made->second)) RunItem(id);
                 else OnRunDone(id, generation, drawn);
-            });
+            }, true);
             UpdateRunProgress();
             return;
         }
+        if (auto const w = m_work.find(id); e.Ok() && w != m_work.end() && w->second.job && FirstWaits(w->second)) return RunItem(id); // planned anew meanwhile
         if (e.Ok() && NeedsColoring(id))
         {
             // A colour adapter: the colours of the finished upscale are the file's last step. Then here again.
@@ -1497,7 +1504,7 @@ namespace winrt::SRUpscale::implementation
         ++m_runGeneration;
         m_runItem = 0;
         StopColoring([](ColorRun const& c) { return c.ofRun; }); // cancelled in a file's colour step
-        StopRedraw(0);
+        EndRedrawOfRun();
         m_runWrites.clear();
         m_pipeline.Clear();
         // Cancelled or stopped: files decoded ahead go back to waiting (their decoded jobs stay for the next run); results
@@ -1890,7 +1897,7 @@ namespace winrt::SRUpscale::implementation
                             : spt > 0 ? std::wstring(StrF(L"RunEstimate", {count, Duration(spt * left * TileAreaFactor(grid) + write)}))
                                       : count;
         if (auto it = m_work.find(m_current); left <= 0 && it != m_work.end())
-            if (std::wstring const note = RedrawNote(it->second); !note.empty()) text += L". " + note;
+            if (std::wstring const note = RedrawNote(m_current, it->second); !note.empty()) text += L". " + note;
         // The file's tile cache against the RAM available (advisory, UI design 9 and 10).
         srup_memory_estimate estimate;
         if (left > 0 && SelectedModel() && !m_catalog.vae.path.empty() &&
@@ -1985,14 +1992,16 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const adapter = AdapterFor(id);
         bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
         bool const lacks = RedrawLacks(id, false); // (no search for faces begins here: whoever saves has seen to that)
-        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks)
+        if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks || w.job->IsPlanned())
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
             m_writesPending.insert(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
-            e.message = lacks ? "a place of this picture has not been redrawn" : "the adapter has not run on this picture";
+            e.message = lacks               ? "a place of this picture has not been redrawn"
+                        : w.job->IsPlanned() ? "the second pass has not been made"
+                                             : "the adapter has not run on this picture";
             DispatcherQueue().TryEnqueue([weak = get_weak(), id, pendingId, path, key = w.key, e, saveAs] {
                 if (auto self = weak.get()) self->OnResultWritten(id, pendingId, path, key, e, saveAs, {});
             });
@@ -2050,14 +2059,14 @@ namespace winrt::SRUpscale::implementation
                                                                         recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
-        // The faces that lie in the picture, and no others.
+        // The faces whose drawings the picture has, and how many of those are laid back.
         std::shared_ptr<RedrawLayer const> const lies = w.first ? w.secondOf : w.redrawn;
         std::optional<SmallFaces> const facesDrawn = lies ? lies->FacesDrawn() : std::nullopt;
         auto const facesFound = SmallFacesOf(id, false);
         SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, w.touch->wishes ? w.strokesId : std::string()) : std::string(),
-                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces));
+                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0));
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2220,6 +2229,8 @@ namespace winrt::SRUpscale::implementation
         {
             if (uncolored)
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
+            else if (e.Ok() && work != m_work.end() && work->second.faces.failed && WantsSmallFaces(id))
+                ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SmallFacesFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
             if (item && e.Ok() && item->state == ItemState::Finished)
@@ -2266,7 +2277,7 @@ namespace winrt::SRUpscale::implementation
             {
                 std::wstring missing;
                 if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
-                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off)))
+                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off || layer->For().tooLarge)))
                     missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
             }
@@ -2740,9 +2751,12 @@ namespace winrt::SRUpscale::implementation
             m_afterWhole = false;
             return ComposeStale(m_current);
         }
-        if (keep && m_after && work->overlayPending && colors.empty()) return; // another adapter: grey in between would only flicker
-        // The same while an adapter's pass is to come, a fraction of a second.
-        if (keep && m_after && PassOf(m_current)) return;
+        if (keep && m_after && ((work->overlayPending && colors.empty()) || // another adapter: grey in between would only flicker
+                                PassOf(m_current)))                         // an adapter's pass is to come, a fraction of a second
+        {
+            m_afterWhole = false; // what is composed until then is with the new settings already
+            return;
+        }
         // The side shown is kept, and one of the settings as they are now is there again at once.
         KeepSide();
         if (work && TakeSide(signature, place, base, *work)) return;

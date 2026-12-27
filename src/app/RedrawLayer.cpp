@@ -88,6 +88,14 @@ namespace srup_app
         return out;
     }
 
+    std::optional<SmallFaces> RedrawLayer::FacesSettled() const
+    {
+        if (!m_of.faces || !m_of.faces->searched || !Whole()) return std::nullopt;
+        std::vector<bool> laid;
+        for (RedrawnCutPtr const& cut : Faces()) laid.push_back(cut && !cut->haze);
+        return laid.size() == m_of.faces->windows.size() ? Settled(*m_of.faces, laid) : std::nullopt;
+    }
+
     size_t RedrawLayer::FacesRebuilt() const
     {
         size_t n = 0;
@@ -236,7 +244,11 @@ namespace srup_app
             if (wishes[i].off) continue;
             bool const none = std::find(large.begin(), large.end(), i) != large.end();
             if (!none) of.strokes.push_back(wishes[i].stroke->hash);
-            else if (tooLarge) tooLarge->push_back(wishes[i].stroke);
+            else
+            {
+                ++of.tooLarge;
+                if (tooLarge) tooLarge->push_back(wishes[i].stroke);
+            }
         }
         std::vector<RedrawLayer::Piece> pieces;
         for (RedrawPlace& place : places)

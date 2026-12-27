@@ -31,16 +31,21 @@ namespace srup_app
     // new, and lie wholly in a window. The windows stay the same ones.
     SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);
 
+    // The finds of the second search again, now that the windows are drawn: `laid`, for each window, whether its drawing is laid back. A head in one that is
+    // not goes to the one that is in which it lies deepest. Nothing: there is none to move. A record's faces come out as they were when it was made.
+    std::optional<SmallFaces> Settled(SmallFaces const& faces, std::vector<bool> const& laid);
+
     // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces.
     std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes);
     // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit, or it is haze.
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale);
 
-    // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again.
-    std::string SmallFacesJson(SmallFaces const& faces);
+    // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again;
+    // and how many of them were `rebuilt`: the others are out of focus. All are in it, for the windows come from them.
+    std::string SmallFacesJson(SmallFaces const& faces, size_t rebuilt);
     // The entry of a picture made with the switch `on`: also when nobody could look for faces (`faces` nullptr), or a picture opened again would
-    // turn it off. `faces`: those that lie in the picture. "": no entry, the switch was off.
-    std::string SmallFacesEntry(bool on, SmallFaces const* faces);
+    // turn it off. "": no entry, the switch was off.
+    std::string SmallFacesEntry(bool on, SmallFaces const* faces, size_t rebuilt = 0);
     // `options`: the record's; nullptr: none.
     bool SmallFacesOn(JsonValue const* options);
     std::optional<SmallFaces> ReadSmallFaces(JsonValue const* options); // nothing: the record has no places, or they are damaged

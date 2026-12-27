@@ -94,7 +94,7 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     srup_app::SmallFaces faces = srup_app::FacesOf(std::move(first), size, scale);
     const double t_search = sw.seconds();
     if (faces.windows.empty()) {
-        json = srup_app::SmallFacesJson(faces);
+        json = srup_app::SmallFacesJson(faces, 0);
         std::printf("small faces: none (%zu found, none of them small); search %.2f s\n", faces.known.size(), t_search);
         std::fflush(stdout);
         return SRUP_OK;
@@ -123,6 +123,9 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     for (size_t i = 0, n = 0; i < drawn.size(); ++i)
         if (!drawn[i]->haze && n < found.size()) of[i] = std::move(found[n++]);
     faces = srup_app::WithMore(std::move(faces), of, scale);
+    std::vector<bool> laid;
+    for (const auto& cut : drawn) laid.push_back(!cut->haze);
+    if (auto settled = srup_app::Settled(faces, laid)) faces = std::move(*settled);
     const double t_second = sw.seconds();
 
     sw = srup::Stopwatch();
@@ -139,7 +142,7 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     result.w = W, result.h = H, result.px = std::move(rgb);
     srup_app::LayBack(result, windows, {});
     rgb = std::move(result.px);
-    json = srup_app::SmallFacesJson(faces);
+    json = srup_app::SmallFacesJson(faces, rebuilt);
     std::printf("small faces: %zu rebuilt in %zu windows, %zu left as they are, out of focus (%zu faces found, %zu of the small ones in the second search); "
                 "search %.2f s, tiles %.2f s, second search %.2f s, laying back %.2f s%s\n",
                 rebuilt, windows.size(), faces.heads.size() - rebuilt, faces.known.size(), faces.heads.size() - faces.first, t_search, t_tiles, t_second, sw.seconds(),
