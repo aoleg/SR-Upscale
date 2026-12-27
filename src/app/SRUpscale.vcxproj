@@ -207,6 +207,7 @@
     <ClInclude Include="TouchPaneHost.h" />
     <ClInclude Include="TouchLive.h" />
     <ClInclude Include="TouchShow.h" />
+    <ClInclude Include="RedrawVeil.h" />
     <ClInclude Include="TouchPaneMath.h" />
     <ClInclude Include="ColorMix.h" />
     <ClInclude Include="PaneLayout.h" />
@@ -340,6 +341,7 @@
     <ClCompile Include="TouchPanel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchLive.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchShow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawVeil.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="EditSteps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillClicks.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="PhotoEdits.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
