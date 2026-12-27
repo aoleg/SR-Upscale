@@ -1199,6 +1199,14 @@ namespace winrt::SRUpscale::implementation
         // The "after" side before Restore colors and Sharpen, at the displayed size, kept while Restore colors is on:
         // a change of the colour settings (or of Sharpen) recolours it at once, before the exact patches come.
         std::shared_ptr<srup_app::HostImage> m_afterPlain;
+        std::shared_ptr<std::mutex> m_plainLock = std::make_shared<std::mutex>(); // the compositor's thread reads it (RecolorPart)
+        // Big copies are the compositor's thread's as well: the first task of a generation makes the one that is needed. A patch comes only when the
+        // tasks before its own have ended, so nobody reads the side any more when it is written to.
+        uint64_t m_nextAsked = 0; // in this generation
+        bool AfterKept() const;   // for its version: what changes goes into a copy
+        std::shared_ptr<srup_app::ImagePyramid const> AskForNext(); // the side to copy, or nullptr
+        void TakeAfter(std::shared_ptr<srup_app::ImagePyramid> next);
+        static winrt::fire_and_forget GiveBack(std::shared_ptr<void const> picture); // to free a large one takes milliseconds: not on this thread
         int64_t m_patchesDue = 0; // patches still to come: at 0 it is complete, and the "after" side as well
         bool m_recolorAll = false; // then its colours are brought up to date once (OnColorsChanged)
         bool m_afterWhole = false; // apart from those, the "after" side has all it is to show (SyncAfter): it can be kept
