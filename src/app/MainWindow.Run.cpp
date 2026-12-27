@@ -872,6 +872,7 @@ namespace winrt::SRUpscale::implementation
         m_runWrites.clear();
         m_runItem = 0;
         m_runSkipped = 0;
+        m_writesFailed = 0;
         m_reportsFailed.clear();
         m_scanNote.clear();
         m_reportSkipped.clear();
@@ -2611,6 +2612,8 @@ namespace winrt::SRUpscale::implementation
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
             if (ofRun) AppendReport(id, "failed", item->error);
         }
+        // Two in a row that the disk did not take: it is full, say. The rest would be upscaled in vain, and stay in memory.
+        if (ofRun) m_writesFailed = e.Ok() ? 0 : m_writesFailed + (e.status == SRUP_E_IO || e.status == SRUP_E_NOT_FOUND);
         RefreshRow(id);
         UpdateRunProgress();
         // A file that is not shown gives back the memory of its tiles; it is shown from its saved PNG later.
@@ -2618,7 +2621,12 @@ namespace winrt::SRUpscale::implementation
         ShowAsNow(id);
         if (id == m_current) SyncAfter();
         UpdateUpscaleUi();
-        if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
+        if (ofRun && m_writesFailed >= 2)
+        {
+            CancelRun();
+            ShowMessage(StrF(L"MsgRunNotWritten", {std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
+        }
+        else if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
     }
 
     bool MainWindow::CurrentViewOnly() const
