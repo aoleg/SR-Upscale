@@ -289,7 +289,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<srup_app::DownloadFile const*> OfferedUpscalers(bool firstRunOnly) const;
 
         // Upscaling (MainWindow.Run.cpp).
-        // The job of a file being made anew, of its input with the left pane's edits (HealJob), and who waits for it.
+        // The job of a file being made anew, of its input with the edits (HealJob), and who waits for it.
         struct Healing
         {
             std::shared_ptr<srup_app::EngineJob> job; // the one it replaces
@@ -922,7 +922,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::TileStore> m_undoTiles = std::make_shared<srup_app::TileStore>();
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_touchTestTimer{nullptr};
 
-        // Earlier versions of the picture shown, undo and redo (MainWindow.Versions.cpp).
+        // Earlier versions of the picture shown (MainWindow.Versions.cpp).
         bool KeepsVersions(uint64_t id);
         bool SwitchVersion(uint64_t id);
         static bool Convert(Version& v, bool twice, std::wstring const& key, std::wstring const& base); // 4x to 16x, or back

@@ -328,7 +328,7 @@ SRUP_API srup_status srup_image_from_pixels(int32_t width, int32_t height, srup_
 SRUP_API int32_t srup_image_width(const srup_image* img);
 SRUP_API int32_t srup_image_height(const srup_image* img);
 SRUP_API const uint8_t* srup_image_rgb8(const srup_image* img); /* interleaved RGB, stride 3 * width */
-/* 1 for a grey or RGB file with more than 8 bits for a channel; 0 for any other, for CMYK and for an image made of pixels. */
+/* 1 for a gray or RGB file with more than 8 bits for a channel; 0 for any other, for CMYK and for an image made of pixels. */
 SRUP_API int32_t srup_image_deep(const srup_image* img);
 /* The same picture with 16 bits for each channel (interleaved RGB, 65535 = white), for edits, which would show the steps of 8 bits. Of
    an image that is deep the file is read again at the first call, and the pixels are kept with the image (6 bytes for each). *rgb is
@@ -865,7 +865,8 @@ SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
    recipe that is only partly understood), or a LoRA of the earlier color methods in a build without them. */
 SRUP_API srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out);
 /* How many steps srup_engine_colorize takes for a picture of this size: the first pass (a guided colouriser's too, though
-   it is made before) and every tile; 1 for the kinds with one pass. A step costs about what a tile of an upscale does. */
+   it is made before) and every tile; 1 for the kinds with one pass, and for SRUP_ADAPTER_STROKES, whose
+   srup_engine_color_strokes takes up to three. A step costs about what a tile of an upscale does. */
 SRUP_API srup_status srup_adapter_step_count(const srup_adapter_info* info, int32_t width, int32_t height,
                                              srup_tiling tiling, int32_t* count);
 /* srup_estimate_memory for a configuration that also holds this adapter and runs it. */

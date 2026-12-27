@@ -113,7 +113,7 @@ namespace srup_app
         EngineError HoldHints(std::shared_ptr<TouchHints const> hints);
         std::shared_ptr<TouchHints const> const& Hints() const { return m_hints; }
         int32_t HoldReach() const { return m_holdReach; } // so many pixels around it a tile changes the colors held (srup_job_hold_colors); 0: none are
-        // Whether something of the left pane changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
+        // Whether the left pane or Touch-up changed the photo before this upscale (InputEdits::Any, PhotoEdits.h); of a second pass, before
         // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
         bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
         void SetEdited(bool edited) { m_edited = edited; }

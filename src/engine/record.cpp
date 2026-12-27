@@ -78,11 +78,11 @@ void append_chunk(std::vector<uint8_t>& out, const char type[4], const std::stri
     put_be32(out, crc32(out.data() + start, out.size() - start));
 }
 
-// iTXt: keyword, NUL, compression flag 0, method 0, empty language tag, NUL, empty translated keyword, NUL, text
 void check_record_size(const srup_record& r) {
     if (r.json.size() > kMaxRecordBytes) throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the record is too large");
 }
 
+// iTXt: keyword, NUL, compression flag 0, method 0, empty language tag, NUL, empty translated keyword, NUL, text
 std::vector<uint8_t> record_chunks(const srup_record& r) {
     std::vector<uint8_t> out;
     std::string itxt = kRecordKeyword;

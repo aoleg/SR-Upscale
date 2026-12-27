@@ -474,7 +474,7 @@ bool more_than_8_bits(const WICPixelFormatGUID& f) {
     return bits > 8;
 }
 
-// The first frame of a file in memory, which has to stay there, with its orientation (1..8) and its colour profile.
+// The first frame of a file in memory, which has to stay there, with its orientation (1..8) and its color profile.
 struct OpenFrame {
     ComPtr<IWICStream> bytes;
     ComPtr<IWICBitmapDecoder> decoder;
@@ -652,7 +652,7 @@ RgbImage16 load_image_srgb16_memory(const uint8_t* data, size_t size, const std:
                     : way == ColorWay::Matrix ? icc_matrix_trc_to_srgb(img, open.icc)
                     : way == ColorWay::Tables ? mscms_to_srgb(open.icc, img)
                                               : true;
-    if (!ok) throw std::runtime_error(name + ": its colour profile cannot be applied with 16 bits");
+    if (!ok) throw std::runtime_error(name + ": its color profile cannot be applied with 16 bits");
     apply_orientation(img, open.orientation);
     return img;
 }

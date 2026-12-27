@@ -1,4 +1,4 @@
-// What the left pane changes about a photo before it is upscaled. In this order: Recover tones; the touch-up's sliders for the tones; the
+// What the left pane and Touch-up change about a photo before it is upscaled. In this order: Recover tones; the touch-up's sliders for the tones; the
 // black-and-white copy, or the colors a signal lays on it; the touch-up's Warmth and Tint, Dodge and Burn, and the color laid on by hand
 // (TouchPicture.h). All of it runs in one float buffer, from the file's own pixels (resized in float, where it is resized): nothing is rounded
 // or cut between the steps, and once at the end, where the engine's input is 8 bits. And the other end: the file of an edited photo that is
