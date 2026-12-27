@@ -33,14 +33,19 @@ namespace winrt::SRUpscale::implementation
         constexpr char kStrokesKey[] = "|strokes "; // in the key of a pass (StrokeKey)
 
         // SRUP_TOUCH_TEST=<file>: every photo gets the touch-up of that file (TouchTest.h), as if the user had made it. When the file is
-        // written anew, the photo shown gets what it says then. For tests of the window. Not set: "".
+        // written anew, the photo shown gets what it says then. For tests of the window, in a build made for them (build-app.cmd window-tests).
+        // Not set, or another build: "", and then nothing below does anything.
         std::wstring const& TouchTestPath()
         {
+#if SRUP_WINDOW_TESTS
             static std::wstring const path = [] {
                 wchar_t name[4096];
                 DWORD const n = GetEnvironmentVariableW(L"SRUP_TOUCH_TEST", name, DWORD(std::size(name)));
                 return n == 0 || n >= std::size(name) ? std::wstring() : std::wstring(name, n);
             }();
+#else
+            static std::wstring const path;
+#endif
             return path;
         }
 
@@ -49,7 +54,7 @@ namespace winrt::SRUpscale::implementation
             if (TouchTestPath().empty()) return {};
             std::ifstream file(TouchTestPath(), std::ios::binary);
             std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-            if (text.empty()) OutputDebugStringW((L"SRUpscale: SRUP_TOUCH_TEST: nothing in " + TouchTestPath() + L"\n").c_str());
+            if (text.empty()) OutputDebugStringW((L"SRUpscale: the test's touch-up: nothing in " + TouchTestPath() + L"\n").c_str());
             return text;
         }
 
@@ -80,7 +85,7 @@ namespace winrt::SRUpscale::implementation
         PixelSize const size = ReadImageSize(item->path);
         if (!size.w) error = "the photo's size is not known";
         else ReadTouchTest(TestText(), size, touch, error);
-        if (!error.empty()) OutputDebugStringA(("SRUpscale: SRUP_TOUCH_TEST: " + error + "\n").c_str());
+        if (!error.empty()) OutputDebugStringA(("SRUpscale: the test's touch-up: " + error + "\n").c_str());
         return StateOf(std::move(touch));
     }
 

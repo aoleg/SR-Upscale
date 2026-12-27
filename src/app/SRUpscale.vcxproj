@@ -23,6 +23,11 @@
     <SRUP_OLD_COLOR Condition="'$(SRUP_OLD_COLOR)' != '1'">0</SRUP_OLD_COLOR>
     <SrupOldSuffix Condition="'$(SRUP_OLD_COLOR)' == '1'">-old-color</SrupOldSuffix>
   </PropertyGroup>
+  <!-- Whether tests of the window can hand it touch-ups and read its pictures (MainWindow.TouchUp.cpp, SRUP_TOUCH_TEST): 0, or 1 for a build
+       that is tested (build-app.cmd <configuration> window-tests). Never in a release. -->
+  <PropertyGroup>
+    <SRUP_WINDOW_TESTS Condition="'$(SRUP_WINDOW_TESTS)' != '1'">0</SRUP_WINDOW_TESTS>
+  </PropertyGroup>
   <PropertyGroup>
     <SrupIncludeDir Condition="'$(SrupIncludeDir)' == ''">$(MSBuildThisFileDirectory)..\..\include\</SrupIncludeDir>
     <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release$(SrupOldSuffix)\bin\</SrupBinDir>
@@ -108,7 +113,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ProcessorNumber Condition="'$(CL_MPCount)' == ''">6</ProcessorNumber>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /permissive-</AdditionalOptions>
-      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);SRUP_WINDOW_TESTS=$(SRUP_WINDOW_TESTS);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
