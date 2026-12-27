@@ -427,6 +427,7 @@ namespace srup_app
     CardMove TouchShow::ForCard(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const
     {
         if (r.w <= 0 || r.h <= 0) return {};
+        if (layer == ViewLayer::Before && m_original) return {false, nullptr, nullptr, false, true};
         try
         {
             Here const here = At(layer, at, r);

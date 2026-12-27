@@ -175,6 +175,7 @@ void Color(inout Lab p) {
 }
 
 float Forward(float light, float seen_y, float2 at) {
+    if (now.a.w != 0 || now.d.w != 0) light = min(light, 1);  // a picture can be brighter than the photo's white: there the processor's table ends
     float to = light, l = Lightness(light);
     [branch] if (now.a.w != 0) l = Curve(now, l), to = LightOf(l);
     [branch] if (now.d.w != 0) {
