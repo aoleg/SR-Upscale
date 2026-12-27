@@ -627,8 +627,8 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::ClearQueue(std::vector<uint64_t> const& ids)
     {
-        for (uint64_t id : ids)
-            if (m_queue.Remove(id))
+        for (auto it = ids.rbegin(); it != ids.rend(); ++it) // from the end: the queue moves up all that come after one removed
+            if (uint64_t const id = *it; m_queue.Remove(id))
             {
                 m_pipeline.Removed(id);
                 ForgetSize(id);
