@@ -17,6 +17,7 @@ namespace srup_app
             if (newer) *newer = true;
             return false;
         }
+        if (!SafetensorsComplete(path)) return false;
         f.id = SafetensorsMetadata(path, "id");
         f.name = SafetensorsMetadata(path, "name");
         f.description = SafetensorsMetadata(path, "description");
