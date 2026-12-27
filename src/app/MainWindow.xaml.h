@@ -983,6 +983,7 @@ namespace winrt::SRUpscale::implementation
         };
         std::vector<AfterSide> m_sides; // the oldest first; the one on screen is not among them
         void KeepSide();
+        void GiveUpSides(size_t oldest);
         static bool PartThere(ItemWork const& w, uint64_t part);
         bool TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w);
         bool ComposedTogether(uint64_t id);

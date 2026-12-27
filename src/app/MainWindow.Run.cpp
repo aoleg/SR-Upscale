@@ -2652,7 +2652,7 @@ namespace winrt::SRUpscale::implementation
             m_afterStep = {};
             m_afterStats = std::make_shared<ColorStats>();
             m_afterStatsTiles = 0;
-            m_afterPlain = nullptr;
+            GiveBack(std::exchange(m_afterPlain, nullptr));
             m_plainKey.clear();
             m_sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
             m_afterPart = 0;
@@ -2673,7 +2673,7 @@ namespace winrt::SRUpscale::implementation
         // Only Restore colors, Skin tones or Sharpen changed: the side before them is still good, and recoloured at once.
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
         // A kept side's is not written over, and one of another touch-up is not recolored where a tile is missing.
-        if ((plainKey.empty() || plainKey != m_plainKey) && (m_afterPlain.use_count() > 1 || jobId != m_afterJobId)) m_afterPlain = nullptr;
+        if ((plainKey.empty() || plainKey != m_plainKey) && (m_afterPlain.use_count() > 1 || jobId != m_afterJobId)) GiveBack(std::exchange(m_afterPlain, nullptr));
         bool const recolors = o.colorRestore != ColorRestoreMode::Never || (skin.map && skin.correction.state != SRUP_SKIN_NONE);
         m_plainKey = recolors ? plainKey : std::wstring(); // what the patches from now on keep
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
@@ -3067,7 +3067,15 @@ namespace winrt::SRUpscale::implementation
                 {
                     if (current->load() != generation) return;
                     auto patch = std::make_shared<AfterPatch>();
-                    if (!ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok() || current->load() != generation) continue;
+                    bool made = false;
+                    try
+                    {
+                        made = ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok();
+                    }
+                    catch (std::bad_alloc const&) // like one that failed: leaving the thread it would end the program
+                    {
+                    }
+                    if (!made || current->load() != generation) continue;
                     patch->due = true;
                     patch->over = over;
                     patch->touched = touched;
