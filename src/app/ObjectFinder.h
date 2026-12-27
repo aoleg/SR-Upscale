@@ -59,7 +59,7 @@ namespace srup_app
     private:
         EngineError Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
         void Free();
-        std::vector<float> SkyOf(Where const& where, RgbPhoto const& photo); // empty: without the sky model
+        std::vector<float> SkyOf(Where const& where, RgbPhoto photo); // empty: without the sky model
         EngineApi const& m_api;
         std::mutex m_lock;
         srup_selection_model* m_model = nullptr;

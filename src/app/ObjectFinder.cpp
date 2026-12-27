@@ -216,13 +216,14 @@ namespace srup_app
     }
 
     // Nothing that goes wrong here is told: the click works without it. What a later try may mend is due; a missing or a wrong file is not.
-    std::vector<float> ObjectFinder::SkyOf(Where const& where, RgbPhoto const& photo)
+    std::vector<float> ObjectFinder::SkyOf(Where const& where, RgbPhoto photo)
     try
     {
         auto const passes = [](srup_status s) { return s == SRUP_E_DEVICE_OUT_OF_MEMORY || s == SRUP_E_HOST_OUT_OF_MEMORY; };
         m_skyDue = false;
         std::wstring const file = FindSkyModel(std::filesystem::path(where.file).parent_path().wstring());
         if (file.empty()) return {};
+        StretchForSky(photo.px, m_light);
         std::vector<float> map(size_t(kFillSide) * kFillSide);
         srup_sky_model* model = nullptr;
         srup_status status = m_api.srup_sky_model_load(file.c_str(), where.device, &model);

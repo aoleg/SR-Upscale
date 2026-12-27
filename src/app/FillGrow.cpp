@@ -92,7 +92,8 @@ namespace srup_app
             while (v < 255 && (left -= of[size_t(v)]) >= 0) ++v;
             return float(v);
         };
-        m_range = at(1 - kFew) - at(kFew);
+        m_dark = at(kFew);
+        m_range = at(1 - kFew) - m_dark;
     }
 
     // The area grows cell by cell from its edge, the nearest and clearest first. Each cell taken remembers how light the sky is there, so that

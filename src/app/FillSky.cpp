@@ -1,6 +1,7 @@
 #include "FillSky.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace srup_app
@@ -27,6 +28,9 @@ namespace srup_app
         constexpr float kFullDepth = 130;   // and the darkest tenth of what is no sky lies further under the sky (134 and more; the one, 108)
         constexpr float kLeastPart = 0.33f; // of the two numbers above: less would be the grain
 
+        // The sky model gets a photo with a range below the first number with more contrast, and below the second one with full contrast.
+        constexpr float kStretchBelow = 160, kStretchAll = 130;
+
         constexpr float kSureNot = -5; // of the model's values, log(p / (1 - p)): below 1 % sky. Between branches it is seldom so sure
 
         float Quantile(std::vector<float>& v, float part)
@@ -48,6 +52,18 @@ namespace srup_app
                     if (float(i * i + j * j) <= radius * radius) light.push_back(photo.Light()[size_t(py + j) * w + px + i]);
             return Quantile(light, kLightest);
         }
+    }
+
+    void StretchForSky(std::vector<uint8_t>& px, GrowPhoto const& photo)
+    {
+        float const range = photo.Range();
+        if (range < 1 || range >= kStretchBelow) return;
+        // What is free below and above the range shrinks in proportion: nothing is cut off but what is outside of it.
+        float const part = std::min((kStretchBelow - range) / (kStretchBelow - kStretchAll), 1.0f);
+        float const wide = std::min(range + part * (kFullRange - range), range / kLeastPart), dark = photo.Dark() * (255 - wide) / (255 - range);
+        std::array<uint8_t, 256> to;
+        for (size_t v = 0; v < to.size(); ++v) to[v] = uint8_t(std::clamp(dark + (float(v) - photo.Dark()) * wide / range, 0.0f, 255.0f) + 0.5f);
+        for (uint8_t& p : px) p = to[p];
     }
 
     bool JoinSky(float* areas, float const* sky, GrowPhoto const& photo, float x, float y)
