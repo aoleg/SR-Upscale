@@ -124,7 +124,7 @@
     X(srup_paint_apply)                                                                                                \
     X(srup_paint_tones_options_init)                                                                                   \
     X(srup_paint_tones)                                                                                                \
-    X(srup_engine_draw_photo)                                                                                          \
+    X(srup_engine_draw_toned_photo)                                                                                    \
     X(srup_make_grain)                                                                                                 \
     X(srup_grain_options_init)                                                                                         \
     X(srup_grain_apply)                                                                                                \

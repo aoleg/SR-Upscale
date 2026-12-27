@@ -118,12 +118,17 @@ extern "C" {
 
 srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
                                    int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel) {
+    return srup_engine_draw_toned_photo(e, info, rgb, rgb, width, height, creativity, gentle, on_step, user, cancel);
+}
+
+srup_status srup_engine_draw_toned_photo(srup_engine* e, const srup_adapter_info* info, const float* plain, float* rgb, int32_t width, int32_t height,
+                                         int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel) {
     return api_guard([&] {
         const srup_adapter_info i = drawing(info);
-        if (!e || !rgb || width < 1 || height < 1 || creativity < 0 || creativity > 8)
+        if (!e || !plain || !rgb || width < 1 || height < 1 || creativity < 0 || creativity > 8)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_engine_draw_photo: bad argument");
         const bool grey = i.numbers[3] > 0;
-        const double longest = std::max(width, height), blur = edge_blur(rgb, width, height, kSeen), blurred = blurred_print(blur);
+        const double longest = std::max(width, height), blur = edge_blur(plain, width, height, kSeen), blurred = blurred_print(blur);
         const auto times = creativity_timesteps(4);
         Steps steps{on_step, user, 0, 0};
         std::vector<float> photo(rgb, rgb + static_cast<size_t>(width) * height * 3), drawn;

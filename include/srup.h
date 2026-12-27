@@ -51,6 +51,7 @@ extern "C" {
                                  the object at a point of a photo (srup_selection_model_load, srup_selection_click);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
+                                 photos with other tones drawn anew (srup_engine_draw_toned_photo);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -1088,6 +1089,11 @@ typedef void (*srup_step_fn)(void* user, int32_t done, int32_t total);
    thread, after each tile. The statuses are those of srup_engine_run. (API version 12) */
 SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_info* info, float* rgb, int32_t width, int32_t height,
                                             int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel);
+/* The same for a photo whose tones were changed by hand (srup_touch_tones_apply). How blurred a print is decides how it is drawn, and strong
+   sliders can make it look sharper or softer than it is: that is measured on `plain`, the same picture without them (as large, with
+   srup_paint_apply on it and cut to 0..1 too). (API version 13) */
+SRUP_API srup_status srup_engine_draw_toned_photo(srup_engine* e, const srup_adapter_info* info, const float* plain, float* rgb, int32_t width,
+                                                  int32_t height, int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel);
 
 /* The film grain that the drawing took away: photo and drawn, interleaved float RGB (sRGB, 0..1), are what
    srup_engine_draw_photo was given and what it gave. Of a photo that was made smaller for the drawing, `photo` is better the

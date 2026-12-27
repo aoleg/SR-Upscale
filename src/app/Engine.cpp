@@ -915,14 +915,19 @@ namespace srup_app
     EngineError Engine::DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields)
     {
         int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
-        std::vector<float> rgb = FloatPixels(m_api, request.picture.get());
+        std::vector<float> rgb = request.exact ? request.exact() : FloatPixels(m_api, request.picture.get());
         if (request.tone.valid())
             if (Fields const tone = request.tone.get()) ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, rgb.data(), w, h, {});
+        // Whether it is a blurred print is measured without the touch-up's sliders: at their ends they could change the answer.
+        std::vector<float> plain = request.touch && request.touch->touch.tones.Before() ? rgb : std::vector<float>();
         EngineError e = TouchTones(m_api, request, rgb, w, h);
+        for (std::vector<float>* photo : {&rgb, &plain})
+        {
+            if (!e.Ok() || photo->empty()) continue;
+            e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, photo->data(), w, h));
+            Cut(*photo); // for srup_engine_draw_toned_photo
+        }
         if (!e.Ok()) return e;
-        e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, rgb.data(), w, h));
-        if (!e.Ok()) return e;
-        Cut(rgb); // for srup_engine_draw_photo
         if (request.adapter != m_upscaleAdapter)
         {
             m_upscaleAdapter.clear();
@@ -936,8 +941,8 @@ namespace srup_app
             std::function<void(int32_t, int32_t)> const& step;
         } context{this, request.step};
         std::vector<float> photo = MakesBlackAndWhite(fields.info) && !request.whole ? rgb : std::vector<float>();
-        e = CaptureError(m_api, m_api.srup_engine_draw_photo(
-                                    m_engine, &fields.info, rgb.data(), w, h, request.creativity, &fields.gentle,
+        e = CaptureError(m_api, m_api.srup_engine_draw_toned_photo(
+                                    m_engine, &fields.info, plain.empty() ? rgb.data() : plain.data(), rgb.data(), w, h, request.creativity, &fields.gentle,
                                     [](void* user, int32_t done, int32_t total) {
                                         auto const& c = *static_cast<Context*>(user);
                                         if (c.step) c.self->PostToUi([step = c.step, done, total] { step(done, total); });

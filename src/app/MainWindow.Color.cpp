@@ -600,6 +600,8 @@ namespace winrt::SRUpscale::implementation
             request.creativity = PassCreativity(w.options);
             request.highlights = w.options.toneHighlights;
             request.shadows = w.options.toneShadows;
+            if (EngineApi const& api = Ctx().engine; RedrawsPhoto(pass.adapter->info) && w.source && api.srup_image_deep(w.source.get()))
+                request.exact = [&api, from = SourceOf(api, w.source, w.input, w.options, w.measures, w.alpha)] { return ReadPhoto(api, from).px; };
             if (w.touch && w.touch->key.tones) request.touch = w.touch, request.light = w.light;
             if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES)
             {

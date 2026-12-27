@@ -255,6 +255,7 @@ namespace srup_app
             // and the picture's tones as far as they are to be recovered. `step`: on the UI thread, after each tile.
             int32_t creativity = 0;
             double highlights = 0, shadows = 0;
+            std::function<std::vector<float>()> exact; // `picture` as it was before it was rounded to 8 bits, when its file has more; engine thread
             // The touch-up of the photo, when it has sliders for the tones: those come after Recover tones, before the pass. And what they know
             // of the photo. Not for a tone adapter: its pass comes before them.
             TouchStatePtr touch;
