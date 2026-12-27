@@ -104,7 +104,15 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     std::vector<std::shared_ptr<srup_app::RedrawnCut const>> drawn;
     for (const srup_app::FaceWindow& w : faces.windows) {
         auto cut = std::make_shared<srup_app::RedrawnCut>();
-        if (const srup_status s = draw_window(in, settings, size, w.at, scale, *cut); s != SRUP_OK) return s;
+        srup_app::FloatImage normal;
+        normal.w = w.at.w * scale, normal.h = w.at.h * scale;
+        for (int32_t y = 0; y < normal.h; ++y) {
+            const float* row = rgb.data() + (static_cast<size_t>(w.at.y * scale + y) * W + w.at.x * scale) * 3;
+            normal.px.insert(normal.px.end(), row, row + static_cast<size_t>(normal.w) * 3);
+        }
+        cut->haze = srup_app::OutOfFocus(normal, scale);
+        if (!cut->haze)
+            if (const srup_status s = draw_window(in, settings, size, w.at, scale, *cut); s != SRUP_OK) return s;
         drawn.push_back(std::move(cut));
     }
     const double t_tiles = sw.seconds();

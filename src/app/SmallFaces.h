@@ -37,7 +37,7 @@ namespace srup_app
 
     // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces.
     std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes);
-    // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit, or it is haze.
+    // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit, or it is out of focus there.
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale);
 
     // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again;

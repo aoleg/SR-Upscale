@@ -97,6 +97,11 @@ namespace srup_app
     // were haze, and 0.75 to 1.74 for the others.
     double FineShare(FloatImage const& twice);
     inline constexpr double kHazeShare = 0.7;
+    // Small faces: where the upscale itself is as soft as this, nothing is drawn at all. Of a blurred head the enlarged cut-out can be a mask full of sharp
+    // lines, which is no haze. `normal`: the upscale there, before anything is laid on it. At 4x it is halved first. At 1x it is measured as it is, and the
+    // rule takes less: of 711 windows it leaves 85 of the 147 that it leaves at 2x, and 3 of the others.
+    inline constexpr double kBlurredShare = 0.65;
+    bool OutOfFocus(FloatImage const& normal, int32_t scale);
     inline bool CanBeHaze(RedrawMethod method) { return method == RedrawMethod::Faithful; }
     // The finest detail in the part `at` of a picture: its standard deviation there. `weight`: at.w * at.h, how much each pixel counts; nullptr: all alike.
     double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight);
@@ -107,7 +112,7 @@ namespace srup_app
     struct RedrawnCut
     {
         FloatImage picture; // 0..1
-        bool haze = false;  // the enlarged cut-out was that; of a window with small faces nothing is laid back then
+        bool haze = false;  // the enlarged cut-out was that; of a window with small faces nothing is laid back then, and it can be without a picture (OutOfFocus)
         size_t Bytes() const { return picture.px.size() * sizeof(float); }
     };
     using RedrawnCutPtr = std::shared_ptr<RedrawnCut const>;
