@@ -159,13 +159,15 @@ namespace winrt::SRUpscale::implementation
             TouchResult& result = m_touchResults[id];
             result.known = true;
             result.last = result.saved = result.written = next;
+            result.inside = !r.signal.empty() && r.signal == d.settings.options.colorModel; // by the look itself, in its one coloring
         }
         // Colored by another version of the signal than there is here, or here by none.
         if (!next || !next->wishes) return {};
-        Adapters::Entry const* const signal = StrokeSignal(next);
+        Adapters::Entry const* const signal = StrokesBy(d.settings);
+        if (!r.signal.empty() && StrokesAs(d.settings)) return {};
         if (r.signal.empty()) return signal ? std::wstring(Str(L"MsgTouchByAi")) : std::wstring();
         if (!signal) return std::wstring(Str(L"MsgTouchLaidOn"));
-        return signal->info.id == r.signal ? std::wstring() : std::wstring(StrF(L"MsgTouchOther", {to_hstring(r.signal), to_hstring(signal->info.id)}));
+        return std::wstring(StrF(L"MsgTouchOther", {to_hstring(r.signal), to_hstring(signal->info.id)}));
     }
 
     void MainWindow::UndoRestoredTouch()

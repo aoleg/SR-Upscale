@@ -42,6 +42,7 @@
 #include "TouchShow.h"
 #include "RedrawVeil.h"
 #include "TouchView.h"
+#include "TreatAs.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
 #include "VideoPlayer.h"
@@ -377,7 +378,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::ChromaMaps chroma;
             std::map<std::string, std::shared_ptr<ColorPart>> parts; // of the steps not finished, by ColorKey
             double bwResidue = -1;
-            std::optional<bool> colourless; // the measure's word for the signals (Grey.h); not measured until one asks
+            std::optional<srup_app::BwMeasure> measured; // of `input`, for the signals (Grey.h); not there until one asks
             // For the viewer only, before a colour adapter's own colours are there: its first pass on `input`, stretched
             // over the picture. Never in a result: they run over the borders of things. `overlayInput` is the input
             // they belong to.
@@ -458,6 +459,7 @@ namespace winrt::SRUpscale::implementation
         struct ColorizePrepared
         {
             double residue = -1;
+            std::optional<srup_app::BwMeasure> measured; // of the input
             srup_app::ChromaMaps chroma;
             std::string toneId;
             bool greyed = false; // it is of the black-and-white copy
@@ -486,6 +488,12 @@ namespace winrt::SRUpscale::implementation
         srup_app::Adapters::Entry const* StrokeSignal() const;
         srup_app::Adapters::Entry const* StrokeSignal(srup_app::TouchStatePtr const& touch) const { return touch && touch->wishes ? StrokeSignal() : nullptr; }
         srup_app::Adapters::Entry const* StrokePass(uint64_t id);
+        // Not for a photo that is colored from black and white: its strokes lie on the black-and-white photo when that is colored, and there is no other
+        // coloring. By whose pass, or nullptr: the photo is another one, or has no strokes.
+        srup_app::Adapters::Entry const* LinesBy(uint64_t id);
+        bool ColoredFromGrey(ItemWork& w, srup_adapter_info const& painter);
+        bool StrokesAs(srup_app::RecordSettings const& r) const; // whether the strokes of this record would be colored by the same signal now
+        srup_app::Adapters::Entry const* StrokesBy(srup_app::RecordSettings const& r) const; // by which
         std::string StrokeKey(uint64_t id, std::string const& signal); // of ItemWork::fields
         srup_app::Engine::Fields StrokeAnswer(uint64_t id, srup_app::TouchStatePtr const& touch); // when it is there
         std::wstring TouchPart(uint64_t id, srup_app::UpscaleOptions const& o) const { return TouchPart(TouchOf(id), o); } // of JobKey
@@ -555,8 +563,16 @@ namespace winrt::SRUpscale::implementation
         srup_app::Adapters::Entry const* TileAdapter() const; // the one for the tiles of a painted photo, or nullptr
         std::wstring TileAdapterFile(srup_app::EngineJob const& job) const;
         static bool Painted(Version const& v) { return v.job && !v.paintId.empty(); }
+        srup_app::BwMeasure Measured(ItemWork& w);
         bool PaintedFromGrey(ItemWork& w);
+        srup_app::TreatedAs Treated(ItemWork& w, srup_adapter_info const& painter);
         bool PaintSeesGrey(ItemWork& w, srup_adapter_info const& painter);
+        void UpdateTreatAs();
+        std::optional<srup_app::BwMeasure> MeasuredShown();
+        std::optional<srup_app::Adapters::Entry const*> LinesShown();
+        // The photo shown, measured from its picture on screen: for what is said of it before there is a job (MeasuredShown).
+        std::weak_ptr<srup_app::ImagePyramid const> m_measuredOf;
+        std::optional<srup_app::BwMeasure> m_measuredShown;
         void AddPaint(srup_app::ColorStep& color, ItemWork& w, srup_app::Engine::Fields const& paint, srup_app::ChromaMap const& overlay, srup_app::UpscaleOptions const& o);
         std::wstring SignalFolder() const;
         std::wstring StyleFolder() const;
@@ -1031,12 +1047,14 @@ namespace winrt::SRUpscale::implementation
             srup_app::TouchStatePtr opened;  // in the saved picture that it was restored from last
             srup_app::Engine::Fields answer; // the colors that the model gave for the strokes of `saved` (StrokeAnswer), and for what it was asked
             std::string answerKey;
+            bool inside = false; // these strokes are in the colors of the photo (TouchMade::inside)
         };
         struct TouchWritten // what is in a result that is being written
         {
             srup_app::TouchStatePtr touch;
             srup_app::Engine::Fields answer;
             std::string answerKey;
+            bool inside = false;
         };
         // What would be lost of the touch-ups, and the question before (MainWindow.TouchSave.cpp).
         struct TouchLoss
@@ -1155,7 +1173,8 @@ namespace winrt::SRUpscale::implementation
         bool ToolDraws();
         srup_app::RedrawMethod RedrawMethodNow();
         srup_app::Adapters::Entry const* BlurrySignal() const;
-        void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);
+        void TellNewPaint();
+        void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn, std::vector<srup_app::TouchShow::New> paint);
         struct LayersWish
         {
             std::shared_future<srup_app::TouchDrawn> drawn;
@@ -1199,6 +1218,7 @@ namespace winrt::SRUpscale::implementation
             uint64_t item = 0, number = 0, strokes = 0, local = 0;
             bool asked = false;              // the model gives their colors, ...
             srup_app::Engine::Fields answer; // ... and has done so
+            std::vector<srup_app::TouchPaint> inside; // or the pictures have these in their colors
             srup_app::TouchPlace place;
             std::shared_ptr<std::atomic<bool>> stop;
             std::shared_ptr<std::atomic<int32_t>> wanted; // so many wait for them: they are not left out for newer ones
@@ -1390,6 +1410,7 @@ namespace winrt::SRUpscale::implementation
             srup_app::TouchMade made;
             uint64_t number = 0;
             bool first = false; // of the first pass's result
+            srup_app::Engine::Fields colored; // the strokes in it are those of this coloring; nullptr: none, or `made` has them
         };
         void MakeStandIn(StandInWork work);
         uint64_t m_standInAsked = 0, m_standInShown = 0; // numbers of these

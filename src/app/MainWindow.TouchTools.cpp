@@ -35,6 +35,7 @@ namespace winrt::SRUpscale::implementation
     // The button, the panel and what it shows of the photo. Called wherever something of it may be another, many times in a run.
     void MainWindow::UpdateTouchUi()
     {
+        UpdateTreatAs();
         if (m_closing || !m_touchHost) return;
         TouchBlock const why = TouchBlocked();
         TouchLook const look = LookOf(why, Ctx().settings.touch.open);
@@ -51,7 +52,11 @@ namespace winrt::SRUpscale::implementation
         if (!look.panel) return;
         TouchPaneState state;
         state.fill = HasSelectionModel();
-        if (m_adapters && !m_scanPending && !StrokeSignal()) // (not known yet: nothing is said)
+        if (auto const lines = LinesShown(); !lines || *lines) // (not known yet: nothing is said)
+        {
+            if (lines && !((*lines)->info.strokes_shown > 0)) state.flat = Str(L"TouchFlatLook");
+        }
+        else if (m_adapters && !m_scanPending && !StrokeSignal()) // (not known yet: nothing is said)
             state.flat = Str(ColorizeDevice() < 0 ? L"TouchFlatGpu" : !AdaptersRun() ? L"TouchFlatModel" : L"TouchFlatSignal");
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();

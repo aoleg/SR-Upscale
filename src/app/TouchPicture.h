@@ -66,6 +66,7 @@ namespace srup_app
         bool strengthInside = false; // Recolor strength is in it, below the sliders for the colors: after the upscale it is 1
         std::shared_ptr<TouchHints const> hints;        // none: no color was laid on by hand
         std::shared_ptr<std::vector<float> const> held; // the colors the job is to be held at (EngineJob::HoldColors) instead of the signal's own; none: those
+        TouchPaint inside;           // the signal has colored the photo with these on it: their colors are in its own, and none is laid on; nullptr: no
         TouchDrawn drawn;            // the strokes and fills that are in it, for the viewer (TouchShow.h), ...
         SliderPositionPtr sliders;   // ... and the sliders, from who has asked PositionOf for them
     };
@@ -79,7 +80,8 @@ namespace srup_app
     // (both a*, b*) the color p + t is to become strength * p + t. The part of it that keeps its strength is t.(p + t) / |p + t|^2 (TouchHints), or
     // 1 where p + t is next to nothing. On a black-and-white signal's photo p counts as 0, and a hint without color makes it neutral;
     // Saturation and Vibrance have nothing to do there, and what is left of colors in its pixels goes after the upscale, as without them.
-    // `drawn`: the actions as they were drawn already, used when they are for this place; nullptr: they are drawn here.
+    // `drawn`: the actions as they were drawn already, used when they are for this place; nullptr: they are drawn here. When the signal has colored the
+    // photo with the strokes on it (AdapterFields::strokes), their colors are not laid on: they are in its own.
     EngineError ApplyTouchColors(EngineApi const& api, TouchUp const& touch, TouchPlace const& place, AdapterFields const* signal, double strength,
                                  FloatImage& photo, TouchedPicture& made, StopAsked const& stop = {}, TouchDrawn const* drawn = nullptr);
 }

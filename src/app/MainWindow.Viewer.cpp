@@ -173,6 +173,7 @@ namespace winrt::SRUpscale::implementation
         m_dragPace.Frame(moves, m_view.zoom);
         if (m_renderer) m_renderer->Moving(moves, m_dragPace.Down()); // (first: what ends a move, and what changes after it, are two things)
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
+        TellNewPaint();
         ShowSliders();
         double const placed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
         TimeMove(MoveTime::Placed);
@@ -309,6 +310,7 @@ namespace winrt::SRUpscale::implementation
             m_sizeById[id] = {m_image->Width(), m_image->Height()}; // the decoder's size is the size as displayed
             m_renderer->SetSource(m_image);
             UpdateSizesText(); // also sets the geometry
+            UpdateTreatAs();
             if (m_divider) m_divider->Position(0.5); // each picture starts with the divider in the middle
             m_previewFocusSet = false;
             RequestPreview();

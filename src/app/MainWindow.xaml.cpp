@@ -422,9 +422,10 @@ namespace winrt::SRUpscale::implementation
         GrainRow().Visibility(kind == ColorKind::Painter && MakesBlackAndWhite(adapter->info) ? Visibility::Visible : Visibility::Collapsed);
         GrainSlider().IsEnabled(on);
         GrainValueBox().IsEnabled(on);
-        // Colors: what a signal or a style is shown; no choice for a style that never sees a photo's colours.
+        // Treat as: what a signal or a style is shown; no choice for a style that never sees a photo's colours.
         ColorInputRow().Visibility(kind == ColorKind::Painter && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
         ColorInputCombo().IsEnabled(on);
+        UpdateTreatAs();
         // One line on the look, on what the entry is for, and why it is off; or that the colour step is off for want of the file.
         std::wstring note;
         auto const add = [&note](hstring const& text) {
@@ -664,7 +665,7 @@ namespace winrt::SRUpscale::implementation
     {
         double const pane = OptionsColumn().ActualWidth();
         double need = 0.0;
-        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo(), ColorRestoreCombo(), ColorModelCombo()})
+        for (ComboBox const& combo : {SharpenMethodCombo(), ColorFixCombo(), ColorRestoreCombo(), ColorModelCombo(), ColorInputCombo()})
         {
             // A drop-down in a closed group has no width: its row is a standard one (16 padding each side, the 108
             // label column, 8 between), so the pane does not change width as the Stills group opens and closes.
@@ -677,7 +678,8 @@ namespace winrt::SRUpscale::implementation
                 size_t const i = index++;
                 if (combo == ColorModelCombo() && i < m_colorModelIds.size() && (m_colorModelIds[i].empty() || m_colorModelIds[i].starts_with('?'))) continue;
                 hstring text;
-                if (auto cbi = item.try_as<ComboBoxItem>()) text = unbox_value_or<hstring>(cbi.Content(), L"");
+                if (item == TreatAutoItem()) text = Str(L"TreatAutoGrey"); // the longest that it can say
+                else if (auto cbi = item.try_as<ComboBoxItem>()) text = unbox_value_or<hstring>(cbi.Content(), L"");
                 else text = unbox_value_or<hstring>(item, L"");
                 TextBlock probe;
                 probe.Text(text);

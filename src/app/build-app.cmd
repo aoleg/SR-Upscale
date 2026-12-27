@@ -78,6 +78,7 @@ set "COLORS=faded-prints-1.safetensors"
 set "FOLDERS=color signals skin"
 if defined OLD set "COLORS=*.safetensors"
 if defined OLD set "FOLDERS=color signals skin adapters colorize"
+for %%f in (signal-modern-1 signal-vintage-2) do if exist "%REL%\res\signals\%%f.safetensors" del "%REL%\res\signals\%%f.safetensors"
 for %%d in (%FOLDERS%) do if exist "%ASSETS%\%%d\" (
     if "%%d"=="color" (
         robocopy "%ASSETS%\color" "%REL%\res\color" "%COLORS%" /NFL /NDL /NJH /NJS /NP

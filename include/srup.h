@@ -51,7 +51,8 @@ extern "C" {
                                  move (srup_touch_position_create, srup_touch_move), also with a shader (srup_touch_move_numbers);
                                  the object at a point of a photo (srup_selection_model_load, srup_selection_click), and its sky
                                  (srup_sky_model_load, srup_sky_find);
-                                 colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
+                                 colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes),
+                                 or a photo colored once with the strokes on it (srup_engine_paint_strokes, strokes_shown);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
@@ -860,6 +861,9 @@ typedef struct srup_adapter_info {
     uint32_t scales; /* SRUP_ADAPTER_UPSCALE: the scales it was made for (SRUP_SCALE_X1, ...), else 0 (API version 9) */
     int32_t variant;    /* srup_variant: the model it was made for, SRUP_VARIANT_4B so far (API version 10) */
     int32_t pass_input; /* srup_pass_input: what its pass over the photo must see (API version 10) */
+    /* > 0: it was taught with black-and-white photos that have lines of color on them, shown at this share of their color
+       (srup_engine_paint_strokes; API version 13): SRUP_ADAPTER_STROKES, and those of SRUP_ADAPTER_PAINT whose recipe has "strokes". */
+    float strokes_shown;
 } srup_adapter_info;
 SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
 /* Reads and checks the file's header; no GPU, no weights. SRUP_E_UNSUPPORTED_FILE: not an adapter, or a damaged one;
@@ -1011,6 +1015,14 @@ SRUP_API void srup_stroke_wish_init(srup_stroke_wish* w); /* no color, strength 
 SRUP_API srup_status srup_engine_color_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const srup_stroke_wish* wishes,
                                                int32_t wish_count, float* plain, int32_t* plain_known, float* layer, size_t count,
                                                srup_cancel* cancel);
+
+/* A black-and-white photo colored ONCE, with the colors on it that a user has painted (API version 13): the engine's adapter, SRUP_ADAPTER_STROKES or
+   SRUP_ADAPTER_PAINT but for one that makes black-and-white photos, sees the photo without its colors and those on it, and what it makes of that is the
+   coloring of the whole photo. As srup_engine_adapter_pass in all else; the fields are then made with the info of an adapter that paints.
+   strokes: the a* plane, then the b* plane, of srup_adapter_first_size: what the paint shows there, 0 where there is none, -128..128. The model is
+   shown the share of it that it was taught with (strokes_shown; an adapter that never saw a line: all). */
+SRUP_API srup_status srup_engine_paint_strokes(srup_engine* e, const float* rgb, int32_t width, int32_t height, const float* strokes,
+                                               float* seen, float* made, size_t count, srup_cancel* cancel);
 
 /* How a restoration changes the lightness: L* x[i] becomes y[i], straight between the points. */
 typedef struct srup_restore_curve {
