@@ -177,17 +177,17 @@ namespace winrt::SRUpscale::implementation
         if (none && now) RepaintTouch(m_touchShow.Sliders(nullptr));
         if (none && !(m_touchLook && m_touchLook->panel && m_touchLook->contents)) return; // nothing is measured of a photo that is only looked at
         LightOf const of = ShownLight();
-        bool const same = now && now->sliders == sliders;
-        if (same && m_slidersLight == of.light) return;
+        bool const same = now && now->sliders == sliders, moves = PhotoMoves();
+        if (same && m_slidersLight == of.light && (moves || !now->rough)) return;
         auto const measure = of.light->Made();
         if (!measure) return MeasureLight(of); // then here again
         if (none) return;
         EngineError error;
-        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error);
+        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves);
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
         m_slidersLight = of.light;
-        RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now
+        RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now, or exact again
     }
 
     // A slider of the whole photo is on its way: only for these does the renderer draw less than it can (ViewRenderer::Moving).
@@ -205,6 +205,7 @@ namespace winrt::SRUpscale::implementation
         if (held)
         {
             m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
+            RequestRender(); // nothing new: it wakes the graphics card up before the first move
             if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
             return;
         }

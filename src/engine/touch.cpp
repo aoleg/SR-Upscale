@@ -151,6 +151,23 @@ TouchMeasure touch_measure(const float* rgb, int width, int height) {
     return m;
 }
 
+TouchMeasure touch_rough(const TouchMeasure& m) {
+    constexpr int kBy = 4;
+    TouchMeasure r;
+    r.width = m.width, r.height = m.height, r.lo = m.lo, r.hi = m.hi, r.mid = m.mid;
+    r.cell = m.cell * kBy, r.w = (m.w + kBy - 1) / kBy, r.h = (m.h + kBy - 1) / kBy;
+    r.light.resize(static_cast<size_t>(r.w) * r.h);
+    for (int y = 0; y < r.h; ++y)
+        for (int x = 0; x < r.w; ++x) {
+            const int x1 = std::min(m.w, (x + 1) * kBy), y1 = std::min(m.h, (y + 1) * kBy);
+            float sum = 0;
+            for (int j = y * kBy; j < y1; ++j)
+                for (int i = x * kBy; i < x1; ++i) sum += m.light[static_cast<size_t>(j) * m.w + i];
+            r.light[static_cast<size_t>(y) * r.w + x] = sum / static_cast<float>((x1 - x * kBy) * (y1 - y * kBy));
+        }
+    return r;
+}
+
 TouchCurve::TouchCurve(const TouchMeasure& m, const TouchTones& t) {
     // Auto levels: the ends go a part of the way to 5 and 98, for old prints never had a black of 2, and neither half is stretched more than 3
     // times: a very flat photo is mostly grain. The middle tone does not get darker, unless it lies in the darkest quarter between the ends; where
@@ -206,7 +223,7 @@ TouchSurroundings touch_surroundings(const TouchMeasure& m, const TouchCurve& cu
     TouchSurroundings s{std::vector<float>(n), std::vector<float>(n)};
     // A viewer asks for them at each move of a slider: one team for all the passes, for starting threads would take as long as they do.
     const Plane q(n), qq(n), mid(n);
-    const int nt = std::min({threads(), 8, h});
+    const int nt = std::min({threads(), 8, h, 1 + static_cast<int>(n / 16384)});  // (a small plane is done before the last thread has begun)
     parallel_team(nt, [&](int k, auto& sync) {
         const auto [y0, y1] = share(h, k, nt);
         const size_t from = static_cast<size_t>(y0) * w, to = static_cast<size_t>(y1) * w;

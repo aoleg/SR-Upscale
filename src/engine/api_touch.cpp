@@ -15,18 +15,28 @@ using namespace srup;
 // The surroundings are made for one position of the sliders before Highlights and Shadows, and kept: a picture done in parts asks for
 // the same each time, and so does moving these two. Two of them: the viewer and the job behind it may ask for different ones by turns.
 struct srup_touch_measure {
-    TouchMeasure measure;
+    TouchMeasure measure, rough;
 
     std::shared_ptr<const TouchSurroundings> surroundings(const TouchTones& t) const {
         std::lock_guard lk(m_);
-        const auto is = [&](const Kept& k) {
-            return k.made && t.auto_levels == k.of.auto_levels && t.brightness == k.of.brightness && t.contrast == k.of.contrast;
-        };
-        if (!is(last_[0])) {
+        if (!is(last_[0], t)) {
             std::swap(last_[0], last_[1]);
-            if (!is(last_[0])) last_[0] = {t, std::make_shared<const TouchSurroundings>(touch_surroundings(measure, TouchCurve(measure, t)))};
+            if (!is(last_[0], t)) last_[0] = {t, std::make_shared<const TouchSurroundings>(touch_surroundings(measure, TouchCurve(measure, t)))};
         }
         return last_[0].made;
+    }
+    // One position of the sliders. `quick`: by the rough plane, unless the surroundings are there.
+    TouchPosition position(const TouchSliders& s, bool quick) const {
+        const TouchTones& t = s.tones;
+        if (!t.local()) return TouchPosition(measure, s, nullptr);
+        if (quick) {
+            std::unique_lock lk(m_);
+            if (!is(last_[0], t) && !is(last_[1], t)) {
+                lk.unlock();
+                return TouchPosition(rough, s, std::make_shared<const TouchSurroundings>(touch_surroundings(rough, TouchCurve(rough, t))));
+            }
+        }
+        return TouchPosition(measure, s, surroundings(t));
     }
 
 private:
@@ -34,6 +44,9 @@ private:
         TouchTones of;
         std::shared_ptr<const TouchSurroundings> made;
     };
+    static bool is(const Kept& k, const TouchTones& t) {
+        return k.made && t.auto_levels == k.of.auto_levels && t.brightness == k.of.brightness && t.contrast == k.of.contrast;
+    }
     mutable std::mutex m_;
     mutable Kept last_[2];  // the one asked for last first
 };
@@ -66,6 +79,7 @@ srup_status srup_touch_measure_create(const float* rgb, int32_t width, int32_t h
         if (!rgb || !out || width < 1 || height < 1) bad("srup_touch_measure_create: bad argument");
         auto m = std::make_unique<srup_touch_measure>();
         m->measure = touch_measure(rgb, width, height);
+        m->rough = touch_rough(m->measure);
         *out = m.release();
         return SRUP_OK;
     });
@@ -124,7 +138,7 @@ srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* rgb, int3
     });
 }
 
-srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors,
+srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors, int32_t rough,
                                        srup_touch_position** out) {
     return api_guard([&] {
         if (out) *out = nullptr;
@@ -138,7 +152,7 @@ srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_t
         if (!slider(c.saturation) || !slider(c.vibrance)) bad("srup_touch_position_create: saturation and vibrance go from -100 to 100");
         if (c.color || c.light) bad("srup_touch_position_create: color and light laid on by hand are no part of it");
         const TouchSliders s{read_tones(t, "srup_touch_position_create"), c.warmth, c.tint, c.saturation, c.vibrance};
-        *out = new srup_touch_position{TouchPosition(m->measure, s, s.tones.local() ? m->surroundings(s.tones) : nullptr)};
+        *out = new srup_touch_position{m->position(s, rough != 0)};
         return SRUP_OK;
     });
 }

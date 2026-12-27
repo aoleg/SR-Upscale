@@ -18,6 +18,7 @@ namespace srup_app
     {
         ToneSliders sliders; // two with the same are the same
         std::shared_ptr<srup_touch_position const> ready; // nullptr: that could not be done, and no picture is moved from it or to it
+        bool rough = false; // for a slider on its way: nearly right
     };
     using SliderPositionPtr = std::shared_ptr<SliderPosition const>;
     inline bool SamePosition(SliderPositionPtr const& a, SliderPositionPtr const& b) { return a == b || (a && b && a->sliders == b->sliders); }

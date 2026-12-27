@@ -24,6 +24,8 @@ struct TouchMeasure {
     std::vector<float> light;
 };
 TouchMeasure touch_measure(const float* rgb, int width, int height);
+// The same with a reduced plane of a quarter as wide and high: for surroundings in a tenth of the time that are nearly right.
+TouchMeasure touch_rough(const TouchMeasure& m);
 
 // Auto levels, Brightness and Contrast as one function of L*, also below 0 and above 100: rising, without a jump.
 class TouchCurve {

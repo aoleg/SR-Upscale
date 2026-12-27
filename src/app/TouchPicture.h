@@ -50,8 +50,8 @@ namespace srup_app
                                 ImagePlace const& place = {});
 
     // For the viewer: all the sliders at one position, ready to be shown (TouchShow::Sliders). nullptr without an error: none of them does anything.
-    // It takes some milliseconds with Highlights or Shadows, and the first one with Saturation or Vibrance takes 50.
-    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error);
+    // It takes some milliseconds with Highlights or Shadows, and the first one with Saturation or Vibrance takes 50. `rough`: for a slider on its way.
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough = false);
     // And the engine's part of showing it (TouchShow::Engine); `api` stays as long as that does.
     MoveSliders MoverOf(EngineApi const& api);
 

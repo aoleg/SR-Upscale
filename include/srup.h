@@ -1199,9 +1199,10 @@ SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* 
 
    One position: the tones and, of `colors`, saturation, vibrance, warmth and tint, which has no color and no light then. x, y, full_width and
    full_height do not count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0, and some 50 once in a process
-   for saturation or vibrance. The measure is not needed afterwards. Any number of calls may use a position at once. */
+   for saturation or vibrance. rough: 1: for a frame that the next one replaces: how light it is around a place may then be less exact, in 1 to 2
+   milliseconds; else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
 typedef struct srup_touch_position srup_touch_position;
-SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors,
+SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors, int32_t rough,
                                                 srup_touch_position** out);
 SRUP_API srup_status srup_touch_position_destroy(srup_touch_position* p); /* NULL is fine; not while another call uses it */
 

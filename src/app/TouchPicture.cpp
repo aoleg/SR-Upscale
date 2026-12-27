@@ -81,7 +81,7 @@ namespace srup_app
         return CaptureError(api, api.srup_touch_tones_apply(&light, &t, rgb, w, h));
     }
 
-    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error)
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough)
     {
         error = {};
         if (sliders == ToneSliders{}) return nullptr;
@@ -94,8 +94,9 @@ namespace srup_app
         c.vibrance = float(sliders.vibrance);
         auto position = std::make_shared<SliderPosition>();
         position->sliders = sliders;
+        position->rough = rough && (sliders.highlights != 0 || sliders.shadows != 0);
         srup_touch_position* made = nullptr;
-        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, &made));
+        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, rough ? 1 : 0, &made));
         if (!error.Ok()) return nullptr;
         position->ready = {made, [destroy = api.srup_touch_position_destroy](srup_touch_position const* p) { destroy(const_cast<srup_touch_position*>(p)); }};
         return position;
