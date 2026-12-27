@@ -59,7 +59,7 @@ What's different from the LoRA? The size. 1.8 MB instead of 296. The method work
 Here, the method is new, too. As it turned out, a faded photo is just a black-and-white photo with hints. So the same signal does both.
 
 1. **One look at the whole photo, in color,** tint and all, with a color signal on. The model paints the photo the way it thinks it looked before the chemistry gave up. Where something is left, it follows. Where nothing is, it guesses.
-2. **Two things are kept:** the colors, and one curve for the tones. The [Contrast](COLORIZE.md#contrast) slider sets how much of that curve you get.
+2. **Two things are kept:** the colors, and one curve for the tones. The [Auto contrast](COLORIZE.md#auto-contrast) slider sets how much of that curve you get.
 3. **The new colors go on a black-and-white copy of the photo,** at its full size. A tint that isn't there can't get into the upscale.
 4. **One upscale,** with the upscale signal on.
 

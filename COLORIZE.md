@@ -93,7 +93,7 @@ What do the numbers say? No idea. Nobody wrote them; they are trained, just like
 
 ![How a signal works: once, a text encoder turned a prompt into instructions for the model; in the upscaler, a fixed table says what an empty prompt used to say; a signal changes that table. Below, one photo through the same model with no signal, with two color signals and with the tones signal](img/colorize-10.jpg)
 
-Couldn't I just use words? I tried. I took the text layers of the original model and put them back. The funny thing is, it still paints: start it from noise, give it 24 steps, ask for a red apple next to a blue cup, and that's what you get. But as an upscaler, in one step, it doesn't care. Ask for a color photo, and it stays black and white. Ask for a red tram, then for a blue one, and you get the same gray tram twice. Numbers, it listens to. But don't take a signal for a hidden prompt. It says the same thing to the whole picture: "color this". It can't say "this tie is red"; what goes where is still up to the model.
+Couldn't I just use words? I tried. I took the text layers of the original model and put them back. The funny thing is, it still paints: start it from noise, give it 24 steps, ask for a red apple next to a blue cup, and that's what you get. But as an upscaler, in one step, it doesn't care. Ask for a color photo, and it stays black and white. Ask for a red tram, then for a blue one, and you get the same gray tram twice. Numbers, it listens to. But don't take a signal for a hidden prompt. It says the same thing to the whole picture: "color this". It can't say "this tie is red"; what goes where is still up to the model. For that, there's another signal now, and you do the pointing: [Touch-up](README.md#touch-up).
 
 And who taught the signals? Mostly, the LoRAs did. A signal learns to give the same answer the LoRA would give. So the LoRAs were not for nothing. Is the student as good as the teacher? I did a blind test on 60 photos: I picked the signal 24 times, the LoRA 18 times, and 18 times I saw no difference. Let's call it a draw.
 
@@ -147,11 +147,11 @@ The rest is guesswork. In the group photo, there's one color left, and that's re
 
 ![What is led and what is made up: a group photo that is red all over has little color left once the tint is off, and the model paints everybody new clothes; below, the same signal without the photo's colors makes a red pram blue, and with them it stays red](img/colorize-14.jpg)
 
-### Contrast
+### Auto contrast
 
-Fading doesn't just eat color, it eats contrast, too. The model has an opinion about that. From the first look, the app takes one more thing besides the colors: a tone curve. It's a single curve for the whole picture, so it can make a photo lighter, darker or punchier, but it can't invent any detail. The Contrast slider sets how much of that opinion you take. At 0, the photo keeps its own tones. At 1, you get the whole curve. The default is 0.5; a black-and-white photo has nothing faded about it, so it keeps its own tones. Go ahead and play with it: nothing gets painted again, so it's quick.
+Fading doesn't just eat color, it eats contrast, too. The model has an opinion about that. From the first look, the app takes one more thing besides the colors: a tone curve. It's a single curve for the whole picture, so it can make a photo lighter, darker or punchier, but it can't invent any detail. The Auto contrast slider sets how much of that opinion you take. At 0, the photo keeps its own tones. At 1, you get the whole curve. The default is 0.5; a black-and-white photo has nothing faded about it, so it keeps its own tones. Go ahead and play with it: nothing gets painted again, so it's quick.
 
-![The Contrast slider at 0, 0.5 and 1: a dark slide gets lighter snow and keeps its blacks, a pale print gets darker shadows and keeps its whites; under each picture its tones and the curve that was used](img/colorize-15.jpg)
+![The Auto contrast slider at 0, 0.5 and 1: a dark slide gets lighter snow and keeps its blacks, a pale print gets darker shadows and keeps its whites; under each picture its tones and the curve that was used](img/colorize-15.jpg)
 
 ### Styles
 
