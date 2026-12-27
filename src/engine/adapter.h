@@ -32,7 +32,8 @@ namespace srup {
 //   Paint     "paint-photo": one pass over the whole photo, in its own colours or without them, paints its colours; they are
 //             laid on the photo before its upscale, whose tiles fit them to the borders of things. No pass after that. From
 //             version 2 of the recipe on it may take the photo's lightness from the pass as well ("take"): a blurred print
-//             drawn anew, a black-and-white photo with its tones put right.
+//             drawn anew, a black-and-white photo with its tones put right. With "strokes" it was taught with lines of color on
+//             black-and-white photos as well, and gives each thing the color of the line on it (adapter_paint_strokes).
 //   Strokes   "paint-strokes": colors a gray photo too, and gives each thing the color of the stroke on it (stroke_colors.h). For the
 //             colors a user asks for by hand, whatever colors the rest of the photo.
 //   Upscale   "upscale-painted": runs in the tiles of the upscale of a photo painted that way. The broad colour is then taken
@@ -84,6 +85,7 @@ struct AdapterRecipe {
     ToneNumbers tone;
     RestoreNumbers restore;
     StrokeRule strokes;
+    double strokes_shown = 0.0;  // Paint: "strokes.shown", the share of a line's color that it was taught with; 0: it never saw a line
 
     bool two_passes() const { return kind == AdapterKind::Colorize || kind == AdapterKind::Guided; }
     bool whole_photo() const { return kind != AdapterKind::Upscale; }  // it has a pass over the whole photo

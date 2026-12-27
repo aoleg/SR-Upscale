@@ -64,6 +64,7 @@ namespace srup_app
     // the picture the engine upscales (srup_adapter_make_fields) and laid on whatever is shown or saved of it, pixel by
     // pixel, by srup_tone_apply (on the picture, before the upscale) or srup_restore_apply (on the upscale). No GPU: a control's
     // change needs no new pass.
+    struct PaintedStrokes; // StrokeWishes.h
     struct AdapterFields
     {
         srup_adapter_info info{};   // the adapter's: its id, its recipe and the recipe's numbers
@@ -81,6 +82,10 @@ namespace srup_app
         int32_t grainWidth = 0, grainHeight = 0;
         // From one that colors what strokes are on: the part of the photo that the planes show, in the photo's pixels. None: it is not known.
         SourceRect region;
+        // Colors of a photo that was colored with strokes and fills on it (Engine::FieldsRequest::Lines): these. They are in the planes: nothing of them
+        // is laid on the photo. Else nullptr. And whose pass it was; "": the adapter's own, for nothing of them can be seen.
+        std::shared_ptr<PaintedStrokes const> strokes;
+        std::string strokesBy;
     };
     // Recover tones: burnt-out highlights and blocked shadows, before the colours.
     struct ToneStep

@@ -189,6 +189,7 @@
     <ClInclude Include="Queue.h" />
     <ClInclude Include="ResultNames.h" />
     <ClInclude Include="Grey.h" />
+    <ClInclude Include="TreatAs.h" />
     <ClInclude Include="TreeCopy.h" />
     <ClInclude Include="SendTo.h" />
     <ClInclude Include="SingleInstance.h" />

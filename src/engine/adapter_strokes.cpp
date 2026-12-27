@@ -6,6 +6,7 @@
 #include "adapter_pass.h"
 #include "adapter_step.h"
 #include "api_internal.h"
+#include "cielab.h"
 
 namespace srup {
 
@@ -69,6 +70,26 @@ bool adapter_strokes(Transformer& tr, Vae& vae, const AdapterRecipe& r, const fl
     }
     strokes.apply(plain, made.data(), again.empty() ? nullptr : other.data(), again.empty() ? nullptr : &again, layer);
     return true;
+}
+
+void strokes_on_photo(const float* rgb, int width, int height, const float* colors, double share, int w, int h, float* seen) {
+    const size_t n = static_cast<size_t>(w) * h;
+    adapter_pass_input(rgb, width, height, w, h, SeenAs::Mean, seen);
+    std::vector<float> light(n);
+    lightness_of(seen, w, h, light.data());
+    for (size_t i = 0; i < n; ++i) {
+        const float a = colors[i], b = colors[n + i];
+        if (a != 0 || b != 0) srgb_from_lab((light[i] + 16) / 116, static_cast<float>(a * share), static_cast<float>(b * share), seen + i * 3);
+    }
+}
+
+void adapter_paint_strokes(Transformer& tr, Vae& vae, const AdapterRecipe& r, const float* rgb, int width, int height, const float* colors,
+                           float* seen, float* made) {
+    int w = 0, h = 0;
+    adapter_first_size(r, width, height, w, h);
+    const double share = r.kind == AdapterKind::Strokes ? r.strokes.shown : r.strokes_shown > 0 ? r.strokes_shown : 1.0;
+    strokes_on_photo(rgb, width, height, colors, share, w, h, seen);
+    adapter_step_on(tr, vae, r, w, h, seen, made);
 }
 
 }  // namespace srup

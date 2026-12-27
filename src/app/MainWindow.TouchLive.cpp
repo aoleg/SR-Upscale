@@ -142,7 +142,9 @@ namespace winrt::SRUpscale::implementation
     // What the tiles of a version were made with.
     TouchMade MainWindow::MadeOf(Version const& v)
     {
-        return v.touchPicture ? TouchMade{v.touchPicture->drawn, v.touchPicture->sliders, v.painted != nullptr} : TouchMade{{}, {}, v.painted != nullptr};
+        TouchMade made{{}, {}, v.painted != nullptr};
+        if (v.touchPicture) made.drawn = v.touchPicture->drawn, made.sliders = v.touchPicture->sliders, made.inside = v.touchPicture->inside;
+        return made;
     }
 
     // Once every tile is there and on screen, the upscaled side is of one state of the strokes: exactly that of its job.
@@ -288,10 +290,12 @@ namespace winrt::SRUpscale::implementation
         if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return; // TouchShow has nothing then
         TouchStatePtr const touch = ShownTouch();
         uint64_t const local = touch ? touch->key.local : 0, strokes = m_touchShow.LastStroke();
-        bool const asked = StrokeSignal(touch) != nullptr;
+        bool const asked = StrokeSignal(touch) && !LinesBy(m_current); // else they are shown as drawn, until the photo's colors have them
         Engine::Fields const answer = asked ? StrokeAnswer(m_current, touch) : nullptr;
+        std::vector<TouchPaint> const inside = m_touchShow.Inside();
+        auto const told = [&](TouchPaint const& p) { return std::find(m_layersAsked.inside.begin(), m_layersAsked.inside.end(), p) != m_layersAsked.inside.end(); };
         bool const known = m_layersAsked.item == m_current && m_layersAsked.local == local && m_layersAsked.strokes == strokes && m_layersAsked.asked == asked &&
-                           m_layersAsked.answer == answer;
+                           m_layersAsked.answer == answer && std::all_of(inside.begin(), inside.end(), told);
         if (known && !local) return;
         TouchPlace const place = local ? InputPlace() : TouchPlace{};
         if (known && place == m_layersAsked.place) return;
@@ -306,6 +310,7 @@ namespace winrt::SRUpscale::implementation
         next.local = local;
         next.asked = asked;
         next.answer = answer;
+        next.inside = inside;
         next.place = place;
         *m_layersNewest = next.number;
         if (!local)
@@ -321,16 +326,19 @@ namespace winrt::SRUpscale::implementation
         auto const promise = std::make_shared<std::promise<TouchDrawn>>();
         next.drawn = promise->get_future().share();
         m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), layers = m_layers, newest = m_layersNewest, id = m_current, number = next.number,
-                              strokes, touch, asked, answer, place, stop = next.stop, wanted = next.wanted, promise] {
+                              strokes, touch, asked, answer, inside, place, stop = next.stop, wanted = next.wanted, promise] {
             // (Who waits for one that is left out hears of it from the promise.)
             if (*stop || (newest->load() != number && !wanted->load())) return;
             try
             {
                 StrokeLayers::Drawn const drawn = layers->Set(touch->touch.actions, place, asked, answer, [stop] { return stop->load(); });
+                std::vector<TouchShow::New> paint;
+                for (TouchPaint const& had : inside)
+                    if (!*stop) paint.push_back({had, NewPaint(*had, touch->touch.actions, place, [stop] { return stop->load(); })});
                 if (*stop) return;
                 // First the viewer, then the job: no tile of it is on screen before this.
-                dispatcher.TryEnqueue([weak, id, number, strokes, drawn] {
-                    if (auto self = weak.get()) self->OnLayersDrawn(id, number, strokes, drawn);
+                dispatcher.TryEnqueue([weak, id, number, strokes, drawn, paint] {
+                    if (auto self = weak.get()) self->OnLayersDrawn(id, number, strokes, drawn, paint);
                 });
                 promise->set_value(drawn.result);
             }
@@ -341,10 +349,17 @@ namespace winrt::SRUpscale::implementation
         m_layersAsked = std::move(next);
     }
 
-    void MainWindow::OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, StrokeLayers::Drawn const& drawn)
+    // A picture with other strokes inside its colors is on screen: which of now's are new for it? Before each frame.
+    void MainWindow::TellNewPaint()
+    {
+        std::vector<TouchPaint> const inside = m_touchShow.Inside(), &told = m_layersAsked.inside;
+        if (std::any_of(inside.begin(), inside.end(), [&](TouchPaint const& p) { return std::find(told.begin(), told.end(), p) == told.end(); })) DrawLayers();
+    }
+
+    void MainWindow::OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, StrokeLayers::Drawn const& drawn, std::vector<TouchShow::New> paint)
     {
         if (m_closing || id != m_current || m_layersAsked.item != id || m_layersAsked.number != number) return;
-        RepaintTouch(m_touchShow.Now(drawn.result, drawn.strokes, strokes));
+        RepaintTouch(m_touchShow.Now(drawn.result, drawn.strokes, strokes, std::move(paint)));
         TouchNote(m_layersAsked.answer ? "the model's colors are shown" : "the strokes are drawn exactly");
     }
 
