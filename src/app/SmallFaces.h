@@ -1,0 +1,37 @@
+// "Rebuild small faces" for one photo: which heads are drawn again, in which windows, and what the saved picture's record says of it. The finder is
+// FaceFinder.h, the rules are FaceRules.h. Plain C++, nothing remembered: the same finds give the same plan, in any order, on every computer.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "FaceRules.h"
+#include "Sizes.h"
+
+namespace srup_app
+{
+    struct JsonValue; // Restore.h
+
+    struct SmallFaces
+    {
+        PixelSize input;                 // of the job, in whose pixels everything here is
+        std::vector<HeadBox> heads;      // the small ones, on quarters of a pixel, as the record has them; the finds of the second search last
+        size_t first = 0;                // so many are of the first search: these alone have chosen the windows
+        std::vector<FaceWindow> windows; // each head in one of them
+        std::vector<FaceBox> known;      // every face that was found, the large ones too, so that none is found anew. Not in the record
+        bool searched = false;           // the second search is done, or there is none to do
+    };
+
+    // From the first search. `scale`: of the upscale.
+    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale);
+    // With what the second search has found: found[i] in the redrawn window i, in pixels of the input from the window's corner. Only heads that are small,
+    // new, and lie wholly in a window. The windows stay the same ones.
+    SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);
+
+    // For "options.small_faces": how many faces there are, and where, so that a later finder or rule changes nothing in a picture that is opened again.
+    std::string SmallFacesJson(SmallFaces const& faces);
+    // `options`: the record's; nullptr: none. Nothing: the record has none, or it is damaged.
+    std::optional<SmallFaces> ReadSmallFaces(JsonValue const* options);
+}
