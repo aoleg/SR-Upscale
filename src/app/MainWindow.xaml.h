@@ -631,6 +631,7 @@ namespace winrt::SRUpscale::implementation
         double FarFromView(uint64_t id, srup_app::EngineJob const& job, srup_rect const& r) const;
         void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted) const;
         void ShowRedrawn();
+        void ShowRedrawnSoon(); // together with those that come within the next second
         void ShowLaid();
         std::wstring RedrawText(uint64_t id, std::wstring const& name);
         bool RedrawProgress();
@@ -645,6 +646,7 @@ namespace winrt::SRUpscale::implementation
         bool m_redrawNextDue = false;            // NextRedraw is on its way
         bool m_redrawOwed = false;               // the photo shown had to let another file go first
         std::shared_ptr<srup_app::RedrawLayer const> m_redrawnShown; // what the "after" side has of it, or gets from the patches under way
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_redrawnTimer{nullptr};
         std::vector<uint64_t> m_laid;                                // the strokes that need no mask on the "after" side
         std::set<uint64_t> m_tooLargeTold;                           // strokes: said once
         srup_app::Adapters::Entry const* ToneAdapter() const;
