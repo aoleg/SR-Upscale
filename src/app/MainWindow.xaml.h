@@ -978,6 +978,7 @@ namespace winrt::SRUpscale::implementation
         // format: the file type to write (automatic saves: the one set in Settings; Save as: the one chosen).
         void WriteResult(uint64_t id, std::wstring const& path, srup_app::OutputFormat format, bool saveAs);
         bool WriteWithoutSoft(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::OutputFormat format, bool saveAs, uint64_t job);
+        static srup_app::EngineError CaughtError() noexcept; // in a catch: what was thrown
         void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs,
                              srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;

@@ -456,111 +456,124 @@ namespace winrt::SRUpscale::implementation
                 if (seen) job = EngineJob::Create(api, seen, js, error, nullptr, chooser);
                 if (job) job->SetEdited(edits.Any());
             };
-            if (source && still &&
-                still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
-                                             int32_t(frame->h), frame->stride, stillPlan, stillError))
+            std::shared_ptr<ColorizePrepared> colorize;
+            try
             {
-                input = EngineImageFromPixels(api, stillPlan.width, stillPlan.height, SRUP_FORMAT_RGB8, stillPlan.rgb.data(), size_t(stillPlan.width) * 3, error);
-                js.scale = stillPlan.scale;
-                js.creativity = still->creativity;
-                js.timestep = stillPlan.timestep;
-                if (input) job = EngineJob::Create(api, input, js, error);
-            }
-            else if (!videoStillFailed.empty())
-            {
-                error.message = winrt::to_string(videoStillFailed) + (stillError.empty() ? std::string() : " " + stillError);
-                OutputDebugStringA(("SRUpscale: video still not made: " + error.message + "\n").c_str());
-            }
-            else if (source && resize.mode == ResizeMode::Auto)
-            {
-                // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
-                // measurement, the placement, the print-screen score and (for a source at least as large as its
-                // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
-                automatic = std::make_shared<AutoPrepared>();
-                int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
-                PixelSize const size{uint32_t(sw), uint32_t(sh)};
-                automatic->sourceSize = size;
-                uint8_t const* rgb = api.srup_image_rgb8(source.get());
-                std::vector<uint8_t> flattened;
-                uint32_t aw = 0, ah = 0;
-                std::vector<uint8_t> alpha;
-                if (ReadAlpha(path, aw, ah, alpha) && aw == size.w && ah == size.h)
+                if (source && still &&
+                    still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
+                                                 int32_t(frame->h), frame->stride, stillPlan, stillError))
                 {
-                    flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
-                    OverWhite(flattened.data(), alpha.data(), alpha.size());
-                    rgb = flattened.data();
-                    automatic->alpha = std::make_shared<std::vector<uint8_t> const>(std::move(alpha));
+                    input = EngineImageFromPixels(api, stillPlan.width, stillPlan.height, SRUP_FORMAT_RGB8, stillPlan.rgb.data(), size_t(stillPlan.width) * 3, error);
+                    js.scale = stillPlan.scale;
+                    js.creativity = still->creativity;
+                    js.timestep = stillPlan.timestep;
+                    if (input) job = EngineJob::Create(api, input, js, error);
                 }
-                automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
-                InputPlan const placed = PlanInput(size, options);
-                if (!placed.skipped)
-                    automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
-                automatic->plan = PlanInput(size, options, automatic->measures);
-                InputPlan const& plan = automatic->plan;
-                if (plan.skipped) automatic->skipped = true;
-                else
+                else if (!videoStillFailed.empty())
                 {
-                    CropBox const& box = plan.placement.crop;
-                    if (plan.input.w == uint32_t(box.width) && plan.input.h == uint32_t(box.height) && box.left == 0 && box.top == 0 &&
-                        plan.input == size && flattened.empty())
-                        input = source;
+                    error.message = winrt::to_string(videoStillFailed) + (stillError.empty() ? std::string() : " " + stillError);
+                    OutputDebugStringA(("SRUpscale: video still not made: " + error.message + "\n").c_str());
+                }
+                else if (source && resize.mode == ResizeMode::Auto)
+                {
+                    // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
+                    // measurement, the placement, the print-screen score and (for a source at least as large as its
+                    // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
+                    automatic = std::make_shared<AutoPrepared>();
+                    int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
+                    PixelSize const size{uint32_t(sw), uint32_t(sh)};
+                    automatic->sourceSize = size;
+                    uint8_t const* rgb = api.srup_image_rgb8(source.get());
+                    std::vector<uint8_t> flattened;
+                    uint32_t aw = 0, ah = 0;
+                    std::vector<uint8_t> alpha;
+                    if (ReadAlpha(path, aw, ah, alpha) && aw == size.w && ah == size.h)
+                    {
+                        flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
+                        OverWhite(flattened.data(), alpha.data(), alpha.size());
+                        rgb = flattened.data();
+                        automatic->alpha = std::make_shared<std::vector<uint8_t> const>(std::move(alpha));
+                    }
+                    automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
+                    InputPlan const placed = PlanInput(size, options);
+                    if (!placed.skipped)
+                        automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
+                    automatic->plan = PlanInput(size, options, automatic->measures);
+                    InputPlan const& plan = automatic->plan;
+                    if (plan.skipped) automatic->skipped = true;
                     else
                     {
-                        auto const pixels = ResampleBox8Fast(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
-                        input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
-                                                      size_t(plan.input.w) * 3, error);
+                        CropBox const& box = plan.placement.crop;
+                        if (plan.input.w == uint32_t(box.width) && plan.input.h == uint32_t(box.height) && box.left == 0 && box.top == 0 &&
+                            plan.input == size && flattened.empty())
+                            input = source;
+                        else
+                        {
+                            auto const pixels = ResampleBox8Fast(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
+                            input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
+                                                          size_t(plan.input.w) * 3, error);
+                        }
+                        js.scale = plan.scale;
+                        makeJob();
                     }
-                    js.scale = plan.scale;
+                }
+                else if (source)
+                {
+                    PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
+                    PixelSize in = PreResize(size, resize);
+                    SourceRect const region = SourceRegion(size, resize);
+                    if (resize.mode == ResizeMode::TrueSize)
+                    {
+                        sized = std::make_shared<TrueSized>();
+                        if (known || MeasureInto(source, sized->measure, error))
+                        {
+                            if (known) sized->measure = *known;
+                            UpscaleOptions const passes = options.ultra ? BeforeUltra(options) : options;
+                            sized->plan = PlanTrueSize(size, passes.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, passes.scale, passes.output));
+                            in = sized->plan.input;
+                            if (sized->plan.Active()) js.scale = 4; // the first pass
+                        }
+                        else sized = nullptr;
+                    }
+                    if (resize.mode == ResizeMode::TrueSize && !sized) {} // no memory: this file fails
+                    else if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
+                    else
+                    {
+                        // The size box goes to 65536: a size there is no memory for fails this file, not the program.
+                        try
+                        {
+                            auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
+                            input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
+                        }
+                        catch (std::exception const&) // bad_alloc, or length_error
+                        {
+                            error.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                            error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+                        }
+                    }
                     makeJob();
                 }
-            }
-            else if (source)
-            {
-                PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
-                PixelSize in = PreResize(size, resize);
-                SourceRect const region = SourceRegion(size, resize);
-                if (resize.mode == ResizeMode::TrueSize)
+                if ((options.colorRestore != ColorRestoreMode::Never || !toneId.empty()) && job)
                 {
-                    sized = std::make_shared<TrueSized>();
-                    if (known || MeasureInto(source, sized->measure, error))
-                    {
-                        if (known) sized->measure = *known;
-                        UpscaleOptions const passes = options.ultra ? BeforeUltra(options) : options;
-                        sized->plan = PlanTrueSize(size, passes.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, passes.scale, passes.output));
-                        in = sized->plan.input;
-                        if (sized->plan.Active()) js.scale = 4; // the first pass
-                    }
-                    else sized = nullptr;
+                    colorize = std::make_shared<ColorizePrepared>();
+                    colorize->toneId = toneId;
+                    colorize->greyed = greyed;
+                    colorize->paintId = paintId;
+                    colorize->residue = residue;
+                    colorize->measured = measured;
+                    if (colorizers && !colorizeId.empty())
+                        if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
                 }
-                if (resize.mode == ResizeMode::TrueSize && !sized) {} // no memory: this file fails
-                else if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
-                else
-                {
-                    // The size box goes to 65536: a size there is no memory for fails this file, not the program.
-                    try
-                    {
-                        auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
-                        input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
-                    }
-                    catch (std::exception const&) // bad_alloc, or length_error
-                    {
-                        error.status = SRUP_E_HOST_OUT_OF_MEMORY;
-                        error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
-                    }
-                }
-                makeJob();
             }
-            std::shared_ptr<ColorizePrepared> colorize;
-            if ((options.colorRestore != ColorRestoreMode::Never || !toneId.empty()) && job)
+            catch (...) // no memory: this file only
             {
-                colorize = std::make_shared<ColorizePrepared>();
-                colorize->toneId = toneId;
-                colorize->greyed = greyed;
-                colorize->paintId = paintId;
-                colorize->residue = residue;
-                colorize->measured = measured;
-                if (colorizers && !colorizeId.empty())
-                    if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
+                error = CaughtError();
+                input = nullptr;
+                job = nullptr;
+                automatic = nullptr;
+                sized = nullptr;
+                colors = nullptr;
+                colorize = nullptr;
             }
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize, sized);
@@ -2523,6 +2536,37 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
+    // Without the memory for the words: only the status.
+    EngineError MainWindow::CaughtError() noexcept
+    {
+        EngineError e;
+        e.status = SRUP_E_INTERNAL;
+        try
+        {
+            try
+            {
+                throw;
+            }
+            catch (std::bad_alloc const&)
+            {
+                e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                e.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+            }
+            catch (std::exception const& ex)
+            {
+                e.message = ex.what();
+            }
+            catch (hresult_error const& ex)
+            {
+                e.message = ToUtf8(ex.message());
+            }
+        }
+        catch (...)
+        {
+        }
+        return e;
+    }
+
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
                                      SidecarCopy const& sidecars)
     {
@@ -2892,13 +2936,20 @@ namespace winrt::SRUpscale::implementation
                std::string colorizer, std::string key, Engine::Fields tone, int32_t device, double residue, EngineImage input) -> fire_and_forget {
                 co_await resume_background();
                 EngineError failed;
-                EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, failed) : input;
-                ChromaMap chroma = seen ? colorizers->Predict(colorizer, device, seen.get()) : nullptr;
-                if (residue < 0)
+                ChromaMap chroma;
+                try
                 {
-                    EngineApi const& api = Ctx().engine;
-                    int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
-                    residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                    EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, failed) : input;
+                    if (seen) chroma = colorizers->Predict(colorizer, device, seen.get());
+                    if (residue < 0)
+                    {
+                        EngineApi const& api = Ctx().engine;
+                        int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                        residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                    }
+                }
+                catch (...) // no memory: as a colorizer that failed
+                {
                 }
                 dispatcher.TryEnqueue([weak, id, input, chroma, colorizer, key, residue] {
                     auto self = weak.get();
@@ -2936,8 +2987,16 @@ namespace winrt::SRUpscale::implementation
            std::shared_ptr<ColorModels const> models, ColorEstimates have, int32_t threads, EngineImage input) -> fire_and_forget {
             co_await resume_background();
             auto made = std::make_shared<ColorEstimates>(std::move(have));
-            models->PredictAll(input.get(), threads, *made);
-            dispatcher.TryEnqueue([weak, id, input, made] {
+            bool failed = false;
+            try
+            {
+                models->PredictAll(input.get(), threads, *made);
+            }
+            catch (...) // no memory
+            {
+                failed = true;
+            }
+            dispatcher.TryEnqueue([weak, id, input, made, failed] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
                 auto it = self->m_work.find(id);
@@ -2947,7 +3006,7 @@ namespace winrt::SRUpscale::implementation
                 if (w.input != input) return self->EnsureColorEstimate(id); // another job meanwhile: its own estimates, if it lacks them
                 for (auto const& [modelId, e] : *made) w.colors.try_emplace(modelId, e);
                 if (id == self->m_current) self->SyncAfter();
-                self->EnsurePasses(id); // now it is known whether the photo gets its colours restored
+                if (!failed) self->EnsurePasses(id); // now it is known whether the photo gets its colours restored
             });
         }(get_weak(), DispatcherQueue(), id, m_colorModels, w.colors, Ctx().settings.threadCount, w.input);
     }
