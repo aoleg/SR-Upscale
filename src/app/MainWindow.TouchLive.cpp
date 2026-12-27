@@ -35,6 +35,20 @@ namespace winrt::SRUpscale::implementation
         m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
             return PaintTouch(layer, picture, fills, level, at, to, stride);
         });
+        // The graphics card's way for the sliders goes by the same (ViewRenderer::OnCard).
+        auto const place = [this](ImagePyramid const& picture, SourceRect const& fills, int level) {
+            return LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {picture.levels[size_t(level)].w, picture.levels[size_t(level)].h});
+        };
+        ViewRenderer::OnCard way;
+        way.ask = [this, place](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) {
+            return m_image && m_shownRegion.w > 0 && m_shownRegion.h > 0 ? m_touchShow.ForCard(layer, place(picture, fills, level), at) : CardMove{};
+        };
+        way.on = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at) { return m_touchShow.OnShown(place(picture, fills, level), at); };
+        way.plain = [this, place](ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, std::vector<float>& rgb) {
+            return m_touchShow.Plain(place(picture, fills, level), at, UnderTouch(), rgb);
+        };
+        way.numbers = NumbersOf(Ctx().engine);
+        m_renderer->SetOnCard(std::move(way), Ctx().settings.sliderWay);
         m_touchShow.Engine(MoverOf(Ctx().engine));
         m_layersWorker = std::make_unique<SerialWorker>();
         m_fillWorker = std::make_unique<SerialWorker>();
@@ -45,15 +59,17 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return false;
         HostImage const& from = picture.levels[size_t(level)];
-        PixelSize const photo = SizeOf(*m_image);
-        // Where a hint is taken away its place gets the color of the photo, or of the edited photo, which has a signal's.
-        ImagePyramid const& plain = m_standIn && !m_standInFirst ? *m_standIn : *m_image;
-        SourceRect const& plainFills = m_standIn && !m_standInFirst ? m_standInRegion : m_shownRegion;
-        auto const under = [&](TouchPlace const& place, PixelRect const& r, std::vector<uint8_t>& bgra) {
-            return PictureAt(plain, plainFills, m_shownRegion, photo, place, r, bgra);
+        return m_touchShow.Paint(layer, LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {from.w, from.h}), at,
+                                 {from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride}, to, stride, UnderTouch());
+    }
+
+    // Where a hint is taken away its place gets the color of the photo, or of the edited photo, which has a signal's.
+    TouchShow::UnderAt MainWindow::UnderTouch() const
+    {
+        return [this](TouchPlace const& place, PixelRect const& r, std::vector<uint8_t>& bgra) {
+            bool const edited = m_standIn && !m_standInFirst;
+            return PictureAt(edited ? *m_standIn : *m_image, edited ? m_standInRegion : m_shownRegion, m_shownRegion, SizeOf(*m_image), place, r, bgra);
         };
-        return m_touchShow.Paint(layer, LevelPlace(m_shownRegion, photo, fills, SizeOf(picture), {from.w, from.h}), at,
-                                 {from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride}, to, stride, under);
     }
 
     // Something else is to be drawn on this part of the photo.
@@ -191,7 +207,9 @@ namespace winrt::SRUpscale::implementation
         }
         if (none) return;
         EngineError error;
-        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves);
+        // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes.)
+        bool const card = moves && m_renderer->MovesOnCard();
+        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card);
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
         m_slidersLight = by;
@@ -215,6 +233,7 @@ namespace winrt::SRUpscale::implementation
         m_slider.mouse = mouse;
         if (mouse && m_touchMoving && !m_touchMoving->down) SettleMoving();
         m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
+        m_renderer->PrepareMove();
         RequestRender(); // nothing new: it wakes the graphics card up before the first move
         if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
     }
