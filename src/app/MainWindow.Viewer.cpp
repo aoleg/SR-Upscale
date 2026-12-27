@@ -188,6 +188,7 @@ namespace winrt::SRUpscale::implementation
         m_renderer->Rest(m_slider.held);
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         else FrameAfter(m_renderer->Asks());
+        if (!moves) LayParts(); // those that waited for the end of a move
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
         // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
         auto const& s = m_renderer->LastStats();

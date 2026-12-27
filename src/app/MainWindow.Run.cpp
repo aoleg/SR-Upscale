@@ -3295,6 +3295,8 @@ namespace winrt::SRUpscale::implementation
                 m_partsToLay.pop_front();
                 continue;
             }
+            // Not into what is on screen while a slider moves: the tiles there would show the position before until it is laid. (RenderViewer goes on with it.)
+            if (m_after && !AfterKept() && PhotoMoves()) return;
             AfterPatch const& patch = *next.patch;
             // (a late one may come from before that changed)
             bool const withPlain = !patch.plain.empty() && patch.strengthInside == m_plainKey.ends_with(L"|s");

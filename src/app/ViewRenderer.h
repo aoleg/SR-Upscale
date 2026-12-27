@@ -266,6 +266,8 @@ namespace srup_app
         void PaintLate(std::vector<Piece>& pieces);
         void NothingDrawn();
         bool BeingLaid(uint64_t key, PixelRect const& at) const;
+        void MakeAsBefore(std::vector<Piece>& pieces);
+        void DropShown(); // m_shownPaint
         void Hand(std::vector<std::shared_ptr<LatePart>> gone); // to a thread: to free large memory takes its time
         void TakeLate();
         bool Arrived() const; // a frame now would get on with it
@@ -289,7 +291,8 @@ namespace srup_app
         static void Shown(Tile& tile, PixelRect const& at); // these pixels are of the state that is to be shown now, but perhaps for a rounding, ...
         static void Done(Tile& tile, PixelRect const& at);  // ... and exact
         bool ReadTarget(HostImage& out);
-        bool AfterHides(SourceRect const& part) const; // this part of the displayed image, which goes from 0 to 1
+        // This part of the displayed image, which goes from 0 to 1. (By the pixels in memory; not where the card does not have them yet.)
+        bool AfterHides(SourceRect const& part) const;
         // Pixels of a level that are in no frame of a drag: the upscaled side is over them.
         bool Hidden(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& level, PixelRect const& at) const;
         void ReplaceLayer(uint64_t layer, ImagePyramid const* was, ImagePyramid const* now);
@@ -354,6 +357,8 @@ namespace srup_app
         HostImage* m_shot = nullptr;
         bool m_asItIs = false;
         std::optional<LaterPaint> m_framePaint; // CanWait
+        std::optional<LaterPaint> m_shownPaint; // by which what is on screen was painted, while nothing waits to change as one
+        bool m_drew = false;                    // a picture of this frame is drawn: what changes together waits for the next one
         int m_complete[4] = {-1, -1, -1, -1}; // of each layer the level that was drawn last without a gap
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;
