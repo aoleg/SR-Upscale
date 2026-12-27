@@ -86,6 +86,7 @@ namespace srup_app
             RedrawPlace p;
             p.wish = kFoundPlace;
             p.cut = w.at;
+            p.input = faces.input;
             for (uint32_t const i : w.heads) p.heads.push_back(faces.heads[i]);
             for (RedrawPlace const& s : strokes)
                 if (!s.Found() && !s.mask.Empty() && s.mask.at.x < w.at.x + w.at.w && w.at.x < s.mask.at.x + s.mask.at.w && s.mask.at.y < w.at.y + w.at.h &&
@@ -132,7 +133,7 @@ namespace srup_app
         FaceWindow window{place.cut, {}};
         for (uint32_t i = 0; i < place.heads.size(); ++i) window.heads.push_back(i);
         std::vector<LayWindow> out;
-        LayHeads(window, place.heads, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, out);
+        LayHeads(window, place.heads, place.input, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, false, out);
         if (out.empty()) return std::nullopt;
         for (RedrawMask const& s : place.above)
         {
