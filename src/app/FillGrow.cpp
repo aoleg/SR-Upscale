@@ -48,6 +48,9 @@ namespace srup_app
         // is not to be told from twigs.
         constexpr float kThing = 14;
         constexpr size_t kThingCells = 16;
+
+        constexpr int32_t kBorder = 20; // paper or film around the photo, a part of 20 at each side: black and white however faded the photo is
+        constexpr float kFew = 0.02f;
     }
 
     GrowPhoto::GrowPhoto(uint8_t const* rgb, int32_t w, int32_t h) : m_w(w)
@@ -79,6 +82,17 @@ namespace srup_app
                 double const mean = double(sum) / double(some);
                 m_cells[size_t(cy) * n + cx] = {float(mean), float(std::sqrt(std::max(0.0, double(squares) / double(some) - mean * mean)))};
             }
+        std::array<int64_t, 256> of{};
+        int64_t inner = 0;
+        for (int32_t y = h / kBorder; y < h - h / kBorder; ++y)
+            for (int32_t x = w / kBorder; x < w - w / kBorder; ++x) ++of[m_light[size_t(y) * w + x]], ++inner;
+        auto const at = [&](float part) {
+            int64_t left = int64_t(part * double(inner - 1));
+            int32_t v = 0;
+            while (v < 255 && (left -= of[size_t(v)]) >= 0) ++v;
+            return float(v);
+        };
+        m_range = at(1 - kFew) - at(kFew);
     }
 
     // The area grows cell by cell from its edge, the nearest and clearest first. Each cell taken remembers how light the sky is there, so that
