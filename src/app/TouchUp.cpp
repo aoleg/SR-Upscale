@@ -236,6 +236,7 @@ namespace srup_app
         {
             std::vector<uint8_t> b;
             PutSigned(b, s.warmth), PutSigned(b, s.tint);
+            if (s.Scales()) PutSigned(b, s.saturation), PutSigned(b, s.vibrance); // (a touch-up without them has the key it had before there were any)
             k.colors = std::max<uint64_t>(Hash(b), 1);
         }
         if (!t.actions.empty())

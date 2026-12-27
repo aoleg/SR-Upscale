@@ -1,6 +1,6 @@
 // The touch-up (TouchUp.h) on the pixels of a photo, before its upscale: what is computed of it on worker threads, by the engine's functions
-// (srup_touch_*). The sliders for the tones come before the pass of a coloring adapter; Warmth and Tint, Dodge and Burn and the color laid on
-// by hand come after it (PhotoEdits.h has the whole order). Plain C++. Memory that is not there: std::bad_alloc.
+// (srup_touch_*). The sliders for the tones come before the pass of a coloring adapter; Saturation, Vibrance, Warmth and Tint, Dodge and Burn and
+// the color laid on by hand come after it (PhotoEdits.h has the whole order). Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
 #include <memory>
@@ -50,20 +50,21 @@ namespace srup_app
     struct TouchedPicture
     {
         bool color = false;          // the touch-up has put color into it: a photo without colors is no longer gray
-        bool strengthInside = false; // Recolor strength is in it, below Warmth and Tint: after the upscale it is 1
+        bool strengthInside = false; // Recolor strength is in it, below the sliders for the colors: after the upscale it is 1
         std::shared_ptr<TouchHints const> hints;        // none: no color was laid on by hand
         std::shared_ptr<std::vector<float> const> held; // the colors the job is to be held at (EngineJob::HoldColors) instead of the signal's own; none: those
         TouchDrawn drawn;            // the strokes and fills that are in it, for the viewer (TouchShow.h)
     };
 
-    // Warmth and Tint, then Dodge and Burn, then the color laid on by hand, on `photo`, whose pixels lie on the original photo as `place`
-    // says. `signal`: the adapter that has colored it, or nullptr; `strength`: the Recolor strength that its colors are to have. Nothing is
-    // cut to 0..1. Told to stop: SRUP_CANCELLED, and `photo` is of no use.
+    // Saturation, Vibrance, Warmth and Tint, then Dodge and Burn, then the color laid on by hand, on `photo`, whose pixels lie on the original
+    // photo as `place` says. `signal`: the adapter that has colored it, or nullptr; `strength`: the Recolor strength that its colors are to
+    // have. Nothing is cut to 0..1. Told to stop: SRUP_CANCELLED, and `photo` is of no use.
     //
-    // With Warmth or Tint the strength is laid on here, because after the upscale nothing can tell the signal's colors from theirs. Without them it
-    // can still be done there, but for the hints: at a pixel with the signal's color p that is left under a hint and the hint's color t
+    // With one of the four sliders the strength is laid on here, because after the upscale nothing can tell the signal's own colors any more. Without
+    // them it can still be done there, but for the hints: at a pixel with the signal's color p that is left under a hint and the hint's color t
     // (both a*, b*) the color p + t is to become strength * p + t. The part of it that keeps its strength is t.(p + t) / |p + t|^2 (TouchHints), or
-    // 1 where p + t is next to nothing. On a black-and-white signal's photo p counts as 0, and a hint without color makes it neutral.
+    // 1 where p + t is next to nothing. On a black-and-white signal's photo p counts as 0, and a hint without color makes it neutral;
+    // Saturation and Vibrance have nothing to do there, and what is left of colors in its pixels goes after the upscale, as without them.
     // `drawn`: the actions as they were drawn already, used when they are for this place; nullptr: they are drawn here.
     EngineError ApplyTouchColors(EngineApi const& api, TouchUp const& touch, TouchPlace const& place, AdapterFields const* signal, double strength,
                                  FloatImage& photo, TouchedPicture& made, StopAsked const& stop = {}, TouchDrawn const* drawn = nullptr);

@@ -8,7 +8,8 @@
 
 namespace srup_app
 {
-    // JSON: {"auto_levels": true, "brightness": 20, "contrast": 0, "highlights": 0, "shadows": 0, "warmth": 0, "tint": 0, "actions": [
+    // JSON: {"auto_levels": true, "brightness": 20, "contrast": 0, "highlights": 0, "shadows": 0, "saturation": 0, "vibrance": 0, "warmth": 0,
+    //   "tint": 0, "actions": [
     //   {"tool": "brush", "a": 40, "b": 20, "strength": 100, "feather": 50, "radius": 0.02, "points": [[0.3, 0.4], [0.5, 0.4]]},
     //   {"tool": "fill", "a": 0, "b": -30, "strength": 100, "ellipse": [0.5, 0.5, 0.2, 0.1]}]}
     // Also "eraser", "dodge", "burn". What is missing has its default. Points and the ellipse of a fill (center, half axes; instead of what the selection

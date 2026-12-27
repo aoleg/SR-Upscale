@@ -72,6 +72,8 @@ namespace srup_app
             differs(a.contrast != b.contrast, StepName::Contrast);
             differs(a.highlights != b.highlights, StepName::Highlights);
             differs(a.shadows != b.shadows, StepName::Shadows);
+            differs(a.saturation != b.saturation, StepName::Saturation);
+            differs(a.vibrance != b.vibrance, StepName::Vibrance);
             differs(a.warmth != b.warmth, StepName::Warmth);
             differs(a.tint != b.tint, StepName::Tint);
             return name;
