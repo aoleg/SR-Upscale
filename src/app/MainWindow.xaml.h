@@ -973,10 +973,12 @@ namespace winrt::SRUpscale::implementation
             uint64_t item = 0;
             srup_app::TouchStatePtr state;
             srup_app::StepName slider{};
+            bool down = false; // the left button was
         };
         std::optional<MovingTouch> m_touchMoving; // a slider on its way: the photo's touch-up (TouchOf) has it once it settles
         struct SliderNow // under the pointer (SliderHeld)
         {
+            std::set<uint32_t> down; // the pointers
             bool held = false, mouse = false;
             bool moved = false; // since then: no tile is computed
         } m_slider;
@@ -998,7 +1000,8 @@ namespace winrt::SRUpscale::implementation
         void MeasureLight(srup_app::LightOf const& of);
         void ShowSliders();
         bool PhotoMoves() const;
-        void SliderHeld(bool held, bool mouse = false);
+        void SliderHeld(bool held, bool mouse = false, uint32_t pointer = 0);
+        void SliderLetGo();
         void SliderMoves();
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;

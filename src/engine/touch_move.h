@@ -73,7 +73,7 @@ private:
     const TouchPosition *was_, *now_;
     bool laid_, tones_;           // the tones are others
     bool undo_, lay_;             // Warmth and Tint are to be taken away, and laid on,
-    bool scales_, pale_, strong_;  // and Saturation and Vibrance: one of the two; the one, the other
+    bool scales_, pale_, strong_;  // and Saturation and Vibrance: they are others; the position before has some; the one now
 };
 
 }  // namespace srup

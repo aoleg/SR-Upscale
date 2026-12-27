@@ -97,25 +97,30 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="TouchUndoButton" x:Uid="TouchUndoButton" Grid.Column="0" Click="OnUndoClick" Width="40" Height="32" Padding="0"
+                <Button x:Name="TouchUndoButton" x:Uid="TouchUndoButton" Grid.Column="0" Click="OnUndoClick" Width="36" Height="32" Padding="0"
                         IsEnabled="False">
                     <FontIcon Glyph="&#xE7A7;" FontSize="16" />
                 </Button>
-                <Button x:Name="TouchRedoButton" x:Uid="TouchRedoButton" Grid.Column="1" Click="OnRedoClick" Width="40" Height="32" Padding="0"
+                <Button x:Name="TouchRedoButton" x:Uid="TouchRedoButton" Grid.Column="1" Click="OnRedoClick" Width="36" Height="32" Padding="0"
                         IsEnabled="False">
                     <FontIcon Glyph="&#xE7A6;" FontSize="16" />
                 </Button>
-                <Button x:Name="TouchResetButton" x:Uid="TouchResetButton" Grid.Column="2" Click="OnResetClick" Width="40" Height="32" Padding="0"
+                <Button x:Name="TouchResetButton" x:Uid="TouchResetButton" Grid.Column="2" Click="OnResetClick" Width="36" Height="32" Padding="0"
                         IsEnabled="False">
                     <FontIcon Glyph="&#xE777;" FontSize="16" />
                 </Button>
-                <StackPanel x:Uid="TouchOriginalRow" Grid.Column="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
-                            Background="Transparent">
-                    <TextBlock x:Name="TouchOriginalLabel" x:Uid="TouchOriginalLabel" VerticalAlignment="Center" />
+                <!-- The label is cut at its end where the pane is narrow and the text large, not at its start. -->
+                <Grid x:Uid="TouchOriginalRow" Grid.Column="3" ColumnSpacing="6" HorizontalAlignment="Right" Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TouchOriginalLabel" x:Uid="TouchOriginalLabel" Grid.Column="0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
                     <!-- Without its texts the switch still keeps 12 at the right for them. -->
-                    <ToggleSwitch x:Name="TouchOriginalSwitch" x:Uid="TouchOriginalSwitch" MinWidth="0" OnContent="" OffContent="" Margin="0,-4,-12,-4"
-                                  Toggled="OnOriginalToggled" />
-                </StackPanel>
+                    <ToggleSwitch x:Name="TouchOriginalSwitch" x:Uid="TouchOriginalSwitch" Grid.Column="1" MinWidth="0" OnContent="" OffContent=""
+                                  Margin="0,-4,-12,-4" Toggled="OnOriginalToggled" />
+                </Grid>
             </Grid>
             <Grid ColumnSpacing="2" XYFocusKeyboardNavigation="Enabled">
                 <Grid.ColumnDefinitions>

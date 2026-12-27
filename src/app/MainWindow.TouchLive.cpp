@@ -195,8 +195,16 @@ namespace winrt::SRUpscale::implementation
         LightOf const of = ShownLight();
         bool const same = now && now->sliders == sliders, moves = PhotoMoves();
         if (same && m_slidersLight == of.light && (moves || !now->rough)) return;
-        auto const measure = of.light->Made();
-        if (!measure) return MeasureLight(of); // then here again
+        auto by = of.light;
+        auto measure = by->Made();
+        if (!measure)
+        {
+            MeasureLight(of); // then here again; a slider on its way goes by the photo's own light until then, if that is measured
+            if (none || !m_sourceLight.light || m_sourceLight.photo != m_image || !SameRect(m_sourceLight.region, m_shownRegion)) return;
+            by = m_sourceLight.light;
+            measure = by->Made();
+            if (!measure || (same && m_slidersLight == by && (moves || !now->rough))) return;
+        }
         if (none) return;
         EngineError error;
         // (The card itself finds how light it is around a place, exactly, and the processor only for tiles with strokes.)
@@ -204,7 +212,7 @@ namespace winrt::SRUpscale::implementation
         SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves && (!card || m_renderer->MostByProcessor()), card);
         if (!next) return;
         SourceRect const changed = m_touchShow.Sliders(next);
-        m_slidersLight = of.light;
+        m_slidersLight = by;
         RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now, or exact again
     }
 
@@ -216,18 +224,24 @@ namespace winrt::SRUpscale::implementation
 
     // The pointer is down on a slider that changes the photo: from its first move on no tile is computed, for the next move would make it useless. It
     // goes up: the tiles for where the slider is now start at once, and the drag is one step, also when the next one comes right after it.
-    void MainWindow::SliderHeld(bool held, bool mouse)
+    void MainWindow::SliderHeld(bool held, bool mouse, uint32_t pointer)
     {
-        if (std::exchange(m_slider.held, held) == held) return;
-        m_slider.mouse = held && mouse;
-        if (held)
-        {
-            m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
-            m_renderer->PrepareMove();
-            RequestRender(); // nothing new: it wakes the graphics card up before the first move
-            if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
-            return;
-        }
+        if (held ? !m_slider.down.insert(pointer).second : !m_slider.down.erase(pointer)) return; // told twice
+        if (!held && m_slider.down.empty()) return SliderLetGo();
+        if (!held || m_slider.down.size() > 1) return; // another finger holds one, too
+        m_slider.held = true;
+        m_slider.mouse = mouse;
+        if (mouse && m_touchMoving && !m_touchMoving->down) SettleMoving();
+        m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
+        m_renderer->PrepareMove();
+        RequestRender(); // nothing new: it wakes the graphics card up before the first move
+        if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
+    }
+
+    void MainWindow::SliderLetGo()
+    {
+        m_slider.down.clear();
+        m_slider.held = m_slider.mouse = false;
         if (!std::exchange(m_slider.moved, false)) return;
         SettleMoving(TouchChange::Release);
         SettleSteps();
