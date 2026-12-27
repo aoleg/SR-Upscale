@@ -4,6 +4,7 @@
 #include "AppContext.h"
 #include "SingleInstance.h"
 #include "CrashLog.h"
+#include "FrameTimes.h"
 
 #include <cstdio>
 
@@ -64,7 +65,8 @@ namespace winrt::SRUpscale::implementation
             }
         }
         // This thread draws, with many others at work beside it while a change is composed: one step up, and it has its turn at once.
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        srup_app::Frames().Open(srup_app::Ctx().homeDir + L"frame-times.txt");
+        if (!srup_app::Frames().Compares()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         window = make<MainWindow>();
         window.Activate();
     }

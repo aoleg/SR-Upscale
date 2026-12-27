@@ -227,6 +227,7 @@
     <ClInclude Include="ModelCatalog.h" />
     <ClInclude Include="ImageOps.h" />
     <ClInclude Include="AfterPicture.h" />
+    <ClInclude Include="FrameTimes.h" />
     <ClInclude Include="Compose.h" />
     <ClInclude Include="TwoPasses.h" />
     <ClInclude Include="TileStore.h" />
@@ -284,6 +285,7 @@
     <ClCompile Include="ModelCatalog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageOps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="AfterPicture.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FrameTimes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Compose.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TwoPasses.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TileStore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

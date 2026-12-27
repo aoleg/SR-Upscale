@@ -11,6 +11,7 @@
 #include "AppContext.h"
 #include "Buckets.h"
 #include "CrashLog.h"
+#include "FrameTimes.h"
 #include "Measures.h"
 #include "Grey.h"
 #include "ImageInfo.h"
@@ -3112,6 +3113,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnAfterPatch(uint64_t generation, AfterPatch const& patch)
     {
         if (generation != m_afterGeneration->load() || !m_renderer || patch.w == 0) return;
+        FrameTimes::Scope const laying(Frames(), FrameTimes::Kind::Lay);
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
         auto const fits = [](auto const& picture, uint32_t pw, uint32_t ph) { return picture && picture->Width() == pw && picture->Height() == ph; };
         bool laid = false;

@@ -6,6 +6,7 @@
 #include "AppContext.h"
 #include "ContextMenu.h"
 #include "CursorIds.h"
+#include "FrameTimes.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -143,6 +144,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (m_renderPending || !m_renderer) return;
         m_renderPending = true;
+        m_frameAsked = std::chrono::steady_clock::now();
         m_renderingToken = Media::CompositionTarget::Rendering([weak = get_weak()](auto const&, auto const&) {
             if (auto self = weak.get()) self->RenderViewer();
         });
@@ -152,6 +154,8 @@ namespace winrt::SRUpscale::implementation
     {
         TimeMove(MoveTime::Frame);
         auto const begun = std::chrono::steady_clock::now();
+        Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
+        FrameTimes::Scope const drawing(Frames(), FrameTimes::Kind::Draw);
         bool const moves = PhotoMoves();
         m_dragPace.Frame(moves, m_view.zoom);
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)

@@ -1061,6 +1061,7 @@ namespace winrt::SRUpscale::implementation
         void TimeMove(MoveTime at);
         std::array<std::chrono::steady_clock::time_point, 4> m_moveTimes{};
         bool m_moveTimed = false; // one is on its way
+        std::chrono::steady_clock::time_point m_frameAsked{}; // RequestRender, for FrameTimes.h
         srup_app::TouchLayers m_live;
         std::chrono::steady_clock::time_point m_previewNotBefore{}; // no tile before then: the user may go on
         bool m_previewDue = false;                                  // the timer runs for that, and there are tiles to compute
