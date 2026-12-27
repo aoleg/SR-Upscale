@@ -174,17 +174,18 @@ namespace winrt::SRUpscale::implementation
             e.status = SRUP_E_HOST_OUT_OF_MEMORY;
             return RedrawFails(id, making->wish, e);
         }
-        LayRedrawn(id, std::move(layer));
+        LayRedrawn(id, std::move(layer), true);
         for (TouchActionPtr const& stroke : tooLarge)
             if (id == m_current && m_tooLargeTold.insert(stroke->hash).second) ShowMessage(Str(L"MsgRedrawTooLarge"), InfoBarSeverity::Warning);
         GoOnRedraw(id);
     }
 
-    void MainWindow::LayRedrawn(uint64_t id, std::shared_ptr<RedrawLayer const> layer)
+    // `goesOn`: GoOnRedraw comes next, and shows it unless it is settled first.
+    void MainWindow::LayRedrawn(uint64_t id, std::shared_ptr<RedrawLayer const> layer, bool goesOn)
     {
         bool const none = !layer;
         m_work[id].redrawn = std::move(layer);
-        if (id == m_current) ShowRedrawn();
+        if (id == m_current && !goesOn) ShowRedrawn();
         if (none) m_redrawStore->Trim(RedrawStore::kMost); // while the layer had them, they did not count
     }
 
@@ -520,7 +521,8 @@ namespace winrt::SRUpscale::implementation
         auto const it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         auto const now = it->second.first ? nullptr : it->second.redrawn;
-        if (now == m_redrawnShown) return;
+        // (Of one that is settled next, a few milliseconds away, nothing is shown: composing it would only keep that one waiting.)
+        if (now == m_redrawnShown || (now && it->second.redrawMaking && now->FacesSettled())) return;
         // First: with other operations by now, the side on screen is put away (KeepSide), and that with what it really has.
         DrawLayers();
         SyncAfterTiles();

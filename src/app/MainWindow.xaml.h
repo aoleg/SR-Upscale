@@ -609,7 +609,7 @@ namespace winrt::SRUpscale::implementation
         void MakeLayer(uint64_t id, ItemWork& w, std::wstring const& wish);
         void OnLayerMade(uint64_t id, std::shared_ptr<ItemWork::RedrawMaking> const& making, std::shared_ptr<srup_app::RedrawLayer const> layer,
                          std::vector<srup_app::TouchActionPtr> const& tooLarge);
-        void LayRedrawn(uint64_t id, std::shared_ptr<srup_app::RedrawLayer const> layer);
+        void LayRedrawn(uint64_t id, std::shared_ptr<srup_app::RedrawLayer const> layer, bool goesOn = false);
         static bool LayerComes(ItemWork const& w);
         void RenewSecond(uint64_t id);
         void GoOnRedraw(uint64_t id);
