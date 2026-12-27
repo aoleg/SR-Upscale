@@ -22,6 +22,8 @@ namespace srup_app
         int32_t Width() const { return m_w; }
         std::vector<uint8_t> const& Light() const { return m_light; }     // of each pixel, row by row
         float CellLight(size_t cell) const { return m_cells[cell].mean; } // of a cell of a fill's map
+        float Range() const { return m_range; } // from the darkest to the lightest fiftieth of the photo without its border
+        float Dark() const { return m_dark; }   // where that begins
 
     private:
         friend class Growing;
@@ -30,6 +32,7 @@ namespace srup_app
             float mean = 0, deviation = 0;
         };
         int32_t m_w = 0;
+        float m_range = 0, m_dark = 0;
         std::vector<uint8_t> m_light;
         std::vector<Cell> m_cells;
         std::vector<int32_t> m_x, m_y; // where each cell begins, and the end

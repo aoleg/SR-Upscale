@@ -922,6 +922,8 @@ namespace winrt::SRUpscale::implementation
         if (RedrawWaited(0)) m_previewHeld = PreviewView(); // or the preview would go on with it
         StopColoring();
         SyncAfter(); // what the picture shown had of them goes
+        UpdateRunEstimate(); // the progress and the button, now that nobody waits any more
+        UpdateUpscaleUi();
         if (!m_running && !m_videoRunning) RunStatusText().Text(Str(L"RunStatusCancelled"));
     }
 

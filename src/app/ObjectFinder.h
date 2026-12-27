@@ -31,7 +31,8 @@ namespace srup_app
     // One for the application. Any thread, one call at a time. The network is loaded on the card at its first use and freed when the tool is
     // left, and whenever the upscaler's cards are released; what it has seen of the last photo stays (16 MB of ordinary memory, and
     // a byte for each pixel that it saw). The sky model beside its file, if there is one, looks at the photo at the same time, and is on the
-    // card only for that. Without it, or when it cannot run, a click on the sky finds what the network alone does.
+    // card only for that. Without it, or when it cannot run, a click on the sky finds what the network alone does; when there was no memory for
+    // it, the next click has it look again.
     class ObjectFinder
     {
     public:
@@ -58,7 +59,7 @@ namespace srup_app
     private:
         EngineError Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
         void Free();
-        std::vector<float> SkyOf(Where const& where, RgbPhoto const& photo) const; // empty: without the sky model
+        std::vector<float> SkyOf(Where const& where, RgbPhoto photo); // empty: without the sky model
         EngineApi const& m_api;
         std::mutex m_lock;
         srup_selection_model* m_model = nullptr;
@@ -67,7 +68,8 @@ namespace srup_app
         std::weak_ptr<ImagePyramid const> m_photo; // that m_seen is of,
         std::wstring m_seenBy;                 // and by which network
         GrowPhoto m_light;                     // of the same photo,
-        std::vector<float> m_sky;              // and its sky
+        std::vector<float> m_sky;              // and its sky,
+        bool m_skyDue = false;                 // which there was no memory to look for
         std::unique_ptr<srup_selection_photo, void (*)(srup_selection_photo*)> m_seen{nullptr, [](srup_selection_photo*) {}};
     };
 

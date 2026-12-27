@@ -247,6 +247,7 @@ namespace winrt::SRUpscale::implementation
         CheckScaleForModel();
         StopColoring([](ColorRun const& c) { return !c.ofRun; }); // of upscales the old model made
         if (!m_running) StopRedraw(0);
+        else StopRedrawRun(0); // the new model must not go on with it; the run hears of that (StepRedraw)
         UpdateColorUi(); // a colour adapter runs on the 4B model only
         SwitchVersion(m_current); // what the model chosen now had made of the picture is there again
         // Switching is an unload and a load (UI design 10.1).

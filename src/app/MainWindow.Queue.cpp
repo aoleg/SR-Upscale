@@ -558,6 +558,7 @@ namespace winrt::SRUpscale::implementation
                 m_videoSources.erase(id);
             }
         if (m_queue.Items().empty()) m_queue.Clear(); // also forgets the skipped files
+        if (!m_queue.Find(m_current)) m_redrawnShown = nullptr; // (ShowItem cannot see that it is another photo)
         if (!m_queue.Find(m_current)) m_current = m_queue.Items().empty() ? 0 : m_queue.Items().front().id;
         RefreshQueueRows();
         ShowItem(m_current);
@@ -587,6 +588,7 @@ namespace winrt::SRUpscale::implementation
         m_videoSources.erase(id);
         if (m_current == id)
         {
+            m_redrawnShown = nullptr; // (ShowItem cannot see that it is another photo)
             m_current = 0;
             if (!items.empty()) m_current = items[std::min(index, items.size() - 1)].id; // the next row, or the new last
         }
