@@ -388,8 +388,8 @@ namespace srup_app
             double const x = 1.0 / least.w, y = 1.0 / least.h;
             return r.w > 0 && double(r.x) / lv.w < part.x + part.w + x && double(r.x + r.w) / lv.w > part.x - x && double(r.y) / lv.h < part.y + part.h + y && double(r.y + r.h) / lv.h > part.y - y;
         };
-        if (touches(m_beingLaid, m_after->levels[0])) return false;
-        if (m_moving && m_beingLaid.w > 0) return false; // (a tile that is not there yet is left out as a whole: MakeNow)
+        // (In a move a tile that is not there yet is left out as a whole: MakeNow.)
+        if (m_beingLaid.w > 0 && (m_moving || touches(m_beingLaid, m_after->levels[0]))) return false;
         for (auto const& [key, tile] : m_tiles) // new pixels are in memory, and the tile does not have them: it can be transparent there
             if (key >> 62 == kAfterLayer && tile.later && !tile.same && tile.lastFrame + 1 >= m_frame && size_t(LevelOf(key)) < m_after->levels.size() &&
                 touches(tile.dirty, m_after->levels[size_t(LevelOf(key))]))
