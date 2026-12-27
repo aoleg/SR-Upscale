@@ -2723,10 +2723,13 @@ namespace winrt::SRUpscale::implementation
         {
             if (recolor) PostRecolor(it->second.job->IsPlanned()); // no patches follow for that one
             // Every tile present, nearest the middle of the view first, several at once.
+            double const z = m_view.zoom * m_shownReduction;
+            auto const middle = [&](double at, int32_t size) { return z > 0 ? int32_t(std::clamp(at / z, 0.0, double(size - 1))) : size / 2; };
             auto const& job = it->second.job;
             srup_grid const& g = job->Grid();
             std::vector<int32_t> order(size_t(g.tile_count));
-            Ctx().engine.srup_grid_order_nearest(&g, g.output_width / 2, g.output_height / 2, order.data(), g.tile_count);
+            Ctx().engine.srup_grid_order_nearest(&g, middle(m_view.viewW / 2 - m_view.ox, g.output_width), middle(m_view.viewH / 2 - m_view.oy, g.output_height), order.data(),
+                                                 g.tile_count);
             std::vector<srup_rect> changed;
             for (int32_t index : order)
             {
