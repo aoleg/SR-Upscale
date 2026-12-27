@@ -949,11 +949,25 @@
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color</value></data>
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much of the new color is used. 100: all of it</value></data>
   <data name="TouchStrengthValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color value</value></data>
-  <data name="TouchSpectrum.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color</value></data>
-  <data name="TouchHexBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color as a hex value</value></data>
-  <data name="TouchPickerNote.Text" xml:space="preserve"><value>Light and dark stay as they are in the photo.</value></data>
-  <data name="TouchPickerAddButton.Content" xml:space="preserve"><value>Add</value></data>
-  <data name="TouchPickerCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ColorDialogTitle" xml:space="preserve"><value>Choose a color</value></data>
+  <data name="ColorDialogUse" xml:space="preserve"><value>OK</value></data>
+  <data name="ColorDialogAdd" xml:space="preserve"><value>Add to your colors</value></data>
+  <data name="ColorDialogCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ColorDialogNote.Text" xml:space="preserve"><value>Light and dark stay as they are in the photo. A darker color is a duller one there: a dark orange makes a brown.</value></data>
+  <data name="ColorField.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Hue and saturation</value></data>
+  <data name="ColorBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness</value></data>
+  <data name="ColorHexBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color as a hex value</value></data>
+  <data name="ColorPickButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Pick a color from the photo</value></data>
+  <data name="ColorPickButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Pick a color from the photo</value></data>
+  <data name="ColorModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Numbers as</value></data>
+  <data name="ColorModeRgb.Content" xml:space="preserve"><value>RGB</value></data>
+  <data name="ColorModeHsl.Content" xml:space="preserve"><value>HSL</value></data>
+  <data name="ColorRed" xml:space="preserve"><value>Red</value></data>
+  <data name="ColorGreen" xml:space="preserve"><value>Green</value></data>
+  <data name="ColorBlue" xml:space="preserve"><value>Blue</value></data>
+  <data name="ColorHue" xml:space="preserve"><value>Hue</value></data>
+  <data name="ColorSaturation" xml:space="preserve"><value>Saturation</value></data>
+  <data name="ColorLightness" xml:space="preserve"><value>Lightness</value></data>
   <data name="TouchWholeGroup.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchWholeGroupLabel.Text" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchWholeGroupLabel.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Applied before the upscale</value></data>

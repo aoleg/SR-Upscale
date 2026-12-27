@@ -276,7 +276,7 @@ namespace winrt::SRUpscale::implementation
         StrokeNow s;
         s.item = m_current;
         s.style.tool = tool == ViewTool::Brush ? TouchTool::Brush : tool == ViewTool::Eraser ? TouchTool::Eraser : tool == ViewTool::Dodge ? TouchTool::Dodge : TouchTool::Burn;
-        if (tool == ViewTool::Brush) s.style.a = values.color.a, s.style.b = values.color.b;
+        if (tool == ViewTool::Brush) s.style.a = values.color.hint.a, s.style.b = values.color.hint.b;
         s.style.strength = uint8_t(tones ? values.toneStrength : tool == ViewTool::Brush ? values.strength : 100);
         s.style.feather = uint8_t(tones ? values.toneFeather : values.feather);
         s.style.radius = RadiusFor(place, values.size, ViewerPanel().CompositionScaleX());

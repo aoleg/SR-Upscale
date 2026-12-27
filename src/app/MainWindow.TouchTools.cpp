@@ -391,6 +391,6 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::PickColor(ViewPoint at)
     {
         std::optional<Rgb8> const color = ColorAt(at);
-        if (color) GivePickedColor(HintOf(*color));
+        if (color) GivePickedColor(*color);
     }
 }

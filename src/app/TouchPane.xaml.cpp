@@ -5,6 +5,7 @@
 #endif
 
 #include "AppContext.h"
+#include "ColorDialog.xaml.h"
 #include "SizeSlider.h"
 #include "TouchPaneMath.h"
 
@@ -58,23 +59,7 @@ namespace winrt::SRUpscale::implementation
 
         Windows::UI::Color ColorOf(Rgb8 c) { return {255, c.r, c.g, c.b}; }
 
-        // A hint has no lightness, so its swatch shows it on a dark, a middle and a light part of a photo.
-        Media::Brush SwatchBrush(HintColor color)
-        {
-            Media::LinearGradientBrush brush;
-            brush.StartPoint({0, 0.5f});
-            brush.EndPoint({1, 0.5f});
-            double at = 0;
-            for (Rgb8 const c : SwatchOf(color))
-            {
-                Media::GradientStop stop;
-                stop.Offset(at);
-                stop.Color(ColorOf(c));
-                brush.GradientStops().Append(stop);
-                at += 0.5;
-            }
-            return brush;
-        }
+        Media::Brush SwatchBrush(PanelColor const& color) { return Media::SolidColorBrush(ColorOf(RgbOf(color))); }
 
         // A part of a control's template, by its name.
         FrameworkElement PartOf(DependencyObject const& root, std::wstring_view name)
@@ -120,9 +105,8 @@ namespace winrt::SRUpscale::implementation
         }
         auto const withSign = make<SignedNumber>();
         for (ToneRow const& row : ToneRows()) row.box.NumberFormatter(withSign);
-        // The picker is a window of its own: it would stay when the panel closes.
         RegisterPropertyChangedCallback(UIElement::VisibilityProperty(), [](DependencyObject const& pane, DependencyProperty const&) {
-            get_self<TouchPane>(pane.as<SRUpscale::TouchPane>())->TouchPicker().Hide();
+            get_self<TouchPane>(pane.as<SRUpscale::TouchPane>())->LeaveEyedropper();
         });
         auto const presets = Presets();
         for (size_t i = 0; i < presets.size(); ++i)
@@ -203,7 +187,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_state || m_state->contents != state.contents)
         {
             IsEnabled(state.contents);
-            if (!state.contents) TouchPicker().Hide(); // it would stay open over a panel that does nothing
+            if (!state.contents) LeaveEyedropper(); // there is no photo to click on
             double const opacity = state.contents ? 1 : kDimmed;
             std::initializer_list<UIElement> const others = {TouchHintsLabel(),        TouchAreaLabel(),       TouchSizeLabel(), TouchFeatherLabel(),
                                                              TouchToneStrengthLabel(), TouchColorGroupLabel(), TouchColorFill(), TouchColorName(),
@@ -241,9 +225,16 @@ namespace winrt::SRUpscale::implementation
         ShowTones();
     }
 
-    void TouchPane::PickedColor(std::optional<HintColor> color)
+    void TouchPane::PickedColor(std::optional<Rgb8> color)
     {
-        if (color) TakeColor(*color, true);
+        if (m_pickerWaits)
+        {
+            m_pickerWaits = false; // first: ChooseTool takes it for left otherwise
+            ChooseTool(m_before, false);
+            if (color) get_self<ColorDialog>(m_picker)->Take(*color);
+            ShowPicker();
+        }
+        else if (color) TakeColor(PanelColorOf(*color), true);
         else if (m_tool == ViewTool::Pick) ChooseTool(m_before, false);
     }
 
@@ -284,6 +275,7 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::ChooseTool(ViewTool tool, bool byPointer)
     {
         if (tool == ViewTool::Pick && m_tool != ViewTool::Pick) m_before = m_tool;
+        if (tool != ViewTool::Pick && std::exchange(m_pickerWaits, false)) m_picker = nullptr; // the user goes on without it
         bool const another = std::exchange(m_tool, tool) != tool;
         ShowTool(); // also for the same one: the click has taken the mark off its button
         if (another && m_host) m_host->TouchToolChanged(tool, byPointer);
@@ -432,12 +424,12 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_host) return;
         TouchPanel const& v = m_host->TouchValues();
-        auto const show = [&](ToggleButton const& swatch, HintColor color, hstring const& name) {
+        auto const show = [&](ToggleButton const& swatch, PanelColor const& color, hstring const& name) {
             bool const chosen = color == v.color;
             swatch.IsChecked(chosen);
             SetName(swatch, chosen ? StrF(L"TouchChosen", {name}) : name);
         };
-        hstring current(HexOf(v.color));
+        hstring current(HexOf(RgbOf(v.color)));
         auto const presets = Presets();
         for (size_t i = 0; i < presets.size(); ++i)
         {
@@ -451,7 +443,7 @@ namespace winrt::SRUpscale::implementation
         {
             Show(owns[i], i < v.own.size());
             if (i >= v.own.size()) continue;
-            std::wstring const hex = HexOf(v.own[i]);
+            std::wstring const hex = HexOf(RgbOf(v.own[i]));
             owns[i].Background(SwatchBrush(v.own[i]));
             ToolTipService::SetToolTip(owns[i], box_value(hex));
             show(owns[i], v.own[i], StrF(L"TouchOwnNamed", {std::to_wstring(i + 1), hex}));
@@ -461,10 +453,12 @@ namespace winrt::SRUpscale::implementation
         SetName(TouchColorBar(), StrF(L"TouchColorNamed", {current}));
     }
 
-    void TouchPane::TakeColor(HintColor color, bool byPointer)
+    void TouchPane::TakeColor(PanelColor const& color, bool byPointer)
     {
         if (!m_host) return;
-        bool const another = !(std::exchange(m_host->TouchValues().color, color) == color);
+        TouchPanel& v = m_host->TouchValues();
+        bool const another = !(v.color == color) || v.base;
+        v.Choose(color);
         ShowColors();                                                 // also for the same one: the click has taken the mark off
         if (m_tool == ViewTool::Pick) ChooseTool(m_before, byPointer); // there is a color now, wherever it came from
         m_host->TouchColorChosen();
@@ -483,10 +477,15 @@ namespace winrt::SRUpscale::implementation
 
     void TouchPane::OnOwnClick(IInspectable const& sender, RoutedEventArgs const&)
     {
-        size_t const i = size_t(TagOf(sender));
-        if (!m_host || i >= m_host->TouchValues().own.size()) return;
-        HintColor const color = m_host->TouchValues().own[i];
+        int32_t const i = TagOf(sender);
+        if (!m_host || size_t(i) >= m_host->TouchValues().own.size()) return;
+        PanelColor const color = m_host->TouchValues().own[size_t(i)];
+        uint64_t const now = GetTickCount64(), before = std::exchange(m_ownClickedAt, now);
+        bool const twice = std::exchange(m_ownClicked, i) == i && now - before < GetDoubleClickTime();
         TakeColor(color, sender.as<Control>().FocusState() == FocusState::Pointer);
+        if (!twice) return;
+        m_ownClicked = -1; // a third one is a first one again
+        OpenPicker(color);
     }
 
     void TouchPane::OnRemoveOwnClick(IInspectable const&, RoutedEventArgs const&) { RemoveOwn(m_menuOwn); }
@@ -514,69 +513,59 @@ namespace winrt::SRUpscale::implementation
 
     // ---- the picker --------------------------------------------------------------------------------------------
 
-    void TouchPane::OnAddColorClick(IInspectable const&, RoutedEventArgs const&) { TouchPicker().ShowAt(TouchAddColorButton()); }
-
-    void TouchPane::OnPickerOpening(IInspectable const&, IInspectable const&)
+    void TouchPane::OnColorBarClick(IInspectable const&, RoutedEventArgs const&)
     {
-        if (m_host) m_picked = m_host->TouchValues().color;
-        ShowPicked(true, true);
+        if (m_host) OpenPicker(m_host->TouchValues().color);
     }
 
-    void TouchPane::ShowPicked(bool field, bool text)
+    void TouchPane::OnAddColorClick(IInspectable const&, RoutedEventArgs const&)
     {
-        TouchPickedFill().Background(SwatchBrush(m_picked));
-        TouchPickerAddButton().IsEnabled(true);
-        if (field)
+        if (m_host) OpenPicker(m_host->TouchValues().color);
+    }
+
+    void TouchPane::OpenPicker(PanelColor const& from)
+    {
+        LeaveEyedropper();
+        if (m_picker) return; // it is open
+        m_picker = SRUpscale::ColorDialog();
+        get_self<ColorDialog>(m_picker)->Start(PanelColor(from));
+        ShowPicker();
+    }
+
+    // Until it closes: with a color, without one, or for a click with the eyedropper, after which PickedColor shows it again.
+    fire_and_forget TouchPane::ShowPicker()
+    {
+        auto const strong = get_strong();
+        SRUpscale::ColorDialog const picker = m_picker;
+        auto const dialog = get_self<ColorDialog>(picker);
+        picker.XamlRoot(XamlRoot());
+        picker.RequestedTheme(ActualTheme());
+        try
         {
-            m_fieldShown = ColorOf(BrightestOf(m_picked));
-            TouchSpectrum().Color(*m_fieldShown);
+            co_await picker.ShowAsync();
         }
-        if (text)
+        catch (hresult_error const&) // another dialog is open
         {
-            m_hexShown = hstring(HexOf(m_picked));
-            TouchHexBox().Text(*m_hexShown);
         }
-    }
-
-    void TouchPane::OnSpectrumChanged(Primitives::ColorSpectrum const&, ColorChangedEventArgs const& e)
-    {
-        Windows::UI::Color const c = e.NewColor();
-        if (m_fieldShown && *m_fieldShown == c) return;
-        m_fieldShown.reset();
-        m_picked = HintOf({c.R, c.G, c.B});
-        ShowPicked(false, true);
-    }
-
-    void TouchPane::OnHexChanged(IInspectable const&, TextChangedEventArgs const&)
-    {
-        hstring const text = TouchHexBox().Text();
-        if (m_hexShown && *m_hexShown == text) return;
-        m_hexShown.reset();
-        auto const color = ParseHex(text);
-        TouchPickerAddButton().IsEnabled(color.has_value());
-        if (!color) return;
-        m_picked = HintOf(*color);
-        ShowPicked(true, false);
-    }
-
-    void TouchPane::OnHexKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
-    {
-        if (e.Key() != Windows::System::VirtualKey::Enter) return;
-        e.Handled(true);
-        if (TouchPickerAddButton().IsEnabled()) AddPicked();
-    }
-
-    void TouchPane::OnPickerAddClick(IInspectable const&, RoutedEventArgs const&) { AddPicked(); }
-
-    void TouchPane::OnPickerCancelClick(IInspectable const&, RoutedEventArgs const&) { TouchPicker().Hide(); }
-
-    void TouchPane::AddPicked()
-    {
-        TouchPicker().Hide();
-        if (!m_host) return;
-        m_host->TouchValues().AddOwn(m_picked);
-        TakeColor(m_picked, false);
+        using Asked = ColorDialog::Asked;
+        Asked const asked = dialog->Answer();
+        if (asked == Asked::Pick && IsEnabled())
+        {
+            m_pickerWaits = true;
+            ChooseTool(ViewTool::Pick, true);
+            co_return;
+        }
+        m_picker = nullptr;
+        if (asked != Asked::Use && asked != Asked::Add) co_return;
+        PanelColor const color = dialog->Color();
+        if (asked == Asked::Add) m_host->TouchValues().AddOwn(color);
+        TakeColor(color, false);
         m_host->SaveTouchValues();
+    }
+
+    void TouchPane::LeaveEyedropper()
+    {
+        if (m_pickerWaits) ChooseTool(m_before, false);
     }
 
     // ---- whole photo -------------------------------------------------------------------------------------------

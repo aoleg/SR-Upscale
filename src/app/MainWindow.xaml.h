@@ -1052,7 +1052,7 @@ namespace winrt::SRUpscale::implementation
         void StepBrush(int32_t by, bool feather);
         void TakeTypedValue();
         void LeaveTouchPanel();
-        void GivePickedColor(srup_app::HintColor color);
+        void GivePickedColor(srup_app::Rgb8 color);
         void LeavePicker();
 
         // Fill (MainWindow.Fill.cpp).

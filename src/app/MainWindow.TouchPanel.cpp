@@ -50,7 +50,7 @@ namespace winrt::SRUpscale::implementation
         void TouchColorChosen() override
         {
             HeldChange change;
-            change.color = {TouchValues().color.a, TouchValues().color.b};
+            change.color = {TouchValues().color.hint.a, TouchValues().color.hint.b};
             w.HoldTouch(std::move(change));
         }
         void TouchStrengthChanged() override
@@ -135,7 +135,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::StepBrush(int32_t by, bool feather) { get_self<implementation::TouchPane>(TouchPanelView())->StepBrush(by, feather); }
     void MainWindow::TakeTypedValue() { get_self<implementation::TouchPane>(TouchPanelView())->TakeTypedValue(); }
-    void MainWindow::GivePickedColor(HintColor color) { get_self<implementation::TouchPane>(TouchPanelView())->PickedColor(color); }
+    void MainWindow::GivePickedColor(Rgb8 color) { get_self<implementation::TouchPane>(TouchPanelView())->PickedColor(color); }
     void MainWindow::LeavePicker()
     {
         if (m_tool == ViewTool::Pick) get_self<implementation::TouchPane>(TouchPanelView())->PickedColor({});

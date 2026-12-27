@@ -1,4 +1,4 @@
-// What the Touch-up panel remembers from start to start, and its colors: a hint is an a* and a b*, never a lightness. Plain C++.
+// What the Touch-up panel remembers from start to start, and its colors. Plain C++.
 #pragma once
 
 #include <array>
@@ -10,7 +10,7 @@
 
 namespace srup_app
 {
-    struct HintColor // in hundredths, -12800..12800, as TouchAction has them
+    struct HintColor // a* and b* in hundredths, -12800..12800, as TouchAction has them: light and dark come from the photo
     {
         int16_t a = 0, b = 0;
         bool operator==(HintColor const&) const = default;
@@ -21,20 +21,41 @@ namespace srup_app
         bool operator==(Rgb8 const&) const = default;
     };
 
+    HintColor HintOf(Rgb8 color); // what is left of a color without its lightness
+
+    struct Hsv
+    {
+        double hue = 0;                   // 0..360, 360 left out
+        double saturation = 0, value = 0; // 0..1
+    };
+    // sRGB, 0..1. What a color does not say is taken from `keep`: the hue of a gray, hue and saturation of black.
+    std::array<double, 3> RgbOf(Hsv const& color);
+    Hsv HsvOf(std::array<double, 3> const& rgb, Hsv const& keep = {});
+
+    // A color as the panel has it: the hint that goes to the photo, and the color the user sees and changes. This one keeps its hue when saturation or
+    // value is 0. In whole numbers, so that it comes back from the settings as it was.
+    struct PanelColor
+    {
+        HintColor hint;
+        int32_t hue = 0;                   // hundredths of a degree, 0..35999
+        int32_t saturation = 0, value = 0; // hundredths of a percent, 0..10000
+        bool operator==(PanelColor const&) const = default;
+    };
+    PanelColor PanelColorOf(Hsv const& color); // with its hint
+    PanelColor PanelColorOf(Rgb8 color);
+    PanelColor PanelColorOf(HintColor hint); // of a hint alone: with a lightness that shows it well
+    Hsv HsvOf(PanelColor const& color);
+    Rgb8 RgbOf(PanelColor const& color);
+    std::wstring HexOf(Rgb8 color); // "#8B8556"
+    // "#8B8556", "8b8556" and "#fa0", with blanks around it. nullopt: no color.
+    std::optional<Rgb8> ParseHex(std::wstring_view text);
+
     struct HintPreset
     {
         wchar_t const* key; // of its name in the text resources
-        HintColor color;
+        PanelColor color;
     };
     std::array<HintPreset, 12> const& HintPresets();
-
-    // The color on a dark, a middle and a light part of a photo: the stops of a swatch.
-    std::array<Rgb8, 3> SwatchOf(HintColor color);
-    // The middle one, as the color is written: "#8B8556".
-    std::wstring HexOf(HintColor color);
-    HintColor HintOf(Rgb8 color); // what is left of a color without its lightness
-    // "#8B8556", "8b8556" and "#fa0", with blanks around it. nullopt: no color.
-    std::optional<Rgb8> ParseHex(std::wstring_view text);
 
     inline constexpr size_t kOwnColors = 5;
 
@@ -42,8 +63,9 @@ namespace srup_app
     {
         bool open = false;
         double paneWidth = 0; // in effective pixels; 0: the default
-        HintColor color{-500, 2600}; // Olive
-        std::vector<HintColor> own;  // "Your colors", the newest first
+        PanelColor color = HintPresets()[3].color; // Olive
+        std::optional<PanelColor> base;            // the color that Adjust has made `color` of; none: it is as it was chosen
+        std::vector<PanelColor> own;               // "Your colors", the newest first
         int32_t size = 60;           // on the screen, of all tools
         int32_t feather = 50, strength = 100;        // Brush; the Eraser has its feather
         int32_t toneFeather = 70, toneStrength = 30; // Dodge, Burn
@@ -53,7 +75,11 @@ namespace srup_app
         bool operator==(TouchPanel const&) const = default;
 
         void Normalize();
-        void AddOwn(HintColor c);    // first; the same one is not there twice, and the sixth goes
+        void Choose(PanelColor const& c);
+        // Another saturation and value for the chosen color, as a PanelColor has them. Back at those of the color that was chosen, it is that one again.
+        void Adjust(int32_t saturation, int32_t value);
+        PanelColor const& Base() const { return base ? *base : color; }
+        void AddOwn(PanelColor c); // first; what looks the same is not there twice, and the sixth goes
         void RemoveOwn(size_t index);
     };
     // Lines of the settings file, "touch_up_...". Read: false when the key is not one of these; a value that is none changes nothing.

@@ -160,6 +160,7 @@
     <ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude>
     <ClInclude Include="SettingsDialog.xaml.h"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClInclude>
     <ClInclude Include="TouchPane.xaml.h"><DependentUpon>TouchPane.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="ColorDialog.xaml.h"><DependentUpon>ColorDialog.xaml</DependentUpon></ClInclude>
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="CrashLog.h" />
     <ClInclude Include="Settings.h" />
@@ -203,6 +204,7 @@
     <ClInclude Include="TouchLive.h" />
     <ClInclude Include="TouchShow.h" />
     <ClInclude Include="TouchPaneMath.h" />
+    <ClInclude Include="ColorMix.h" />
     <ClInclude Include="PaneLayout.h" />
     <ClInclude Include="StepText.h" />
     <ClInclude Include="EditSteps.h" />
@@ -238,6 +240,7 @@
     <Page Include="MainWindow.xaml" />
     <Page Include="SettingsDialog.xaml" />
     <Page Include="TouchPane.xaml" />
+    <Page Include="ColorDialog.xaml" />
     <Page Include="PaneStyles.xaml" />
   </ItemGroup>
   <ItemGroup>
@@ -287,6 +290,7 @@
     <ClCompile Include="SelectionModel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SettingsDialog.xaml.cpp"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClCompile>
     <ClCompile Include="TouchPane.xaml.cpp"><DependentUpon>TouchPane.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="ColorDialog.xaml.cpp"><DependentUpon>ColorDialog.xaml</DependentUpon></ClCompile>
     <ClCompile Include="StepText.cpp" />
     <ClCompile Include="AppContext.cpp" />
     <ClCompile Include="CrashLog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -341,6 +345,7 @@
     <Midl Include="MainWindow.idl"><DependentUpon>MainWindow.xaml</DependentUpon></Midl>
     <Midl Include="SettingsDialog.idl"><DependentUpon>SettingsDialog.xaml</DependentUpon></Midl>
     <Midl Include="TouchPane.idl"><DependentUpon>TouchPane.xaml</DependentUpon></Midl>
+    <Midl Include="ColorDialog.idl"><DependentUpon>ColorDialog.xaml</DependentUpon></Midl>
     <Midl Include="QueueRow.idl" />
   </ItemGroup>
   <ItemGroup>

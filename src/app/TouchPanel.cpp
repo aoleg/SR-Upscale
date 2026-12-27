@@ -14,17 +14,54 @@ namespace srup_app
         double ToLinear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
         double ToSrgb(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 
-        Rgb8 FromLab(double l, double a, double b)
+        // The hint on a part of a photo that is as light as `l` (L*), and how far that is outside of what a screen can show.
+        struct Shown
+        {
+            std::array<double, 3> rgb{};
+            double outside = 0;
+        };
+        Shown ShownAt(double l, HintColor c)
         {
             auto const back = [](double f) { return f > 6.0 / 29 ? f * f * f : (f - 16.0 / 116) * 3 * (6.0 / 29) * (6.0 / 29); };
             double const y = (l + 16) / 116;
-            double const X = back(y + a / 500) * kWhite[0], Y = back(y), Z = back(y - b / 200) * kWhite[2];
-            auto const byte = [](double v) { return uint8_t(std::floor(255 * ToSrgb(std::clamp(v, 0.0, 1.0)) + 0.5)); };
-            return {byte(3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z), byte(-0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z),
-                    byte(0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z)};
+            double const X = back(y + c.a / 50000.0) * kWhite[0], Y = back(y), Z = back(y - c.b / 20000.0) * kWhite[2];
+            std::array<double, 3> const light = {3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z, -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z,
+                                                 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z};
+            Shown s;
+            for (size_t i = 0; i < 3; ++i)
+            {
+                double const in = std::clamp(light[i], 0.0, 1.0);
+                s.outside = std::max(s.outside, std::fabs(light[i] - in));
+                s.rgb[i] = ToSrgb(in);
+            }
+            return s;
         }
 
-        std::string ColorText(HintColor c) { return std::to_string(c.a) + "," + std::to_string(c.b); }
+        PanelColor WithLightness(HintColor hint, double l)
+        {
+            PanelColor c = hint == HintColor{} ? PanelColorOf(Hsv{0, 0, ShownAt(l, hint).rgb[0]}) : PanelColorOf(HsvOf(ShownAt(l, hint).rgb));
+            c.hint = hint; // as it was given, to the last digit
+            return c;
+        }
+
+        HintColor HintOfRgb(double red, double green, double blue)
+        {
+            if (red == green && green == blue) return {}; // to the last digit: the matrix leaves a trace of color in gray
+            double const r = ToLinear(red), g = ToLinear(green), b = ToLinear(blue);
+            auto const f = [](double t) { return t > 216.0 / 24389 ? std::cbrt(t) : (24389.0 / 27 * t + 16) / 116; };
+            double const x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / kWhite[0]);
+            double const y = f(0.2126729 * r + 0.7151522 * g + 0.0721750 * b);
+            double const z = f((0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / kWhite[2]);
+            auto const hundredths = [](double v) { return int16_t(std::clamp(std::lround(100 * v), -12800L, 12800L)); };
+            return {hundredths(500 * (x - y)), hundredths(200 * (y - z))};
+        }
+
+        std::string ColorText(PanelColor const& c)
+        {
+            std::string s = std::to_string(c.hint.a);
+            for (int32_t const v : {int32_t(c.hint.b), c.hue, c.saturation, c.value}) s += "," + std::to_string(v);
+            return s;
+        }
 
         bool WholeNumber(std::string_view v, int64_t& out)
         {
@@ -32,58 +69,121 @@ namespace srup_app
             return r.ec == std::errc() && r.ptr == v.data() + v.size();
         }
 
-        std::optional<HintColor> ReadColor(std::string_view v)
+        // Two numbers are a hint alone, as earlier versions wrote it.
+        std::optional<PanelColor> ReadColor(std::string_view v)
         {
-            size_t const comma = v.find(',');
-            int64_t a = 0, b = 0;
-            if (comma == std::string_view::npos || !WholeNumber(v.substr(0, comma), a) || !WholeNumber(v.substr(comma + 1), b)) return {};
-            if (a < -12800 || a > 12800 || b < -12800 || b > 12800) return {};
-            return HintColor{int16_t(a), int16_t(b)};
+            constexpr int64_t kLow[5] = {-12800, -12800, 0, 0, 0}, kHigh[5] = {12800, 12800, 35999, 10000, 10000};
+            int64_t n[5] = {};
+            size_t count = 0;
+            for (bool more = true; more; ++count)
+            {
+                size_t const comma = v.find(',');
+                if (count == 5 || !WholeNumber(v.substr(0, comma), n[count]) || n[count] < kLow[count] || n[count] > kHigh[count]) return {};
+                more = comma != std::string_view::npos;
+                if (more) v.remove_prefix(comma + 1);
+            }
+            HintColor const hint{int16_t(n[0]), int16_t(n[1])};
+            if (count == 2) return PanelColorOf(hint);
+            if (count != 5) return {};
+            return PanelColor{hint, int32_t(n[2]), int32_t(n[3]), int32_t(n[4])};
+        }
+
+        bool LooksLike(PanelColor const& a, PanelColor const& b) { return RgbOf(a) == RgbOf(b); }
+    }
+
+    // ---- colors ------------------------------------------------------------------------------------------------
+
+    HintColor HintOf(Rgb8 c) { return HintOfRgb(c.r / 255.0, c.g / 255.0, c.b / 255.0); }
+
+    std::array<double, 3> RgbOf(Hsv const& c)
+    {
+        double const sixth = c.hue / 60, part = sixth - std::floor(sixth);
+        double const high = c.value, low = c.value * (1 - c.saturation);
+        double const falls = c.value * (1 - c.saturation * part), rises = c.value * (1 - c.saturation * (1 - part));
+        switch (int(std::floor(sixth)) % 6)
+        {
+        case 0: return {high, rises, low};
+        case 1: return {falls, high, low};
+        case 2: return {low, high, rises};
+        case 3: return {low, falls, high};
+        case 4: return {rises, low, high};
+        default: return {high, low, falls};
         }
     }
 
+    Hsv HsvOf(std::array<double, 3> const& c, Hsv const& keep)
+    {
+        auto const [r, g, b] = c;
+        double const high = std::max({r, g, b}), range = high - std::min({r, g, b});
+        Hsv o = keep;
+        o.value = high;
+        if (high > 0) o.saturation = range / high;
+        if (range <= 0) return o;
+        double const sixth = high == r ? (g - b) / range : high == g ? 2 + (b - r) / range : 4 + (r - g) / range;
+        o.hue = 60 * (sixth < 0 ? sixth + 6 : sixth);
+        return o;
+    }
+
+    PanelColor PanelColorOf(Hsv const& c)
+    {
+        PanelColor o;
+        o.hue = int32_t(std::lround(100 * c.hue)) % 36000;
+        o.saturation = int32_t(std::lround(10000 * std::clamp(c.saturation, 0.0, 1.0)));
+        o.value = int32_t(std::lround(10000 * std::clamp(c.value, 0.0, 1.0)));
+        auto const [r, g, b] = RgbOf(HsvOf(o)); // of the rounded one: the same color has the same hint, wherever it came from
+        o.hint = HintOfRgb(r, g, b);
+        return o;
+    }
+
+    PanelColor PanelColorOf(Rgb8 c) { return PanelColorOf(HsvOf(std::array{c.r / 255.0, c.g / 255.0, c.b / 255.0})); }
+
+    // The lightness next to a middle one at which a screen can show the hint; if there is none, the one where the least is lost.
+    PanelColor PanelColorOf(HintColor hint)
+    {
+        for (HintPreset const& p : HintPresets())
+            if (p.color.hint == hint) return p.color;
+        constexpr int kMiddle = 60;
+        int best = kMiddle;
+        double least = ShownAt(kMiddle, hint).outside;
+        for (int off = 1; off <= 35 && least > 0; ++off)
+            for (int const l : {kMiddle + off, kMiddle - off})
+                if (double const outside = ShownAt(l, hint).outside; outside < least) least = outside, best = l;
+        return WithLightness(hint, best);
+    }
+
+    Hsv HsvOf(PanelColor const& c) { return {c.hue / 100.0, c.saturation / 10000.0, c.value / 10000.0}; }
+
+    Rgb8 RgbOf(PanelColor const& c)
+    {
+        auto const [r, g, b] = RgbOf(HsvOf(c));
+        auto const byte = [](double v) { return uint8_t(std::lround(255 * std::clamp(v, 0.0, 1.0))); };
+        return {byte(r), byte(g), byte(b)};
+    }
+
+    // Each at a lightness that people have in mind with its name.
     std::array<HintPreset, 12> const& HintPresets()
     {
-        static std::array<HintPreset, 12> const all = {{{L"HintGray", {0, 0}},
-                                                        {L"HintSkin", {1900, 1500}},
-                                                        {L"HintBrown", {1500, 3000}},
-                                                        {L"HintOlive", {-500, 2600}},
-                                                        {L"HintGreen", {-2800, 2200}},
-                                                        {L"HintNavy", {300, -1800}},
-                                                        {L"HintRed", {5000, 3000}},
-                                                        {L"HintPink", {3000, 400}},
-                                                        {L"HintOrange", {3200, 5000}},
-                                                        {L"HintYellow", {400, 5600}},
-                                                        {L"HintBlue", {-300, -3600}},
-                                                        {L"HintPurple", {2600, -2600}}}};
+        static std::array<HintPreset, 12> const all = {{{L"HintGray", WithLightness({0, 0}, 55)},
+                                                        {L"HintSkin", WithLightness({1900, 1500}, 72)},
+                                                        {L"HintBrown", WithLightness({1500, 3000}, 38)},
+                                                        {L"HintOlive", WithLightness({-500, 2600}, 46)},
+                                                        {L"HintGreen", WithLightness({-2800, 2200}, 46)},
+                                                        {L"HintNavy", WithLightness({300, -1800}, 27)},
+                                                        {L"HintRed", WithLightness({5000, 3000}, 45)},
+                                                        {L"HintPink", WithLightness({3000, 400}, 74)},
+                                                        {L"HintOrange", WithLightness({3200, 5000}, 66)},
+                                                        {L"HintYellow", WithLightness({400, 5600}, 80)},
+                                                        {L"HintBlue", WithLightness({-300, -3600}, 52)},
+                                                        {L"HintPurple", WithLightness({2600, -2600}, 40)}}};
         return all;
     }
 
-    std::array<Rgb8, 3> SwatchOf(HintColor c)
+    std::wstring HexOf(Rgb8 c)
     {
-        double const a = c.a / 100.0, b = c.b / 100.0;
-        return {FromLab(28, 0.85 * a, 0.85 * b), FromLab(55, a, b), FromLab(82, 0.75 * a, 0.75 * b)};
-    }
-
-    std::wstring HexOf(HintColor c)
-    {
-        Rgb8 const m = SwatchOf(c)[1];
         std::wstring s = L"#";
-        for (uint8_t const v : {m.r, m.g, m.b})
+        for (uint8_t const v : {c.r, c.g, c.b})
             for (int const digit : {v >> 4, v & 15}) s += L"0123456789ABCDEF"[digit];
         return s;
-    }
-
-    HintColor HintOf(Rgb8 c)
-    {
-        double const r = ToLinear(c.r / 255.0), g = ToLinear(c.g / 255.0), b = ToLinear(c.b / 255.0);
-        auto const f = [](double t) { return t > 216.0 / 24389 ? std::cbrt(t) : (24389.0 / 27 * t + 16) / 116; };
-        double const x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / kWhite[0]);
-        double const y = f(0.2126729 * r + 0.7151522 * g + 0.0721750 * b);
-        double const z = f((0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / kWhite[2]);
-        if (c.r == c.g && c.g == c.b) return {}; // to the last digit: the matrix leaves a trace of color in gray
-        auto const hundredths = [](double v) { return int16_t(std::clamp(std::lround(100 * v), -12800L, 12800L)); };
-        return {hundredths(500 * (x - y)), hundredths(200 * (y - z))};
     }
 
     std::optional<Rgb8> ParseHex(std::wstring_view text)
@@ -105,6 +205,8 @@ namespace srup_app
         return Rgb8{uint8_t(16 * d[0] + d[1]), uint8_t(16 * d[2] + d[3]), uint8_t(16 * d[4] + d[5])};
     }
 
+    // ---- what is remembered ------------------------------------------------------------------------------------
+
     void TouchPanel::Normalize()
     {
         if (!std::isfinite(paneWidth) || paneWidth < 0) paneWidth = 0;
@@ -115,9 +217,23 @@ namespace srup_app
         if (own.size() > kOwnColors) own.resize(kOwnColors);
     }
 
-    void TouchPanel::AddOwn(HintColor c)
+    void TouchPanel::Choose(PanelColor const& c)
     {
-        std::erase(own, c);
+        color = c;
+        base.reset();
+    }
+
+    void TouchPanel::Adjust(int32_t saturation, int32_t value)
+    {
+        PanelColor const from = Base();
+        if (saturation == from.saturation && value == from.value) return Choose(from);
+        color = PanelColorOf(Hsv{from.hue / 100.0, saturation / 10000.0, value / 10000.0});
+        base = from;
+    }
+
+    void TouchPanel::AddOwn(PanelColor c)
+    {
+        std::erase_if(own, [&](PanelColor const& o) { return LooksLike(o, c); });
         own.insert(own.begin(), c);
         if (own.size() > kOwnColors) own.resize(kOwnColors);
     }
@@ -135,10 +251,11 @@ namespace srup_app
         char width[64];
         auto const end = std::to_chars(width, width + sizeof width, p.paneWidth);
         std::string colors;
-        for (HintColor const c : p.own) colors += (colors.empty() ? "" : ";") + ColorText(c);
+        for (PanelColor const& c : p.own) colors += (colors.empty() ? "" : ";") + ColorText(c);
         line("open", yes(p.open));
         line("pane_width", std::string(width, end.ptr));
         line("color", ColorText(p.color));
+        line("color_base", p.base ? ColorText(*p.base) : "");
         line("colors", colors);
         line("size", std::to_string(p.size));
         line("feather", std::to_string(p.feather));
@@ -175,13 +292,18 @@ namespace srup_app
         {
             if (auto const c = ReadColor(v)) p.color = *c;
         }
+        else if (key == "color_base")
+        {
+            if (auto const c = ReadColor(v); c || v.empty()) p.base = c;
+        }
         else if (key == "colors")
         {
             p.own.clear();
             while (!v.empty())
             {
                 size_t const end = v.find(';');
-                if (auto const c = ReadColor(v.substr(0, end)); c && p.own.size() < kOwnColors && std::find(p.own.begin(), p.own.end(), *c) == p.own.end())
+                if (auto const c = ReadColor(v.substr(0, end)); c && p.own.size() < kOwnColors &&
+                                                                std::none_of(p.own.begin(), p.own.end(), [&](PanelColor const& o) { return LooksLike(o, *c); }))
                     p.own.push_back(*c);
                 v = end == std::string_view::npos ? std::string_view{} : v.substr(end + 1);
             }
