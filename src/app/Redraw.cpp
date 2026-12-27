@@ -535,4 +535,76 @@ namespace srup_app
         }
         return out;
     }
+
+    // ---- from the strokes to the windows ---------------------------------------------------------------------------
+
+    std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge)
+    {
+        if (tooLarge) tooLarge->clear();
+        std::vector<RedrawStroke> strokes; // each as it was painted: an Eraser does not make the next one a first try again
+        std::vector<RedrawMask> masks;
+        for (RedrawWish const& w : wishes)
+        {
+            RedrawMask whole = w.stroke ? MaskOf(*w.stroke, {}, place) : RedrawMask{};
+            strokes.push_back({w.method, whole.at});
+            masks.push_back(whole.Empty() || w.later.empty() ? std::move(whole) : MaskOf(*w.stroke, w.later, place));
+        }
+        std::vector<RedrawPlace> out;
+        for (size_t i = 0; i < wishes.size(); ++i)
+        {
+            bool large = false;
+            PixelSize const input{uint32_t(place.input.w), uint32_t(place.input.h)};
+            // Divided before what lies on top is taken away: the cut-outs, and so the drawings, stay the same when another stroke is added.
+            std::vector<RedrawPart> parts = PartsOf(masks[i], input, &large);
+            if (large && tooLarge) tooLarge->push_back(i);
+            int32_t const attempt = AttemptOf(strokes, i);
+            for (RedrawPart& part : parts)
+            {
+                RedrawPlace p;
+                p.wish = i, p.method = wishes[i].method;
+                p.cut = MovedCut(part.cut, part.mask.at, attempt, input);
+                p.sigma = LaySigma(wishes[i].stroke->radius / 64.0, place, scale);
+                p.ask = CanBeSoft(p.method, part.mask.at);
+                p.plain = p.ask && scale < 4;
+                for (size_t above = i + 1; above < wishes.size(); ++above) GiveWay(part.mask, masks[above]);
+                if (part.mask.Empty()) continue;
+                p.mask = std::move(part.mask);
+                out.push_back(std::move(p));
+            }
+        }
+        return out;
+    }
+
+    PixelRect WindowAt(RedrawPlace const& place, int32_t scale) { return {place.cut.x * scale, place.cut.y * scale, place.cut.w * scale, place.cut.h * scale}; }
+
+    std::optional<LayWindow> WindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, float const* normal, size_t stride)
+    {
+        LayWindow window;
+        window.at = WindowAt(place, scale);
+        window.sigma = place.sigma;
+        if (!drawn || drawn->picture.w != window.at.w || drawn->picture.h != window.at.h) return std::nullopt;
+        window.redrawn = std::shared_ptr<FloatImage const>(drawn, &drawn->picture);
+        window.masks = {LayMaskOf(place.mask, scale)};
+        if (place.ask)
+        {
+            LayMask const& m = window.masks[0];
+            PixelRect const at{m.at.x - window.at.x, m.at.y - window.at.y, m.at.w, m.at.h}; // in the window
+            double plain = 0;
+            if (place.plain && !drawn->plain.px.empty()) plain = FineDetail(drawn->plain, at, m.plane->data());
+            else if (!place.plain)
+            {
+                FloatImage under;
+                under.w = window.at.w, under.h = window.at.h;
+                for (int32_t y = 0; y < under.h; ++y) under.px.insert(under.px.end(), normal + size_t(y) * stride, normal + size_t(y) * stride + size_t(under.w) * 3);
+                plain = FineDetail(under, at, m.plane->data());
+            }
+            if (FineDetail(drawn->picture, at, m.plane->data()) < kSoftDetail * plain)
+            {
+                if (!place.plain) return std::nullopt;
+                window.redrawn = std::shared_ptr<FloatImage const>(drawn, &drawn->plain);
+            }
+        }
+        if (place.method == RedrawMethod::Blurred) window.redrawn = std::make_shared<FloatImage const>(LightnessOnly(*window.redrawn, normal, stride));
+        return window;
+    }
 }

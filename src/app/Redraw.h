@@ -11,6 +11,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -150,4 +151,30 @@ namespace srup_app
     double LaySigma(double radius, TouchPlace const& place, int32_t scale);
     // Blurred: the drawing has colors of its own, often wrong ones. `redrawn` with the lightness that it has and the colors of `normal`, which has the same size.
     FloatImage LightnessOnly(FloatImage const& redrawn, float const* normal, size_t stride);
+
+    // ---- from the strokes to the windows ---------------------------------------------------------------------------
+
+    struct RedrawWish // a stroke of the Restore brush
+    {
+        TouchActionPtr stroke;
+        RedrawMethod method = RedrawMethod::Faithful;
+        std::vector<TouchActionPtr> later; // the strokes of the Eraser after it; others are left alone
+    };
+    struct RedrawPlace // what is redrawn and laid back in one piece
+    {
+        size_t wish = 0; // of which stroke
+        RedrawMethod method = RedrawMethod::Faithful;
+        PixelRect cut;       // of the input; as it is redrawn
+        RedrawMask mask;     // in pixels of the input
+        double sigma = 0;    // LaySigma
+        bool ask = false;    // it can come out soft, and is compared with the plain 4x tile, ...
+        bool plain = false;  // ... which has to be drawn too: at 4x the upscale itself is that
+    };
+    // In the order of the strokes, the ones first that are to be drawn first. A stroke on another gives way to nobody: the older one keeps what
+    // is left of it. `tooLarge`: the strokes that want too much at once (PartsOf), and have no place here.
+    std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge = nullptr);
+    // A drawn place, ready for LayBack.h. `normal`: the upscale under the whole of the window, whose rows are `stride` values apart. A drawing that came
+    // out soft: the plain tile instead, and at 4x nothing at all, for that is what is there.
+    std::optional<LayWindow> WindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, float const* normal, size_t stride);
+    PixelRect WindowAt(RedrawPlace const& place, int32_t scale); // where it will lie, before there is a drawing
 }
