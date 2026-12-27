@@ -805,6 +805,7 @@ namespace winrt::SRUpscale::implementation
         void ComposeAfter(uint64_t id, srup_rect changed);
         void ComposeAfter(uint64_t id, std::vector<srup_rect> changed, bool over = false); // several tiles at once
         void OnAfterPatch(uint64_t generation, srup_app::AfterPatch const& patch);
+        bool LayAfterPatch(srup_app::AfterPatch const& patch); // false: out of memory, or not of this size
         void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();

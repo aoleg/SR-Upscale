@@ -261,9 +261,21 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::GiveUpSides(size_t oldest)
     {
         if (!oldest) return;
-        auto const end = m_sides.begin() + std::ptrdiff_t(oldest);
-        GiveBack(std::make_shared<std::vector<AfterSide>>(std::make_move_iterator(m_sides.begin()), std::make_move_iterator(end)));
-        m_sides.erase(m_sides.begin(), end);
+        auto const begin = m_sides.begin(), end = begin + std::ptrdiff_t(oldest);
+        uint64_t bytes = 0; // only of pictures nobody else has: the one on screen stays, and several sides can have the same plain one
+        for (auto s = begin; s != end; ++s)
+        {
+            if (s->after.use_count() == 1) bytes += SideBytes(*s->after, nullptr);
+            auto const same = [&](AfterSide const& other) { return other.plain == s->plain; };
+            if (s->plain && std::find_if(begin, end, same) == s && s->plain.use_count() == std::count_if(begin, end, same)) bytes += uint64_t(s->plain->stride) * s->plain->h;
+        }
+        struct Given
+        {
+            BeingFreed count; // goes after the sides
+            std::vector<AfterSide> sides;
+        };
+        GiveBack(std::shared_ptr<Given>(new Given{BeingFreed(bytes), {std::make_move_iterator(begin), std::make_move_iterator(end)}}));
+        m_sides.erase(begin, end);
     }
 
     void MainWindow::DropVersions()
@@ -322,7 +334,10 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         ItemWork& w = it->second;
-        auto dropGone = [&] { std::erase_if(m_sides, [&](AfterSide const& s) { return s.job.expired() || !PartThere(w, s.part); }); };
+        auto dropGone = [&] {
+            auto const gone = std::stable_partition(m_sides.begin(), m_sides.end(), [&](AfterSide const& s) { return s.job.expired() || !PartThere(w, s.part); });
+            GiveUpSides(size_t(gone - m_sides.begin()));
+        };
         dropGone();
         size_t const most = size_t(std::max(0, Ctx().settings.earlierVersions));
         if (w.kept.size() > most) w.kept.erase(w.kept.begin(), w.kept.end() - std::ptrdiff_t(most));
@@ -332,11 +347,9 @@ namespace winrt::SRUpscale::implementation
         {
             uint64_t const wanted = besides + HostMemoryToCome() + HostReserve(memory);
             uint64_t free = memory.free;
-            while (!m_sides.empty() && free < wanted)
-            {
-                free += SideBytes(*m_sides.front().after, m_sides.front().plain.get());
-                GiveUpSides(1);
-            }
+            size_t given = 0;
+            for (; given < m_sides.size() && free < wanted; ++given) free += SideBytes(*m_sides[given].after, m_sides[given].plain.get());
+            GiveUpSides(given);
             if (uint64_t const undo = m_undoTiles->Bytes(); undo && free < wanted) // the touch-ups before this one: they are computed again
             {
                 m_undoTiles->Trim(undo - std::min(undo, wanted - free));
