@@ -2613,14 +2613,14 @@ namespace winrt::SRUpscale::implementation
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
             }
             if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
-            if (ofRun) AppendReport(id, "saved", item->error);
+            AppendReport(id, "saved", item->error); // of a cancelled run too
         }
         else if (e.Cancelled() || e.noModel) item->state = ItemState::Cancelled; // what was still to be drawn for it was (WriteWithoutSoft); its tiles are kept
         else
         {
             item->state = ItemState::Failed;
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
-            if (ofRun) AppendReport(id, "failed", item->error);
+            AppendReport(id, "failed", item->error);
         }
         // Two in a row that the disk did not take: it is full, say. The rest would be upscaled in vain, and stay in memory.
         if (ofRun) m_writesFailed = e.Ok() ? 0 : m_writesFailed + (e.status == SRUP_E_IO || e.status == SRUP_E_NOT_FOUND);
