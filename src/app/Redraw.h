@@ -98,7 +98,8 @@ namespace srup_app
     double FineShare(FloatImage const& twice);
     inline constexpr double kHazeShare = 0.7;
     // Small faces: where the upscale itself is as soft as this, nothing is drawn at all. Of a blurred head the enlarged cut-out can be a mask full of sharp
-    // lines, which is no haze. `normal`: the upscale there, before anything is laid on it, at 2x or 4x.
+    // lines, which is no haze. `normal`: the upscale there, before anything is laid on it. At 4x it is halved first. At 1x it is measured as it is, and the
+    // rule takes less: of 711 windows it leaves 85 of the 147 that it leaves at 2x, and 3 of the others.
     inline constexpr double kBlurredShare = 0.65;
     bool OutOfFocus(FloatImage const& normal, int32_t scale);
     inline bool CanBeHaze(RedrawMethod method) { return method == RedrawMethod::Faithful; }
