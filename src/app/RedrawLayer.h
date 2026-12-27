@@ -52,6 +52,9 @@ namespace srup_app
         std::vector<RedrawnCutPtr> Faces() const;
         // The faces for the record of a picture that has this layer: those whose drawings are in it. Nothing: none is.
         std::optional<SmallFaces> FacesDrawn() const;
+        size_t FacesRebuilt() const; // how many of them are laid back: not those of a window that came out as haze, ...
+        size_t FacesLeft() const;    // ... which are these
+        size_t PlacesOutOfFocus() const; // those of strokes whose enlarged drawing was haze, and which got the plain one
         // Whether it can be seen: its drawing is there, and each tile that the upscale under its whole window depends on. Before that the upscale is shown.
         bool Ready(EngineJob const& job, size_t piece) const;
         // The pixels of the result that a piece may change; and those of the pieces that this tile, now that it is there, was the last one for.

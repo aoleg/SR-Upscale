@@ -1,4 +1,4 @@
-// --small-faces: "Rebuild small faces" of the application for the picture command, over the engine's C interface. Which faces, which windows and how
+// --small-faces: "Small face fix" of the application for the picture command, over the engine's C interface. Which faces, which windows and how
 // they are laid back is the application's own code (src/app/SmallFaces.h); here the windows are drawn, one after another.
 #pragma once
 
