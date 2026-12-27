@@ -57,6 +57,7 @@ add_library(srup_engine STATIC
     api_draw.cpp
     api_touch.cpp
     touch.cpp
+    touch_move.cpp
     stroke_colors.cpp
     adapter_strokes.cpp
     color_restore.cpp
