@@ -196,6 +196,7 @@ namespace srup_app
             bool later = false;     // `dirty` need not come together with that of the other tiles, ...
             bool same = false;      // ... and will look the same but for a rounding
             bool gone = false;      // its pixels are of a state that is not to be seen any more
+            bool halfLaid = false;  // painted while a part was being laid into its picture: anew at once when that has ended
             uint64_t stamp = 0;     // another one whenever pixels of it are to be made anew
             uint64_t lastFrame = 0;
             size_t bytes = 0;
@@ -358,6 +359,7 @@ namespace srup_app
         bool m_asItIs = false;
         std::optional<LaterPaint> m_framePaint; // CanWait
         std::optional<LaterPaint> m_shownPaint; // by which what is on screen was painted, while nothing waits to change as one
+        bool m_shownKnows = true; // ... and it knows every part of the "after" picture that is there
         bool m_drew = false;                    // a picture of this frame is drawn: what changes together waits for the next one
         int m_complete[4] = {-1, -1, -1, -1}; // of each layer the level that was drawn last without a gap
         Team m_painters{8};

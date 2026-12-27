@@ -214,6 +214,7 @@ namespace srup_app
         ReplaceLayer(kAfterLayer, m_after.get(), after.get());
         if (after != m_after) m_beingLaid = {};
         if (m_after && after != m_after) DropShown();
+        if (after != m_after) m_shownKnows = false;
         m_after = std::move(after);
     }
 
@@ -329,6 +330,7 @@ namespace srup_app
     void ViewRenderer::InvalidateAfter(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, bool later)
     {
         if (!m_after || m_after->levels.empty() || x1 <= x0 || y1 <= y0) return;
+        m_shownKnows = false; // (it would paint the sliders over pixels that have them)
         for (auto& [key, tile] : m_tiles)
         {
             if (key >> 62 != kAfterLayer || size_t(LevelOf(key)) >= m_after->levels.size()) continue;
@@ -387,11 +389,11 @@ namespace srup_app
             return r.w > 0 && double(r.x) / lv.w < part.x + part.w + x && double(r.x + r.w) / lv.w > part.x - x && double(r.y) / lv.h < part.y + part.h + y && double(r.y + r.h) / lv.h > part.y - y;
         };
         if (touches(m_beingLaid, m_after->levels[0])) return false;
-        if (m_moving || m_prepare) // new pixels are in memory, and the tile does not have them: it can be transparent there
-            for (auto const& [key, tile] : m_tiles)
-                if (key >> 62 == kAfterLayer && tile.later && !tile.same && tile.lastFrame + 1 >= m_frame && size_t(LevelOf(key)) < m_after->levels.size() &&
-                    touches(tile.dirty, m_after->levels[size_t(LevelOf(key))]))
-                    return false;
+        if (m_moving && m_beingLaid.w > 0) return false; // (a tile that is not there yet is left out as a whole: MakeNow)
+        for (auto const& [key, tile] : m_tiles) // new pixels are in memory, and the tile does not have them: it can be transparent there
+            if (key >> 62 == kAfterLayer && tile.later && !tile.same && tile.lastFrame + 1 >= m_frame && size_t(LevelOf(key)) < m_after->levels.size() &&
+                touches(tile.dirty, m_after->levels[size_t(LevelOf(key))]))
+                return false;
         auto const cut = [](double v, uint32_t size) { return int32_t(std::clamp(v, 0.0, double(size))); };
         int32_t const x0 = cut(std::floor(part.x * least.w) - 1, least.w), x1 = cut(std::ceil((part.x + part.w) * least.w) + 1, least.w);
         int32_t const y0 = cut(std::floor(part.y * least.h) - 1, least.h), y1 = cut(std::ceil((part.y + part.h) * least.h) + 1, least.h);
@@ -507,6 +509,16 @@ namespace srup_app
         }
         Wait const wait = CanWait();
         if (wait == Wait::No) return MakeNow(pieces);
+        if (!m_stateFrom) // what was painted from pixels that were changing just then is not left until a thread comes to it
+        {
+            auto const half = std::stable_partition(pieces.begin(), pieces.end(), [&](Piece const& p) {
+                auto const tile = m_tiles.find(p.key);
+                return tile == m_tiles.end() || !tile->second.halfLaid || BeingLaid(p.key, p.at);
+            });
+            std::vector<Piece> now(std::make_move_iterator(half), std::make_move_iterator(pieces.end()));
+            pieces.erase(half, pieces.end());
+            MakeNow(now);
+        }
         std::erase_if(pieces, [&](Piece const& p) {
             return ((p.same || p.covered) && m_rest) || Ordered(p);
         });
@@ -818,6 +830,7 @@ namespace srup_app
         for (Piece const& p : pieces)
         {
             if (p.done) continue;
+            bool const half = !m_moving && BeingLaid(p.key, p.at);
             HostImage const& lv = pictureOf(p);
             uint8_t const* const px = p.painted ? p.px.get() : lv.Row(uint32_t(p.at.y)) + size_t(p.at.x) * 4;
             UINT32 const stride = p.painted ? UINT32(p.at.w) * 4 : UINT32(lv.stride);
@@ -828,6 +841,7 @@ namespace srup_app
             {
                 Tile& tile = it->second;
                 m_roughly && p.painted ? Shown(tile, p.at) : Done(tile, p.at);
+                tile.halfLaid = half;
                 if (tile.dirty.w > 0) tile.fresh = p.at;
                 if (!m_moving && tile.dirty.w > 0) tile.later = tile.same = true;
                 if (SUCCEEDED(tile.bitmap->CopyFromMemory(&to, px, stride))) continue;
@@ -843,6 +857,7 @@ namespace srup_app
             if (!whole || p.hidden || (m_roughly && p.painted)) tile.dirty = p.tile;
             if (tile.dirty.w > 0 && !p.hidden) tile.fresh = p.at;
             if (!whole) tile.valid = p.at;
+            tile.halfLaid = half;
             if (!m_moving && tile.dirty.w > 0) tile.later = tile.same = true;
             if (it != m_tiles.end()) tile.stamp = it->second.stamp; // (who paints all of it goes on)
             tile.bordered = D2D1::RectF(float(p.tile.x), float(p.tile.y), float(p.tile.x + p.tile.w), float(p.tile.y + p.tile.h));
@@ -880,6 +895,7 @@ namespace srup_app
     void ViewRenderer::Done(Tile& tile, PixelRect const& at)
     {
         Shown(tile, at);
+        tile.halfLaid = false;
         if (Within(tile.dirty, at)) tile.dirty = tile.fresh = {};
         else tile.fresh = at;
     }
@@ -1224,7 +1240,7 @@ namespace srup_app
                             std::vector<Piece> pieces = std::exchange(m_pieces, {});
                             // Only what is in view, and has nothing to show yet, or pixels from before a part of the upscale came. (At the level itself what waits to
                             // change as one keeps what it has.)
-                            bool const before = m_stateFrom && m_shownPaint && (m_shownPaint->nothing || m_shownPaint->paint);
+                            bool const before = m_stateFrom && m_shownPaint && (m_shownPaint->nothing || m_shownPaint->paint) && (layer != kAfterLayer || m_shownKnows);
                             std::erase_if(pieces, [&](Piece& p) {
                                 if (Within(p.tile, p.at)) p.at = Both(p.at, least->seen);
                                 if (p.at.w <= 0 || Covered(layer, src, region, src.levels[size_t(few)], p.at, least->toTarget)) return true;
@@ -1445,7 +1461,7 @@ namespace srup_app
         Trim();
         if (!content || m_streamBefore) NothingDrawn();
         if (m_moving) m_shownPaint.reset();
-        else if (!m_stateFrom && m_framePaint) m_shownPaint = std::move(m_framePaint);
+        else if (!m_stateFrom && m_framePaint) m_shownPaint = std::move(m_framePaint), m_shownKnows = true;
         m_stats.cacheBytes = m_cacheBytes;
         m_stats.renderMs = Now() - t0;
         return presented;
