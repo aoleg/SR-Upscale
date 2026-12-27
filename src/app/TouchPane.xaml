@@ -181,8 +181,11 @@
         <ScrollViewer x:Name="TouchScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" TabNavigation="Local">
             <StackPanel Padding="16,8,16,12" Spacing="6">
                 <!-- The chosen tool's own controls; Move has none -->
-                <TextBlock x:Name="TouchFillNote" x:Uid="TouchFillNote" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel x:Name="TouchFillMissing" Spacing="8" Visibility="Collapsed">
+                    <TextBlock x:Name="TouchFillNote" x:Uid="TouchFillNote" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button x:Name="TouchFillDownload" x:Uid="TouchFillDownload" Click="OnFillDownloadClick" />
+                </StackPanel>
                 <Grid x:Name="TouchAreaRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="56" />

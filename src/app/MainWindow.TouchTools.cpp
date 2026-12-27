@@ -47,8 +47,10 @@ namespace winrt::SRUpscale::implementation
             SyncAfterSource(); // the edited photo has a picture of its own while it can be drawn on
             UpdateToolPointer();
         }
+        SyncFill();
         if (!look.panel) return;
         TouchPaneState state;
+        state.fill = HasSelectionModel();
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         StepName const back = m_steps.Name(-1, now), again = m_steps.Name(1, now);
@@ -73,6 +75,7 @@ namespace winrt::SRUpscale::implementation
             m_toolBefore = tool;
         }
         m_tool = tool;
+        SyncFill();
         SyncAfterSource();
         UpdateToolPointer();
         if (byPointer) ViewerPanel().Focus(FocusState::Programmatic); // the keys of the tools work at once
@@ -186,7 +189,7 @@ namespace winrt::SRUpscale::implementation
             case Do::End: EndStroke(); break;
             case Do::Drop: DropStroke(); break;
             case Do::Pick: PickColor(at); break;
-            case Do::Fill:
+            case Do::Fill: FillAt(at); break;
             case Do::Nothing: break;
             }
         return left;
@@ -204,6 +207,11 @@ namespace winrt::SRUpscale::implementation
             ViewPlace const place = PhotoPlace();
             TouchPanel const& values = Ctx().settings.touch;
             reaches = place.Ok() && Reaches(place, p.at, RingFor(place, RadiusFor(place, values.size, ViewerPanel().CompositionScaleX()), 0));
+        }
+        else if (tool == ViewTool::Fill)
+        {
+            ViewPlace const place = PhotoPlace();
+            reaches = place.Ok() && Reaches(place, p.at, {});
         }
         return Act(m_gesture.Pressed(p, tool, m_panKey, reaches), p.at);
     }
@@ -266,11 +274,13 @@ namespace winrt::SRUpscale::implementation
         }
         m_ringHost.Visibility(ring ? Visibility::Visible : Visibility::Collapsed);
         if (tool == ViewTool::Move) return false;
+        bool const fills = tool == ViewTool::Fill && place.Ok() && Reaches(place, m_pointerAt, {}) && HasSelectionModel();
         if (m_pointerOver || drawing)
             SetViewerCursor(m_viewDragging               ? ViewCursor::Closed
                             : moves                      ? ViewCursor::Open
                             : tool == ViewTool::Pick     ? ViewCursor::Pick
-                            : ring                       ? ViewCursor::Cross
+                            : fills && m_fillsAsked      ? ViewCursor::Busy
+                            : ring || fills              ? ViewCursor::Cross
                                                          : ViewCursor::Arrow);
         return true;
     }

@@ -128,6 +128,7 @@ namespace winrt::SRUpscale::implementation
             m_renderer.reset();
             if (m_layersAsked.stop) *m_layersAsked.stop = true; // its thread is waited for
             m_layersWorker.reset();
+            m_fillWorker.reset();
         });
     }
 
@@ -435,6 +436,7 @@ namespace winrt::SRUpscale::implementation
         else if (kind == ViewCursor::Closed) cursor = m_cursorClosed;
         else if (kind == ViewCursor::Cross) cursor = m_cursorCross;
         else if (kind == ViewCursor::Pick) cursor = m_cursorPick;
+        else if (kind == ViewCursor::Busy) cursor = LoadCursorW(nullptr, IDC_APPSTARTING);
         m_viewCursor = cursor;
         SetCursor(cursor ? cursor : LoadCursorW(nullptr, IDC_ARROW));
     }

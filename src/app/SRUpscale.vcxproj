@@ -182,6 +182,7 @@
     <ClInclude Include="OldColor.h" />
     <ClInclude Include="Colorize.h" />
     <ClInclude Include="SkinTones.h" />
+    <ClInclude Include="ObjectFinder.h" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
@@ -244,6 +245,7 @@
     <ClCompile Include="MainWindow.Paint.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchUp.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Skin.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Fill.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Versions.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.History.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchLive.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -298,6 +300,7 @@
     <ClCompile Include="Adapters.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SkinTones.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

@@ -19,9 +19,6 @@ namespace winrt::SRUpscale::implementation
 {
     namespace
     {
-        // Fill needs the selection model, which this version can't load yet: a line says so in the place of its Area.
-        constexpr bool kHasFill = false;
-
         constexpr double kDimmed = 0.4; // of what does not get dim by itself
 
         // The number formatter of the whole-photo sliders: "+16". A box wants one object that writes and reads.
@@ -215,7 +212,9 @@ namespace winrt::SRUpscale::implementation
         enable(TouchResetButton(), state.reset);
         SetName(TouchUndoButton(), state.undoName.empty() ? Str(L"UndoPlain") : hstring(state.undoName));
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
+        bool const fill = !m_state || m_state->fill != state.fill;
         m_state = state;
+        if (fill) ShowTool();
         if (!tones) return;
         m_tones = state.tones;
         ShowTones();
@@ -274,9 +273,10 @@ namespace winrt::SRUpscale::implementation
         TouchPickButton().IsChecked(m_tool == ViewTool::Pick);
 
         bool const tone = IsTone(tool);
-        Show(TouchFillNote(), tool == ViewTool::Fill && !kHasFill);
-        Show(TouchAreaRow(), tool == ViewTool::Fill && kHasFill);
-        Show(TouchAreaHelp(), tool == ViewTool::Fill && kHasFill);
+        bool const canFill = !m_state || m_state->fill;
+        Show(TouchFillMissing(), tool == ViewTool::Fill && !canFill);
+        Show(TouchAreaRow(), tool == ViewTool::Fill && canFill);
+        Show(TouchAreaHelp(), tool == ViewTool::Fill && canFill);
         Show(TouchSizeRow(), Draws(tool));
         Show(TouchFeatherRow(), Draws(tool));
         Show(TouchToneStrengthRow(), tone);
@@ -361,9 +361,17 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::OnAreaClick(IInspectable const& sender, RoutedEventArgs const&)
     {
         if (!m_host) return;
-        m_host->TouchValues().area = TagOf(sender);
-        ShowNumbers();
+        int32_t& area = m_host->TouchValues().area;
+        bool const another = std::exchange(area, TagOf(sender)) != TagOf(sender);
+        ShowNumbers(); // also for the same one: the click has taken the mark off
+        if (!another) return;
+        m_host->TouchAreaChanged();
         m_host->SaveTouchValues();
+    }
+
+    void TouchPane::OnFillDownloadClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_host) m_host->TouchFillDownload();
     }
 
     void TouchPane::OnUndoClick(IInspectable const&, RoutedEventArgs const&)

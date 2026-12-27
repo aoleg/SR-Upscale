@@ -16,6 +16,7 @@
 #include "ModelCatalog.h"
 #include "ModelPage.h"
 #include "ModelsHost.h"
+#include "ObjectFinder.h"
 #include "OldColor.h"
 #include "PaneLayout.h"
 #include "PhotoEdits.h"
@@ -725,7 +726,7 @@ namespace winrt::SRUpscale::implementation
         winrt::hstring StateText(srup_app::QueueItem const& item) const;
 
         // Viewer (milestone 3)
-        enum class ViewCursor { None, Arrow, Zoom, Open, Closed, Cross, Pick };
+        enum class ViewCursor { None, Arrow, Zoom, Open, Closed, Cross, Pick, Busy };
         void SetupViewer();
         void RequestRender();
         void RenderViewer();
@@ -1004,6 +1005,25 @@ namespace winrt::SRUpscale::implementation
         void LeaveTouchPanel();
         void GivePickedColor(srup_app::HintColor color);
         void LeavePicker();
+
+        // Fill (MainWindow.Fill.cpp).
+        bool FillReady() const;
+        srup_app::ObjectFinder::Where FinderWhere() const;
+        void SyncFill();
+        void FillAt(srup_app::ViewPoint at);
+        void OnObjectFound(srup_app::TouchPoint point, srup_app::FoundAreas const& areas, srup_app::EngineError const& error);
+        void ChangeFillArea();
+        std::shared_ptr<srup_app::ObjectFinder> m_objects;         // set with the engine
+        std::unique_ptr<srup_app::SerialWorker> m_fillWorker;
+        std::shared_ptr<srup_app::ImagePyramid const> m_fillPhoto; // the one it was last asked to look at; nullptr: the network is not wanted
+        std::shared_ptr<std::atomic<uint64_t>> m_fillNumber = std::make_shared<std::atomic<uint64_t>>(0); // of the last time it was asked that
+        int32_t m_fillsAsked = 0;                                  // clicks without an answer yet
+        struct
+        {
+            uint64_t item = 0;
+            srup_app::TouchPoint point;
+            srup_app::FoundAreas areas;
+        } m_fillFound; // of the last fill: another Area is at hand
 
         // The tools, and the state of the panel (MainWindow.TouchTools.cpp).
         srup_app::TouchBlock TouchBlocked();

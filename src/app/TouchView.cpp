@@ -74,7 +74,7 @@ namespace srup_app
     ToolGesture::Answer ToolGesture::Stop(Do how)
     {
         m_drawing = false;
-        return {how};
+        return {m_tap ? Do::Drop : how}; // nothing is filled
     }
 
     ToolGesture::Answer ToolGesture::Pressed(PointerNow const& p, ViewTool tool, bool panKey, bool reaches)
@@ -92,12 +92,13 @@ namespace srup_app
         if (tool == ViewTool::Move || !p.left) return {Do::Viewer};
         if (tool == ViewTool::Pick || (p.ctrl && TakesColor(tool))) return {Do::Pick};
         if (!reaches) return {};
-        if (tool == ViewTool::Fill) return {Do::Fill};
-        m_drawing = true;
+        m_tap = tool == ViewTool::Fill;
+        if (m_tap && p.kind != Kind::Touch) return {Do::Fill};
+        m_drawing = true; // a finger may be the first of two that zoom: it fills when it goes up
         m_id = p.id;
         m_kind = p.kind;
         m_since = p.ms;
-        return {Do::Begin};
+        return {m_tap ? Do::Nothing : Do::Begin};
     }
 
     // The window tells of a second mouse button, and of the first one's release while the second is down, only as moves.
@@ -105,7 +106,7 @@ namespace srup_app
     {
         if (!m_drawing) return {Do::Viewer};
         if (p.id != m_id) return {};
-        return p.left ? Answer{Do::Point} : Stop(Do::End);
+        return !p.left ? Stop(Do::End) : m_tap ? Answer{} : Answer{Do::Point};
     }
 
     ToolGesture::Answer ToolGesture::Released(PointerNow const& p)
@@ -113,6 +114,7 @@ namespace srup_app
         if (!m_drawing) return {Do::Viewer};
         if (p.id != m_id) return {};
         m_drawing = false;
+        if (m_tap) return {Do::Fill};
         return {Do::Point, Do::End};
     }
 

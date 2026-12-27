@@ -29,6 +29,8 @@ namespace srup_app
         virtual void TouchColorChanged() = 0;
         // Strength of the hint color, or of Dodge and Burn. Called for each move of the slider.
         virtual void TouchStrengthChanged() = 0;
+        virtual void TouchAreaChanged() = 0;  // Area of Fill: the last fill gets it, as long as nothing else was done
+        virtual void TouchFillDownload() = 0; // the selection model is wanted
         // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
         virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
 
@@ -41,6 +43,7 @@ namespace srup_app
     {
         bool contents = false; // it can be used; else all of it is dimmed
         bool undo = false, redo = false, reset = false;
+        bool fill = true;                // the selection model is there
         std::wstring undoName, redoName; // for screen readers: "Undo: brush stroke"
         ToneSliders tones;               // of the photo shown
         bool operator==(TouchPaneState const&) const = default;

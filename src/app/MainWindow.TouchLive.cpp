@@ -35,6 +35,7 @@ namespace winrt::SRUpscale::implementation
             return PaintTouch(layer, picture, fills, level, at, to, stride);
         });
         m_layersWorker = std::make_unique<SerialWorker>();
+        m_fillWorker = std::make_unique<SerialWorker>();
         m_touchShow.Hints(Ctx().settings.touch.showHints);
     }
 
@@ -404,7 +405,7 @@ namespace winrt::SRUpscale::implementation
     // Asked when there are tiles to compute: true when they are to wait. Then they are asked for again by themselves.
     bool MainWindow::PreviewPaused()
     {
-        if (!m_gesture.Drawing())
+        if (!m_gesture.Drawing() || m_gesture.Taps())
         {
             auto const left = TimeLeft(std::chrono::steady_clock::now(), m_previewNotBefore);
             if (left.count() <= 0) return false;

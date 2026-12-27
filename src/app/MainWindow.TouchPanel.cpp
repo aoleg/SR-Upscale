@@ -60,6 +60,8 @@ namespace winrt::SRUpscale::implementation
             change.strength = uint8_t(tones ? TouchValues().toneStrength : TouchValues().strength);
             if (!w.m_gesture.Drawing()) w.ChangeLastTouch(change, true);
         }
+        void TouchAreaChanged() override { w.ChangeFillArea(); }
+        void TouchFillDownload() override { w.OpenSettings(true, false, PageGroup::Selection); }
         void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) override
         {
             // (A copy: SettleMoving shows the panel what there is, and with that its own values are others.)

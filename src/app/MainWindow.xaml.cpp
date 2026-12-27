@@ -263,10 +263,12 @@ namespace winrt::SRUpscale::implementation
             adapters->Scan(Ctx().engine, AdapterFolder() + L"\\", Adapters::Folder::Earlier);
         }
         LoadSkinFinder();
+        m_objects = std::make_shared<ObjectFinder>(Ctx().engine);
         if (m_engine)
-            m_engine->SetReleaseGuard([colorizers, finder = m_skinFinder](std::function<void()> const& release) {
-                colorizers->ReleaseAround([&] { finder->ReleaseAround(release); });
+            m_engine->SetReleaseGuard([colorizers, finder = m_skinFinder, objects = m_objects](std::function<void()> const& release) {
+                colorizers->ReleaseAround([&] { finder->ReleaseAround([&] { objects->ReleaseAround(release); }); });
             });
+        SyncFill();
         RenewColorChoice();
         UpdateColorUi();
     }

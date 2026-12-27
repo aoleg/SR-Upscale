@@ -101,11 +101,12 @@ namespace srup_app
         Answer CaptureLost(uint32_t id); // also comes after an ordinary release
         Answer Escape();                 // also Ctrl+Z
         Answer Leave();                  // the photo, the view, the run or the window becomes another
-        bool Drawing() const { return m_drawing; }
+        bool Drawing() const { return m_drawing; } // the tool has the pointer: a stroke, or a finger that is to fill when it goes up
+        bool Taps() const { return m_drawing && m_tap; } // the latter
 
     private:
         Answer Stop(Do how);
-        bool m_drawing = false;
+        bool m_drawing = false, m_tap = false;
         uint32_t m_id = 0;
         PointerNow::Kind m_kind{};
         uint64_t m_since = 0;
