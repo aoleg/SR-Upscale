@@ -22,7 +22,7 @@ namespace srup_app
         {
             PixelRect cut;
             RedrawMethod method = RedrawMethod::Faithful;
-            bool found = false; // a window with small faces: where the photo is out of focus it is not drawn a second time (RedrawnCut::haze)
+            bool found = false; // a window with small faces: where the photo is out of focus it is not drawn (OutOfFocus), or not a second time (RedrawnCut::haze)
         };
         struct Signal // the one for blurry prints, for RedrawMethod::Blurred; without a file such a place is an error
         {

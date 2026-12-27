@@ -440,6 +440,8 @@ namespace srup_app
         return of > 1e-4 ? strength(light, fine) / of : 1.0; // an empty wall is not out of focus
     }
 
+    bool OutOfFocus(FloatImage const& normal, int32_t scale) { return FineShare(scale > 2 ? Reduced(normal, scale / 2) : normal) < kBlurredShare; }
+
     double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight)
     {
         PixelRect const in = Common(at, {0, 0, image.w, image.h});

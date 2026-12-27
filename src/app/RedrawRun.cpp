@@ -4,6 +4,7 @@
 #include <atomic>
 #include <map>
 #include <new>
+#include <optional>
 #include <utility>
 
 namespace srup_app
@@ -54,6 +55,20 @@ namespace srup_app
             return {};
         }
 
+        // Whether the upscale is out of focus in `cut`, a window with small faces. Nothing: one of its tiles there is not done.
+        EngineError UpscaleOutOfFocus(EngineJob const& job, PixelRect const& cut, std::optional<bool>& out)
+        {
+            int32_t const by = job.Grid().scale;
+            FloatImage normal;
+            normal.w = cut.w * by;
+            normal.h = cut.h * by;
+            normal.px.resize(size_t(normal.w) * normal.h * 3);
+            EngineError const e = Blended(job, {cut.x * by, cut.y * by, normal.w, normal.h}, SRUP_FORMAT_RGB_F32, normal.px.data(), size_t(normal.w) * 12);
+            if (e.status == SRUP_E_TILES_MISSING) return {};
+            if (e.Ok()) out = OutOfFocus(normal, by);
+            return e;
+        }
+
         // Whether nothing else could be drawn after this either.
         bool EndsAll(EngineError const& e)
         {
@@ -95,6 +110,7 @@ namespace srup_app
         RedrawSteps steps;
         int32_t pass = 0;    // of steps.passes, those behind it
         bool again = false;  // the drawing was haze: this is kPlainTile's turn
+        std::optional<bool> soft; // small faces: the upscale is out of focus there. Asked before the drawing, and after it if the upscale was not there yet
         RedrawKey key;
         std::shared_ptr<RedrawnCut> made;
         RedrawnCutPtr known; // from the store
@@ -211,6 +227,15 @@ namespace srup_app
                 task->key = KeyOf(job, place, work->request.settings, work->request.signal);
                 if (task->known = store->Find(task->key); task->known) return {};
                 task->made = std::make_shared<RedrawnCut>();
+                if (place.found)
+                    if (EngineError const error = UpscaleOutOfFocus(job, place.cut, task->soft); !error.Ok()) return error;
+                if (task->soft.value_or(false))
+                {
+                    task->made->haze = true;
+                    store->Keep(task->key, task->made);
+                    task->known = task->made;
+                    return {};
+                }
             }
             RedrawSteps const steps = task->steps;
             std::vector<uint8_t> const pixels = CutOut(rgb, size, place.cut, steps.enlarge);
@@ -291,6 +316,12 @@ namespace srup_app
                             if (EngineError const error = ReducedResult(*job, canvas / 2, work->stopped, twice); !error.Ok() || work->stopped) return error;
                         task->made->haze = FineShare(work->scale == 2 ? picture : twice) < kHazeShare;
                         if (task->made->haze && !place.found) return {};
+                    }
+                    if (place.found && !task->soft)
+                    {
+                        if (EngineError const error = UpscaleOutOfFocus(*work->request.job, place.cut, task->soft); !error.Ok()) return error;
+                        task->made->haze = task->made->haze || task->soft.value_or(false);
+                        if (!task->soft) return {}; // still not: it is asked again when the place is
                     }
                     store->Keep(task->key, task->made);
                     return {};
