@@ -181,14 +181,15 @@ namespace winrt::SRUpscale::implementation
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
-        // A result of Auto (training buckets): the mode and its settings; the ordinary Scale, Creativity and Sharpen
-        // (not used in the mode) stay as they were, for when the mode is left.
+        // A result of Auto (training buckets): the mode and its settings; the ordinary Scale, Creativity, Sharpen
+        // and Resize back (not used in the mode) stay as they were, for when the mode is left.
         if (r.automatic)
         {
             s.options.scale = before.scale;
             s.options.creativity = before.creativity;
             s.options.sharpen = before.sharpen;
             s.options.sharpenMethod = before.sharpenMethod;
+            s.options.resizeBack = before.resizeBack;
         }
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
@@ -202,6 +203,12 @@ namespace winrt::SRUpscale::implementation
             s.options.colorRestore = ColorRestoreMode::Never;
             s.options.colorModel = before.colorModel;
         }
+        // A signal or style that is neither here nor to be had, but a later version of it is here: that one, and said.
+        std::string const colorMade = s.options.colorModel;
+        if (m_adapters && !FindDownload(colorMade)) s.options.colorModel = InstalledVersion(m_adapters->Entries(), colorMade);
+        std::wstring colorOther;
+        if (s.options.colorRestore != ColorRestoreMode::Never && s.options.colorModel != colorMade)
+            colorOther = std::wstring(StrF(L"MsgColorOther", {to_hstring(colorMade), to_hstring(s.options.colorModel)}));
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;
         // The tile plan the picture was made with, so that the same settings make the same tiles; said when it changes the
@@ -223,9 +230,11 @@ namespace winrt::SRUpscale::implementation
         if (vaePrecision != s.vaePrecision) vaeNote = std::wstring(StrF(L"MsgVaePrecision", {VaePrecisionLabel(r.vaePrecision)}));
         s.vaePrecision = vaePrecision;
 
-        // The same for the strength of a recoloured photo's colours; a record that says nothing of it leaves the setting alone.
+        // The same for the strength of a recoloured photo's colours; a record that says nothing of it leaves the setting alone, and so does
+        // one of a photo made black-and-white.
         std::wstring strengthNote;
-        if (r.recolorStrength < 0) s.options.recolorStrength = before.recolorStrength;
+        Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(s.options.colorModel) : nullptr;
+        if (r.recolorStrength < 0 || (painter && MakesBlackAndWhite(painter->info))) s.options.recolorStrength = before.recolorStrength;
         else if (s.options.recolorStrength != before.recolorStrength)
             strengthNote = std::wstring(StrF(L"MsgRecolorStrength", {std::to_wstring(s.options.recolorStrength)}));
 
@@ -289,9 +298,9 @@ namespace winrt::SRUpscale::implementation
             engineNote = std::wstring(StrF(L"MsgEngineChoices", {FromUtf8(r.engineAttention), FromUtf8(r.engineInt8.empty() ? "-" : r.engineInt8)}));
 
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
-        // row's result: a file already queued can have another one). Not when another tone adapter is used now.
+        // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() ? JobKey() : std::wstring();
+            item->resultKey = toneOther.empty() && colorOther.empty() ? JobKey() : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -303,7 +312,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + toneNote + toneOther + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + colorOther + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))

@@ -616,7 +616,7 @@ void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup
     if (e.upscale && next.file_size && e.upscale->is(next)) return;
     SafeTensors st;
     next.info = open_adapter(path.c_str(), st);
-    if (next.info.recipe.whole_photo())
+    if (!next.info.recipe.in_tiles())
         throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for whole photos, not for the tiles of an upscale");
     {
         Sha256 h;
@@ -699,7 +699,8 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     res.encode_ms = 1e3 * sw.seconds();
     check_cancel(cancel);
     sw.reset();
-    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job));
+    e.up->transformer()->predict(e.buf.d_lq.as<float>(), TH / 8, TW / 8, t, e.buf.d_pred.as<float>(), s, tile_use(job), job.signal_share,
+                                 job.signal_light);
     dit_correct(e.buf.d_lq.as<float>(), e.buf.d_pred.as<float>(), t, e.buf.d_corr.as<float>(), lat_elems, s);
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.predict_ms = 1e3 * sw.seconds();
@@ -769,7 +770,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         const Size z = size(n);
         SRUP_CUDA(cudaStreamWaitEvent(A, ev[1], 0));
         SRUP_CUDA(cudaEventRecord(ev[2], A));
-        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job));
+        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job), job.signal_share, job.signal_light);
         dit_correct(b.d_lq.as<float>(), b.d_pred.as<float>(), t, b.d_corr.as<float>(), z.lat_elems, A);
         SRUP_CUDA(cudaEventRecord(ev[3], A));
     };
@@ -862,7 +863,8 @@ void check_upscale_adapter(const Job& J, const srup_engine& e) {
             throw ApiError(SRUP_E_NOT_FOUND, "the job runs with the adapter \"" + want + "\", and the engine has none (srup_engine_set_upscale_adapter)");
         const AdapterInfo& a = e.upscale->info;
         if (a.id != want) throw ApiError(SRUP_E_MISMATCH, "the job runs with the adapter \"" + want + "\", and the engine has \"" + a.id + "\"");
-        if (std::find(a.recipe.scales.begin(), a.recipe.scales.end(), J.grid().scale) == a.recipe.scales.end())
+        const std::vector<int>& scales = a.recipe.scales;
+        if (a.recipe.draws ? J.grid().scale != 1 : std::find(scales.begin(), scales.end(), J.grid().scale) == scales.end())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the adapter \"" + want + "\" is not made for x" + std::to_string(J.grid().scale));
     }
     std::lock_guard lk(J.binding_mutex);
@@ -1655,7 +1657,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                                "whole-picture tiling: the picture is beyond Flash's published limits (input sides up "
                                "to 2048, result sides up to 8192)");
         }
-        const float t = s.timestep > 0.0f ? s.timestep : creativity_timesteps(s.scale).at(s.creativity);
+        const float t = s.timestep > 0.0f ? s.timestep : (s.gentle ? gentle_timesteps(s.scale) : creativity_timesteps(s.scale)).at(s.creativity);
         try {
             e->slots[0]->up->transformer()->timestep_index(t);
         } catch (const std::exception& ex) {

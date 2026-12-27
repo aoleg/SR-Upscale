@@ -2,6 +2,8 @@
 docs/
 tests/
 work/
+# except the tests of the ComfyUI nodes, which guard their copies of the engine's structs
+!comfyui/ComfyUI-SR-Upscale/tests/
 
 # Build output
 build/

@@ -108,7 +108,7 @@ namespace srup_app
     bool SkinOfPicture::Same(Asked const& a, Asked const& b)
     {
         return a.level == b.level && SamePicture(a, b) && SameColors(a, b) && a.color.keepTint == b.color.keepTint && a.color.contrast == b.color.contrast &&
-               a.color.curve == b.color.curve && a.color.contrasted == b.color.contrasted && a.color.strength == b.color.strength;
+               a.color.curve == b.color.curve && a.color.tones == b.color.tones && a.color.drawn == b.color.drawn && a.color.contrasted == b.color.contrasted && a.color.strength == b.color.strength;
     }
 
     bool SkinOfPicture::Ready(PostOptions const& post, SkinTones level, bool whole, SkinStep& out)
@@ -217,6 +217,7 @@ namespace srup_app
             color.keepTint = 0;
             color.contrast = 0;
             color.curve = nullptr;
+            color.toned = nullptr;
             color.contrasted = nullptr;
             color.strength = 1;
             FloatImage const image = Colored(color);

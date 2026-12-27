@@ -100,7 +100,7 @@ namespace winrt::SRUpscale::implementation
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
         std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& toneJson,
-                                std::string const& colorJson, std::string const& colorizeJson, EngineJob const* first)
+                                std::string const& colorJson, std::string const& colorizeJson, PixelSize back, EngineJob const* first)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
             std::string j = "{\"fidelity\": " + Number(o.fidelity) + ", \"sharpen\": {\"amount\": " +
@@ -108,6 +108,8 @@ namespace winrt::SRUpscale::implementation
                             (o.colorFix == ColorFix::Wavelet ? "wavelet" : o.colorFix == ColorFix::AdaIN ? "adain" : "none") + "\"" +
                             (toneJson.empty() ? std::string() : ", \"tone\": " + toneJson) + ", \"color_restore\": " +
                             colorJson + (colorizeJson.empty() ? std::string() : ", \"colorize\": " + colorizeJson) +
+                            (back.w == 0 ? std::string()
+                                         : ", \"resize_back\": {\"width\": " + std::to_string(back.w) + ", \"height\": " + std::to_string(back.h) + "}") +
                             // 16x: what came before the upscale the record tells of (its "upscale" has the second pass)
                             (first ? ", \"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(o.creativity) + ", \"blur\": " + Number(kBetweenBlur) +
                                          ", \"tiling\": \"" + TilingRecordName(first->Grid().tiling) + "\"" +
@@ -228,7 +230,7 @@ namespace winrt::SRUpscale::implementation
         // a photo that needs it.
         if (Adapters::Entry const* const painter = video ? nullptr : PainterIn(o)) // the same, and its colours are in the tiles
             k += L"|paint " + std::wstring(to_hstring(painter->info.id)) + (o.colorRestore == ColorRestoreMode::Always ? L"" : L"?") + L"," +
-                 std::wstring(to_hstring(TileAdapter() ? TileAdapter()->info.id : ""));
+                 std::wstring(to_hstring(TileAdapter() ? TileAdapter()->info.id : "")) + L"," + std::wstring(to_hstring(ColorInputKey(o.colorInput)));
         if (!video && GuidedIn(o)) k += o.colorRestore == ColorRestoreMode::Always ? L"|grey" : L"|grey?";
         // A still of a video (MainWindow.Player.cpp): each frame is a picture of its own.
         if (m_stillPts != kNoPts && m_playerItem != 0 && m_playerItem == id)
@@ -350,11 +352,13 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const painter = item->kind == ItemKind::Picture ? PainterIn(options) : nullptr;
         std::string const paintId = painter ? painter->info.id : std::string();
         bool const paintsGreyOnly = painter && painter->GreyOnly();
+        // It is for every photo in Auto too: one that draws photos anew was chosen for that, and one shown without its colours needs them.
+        bool const paintsAll = painter && (RedrawsPhoto(painter->info) || (options.colorInput == ColorInput::BlackAndWhite && !paintsGreyOnly));
         std::optional<srup_adapter_info> const tiles = painter && TileAdapter() ? std::optional(TileAdapter()->info) : std::nullopt;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring key, std::wstring path,
            EngineImage source, srup_job_settings js, UpscaleOptions options, std::shared_ptr<ColorModels const> colorModels,
            int32_t colorThreads, std::shared_ptr<Colorizers> colorizers, std::string colorizeId, int32_t colorizeDevice, std::string toneId,
-           bool guided, std::string paintId, bool paintsGreyOnly, std::optional<srup_adapter_info> tiles, std::shared_ptr<StillRequest> still,
+           bool guided, std::string paintId, bool paintsGreyOnly, bool paintsAll, std::optional<srup_adapter_info> tiles, std::shared_ptr<StillRequest> still,
            std::wstring videoStillFailed, std::shared_ptr<TileChooser const> chooser) -> fire_and_forget {
             co_await resume_background();
             ResizeSettings const& resize = options.resize;
@@ -384,7 +388,7 @@ namespace winrt::SRUpscale::implementation
                     colorModels->PredictAll(input.get(), colorThreads, *colors);
                 }
                 ColorModels::Entry const* const detector = colors ? colorModels->Detector() : nullptr;
-                bool const wanted = PaintWeight(options.colorRestore, residue, detector ? FindEstimate(*colors, detector->id) : nullptr, paintsGreyOnly) > 0;
+                bool const wanted = paintsAll || PaintWeight(options.colorRestore, residue, detector ? FindEstimate(*colors, detector->id) : nullptr, paintsGreyOnly) > 0;
                 greyed = guided && wanted;
                 if (!wanted) paintId.clear();
                 else if (!paintId.empty() && tiles && (tiles->scales & (js.scale == 1 ? SRUP_SCALE_X1 : js.scale == 2 ? SRUP_SCALE_X2 : SRUP_SCALE_X4)))
@@ -486,7 +490,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize);
             });
         }(get_weak(), DispatcherQueue(), id, key, item->path, source, js, options, colorModels, colorThreads, m_colorizers, colorizeId, colorizeDevice,
-          toneId, guided, paintId, paintsGreyOnly, tiles, still, videoStillFailed, chooser);
+          toneId, guided, paintId, paintsGreyOnly, paintsAll, tiles, still, videoStillFailed, chooser);
     }
 
     void MainWindow::OnJobPrepared(uint64_t id, std::wstring const& key, EngineImage source, EngineImage input, std::shared_ptr<EngineJob> job,
@@ -1191,12 +1195,19 @@ namespace winrt::SRUpscale::implementation
             });
             return false;
         };
-        int32_t const longest = std::max(g.output_width, g.output_height);
+        PixelSize saved{uint32_t(g.output_width), uint32_t(g.output_height)}; // the file's: resized back, the original's (WriteResult)
+        if (OptionsFor(id).resizeBack && w.source)
+        {
+            EngineApi const& api = Ctx().engine;
+            PixelSize const source{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
+            if (PixelSize const back = OriginalSize(source, w.options.resize); back.w > 0) saved = back;
+        }
+        int64_t const longest = std::max<int64_t>(saved.w, saved.h);
         OutputFormat const format = Ctx().settings.outputFormat;
-        int32_t const most = format == OutputFormat::Webp ? 16383 : format == OutputFormat::Jpeg ? 65535 : longest;
+        int64_t const most = format == OutputFormat::Webp ? 16383 : format == OutputFormat::Jpeg ? 65535 : longest;
         if (longest > most && Ctx().settings.saveAutomatically && item && !item->pasted)
-            return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(g.output_width),
-                                                    std::to_wstring(g.output_height)}));
+            return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
+                                                    std::to_wstring(saved.h)}));
 
         uint64_t const needed = MemoryToCome(w);
         auto fits = [&] {
@@ -1852,7 +1863,9 @@ namespace winrt::SRUpscale::implementation
         // with it; the black-and-white measurement was made when the picture was prepared.
         bool const automatic = w.automatic && o.resize.mode == ResizeMode::Auto;
         PixelSize const bucket = automatic ? w.plan.result : PixelSize{};
-        int8_t const knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
+        // Resize back to original size: the last step, after Sharpen.
+        PixelSize const back = o.resizeBack ? OriginalSize(sourceSize, o.resize) : PixelSize{};
+        int8_t knownBw = automatic ? int8_t(w.bw.blackAndWhite ? 1 : 0) : int8_t(-1);
         // The colour model's id, the first one's for an empty setting; a colorizer's or an adapter's, and one that is not
         // installed, as set.
         ColorModels::Entry const* colorModel = ColorKindOf(o.colorModel) == ColorKind::Model ? m_colorModels->Find(o.colorModel) : nullptr;
@@ -1864,17 +1877,20 @@ namespace winrt::SRUpscale::implementation
                                                       w.toned != nullptr);
         // A colorizer's part as the command line writes it (its "strength": the share of the new colours).
         bool const colorized = post.color.Colors() && post.color.colorize;
-        bool const recolored = Painted(w) && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
+        bool const redrawn = Painted(w) && RedrawsPhoto(w.painted->info), neutral = redrawn && MakesBlackAndWhite(w.painted->info);
+        if (neutral) knownBw = 1;
+        bool const recolored = Painted(w) && !redrawn && !PaintSeesGrey(w, w.painted->info); // painted from the photo's own colours
         std::string const colorizeJson = colorized
                                              ? ColorizeRecordJson(o.colorModel, post.color.weight * (1.0 - std::clamp(o.keepTint, 0.0, 1.0)),
                                                                   *post.color.chroma, w.toned != nullptr, SRUP_COLORIZE_TONE, guided ? &o.contrast : nullptr)
-                                         : Painted(w) ? PaintRecordJson(*w.painted, recolored ? o.recolorStrength / 100.0 : 1.0, recolored ? &o.contrast : nullptr, w.toned != nullptr)
+                                         : Painted(w) ? PaintRecordJson(*w.painted, neutral ? 0.0 : recolored || redrawn ? o.recolorStrength / 100.0 : 1.0,
+                                                                        recolored || redrawn ? &o.contrast : nullptr, w.toned != nullptr, w.options.colorInput, neutral ? o.filmGrain : 0)
                                                       : std::string();
         std::string const toneJson = w.toned ? ToneRecordJson(*w.toned, w.options.toneHighlights, w.options.toneShadows) : std::string(); // the job's
-        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get());
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.first.get());
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
-        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && !Painted(w); // colours asked for are kept
+        bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral); // colours asked for are kept
         // Copy of the folder tree: the source's sidecars go beside its result once it is written (not with Save as).
         std::vector<std::wstring> sidecars;
         if (!saveAs && Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted)
@@ -1887,7 +1903,7 @@ namespace winrt::SRUpscale::implementation
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, int8_t knownBw, SkinWork skin) -> fire_and_forget {
+           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             // Out of memory here (a large result while other files are prepared) fails this file only: the window
@@ -1918,6 +1934,12 @@ namespace winrt::SRUpscale::implementation
                         e.status = SRUP_E_INTERNAL;
                         e.message = "the result is not the size of its bucket";
                     }
+                }
+                if (e.Ok() && back.w > 0 && (uint32_t(width) != back.w || uint32_t(height) != back.h))
+                {
+                    rgb = ResizeRgb8(rgb.data(), width, height, {0, 0, double(width), double(height)}, int32_t(back.w), int32_t(back.h));
+                    width = int32_t(back.w);
+                    height = int32_t(back.h);
                 }
                 // A black-and-white source (toned prints included) gives a one-channel result: Rec. 601 luma of the composed
                 // RGB. The model's output on such a picture is not exactly neutral, and a tone is dropped on purpose. Not when a
@@ -1998,7 +2020,7 @@ namespace winrt::SRUpscale::implementation
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw, SkinFor(id));
+          greyAsGrey, std::move(sidecars), saveAs, bucket, back, knownBw, SkinFor(id));
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
@@ -2148,6 +2170,7 @@ namespace winrt::SRUpscale::implementation
             // The colours are in the tiles, or are not to be: the same.
             o.colorRestore = it->second.options.colorRestore;
             o.colorModel = it->second.options.colorModel;
+            o.colorInput = it->second.options.colorInput;
         }
         return o;
     }
@@ -2400,7 +2423,7 @@ namespace winrt::SRUpscale::implementation
             signature += L"|" + std::to_wstring(o.fidelity) + L"," + std::to_wstring(sharpen) + L"," +
                          std::to_wstring(int(o.sharpenMethod)) + L"," + std::to_wstring(int(o.colorFix)) + L"," +
                          std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
-                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength);
+                         std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength) + L"," + std::to_wstring(o.filmGrain);
             if (work) signature += colors = ColorState(m_current, *work);
             if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
@@ -2590,8 +2613,9 @@ namespace winrt::SRUpscale::implementation
     {
         uint64_t const generation = m_afterGeneration->load();
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
+        bool const reduced = m_shownReduction < 1;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::wstring path, uint64_t id, uint64_t generation,
-           std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h) -> fire_and_forget {
+           std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h, bool reduced) -> fire_and_forget {
             co_await resume_background();
             auto cancelled = [current, generation] { return current->load() != generation; };
             auto pyramid = std::make_shared<ImagePyramid>();
@@ -2600,9 +2624,18 @@ namespace winrt::SRUpscale::implementation
             // Shown reduced: the level that matches the displayed size; otherwise it must be the displayed size.
             // Auto (training buckets): the result is the bucket, which the display matches within a few per cent; it
             // is brought to the displayed size exactly (a larger result is still reduced by levels below).
-            if (HostImage& l0 = pyramid->levels[0]; (l0.w != w || l0.h != h) && w > 0 && h > 0 && l0.w * 10 <= w * 11 && w * 10 <= l0.w * 11)
+            // A result resized back to the original's size is brought to the displayed size, that of the upscale, too.
+            if (HostImage& l0 = pyramid->levels[0]; (l0.w != w || l0.h != h) && w > 0 && h > 0 && (!reduced || l0.w * 10 <= w * 11))
             {
-                auto px = ResampleBox8(l0.px.get(), int32_t(l0.w), int32_t(l0.h), l0.stride, 4, {0, 0, int32_t(l0.w), int32_t(l0.h)}, int32_t(w), int32_t(h));
+                std::vector<uint8_t> px;
+                try
+                {
+                    px = ResampleBox8(l0.px.get(), int32_t(l0.w), int32_t(l0.h), l0.stride, 4, {0, 0, int32_t(l0.w), int32_t(l0.h)}, int32_t(w), int32_t(h));
+                }
+                catch (std::bad_alloc const&) // up to the size of the whole upscale: without the memory, the side stays empty
+                {
+                    co_return;
+                }
                 HostImage fitted;
                 if (!fitted.Allocate(w, h)) co_return;
                 for (uint32_t y = 0; y < h; ++y) std::memcpy(fitted.Row(y), px.data() + size_t(y) * w * 4, size_t(w) * 4);
@@ -2618,7 +2651,7 @@ namespace winrt::SRUpscale::implementation
                 self->m_renderer->SetAfter(pyramid);
                 self->RequestRender();
             });
-        }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h);
+        }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h, reduced);
     }
 
     // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.

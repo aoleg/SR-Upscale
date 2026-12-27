@@ -32,6 +32,11 @@ namespace srup_app
     // Only for adapters of one kind and purpose; the same number: by the rest of the id, so that there is always one latest.
     bool LaterVersion(std::string_view a, std::string_view b);
 
+    // One that paints a photo and then draws it anew, in tiles, before the upscale (srup_engine_draw_photo): a blurred print, a clean
+    // black-and-white photo. It does so with any photo, whether its colours need it or not; their strength is not to be changed after that.
+    inline bool RedrawsPhoto(srup_adapter_info const& info) { return info.kind == SRUP_ADAPTER_PAINT && info.numbers[1] > 0; }
+    inline bool MakesBlackAndWhite(srup_adapter_info const& info) { return RedrawsPhoto(info) && info.numbers[3] > 0; }
+
     class Adapters
     {
     public:
@@ -84,11 +89,16 @@ namespace srup_app
         int32_t variant = 0; // the model it needs (srup_variant); 0: there is a file for each
         bool style = false;
         bool greyOnly = false;
+        bool redraws = false;     // draws the photo anew (RedrawsPhoto): never the choice of a new installation
         bool RunsOn(int32_t model) const { return !variant || variant == model; }
     };
     // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both by
-    // name, the latest version of a look first.
+    // name, the versions of a look in their order.
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries);
+    // The choice of a new installation: the latest version of the first look that colours; "" with no entry.
+    std::string FirstColorChoice(std::vector<ColorChoice> const& choices);
+    // The signal or style `id`; when it is not here, the latest version of the same look that is ("signal-bw-1": "signal-bw-2"), else `id`.
+    std::string InstalledVersion(std::vector<Adapters::Entry> const& entries, std::string const& id);
     // " (4B)", " (2B)".
     char const* ModelMark(int32_t variant);
     // Whether look `a` (name and id) comes before `b` in such a list.

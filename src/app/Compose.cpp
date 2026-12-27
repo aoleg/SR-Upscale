@@ -271,7 +271,9 @@ namespace srup_app
                 d[x * 3 + 2] = s[x * 4] / 255.0f;
             }
         }
-        ApplyColorStep(color, rgb.data(), int32_t(out.w), int32_t(out.h), {int32_t(out.x), int32_t(out.y), fullWidth, fullHeight});
+        ImagePlace const place{int32_t(out.x), int32_t(out.y), fullWidth, fullHeight};
+        ApplyColorStep(color, rgb.data(), int32_t(out.w), int32_t(out.h), place);
+        ApplyGrain(color, rgb.data(), int32_t(out.w), int32_t(out.h), place);
         for (uint32_t y = 0; y < out.h; ++y)
         {
             uint8_t const* s = plain + size_t(y) * stride;

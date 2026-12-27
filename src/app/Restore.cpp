@@ -313,8 +313,10 @@ namespace srup_app
         }
         // Of a guided colorizer's result: with the colours it made.
         o.contrast = std::clamp(NumberOr(root.Path({"options", "colorize", "contrast"}), UpscaleOptions{}.contrast), 0.0, 1.0);
-        // Recolor strength: of a photo painted from its own colours. The application writes a contrast for these alone; the command
-        // line writes 0 for a black-and-white photo, with the strength it always has.
+        o.filmGrain = std::clamp(NumberOr(root.Path({"options", "colorize", "film_grain"}), 0.0), 0.0, 1.0);
+        o.colorInput = ColorInputFromKey(StringOr(root.Path({"options", "colorize", "colors"})), ColorInput::Auto);
+        // Recolor strength: of a photo painted from its own colours or drawn anew. The application writes a contrast for these alone; the
+        // command line writes 0 for a black-and-white photo, with the strength it always has.
         if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->Find("before_upscale") && cz->Find("contrast"))
         {
             double const strength = NumberOr(cz->Find("strength"), 1.0);
@@ -372,6 +374,9 @@ namespace srup_app
                 r.automatic = true;
             }
         }
+        // Resize back to original size: the record has the size when it was on.
+        JsonValue const* const back = root.Path({"options", "resize_back"});
+        o.resizeBack = back && back->type == JsonValue::Type::Object;
         r.sourceName = StringOr(root.Path({"source", "name"}));
         r.sourceSha256 = StringOr(root.Path({"source", "sha256"}));
         r.modelName = StringOr(root.Path({"model", "name"}));

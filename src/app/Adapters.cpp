@@ -106,7 +106,7 @@ namespace srup_app
             return n ? name.substr(0, n) : name;
         };
         int const order = _stricmp(look(nameA).c_str(), look(nameB).c_str());
-        return order ? order < 0 : LaterVersion(idA, idB);
+        return order ? order < 0 : LaterVersion(idB, idA);
     }
 
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries)
@@ -117,7 +117,7 @@ namespace srup_app
             if (!e.Paints()) continue;
             auto const same = std::find_if(out.begin(), out.end(), [&](ColorChoice const& c) { return !c.style && c.id == e.info.id; });
             if (e.Signal() && same != out.end()) same->variant = 0; // for the other model too
-            else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly()});
+            else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly(), RedrawsPhoto(e.info)});
         }
         std::sort(out.begin(), out.end(), [](ColorChoice const& a, ColorChoice const& b) {
             return a.style != b.style ? b.style : LookBefore(a.name, a.id, b.name, b.id);
@@ -125,5 +125,30 @@ namespace srup_app
         for (auto& c : out)
             if (c.variant) c.name += ModelMark(c.variant);
         return out;
+    }
+
+    // "signal-modern-2" without the version.
+    static std::string_view LookOf(std::string_view id) { return id.substr(0, id.find_last_of('-')); }
+
+    std::string InstalledVersion(std::vector<Adapters::Entry> const& entries, std::string const& id)
+    {
+        if (id.empty() || VersionNumber(id) == 0) return id;
+        std::string found;
+        for (Adapters::Entry const& e : entries)
+        {
+            if (!e.Paints()) continue;
+            if (e.info.id == id) return id;
+            if (LookOf(e.info.id) == LookOf(id) && (found.empty() || LaterVersion(e.info.id, found))) found = e.info.id;
+        }
+        return found.empty() ? id : found;
+    }
+
+    std::string FirstColorChoice(std::vector<ColorChoice> const& choices)
+    {
+        if (choices.empty()) return {};
+        ColorChoice const* first = nullptr;
+        for (ColorChoice const& c : choices) // sorted: later ones of the same look are later versions
+            if (!c.redraws && (!first || LookOf(c.id) == LookOf(first->id))) first = &c;
+        return first ? first->id : choices.front().id;
     }
 }
