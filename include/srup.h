@@ -1319,7 +1319,7 @@ typedef struct srup_png_write_options {
     srup_pixel_format format; /* RGB8 or BGRA8 (alpha dropped) */
     const void* pixels;
     size_t stride;
-    const srup_record* record; /* may be NULL: no record and no "Software" chunk */
+    const srup_record* record; /* may be NULL: no record and no "Software" chunk; more than 16 MiB: SRUP_E_UNSUPPORTED_SETTING */
     uint32_t flags;            /* SRUP_WRITE_* */
     /* Copy this source's metadata; NULL = none. From JPEG, PNG and WebP files read by srup_image_load (other
        formats and srup_image_from_pixels images have none): the EXIF block as an eXIf chunk, with the orientation
@@ -1340,10 +1340,13 @@ SRUP_API srup_status srup_png_read_record(const wchar_t* path, srup_record_state
 /* The record of a PNG, JPEG or WebP result, told apart by the file's first bytes (not its extension); any other
    file is SRUP_E_UNSUPPORTED_FILE. Pixels are not decoded: a PNG is read as srup_png_read_record reads it; a JPEG's
    segment headers are read up to the first SOS and a WebP's chunk headers, and the record is taken from the XMP
-   packet (the first APP1 XMP segment; the first "XMP " chunk, at most 16 MiB). There it is the element
+   packet (the first APP1 XMP segment; the first "XMP " chunk, at most 32 MiB). There it is the element
    srup:Record in the namespace "http://ns.sr-upscale.invalid/record/1.0/", holding the same JSON as a PNG's
-   record, with srup:Software beside it. States and ownership as srup_png_read_record; a file without the
-   namespace has state NONE. */
+   record, with srup:Software beside it. A record that a JPEG's XMP segment has no room for is in extended XMP, as
+   the XMP standard has it: the first packet has srup:Software and xmpNote:HasExtendedXMP, the name (MD5) of a
+   second packet in APP1 segments "http://ns.adobe.com/xmp/extension/", at most 32 MiB, in which srup:Record is; when
+   a part of it is missing or another, the state is DAMAGED. States and ownership as srup_png_read_record; a file
+   without the namespace has state NONE. */
 SRUP_API srup_status srup_image_read_record(const wchar_t* path, srup_record_state* state, srup_record** out);
 
 /* ---- writing a result as PNG, JPEG or WebP ---------------------------------------------------------------------- */
@@ -1372,11 +1375,13 @@ typedef struct srup_image_write_options {
        merged into the source's packet as an rdf:Description of its own, or in a packet of its own when there is no
        metadata source or it has no XMP; with no metadata source the file still carries the record. A JPEG holds
        its packet in one APP1 segment: when the merged packet does not fit, the source's packet padding is dropped,
-       and if it still does not fit, the source's XMP is left out and the record kept (EXIF is unaffected). */
+       and if it still does not fit, the record goes into extended XMP, in APP1 segments of its own (see
+       srup_image_read_record). In any type a record of more than 16 MiB is SRUP_E_UNSUPPORTED_SETTING. */
     const srup_record* record;
     /* Copy this source's metadata; NULL = none. PNG: as srup_png_write. JPEG and WebP: the EXIF block and the XMP
        packet, with the same changes as for PNG (orientation 1, the result's pixel dimensions, no thumbnail; a record
-       of an earlier upscale in the source's XMP is removed, in all three types), as an
+       of an earlier upscale in the source's XMP is removed, and the name of extended XMP, which is not copied, in all
+       three types), as an
        APP1 segment each (an EXIF block over 65527 bytes or an XMP packet over 65504 bytes, which one segment cannot
        hold, is left out) or as the EXIF and XMP chunks of an extended WebP file; text chunks and JPEG comments are
        not copied. */
@@ -1387,7 +1392,7 @@ SRUP_API void srup_image_write_options_init(srup_image_write_options* o);
 /* 8-bit sRGB pixels in the chosen file type. No colour profile is written: PNG is tagged sRGB as srup_png_write
    does, JPEG and WebP without a profile are read as sRGB. Written to a temporary file in the same folder and
    renamed; an existing file is SRUP_E_EXISTS unless SRUP_WRITE_OVERWRITE is set. SRUP_E_UNSUPPORTED_SETTING for a
-   size the file type cannot hold, SRUP_E_NOT_FOUND when the folder does not exist, SRUP_E_IO when it cannot be
+   size the file type cannot hold and for a record that is too large, SRUP_E_NOT_FOUND when the folder does not exist, SRUP_E_IO when it cannot be
    written. */
 SRUP_API srup_status srup_image_write(const srup_image_write_options* o);
 

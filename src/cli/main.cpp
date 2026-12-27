@@ -112,16 +112,36 @@ std::vector<int> parse_gpu_list(const std::string& s) {
     return v;
 }
 
+// JSON for reading: a string that fills the screen (the strokes of a touch-up) is given by its length.
+std::string without_long_strings(const std::string& json) {
+    std::string out;
+    for (size_t i = 0; i < json.size();) {
+        size_t e = i + 1;
+        if (json[i] == '"') {
+            while (e < json.size() && json[e] != '"') e += json[e] == '\\' ? 2 : 1;
+            e = std::min(e + 1, json.size());
+        }
+        if (e - i > 1002) out += "\"(" + std::to_string(e - i - 2) + " characters; --full shows them)\"";
+        else out.append(json, i, e - i);
+        i = e;
+    }
+    return out;
+}
+
 int cmd_info(std::vector<std::string> args) {
     std::string expect;
-    if (args.size() >= 2 && args[0] == "--expect") {
-        expect = args[1];
-        args.erase(args.begin(), args.begin() + 2);
+    bool full = false;
+    while (!args.empty() && args[0].rfind("--", 0) == 0) {
+        const size_t used = args[0] == "--full" ? 1 : args[0] == "--expect" && args.size() >= 2 ? 2 : 0;
+        if (used == 1) full = true;
+        else if (used == 2) expect = args[1];
+        else break;
+        args.erase(args.begin(), args.begin() + static_cast<ptrdiff_t>(used));
     }
     for (const auto& a : args)
         if (a.rfind("--", 0) == 0) throw UsageError("unknown option " + a + " for info");
     if (args.empty()) {
-        std::fprintf(stderr, "usage: srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n");
+        std::fprintf(stderr, "usage: srupscale-cli info [--expect transformer|vae] [--full] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n");
         return 2;
     }
     int rc = 0;
@@ -145,7 +165,8 @@ int cmd_info(std::vector<std::string> args) {
             std::printf("\n");
             if (r) {
                 std::printf("version:     %d.%d\nsoftware:    %s\n%s\n", srup_record_version_major(r),
-                            srup_record_version_minor(r), srup_record_software(r), srup_record_json(r));
+                            srup_record_version_minor(r), srup_record_software(r),
+                            full ? srup_record_json(r) : without_long_strings(srup_record_json(r)).c_str());
                 srup_record_destroy(r);
             }
             continue;
@@ -2950,7 +2971,7 @@ void usage() {
     std::printf(
         "usage:\n"
         "  srupscale-cli gpu\n"
-        "  srupscale-cli info [--expect transformer|vae] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
+        "  srupscale-cli info [--expect transformer|vae] [--full] <file.safetensors | result.png|.jpg|.jpeg|.webp> [...]\n"
         "  srupscale-cli vae-encode --vae <file> --in <tensors.safetensors> [--key bicubic] --out <out.safetensors> [--dump <stages.safetensors>] [--exact-input] [--reps N] [--profile]\n"
         "                    [--vae-precision fp16|bf16] [--check-finite]\n"
         "  srupscale-cli upscale <in> <out.png|.jpg|.jpeg|.webp> --transformer <file> --vae <file> [--scale 4] [--creativity 4]\n"

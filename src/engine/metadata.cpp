@@ -380,7 +380,7 @@ ResultMetadata result_metadata(const SourceMetadata& src, int width, int height)
         if (!Exif(r.exif).clean(width, height)) r.exif.clear();
     }
     if (!src.xmp.empty()) {
-        r.xmp = xmp_without_record(src.xmp);  // a record from an earlier upscale does not describe this result
+        r.xmp = xmp_without_extension(xmp_without_record(src.xmp));  // a record from an earlier upscale does not describe this result
     }
     if (!r.xmp.empty()) {
         xmp_set(r.xmp, "tiff:Orientation", "1");

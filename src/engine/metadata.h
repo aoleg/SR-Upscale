@@ -31,6 +31,8 @@ int exif_block_orientation(const std::vector<uint8_t>& exif);
 struct ResultMetadata {
     std::vector<uint8_t> exif;  // TIFF layout
     std::string xmp;            // UTF-8
+    // JPEG only: what one segment cannot hold, in segments of its own after `xmp`, which has its name (record_xmp.h).
+    std::string xmp_extension, xmp_extension_name;
 };
 ResultMetadata result_metadata(const SourceMetadata& m, int width, int height);
 
