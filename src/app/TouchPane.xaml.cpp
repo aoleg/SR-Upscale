@@ -195,7 +195,7 @@ namespace winrt::SRUpscale::implementation
             std::initializer_list<UIElement> const others = {TouchHintsLabel(),        TouchAreaLabel(),       TouchSizeLabel(), TouchFeatherLabel(),
                                                              TouchToneStrengthLabel(), TouchColorGroupLabel(), TouchColorFill(), TouchColorName(),
                                                              TouchOwnLabel(),          TouchStrengthLabel(),   TouchWholeGroupLabel(), TouchAreaHelp(),
-                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary()};
+                                                             TouchFillNote(),          TouchColorSummary(),    TouchWholeSummary(),     TouchFlatNote()};
             for (UIElement const& e : others) e.Opacity(opacity);
             for (ToneRow const& row : ToneRows())
             {
@@ -213,7 +213,7 @@ namespace winrt::SRUpscale::implementation
         enable(TouchResetButton(), state.reset);
         SetName(TouchUndoButton(), state.undoName.empty() ? Str(L"UndoPlain") : hstring(state.undoName));
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
-        bool const fill = !m_state || m_state->fill != state.fill;
+        bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat;
         m_state = state;
         if (fill)
         {
@@ -222,6 +222,7 @@ namespace winrt::SRUpscale::implementation
                 if (gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
             ShowTool();
         }
+        else if (flat) ShowTool();
         if (!tones) return;
         m_tones = state.tones;
         ShowTones();
@@ -282,6 +283,8 @@ namespace winrt::SRUpscale::implementation
         bool const tone = IsTone(tool);
         bool const canFill = !m_state || m_state->fill;
         Show(TouchFillMissing(), tool == ViewTool::Fill && !canFill);
+        if (m_state && !m_state->flat.empty()) TouchFlatNote().Text(m_state->flat);
+        Show(TouchFlatNote(), m_state && !m_state->flat.empty() && (tool == ViewTool::Brush || (tool == ViewTool::Fill && canFill)));
         Show(TouchAreaRow(), tool == ViewTool::Fill && canFill);
         Show(TouchAreaHelp(), tool == ViewTool::Fill && canFill);
         Show(TouchSizeRow(), Draws(tool));

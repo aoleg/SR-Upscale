@@ -127,6 +127,10 @@ namespace srup_app
         std::vector<Block> Blocks(PixelRect const& in) const; // those that touch the rectangle; good as long as this is
         std::vector<Block> Blocks() const;                    // all
         bool HasHints() const;                                // any color
+        bool SameLight(TouchDrawn const& o) const;            // whether both have the same exposure everywhere, at the same place
+        // The exposure of `drawn` with other colors: `planes` are a* and b*, each times the weight, and the weight 0..1, of w x h each. They show the same
+        // part of the photo, at any size, and go over smoothly.
+        static TouchDrawn Colored(TouchDrawn const& drawn, int32_t w, int32_t h, std::vector<float> const& planes);
         // The weight of the hints, 0..1, at the pixels of a picture of another size that shows the same: w x h values. In a smaller one the
         // mean of what a pixel covers. false, and all 0, when there is none in it.
         bool HintWeights(ImagePlace const& place, int32_t w, int32_t h, float* out) const;
@@ -154,6 +158,8 @@ namespace srup_app
         // another place everything is drawn anew, and all blocks that there are now are given. A stroke that is being drawn is dropped.
         // After an exception, here or in a stroke, and after one that was told to stop, the next Set draws everything anew and gives the whole input.
         std::vector<PixelRect> Set(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
+        // What is there before the first action, from the next Set on; when that has another place, nothing.
+        void Over(TouchDrawn const& base);
 
         // A stroke while the mouse is down, on top of what Set has drawn: Begin with the tool, its color, strength, feather and radius (one
         // that is still open is dropped without telling where: End or Drop it first); Extend

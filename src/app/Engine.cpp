@@ -5,6 +5,7 @@
 
 #include "Adapters.h"
 #include "Engine.h"
+#include "StrokeWishes.h"
 
 namespace srup_app
 {
@@ -869,6 +870,7 @@ namespace srup_app
         fields.ownTint = request.grey && request.info.kind == SRUP_ADAPTER_TONE;
         // The size of the pass, until FieldsFromPass puts that of the fields there.
         if (EngineError const e = CaptureError(m_api, m_api.srup_adapter_first_size(&request.info, w, h, &fields.width, &fields.height)); !e.Ok()) return e;
+        if (request.info.kind == SRUP_ADAPTER_STROKES) return StrokesOnWorker(request, token, rgb, w, h, fields);
         seen.resize(size_t(fields.width) * fields.height * 3);
         made.resize(seen.size());
         if (request.grey && request.info.kind == SRUP_ADAPTER_TONE)
@@ -878,6 +880,35 @@ namespace srup_app
         }
         return CaptureError(m_api, m_api.srup_engine_adapter_pass(m_engine, rgb.data(), w, h, request.grey ? 1 : 0, seen.data(), made.data(),
                                                                   seen.size(), token));
+    }
+
+    // The colors that the touch-up's strokes and fills ask for, on `rgb`, the photo of w x h. One, two or three steps of the model.
+    EngineError Engine::StrokesOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float> const& rgb, int32_t w, int32_t h, AdapterFields& fields)
+    {
+        TouchPlace place = request.place;
+        place.input = {uint32_t(fields.width), uint32_t(fields.height)};
+        StrokeWishes const asked = WishesOf(request.touch->touch.actions, place, [&] { return m_api.srup_cancel_requested(token) != 0; });
+        if (m_api.srup_cancel_requested(token)) return CaptureError(m_api, SRUP_CANCELLED);
+        std::vector<srup_stroke_wish> wishes(asked.wishes.size());
+        for (size_t i = 0; i < wishes.size(); ++i)
+        {
+            StrokeWishes::One const& from = asked.wishes[i];
+            srup_stroke_wish& to = wishes[i];
+            m_api.srup_stroke_wish_init(&to);
+            to.a = from.a, to.b = from.b;
+            to.strength = from.strength;
+            to.filled = from.filled ? 1 : 0;
+            to.shape = from.shape.data();
+            to.kept = from.kept.empty() ? nullptr : from.kept.data();
+            to.painted = from.painted.empty() ? nullptr : from.painted.data();
+        }
+        size_t const n = size_t(fields.width) * fields.height;
+        fields.planes.resize(n * 3);
+        fields.region = place.region;
+        PlainColors* const plain = request.plain.get();
+        if (plain && plain->planes.size() != n * 2) plain->planes.assign(n * 2, 0.0f), plain->known = 0;
+        return CaptureError(m_api, m_api.srup_engine_color_strokes(m_engine, rgb.data(), w, h, wishes.data(), int32_t(wishes.size()), plain ? plain->planes.data() : nullptr,
+                                                                   plain ? &plain->known : nullptr, fields.planes.data(), fields.planes.size(), token));
     }
 
     // The photo with its paint on it, drawn anew in tiles: what the upscale is made of.
@@ -951,6 +982,11 @@ namespace srup_app
     EngineError Engine::FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made,
                                        AdapterFields& fields) const
     {
+        if (request.info.kind == SRUP_ADAPTER_STROKES) // its planes are there
+        {
+            if (request.sha256) fields.sha256 = request.sha256();
+            return {};
+        }
         int32_t const w = fields.width, h = fields.height;
         int32_t planes = 0;
         if (EngineError const e = CaptureError(m_api, m_api.srup_adapter_fields_size(&request.info, w, h, &fields.width, &fields.height, &planes)); !e.Ok())

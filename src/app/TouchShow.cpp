@@ -226,7 +226,7 @@ namespace srup_app
         if (shown.x == m_shown.x && shown.y == m_shown.y && shown.w == m_shown.w && shown.h == m_shown.h && photo == m_photo) return {};
         m_shown = shown, m_photo = photo;
         auto const none = [](auto const& of) { return std::all_of(of.begin(), of.end(), [](auto const& one) { return one.drawn.Blocks().empty(); }); };
-        for (TouchDrawn const* d : {&m_now, &m_stroke, &m_standIn, &m_after})
+        for (TouchDrawn const* d : {&m_now, &m_hints, &m_stroke, &m_standIn, &m_after})
             if (!d->Blocks().empty()) return shown;
         return none(m_finished) && none(m_parts) ? Changed{} : shown;
     }
@@ -234,17 +234,18 @@ namespace srup_app
     TouchShow::Changed TouchShow::Hints(bool onBefore)
     {
         if (std::exchange(m_onBefore, onBefore) == onBefore) return {};
-        return AreaOf(m_now);
+        return AreaOf(m_hints);
     }
 
-    TouchShow::Changed TouchShow::Now(TouchDrawn drawn, uint64_t strokes)
+    TouchShow::Changed TouchShow::Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes)
     {
         Changed changed = AreaBetween(m_now, drawn);
+        if (m_onBefore) Join(changed, AreaBetween(m_hints, hints));
         auto const has = [&](Finished const& f) { return f.number <= strokes; };
         for (Finished const& f : m_finished)
             if (has(f)) Join(changed, AreaOf(f.drawn));
         std::erase_if(m_finished, has);
-        m_now = std::move(drawn);
+        m_now = std::move(drawn), m_hints = std::move(hints);
         return changed;
     }
 
@@ -325,7 +326,7 @@ namespace srup_app
     {
         static TouchDrawn const none;
         Here h;
-        h.below = layer == ViewLayer::Before && !m_onBefore ? &none : &m_now;
+        h.below = layer != ViewLayer::Before ? &m_now : m_onBefore ? &m_hints : &none;
         if (layer == ViewLayer::After) h.cells = Cells(at, r);
         else h.cells.resize(1), h.cells[0].made = layer == ViewLayer::StandIn ? &m_standIn : &none;
         h.same = std::all_of(h.cells.begin(), h.cells.end(), [&](Cell const& c) {

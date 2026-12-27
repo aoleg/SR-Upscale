@@ -54,7 +54,8 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::InputsReady(uint64_t id, ItemWork const& w)
     {
-        return (w.toneId.empty() || w.fields.count(w.toneId)) && (w.paintId.empty() || w.fields.count(ColorKey(id, w.paintId)));
+        return (w.toneId.empty() || w.fields.count(w.toneId)) && (w.paintId.empty() || w.fields.count(ColorKey(id, w.paintId))) &&
+               (w.strokesId.empty() || w.fields.count(StrokeKey(id, w.strokesId)));
     }
 
     // A black-and-white photo, or a toned print: a signal sees it without its tone, and its contrast is left alone. A faded colour

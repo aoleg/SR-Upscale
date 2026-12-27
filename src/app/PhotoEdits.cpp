@@ -1,5 +1,7 @@
 #include "PhotoEdits.h"
 
+#include "StrokeWishes.h"
+
 #include <algorithm>
 #include <climits>
 
@@ -122,6 +124,8 @@ namespace srup_app
         if (after && !touch->actions.empty()) // before that buffer too: jobs that wait hold no pixels
         {
             strokes = WaitFor(edits.drawn, stop);
+            if (TouchPlace const place = PlaceOf(api, from); edits.strokes && !stopped() && !(strokes.Place() == place))
+                strokes = StrokeLayers().Set(touch->actions, place, true, edits.strokes, stop).result;
             if (stopped()) return {};
         }
         FloatImage photo = ReadPhoto(api, drawn ? PhotoSource{drawn, drawn} : from);

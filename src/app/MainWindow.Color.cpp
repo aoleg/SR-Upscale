@@ -221,6 +221,7 @@ namespace winrt::SRUpscale::implementation
         if (Adapters::Entry const* const restorer = RestorePass(id, now)) passes.push_back({restorer, ColorKey(id, restorer->info.id)});
         if (Adapters::Entry const* const guided = GuidedPass(id)) passes.push_back({guided, ColorKey(id, guided->info.id)});
         if (Adapters::Entry const* const painter = PaintPass(id)) passes.push_back({painter, ColorKey(id, painter->info.id)});
+        if (Adapters::Entry const* const strokes = StrokePass(id)) passes.push_back({strokes, StrokeKey(id, strokes->info.id)});
         return passes;
     }
 
@@ -230,13 +231,14 @@ namespace winrt::SRUpscale::implementation
         return std::any_of(passes.begin(), passes.end(), [&](Pass const& p) { return !m_work[id].fields.count(p.key); });
     }
 
-    // Up to two steps; before the file is prepared, those it could get. A guided colorizer's counts with its tiles (ColorSteps).
+    // Up to three steps; before the file is prepared, those it could get. A guided colorizer's counts with its tiles (ColorSteps).
     int32_t MainWindow::PassSteps(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture) return 0;
         int32_t const tone = ((m_work.count(id) ? TonePass(id) : ToneAdapter()) ? 1 : 0) +
-                             ((m_work.count(id) ? PaintPass(id) : PainterIn(Ctx().settings.options)) ? 1 : 0);
+                             ((m_work.count(id) ? PaintPass(id) : PainterIn(Ctx().settings.options)) ? 1 : 0) +
+                             ((m_work.count(id) ? StrokePass(id) : StrokeSignal(TouchOf(id))) ? 1 : 0);
         if (!SelectedRestorer() || Ctx().settings.options.colorRestore == ColorRestoreMode::Never) return tone;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || RestoredWeight(OptionsFor(id), it->second, false) < 0) return tone + 1;
@@ -550,18 +552,20 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         ItemWork& w = it->second;
-        auto const told = std::make_shared<bool>(false);
-        // `tones`: only what the job is made of, its tones and its paint, is waited for.
-        auto const waited = [tones](Pass const& p) { return !tones || p.adapter->info.kind == SRUP_ADAPTER_TONE || p.adapter->info.kind == SRUP_ADAPTER_PAINT; };
-        auto const end = std::find_if(missing.rbegin(), missing.rend(), waited);
+        // `tones`: only what the job is made of, its tones, its paint and the colors its strokes ask for, is waited for.
+        auto const waited = [tones](Pass const& p) {
+            int32_t const kind = p.adapter->info.kind;
+            return !tones || kind == SRUP_ADAPTER_TONE || kind == SRUP_ADAPTER_PAINT || kind == SRUP_ADAPTER_STROKES;
+        };
+        // (Not the last of the list: one that was asked for before can come to its end after it.)
+        auto const left = std::make_shared<ptrdiff_t>(std::count_if(missing.begin(), missing.end(), waited));
         for (Pass const& pass : missing)
         {
             std::function<void(EngineError const&)> waiter;
-            bool const last = end != missing.rend() && &pass == &*end;
             if (then && waited(pass))
-                waiter = [then, told, last](EngineError const& e) {
-                    if (*told || (e.Ok() && !last)) return;
-                    *told = true;
+                waiter = [then, left](EngineError const& e) {
+                    if (*left == 0 || (e.Ok() && --*left > 0)) return;
+                    *left = 0;
                     then(e);
                 };
             auto const same = std::find_if(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { return c->pass && c->item == id && c->key == pass.key; });
@@ -597,6 +601,15 @@ namespace winrt::SRUpscale::implementation
             request.highlights = w.options.toneHighlights;
             request.shadows = w.options.toneShadows;
             if (w.touch && w.touch->key.tones) request.touch = w.touch, request.light = w.light;
+            if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES)
+            {
+                request.touch = w.touch ? w.touch : TouchOf(id);
+                request.light = w.light;
+                request.place = PlaceOf(Ctx().engine, SourceOf(Ctx().engine, w.source, w.input, w.options, w.measures, nullptr));
+                std::string const plain = ColorKey(id, pass.adapter->info.id) + "|" + std::to_string(reinterpret_cast<uintptr_t>(w.overlayInput.get()));
+                if (!w.plain || w.plainKey != plain) w.plain = std::make_shared<Engine::PlainColors>(), w.plainKey = plain;
+                request.plain = w.plain;
+            }
             if (QueueItem const* const item = m_queue.Find(id); item && item->kind == ItemKind::Picture && w.source && w.source != w.input)
             {
                 EngineApi const& api = Ctx().engine;
@@ -656,6 +669,7 @@ namespace winrt::SRUpscale::implementation
         run->waiters.clear();
         if (waiters.empty() && !result.Ok() && !result.Cancelled()) ShowMessage(ColoringErrorText(result), InfoBarSeverity::Error);
         for (auto const& fn : waiters) fn(result);
+        if (result.Ok() && run->item == m_current) DrawLayers(); // the colors for the strokes: the job takes them from there
         if (result.Ok()) HealJob(run->item); // the tones, or the paint: now its tiles can be computed
         if (run->item == m_current)
         {
@@ -670,7 +684,7 @@ namespace winrt::SRUpscale::implementation
     {
         auto it = m_work.find(id);
         if (it == m_work.end() || !JobWaits(it->second) || InputsReady(id, it->second)) return HealJob(id, std::move(then));
-        if ((!it->second.toneId.empty() && !TonePass(id)) || (!it->second.paintId.empty() && !PaintPass(id)))
+        if ((!it->second.toneId.empty() && !TonePass(id)) || (!it->second.paintId.empty() && !PaintPass(id)) || (!it->second.strokesId.empty() && !StrokePass(id)))
         {
             EngineError e; // its file was removed since
             e.status = SRUP_E_NOT_FOUND;
@@ -714,9 +728,10 @@ namespace winrt::SRUpscale::implementation
             healing->dropped = true;
             healing->layers = nullptr;
         });
-        LayersWish layers = LayersFor(id, w.touch);
-        healing->layers = std::move(layers.held);
         bool const inputStands = !InputWaits(w); // the job's own picture: only its tiles are to be others
+        Engine::Fields const strokes = w.strokesId.empty() || inputStands ? nullptr : w.fields[StrokeKey(id, w.strokesId)];
+        LayersWish layers = inputStands ? LayersWish{} : LayersFor(id, w.touch, strokes);
+        healing->layers = std::move(layers.held);
         Engine::Fields const tones = w.toneId.empty() ? nullptr : inputStands ? w.toned : w.fields[w.toneId];
         Engine::Fields const paint = w.paintId.empty() ? nullptr : inputStands ? w.painted : w.fields[ColorKey(id, w.paintId)];
         Adapters::Entry const* const tiles = healing->job->UpscaleAdapter().empty() ? nullptr : m_adapters->Find(healing->job->UpscaleAdapter());
@@ -759,7 +774,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto self = weak.get()) self->OnJobHealed(id, healing, job, edits, touched, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
-          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, std::move(layers.drawn)},
+          InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, strokes, std::move(layers.drawn)},
           w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base);
     }
 
@@ -806,6 +821,7 @@ namespace winrt::SRUpscale::implementation
                 w.painted = edits.paint;
                 w.touched = edits.touch;
                 w.strengthIn = w.strength;
+                w.strokesIn = w.strokesId;
                 w.touchPicture = touched;
             }
         }
@@ -1069,6 +1085,7 @@ namespace winrt::SRUpscale::implementation
             std::wstring fields;
             for (Pass const& pass : PassesFor(m_current))
             {
+                if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES) continue; // laid over it, as the strokes
                 auto const made = w.fields.find(pass.key);
                 if (made == w.fields.end() || (second && pass.adapter->info.kind == SRUP_ADAPTER_TONE)) continue; // the first pass has the tones
                 fields += std::to_wstring(reinterpret_cast<uintptr_t>(made->second.get())) + L",";
@@ -1097,7 +1114,10 @@ namespace winrt::SRUpscale::implementation
                    std::to_wstring(region.h);
             place = std::to_wstring(reinterpret_cast<uintptr_t>(source.get())) + L"|" + part;
             if (second) region = {0, 0, double(second->Width()), double(second->Height())};
-            passing = PassOf(m_current) != nullptr;
+            passing = std::any_of(m_colorings.begin(), m_colorings.end(), [&](auto const& c) { // one that this picture gets something of
+                Adapters::Entry const* const by = c->pass && c->item == m_current ? m_adapters->Find(c->adapter) : nullptr;
+                return by && by->info.kind != SRUP_ADAPTER_STROKES;
+            });
             pending = passing || (adapter && w.overlayPending);
             if (touch.state)
             {

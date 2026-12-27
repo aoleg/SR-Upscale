@@ -570,6 +570,7 @@ namespace winrt::SRUpscale::implementation
             w.painted = nullptr;
             w.touched = nullptr;
             w.strengthIn = -1;
+            w.strokesIn.clear();
             w.touchPicture = nullptr;
             w.light = std::make_shared<PhotoLight>();
             w.healing = nullptr;
@@ -592,9 +593,11 @@ namespace winrt::SRUpscale::implementation
                 w.overlayAsked.clear();
                 w.overlayPending = false;
                 w.fields.clear();
+                w.plain = nullptr;
                 w.passDeclined.clear();
                 StopColoring([id](ColorRun const& c) { return c.pass && c.item == id; });
             }
+            TakeAnswer(id, w);
             w.bwResidue = colorize ? colorize->residue : -1.0;
             w.colourless.reset();
             item->tileCount = TileCount(w);
@@ -2004,7 +2007,8 @@ namespace winrt::SRUpscale::implementation
         }
         uint64_t const pendingId = ++m_writeCounter;
         m_writesPending.insert(pendingId);
-        m_touchWriting[pendingId] = w.touch; // the user may draw on while it is written
+        Engine::Fields const answer = StrokeAnswer(id, w.touch);
+        m_touchWriting[pendingId] = {w.touch, answer, answer ? StrokeKey(id, w.strokesId) : std::string()}; // the user may draw on while it is written
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
@@ -2138,9 +2142,13 @@ namespace winrt::SRUpscale::implementation
         {
             TouchResult& result = m_touchResults[id];
             result.known = true;
-            result.last = written.mapped();
+            result.last = written.mapped().touch;
             // `saved` is of the file that the row points to: Save as may have written another one.
-            if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path))) result.saved = result.last;
+            if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path)))
+            {
+                result.saved = result.last;
+                KeepAnswer(id, result, written.mapped().answer, written.mapped().answerKey);
+            }
         }
         auto work = m_work.find(id);
         bool const uncolored = e.Ok() && work != m_work.end() && work->second.colorizeFailed;
@@ -2587,7 +2595,7 @@ namespace winrt::SRUpscale::implementation
             if (work && skin.Active()) signature += L"|k" + skin.Key();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
             {
-                if (pass.adapter->info.kind == SRUP_ADAPTER_TONE || pass.adapter->info.kind == SRUP_ADAPTER_PAINT) continue; // the job's
+                if (int32_t const kind = pass.adapter->info.kind; kind == SRUP_ADAPTER_TONE || kind == SRUP_ADAPTER_PAINT || kind == SRUP_ADAPTER_STROKES) continue; // the job's
                 auto const made = work->fields.find(pass.key);
                 signature += L"|p" + std::to_wstring(reinterpret_cast<uintptr_t>(made == work->fields.end() ? nullptr : made->second.get()));
             }
@@ -2918,9 +2926,12 @@ namespace winrt::SRUpscale::implementation
         uint64_t const generation = m_afterGeneration->load();
         uint32_t const w = uint32_t(m_view.imageW), h = uint32_t(m_view.imageH);
         bool const strokes = saved && saved->key.local && m_image && m_imageId == id;
+        // The model's colors in it; not kept any more: the strokes as they are, and what is taken back then goes from the picture with its new tiles.
+        auto const known = m_touchResults.find(id);
+        Engine::Fields const answer = !strokes ? nullptr : known != m_touchResults.end() && SameTouch(known->second.saved, saved) && known->second.answer ? known->second.answer : StrokeAnswer(id, saved);
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, std::wstring path, uint64_t id, uint64_t generation,
            std::shared_ptr<std::atomic<uint64_t>> current, uint32_t w, uint32_t h, TouchStatePtr saved, TouchPlace place,
-           LayersWish layers) -> fire_and_forget {
+           LayersWish layers, Engine::Fields answer) -> fire_and_forget {
             co_await resume_background();
             auto cancelled = [current, generation] { return current->load() != generation; };
             auto pyramid = std::make_shared<ImagePyramid>();
@@ -2949,9 +2960,7 @@ namespace winrt::SRUpscale::implementation
                     if (cancelled()) co_return;
                     if (!(drawn.Place() == place))
                     {
-                        TouchLayers all;
-                        all.Set(saved->touch.actions, place, cancelled);
-                        drawn = all.Now();
+                        drawn = StrokeLayers().Set(saved->touch.actions, place, answer != nullptr, answer, cancelled).result;
                     }
                 }
                 catch (std::bad_alloc const&) // then it is not shown from the file
@@ -2968,7 +2977,7 @@ namespace winrt::SRUpscale::implementation
                 self->RequestRender();
             });
         }(get_weak(), DispatcherQueue(), path, id, generation, m_afterGeneration, w, h, strokes ? saved : nullptr, strokes ? InputPlace() : TouchPlace{},
-          strokes ? LayersFor(id, saved) : LayersWish{});
+          strokes ? LayersFor(id, saved, answer) : LayersWish{}, answer);
     }
 
     // Composes the part of the "after" side that `changed` (output pixels) affects, on the compositor thread.

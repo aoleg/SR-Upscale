@@ -625,6 +625,9 @@ namespace srup_app
 
     struct TouchLayers::State : TouchDrawn::Data
     {
+        std::shared_ptr<TouchDrawn::Data const> base; // below the first action, or none
+        std::shared_ptr<BlockData> Bottom(size_t i) const { return base && base->at.place == at.place ? base->blocks[i] : nullptr; }
+
         // The block, to be changed: a copy if someone else has it too. Only this one hands blocks out, so nobody can come to have one that it
         // has alone; the fence is for what a thread that has just let go of it had read.
         BlockData& Own(size_t i)
@@ -723,8 +726,11 @@ namespace srup_app
             s.done.clear();
             s.at = at;
             s.blocks.swap(blocks);
+            for (size_t i = 0; i < s.blocks.size(); ++i) s.blocks[i] = s.Bottom(i);
         }
         changed.resize(s.at.Count());
+        if (moved || lost)
+            for (size_t i = 0; i < changed.size(); ++i) changed[i] = s.blocks[i] != nullptr;
         if (s.stroke)
         {
             for (auto& [i, b] : s.stroke->before)
@@ -762,7 +768,7 @@ namespace srup_app
         std::vector<std::vector<uint32_t>> covers(work.size()); // of the new actions, by block
         ForEach<std::vector<float>>(work.size(), [&](size_t j, std::vector<float>& squared) {
             uint32_t const i = work[j];
-            if (anew[i]) s.blocks[i] = nullptr;
+            if (anew[i]) s.blocks[i] = s.Bottom(i);
             bool any = false;
             for (uint32_t const k : of[i])
             {
@@ -785,6 +791,13 @@ namespace srup_app
             if (changed[i]) out.push_back(s.at.Block(i));
         s.lost = false;
         return out;
+    }
+
+    void TouchLayers::Over(TouchDrawn const& base)
+    {
+        if (m_state->base == base.m_data) return;
+        m_state->base = base.m_data;
+        m_state->lost = true;
     }
 
     void TouchLayers::Begin(TouchAction const& style)
@@ -1105,6 +1118,118 @@ namespace srup_app
     std::vector<TouchDrawn::Block> TouchDrawn::Blocks(PixelRect const& in) const { return m_data->In(in); }
     std::vector<TouchDrawn::Block> TouchDrawn::Blocks() const { return m_data->In({0, 0, m_data->at.w, m_data->at.h}); }
     bool TouchDrawn::HasHints() const { return m_data->Hints(); }
+
+    bool TouchDrawn::SameLight(TouchDrawn const& o) const
+    {
+        if (m_data == o.m_data) return true;
+        if (!(Place() == o.Place())) return false;
+        static std::vector<float> const none;
+        auto const dark = [](std::vector<float> const& v) { return std::all_of(v.begin(), v.end(), [](float e) { return e == 0; }); };
+        for (size_t i = 0; i < m_data->blocks.size(); ++i)
+        {
+            auto const &a = m_data->blocks[i], &b = o.m_data->blocks[i];
+            if (a == b) continue;
+            auto const &p = a ? a->light : none, &q = b ? b->light : none;
+            if (p != q && !(p.size() != q.size() && dark(p) && dark(q))) return false;
+        }
+        return true;
+    }
+
+    namespace
+    {
+        // Planes made smaller: each pixel is the mean of what it covers.
+        std::vector<float> Shrunk(std::vector<float> const& planes, int32_t w, int32_t h, int32_t tw, int32_t th)
+        {
+            struct Part { int32_t from; std::vector<float> share; };
+            auto const parts = [](int32_t from, int32_t to) {
+                std::vector<Part> all(to);
+                double const k = static_cast<double>(from) / to;
+                for (int32_t i = 0; i < to; ++i)
+                {
+                    double const lo = i * k, hi = std::min((i + 1) * k, static_cast<double>(from));
+                    all[i].from = static_cast<int32_t>(lo);
+                    for (int32_t j = all[i].from; j < from && j < hi; ++j)
+                        all[i].share.push_back(static_cast<float>((std::min(hi, j + 1.0) - std::max(lo, static_cast<double>(j))) / (hi - lo)));
+                }
+                return all;
+            };
+            std::vector<Part> const across = parts(w, tw), down = parts(h, th);
+            std::vector<float> out(static_cast<size_t>(tw) * th * 3);
+            ForEach<char>(static_cast<size_t>(th) * 3, [&](size_t k, char&) {
+                size_t const c = k / th, y = k % th;
+                std::vector<float> row(w);
+                for (size_t j = 0; j < down[y].share.size(); ++j)
+                {
+                    float const* const from = planes.data() + (c * h + down[y].from + j) * w;
+                    for (int32_t x = 0; x < w; ++x) row[x] += down[y].share[j] * from[x];
+                }
+                float* const to = out.data() + (c * th + y) * tw;
+                for (int32_t x = 0; x < tw; ++x)
+                    for (size_t j = 0; j < across[x].share.size(); ++j) to[x] += across[x].share[j] * row[across[x].from + j];
+            });
+            return out;
+        }
+    }
+
+    TouchDrawn TouchDrawn::Colored(TouchDrawn const& drawn, int32_t w, int32_t h, std::vector<float> const& planes)
+    {
+        auto const& to = drawn.m_data->at; // the size of the input
+        if (w > 0 && h > 0 && to.w > 0 && to.h > 0 && planes.size() >= static_cast<size_t>(w) * h * 3 && (w > 2 * to.w || h > 2 * to.h))
+        {
+            // From more than two pixels to one, going over between neighbors would leave some out.
+            int32_t const tw = w > 2 * to.w ? to.w : w, th = h > 2 * to.h ? to.h : h;
+            return Colored(drawn, tw, th, Shrunk(planes, w, h, tw, th));
+        }
+        auto data = std::make_shared<Data>();
+        data->at = drawn.m_data->at;
+        data->blocks.resize(data->at.Count());
+        size_t const n = static_cast<size_t>(w) * h;
+        if (w < 1 || h < 1 || planes.size() < n * 3) return TouchDrawn(std::move(data));
+        // Where the pixels of the input lie between those of the planes.
+        struct Across
+        {
+            std::vector<int32_t> i0, i1;
+            std::vector<float> f;
+            Across(int32_t to, int32_t from) : i0(to), i1(to), f(to)
+            {
+                for (int32_t i = 0; i < to; ++i)
+                {
+                    double const v = std::clamp((i + 0.5) * from / to - 0.5, 0.0, from - 1.0);
+                    i0[i] = static_cast<int32_t>(v), i1[i] = std::min(i0[i] + 1, from - 1), f[i] = static_cast<float>(v - i0[i]);
+                }
+            }
+        };
+        Across const x(data->at.w, w), y(data->at.h, h);
+        ForEach<char>(data->blocks.size(), [&](size_t i, char&) {
+            PixelRect const r = data->at.Block(i);
+            auto const& was = drawn.m_data->blocks[i];
+            auto block = std::make_shared<BlockData>();
+            if (was) block->light = was->light;
+            for (int32_t v = 0; v < r.h; ++v)
+            {
+                float const* const top = planes.data() + static_cast<size_t>(y.i0[r.y + v]) * w;
+                float const* const low = planes.data() + static_cast<size_t>(y.i1[r.y + v]) * w;
+                float const down = y.f[r.y + v];
+                for (int32_t u = 0; u < r.w; ++u)
+                {
+                    int32_t const p = x.i0[r.x + u], q = x.i1[r.x + u];
+                    float const across = x.f[r.x + u];
+                    auto const at = [&](size_t c) {
+                        float const *t = top + c * n, *l = low + c * n;
+                        float const a = t[p] + across * (t[q] - t[p]), b = l[p] + across * (l[q] - l[p]);
+                        return a + down * (b - a);
+                    };
+                    float const weight = at(2);
+                    if (!(weight > 0)) continue;
+                    if (block->color.empty()) block->color.resize(static_cast<size_t>(r.w) * r.h * 3);
+                    float* const to = &block->color[(static_cast<size_t>(v) * r.w + u) * 3];
+                    to[0] = at(0), to[1] = at(1), to[2] = std::min(weight, 1.0f);
+                }
+            }
+            if (!block->Empty()) data->blocks[i] = std::move(block);
+        });
+        return TouchDrawn(std::move(data));
+    }
     bool TouchDrawn::HintWeights(ImagePlace const& place, int32_t w, int32_t h, float* out) const { return m_data->Weights(place, w, h, out); }
     size_t TouchDrawn::Bytes() const { return m_data->Memory(); }
 

@@ -186,6 +186,8 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <Button x:Name="TouchFillDownload" x:Uid="TouchFillDownload" Click="OnFillDownloadClick" />
                 </StackPanel>
+                <TextBlock x:Name="TouchFlatNote" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Grid x:Name="TouchAreaRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="56" />

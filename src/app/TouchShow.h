@@ -34,7 +34,9 @@ namespace srup_app
         bool HintsOnBefore() const { return m_onBefore; }
 
         // The touch-up as it is now, drawn exactly. It has the finished strokes up to the number `strokes` (StrokeEnds); later ones stay on top.
-        Changed Now(TouchDrawn drawn, uint64_t strokes);
+        // `hints`: what the "before" side shows of it, when that is something else: the strokes themselves, not what the model has made of them.
+        Changed Now(TouchDrawn drawn, uint64_t strokes) { return Now(drawn, drawn, strokes); }
+        Changed Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes);
         // The stroke under way: all of it as it is now, at a place of its own; `changed` in pixels of that place, w = 0: all of it. (Not what
         // Extend gives for a point that it leaves out: nothing has changed then, and there is nothing to call.)
         Changed Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed);
@@ -76,7 +78,7 @@ namespace srup_app
         Here At(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const;
         SourceRect m_shown;
         PixelSize m_photo;
-        TouchDrawn m_now, m_standIn, m_after;
+        TouchDrawn m_now, m_hints, m_standIn, m_after;
         std::vector<Finished> m_finished; // not in m_now yet
         std::vector<Part> m_parts;        // later ones count before earlier ones, all of them before m_after
         PixelSize m_afterSize;

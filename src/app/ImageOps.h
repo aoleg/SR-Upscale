@@ -79,6 +79,8 @@ namespace srup_app
         // And the grain it had, from one that makes it black-and-white (srup_make_grain): of the photo's size in its file, if that is larger.
         std::vector<int8_t> grain;
         int32_t grainWidth = 0, grainHeight = 0;
+        // From one that colors what strokes are on: the part of the photo that the planes show, in the photo's pixels. None: it is not known.
+        SourceRect region;
     };
     // Recover tones: burnt-out highlights and blocked shadows, before the colours.
     struct ToneStep

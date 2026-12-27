@@ -20,6 +20,7 @@ namespace srup_app
         TouchKey key;
         std::wstring text, tones; // the key's: of all of it, and of its part that a coloring pass sees ("": nothing)
         std::wstring whole;       // and of the sliders, which change the photo everywhere
+        uint64_t wishes = 0;      // of the actions that ask for a color (WishKey), 0: none does
     };
     using TouchStatePtr = std::shared_ptr<TouchState const>; // nullptr: nothing is done to the photo
     TouchStatePtr StateOf(TouchUp touch);

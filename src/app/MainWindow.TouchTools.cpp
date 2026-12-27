@@ -51,6 +51,8 @@ namespace winrt::SRUpscale::implementation
         if (!look.panel) return;
         TouchPaneState state;
         state.fill = HasSelectionModel();
+        if (m_adapters && !m_scanPending && !StrokeSignal()) // (not known yet: nothing is said)
+            state.flat = Str(ColorizeDevice() < 0 ? L"TouchFlatGpu" : !AdaptersRun() ? L"TouchFlatModel" : L"TouchFlatSignal");
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         StepName const back = m_fillsAsked ? StepName::Fill : m_steps.Name(-1, now), again = m_steps.Name(1, now); // Undo takes back a click that waits too

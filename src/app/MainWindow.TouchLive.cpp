@@ -85,7 +85,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t const number = m_layersAsked.number;
         m_layersAsked = {};
         m_layersAsked.number = *m_layersNewest = number + 1;
-        if (m_layersWorker) m_layersWorker->Post([layers = m_layers] { *layers = TouchLayers(); }); // the memory
+        if (m_layersWorker) m_layersWorker->Post([layers = m_layers] { layers->Clear(); }); // the memory
     }
 
     // The part of the photo that is in the viewer, and how large a pixel of the job's input is on it.
@@ -169,7 +169,10 @@ namespace winrt::SRUpscale::implementation
         if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return; // TouchShow has nothing then
         TouchStatePtr const touch = ShownTouch();
         uint64_t const local = touch ? touch->key.local : 0, strokes = m_touchShow.LastStroke();
-        bool const known = m_layersAsked.item == m_current && m_layersAsked.local == local && m_layersAsked.strokes == strokes;
+        bool const asked = StrokeSignal(touch) != nullptr;
+        Engine::Fields const answer = asked ? StrokeAnswer(m_current, touch) : nullptr;
+        bool const known = m_layersAsked.item == m_current && m_layersAsked.local == local && m_layersAsked.strokes == strokes && m_layersAsked.asked == asked &&
+                           m_layersAsked.answer == answer;
         if (known && !local) return;
         TouchPlace const place = local ? InputPlace() : TouchPlace{};
         if (known && place == m_layersAsked.place) return;
@@ -182,6 +185,8 @@ namespace winrt::SRUpscale::implementation
         next.number = m_layersAsked.number + 1;
         next.strokes = strokes;
         next.local = local;
+        next.asked = asked;
+        next.answer = answer;
         next.place = place;
         *m_layersNewest = next.number;
         if (!local)
@@ -197,19 +202,18 @@ namespace winrt::SRUpscale::implementation
         auto const promise = std::make_shared<std::promise<TouchDrawn>>();
         next.drawn = promise->get_future().share();
         m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), layers = m_layers, newest = m_layersNewest, id = m_current, number = next.number,
-                              strokes, touch, place, stop = next.stop, wanted = next.wanted, promise] {
+                              strokes, touch, asked, answer, place, stop = next.stop, wanted = next.wanted, promise] {
             // (Who waits for one that is left out hears of it from the promise.)
             if (*stop || (newest->load() != number && !wanted->load())) return;
             try
             {
-                layers->Set(touch->touch.actions, place, [stop] { return stop->load(); });
+                StrokeLayers::Drawn const drawn = layers->Set(touch->touch.actions, place, asked, answer, [stop] { return stop->load(); });
                 if (*stop) return;
-                TouchDrawn const drawn = layers->Now();
                 // First the viewer, then the job: no tile of it is on screen before this.
                 dispatcher.TryEnqueue([weak, id, number, strokes, drawn] {
                     if (auto self = weak.get()) self->OnLayersDrawn(id, number, strokes, drawn);
                 });
-                promise->set_value(drawn);
+                promise->set_value(drawn.result);
             }
             catch (std::bad_alloc const&) // the photo is shown without them; the job tells of it
             {
@@ -218,17 +222,18 @@ namespace winrt::SRUpscale::implementation
         m_layersAsked = std::move(next);
     }
 
-    void MainWindow::OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, TouchDrawn const& drawn)
+    void MainWindow::OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, StrokeLayers::Drawn const& drawn)
     {
         if (m_closing || id != m_current || m_layersAsked.item != id || m_layersAsked.number != number) return;
-        RepaintTouch(m_touchShow.Now(drawn, strokes));
-        TouchNote("the strokes are drawn exactly");
+        RepaintTouch(m_touchShow.Now(drawn.result, drawn.strokes, strokes));
+        TouchNote(m_layersAsked.answer ? "the model's colors are shown" : "the strokes are drawn exactly");
     }
 
-    // The strokes of `touch` for its job, when they are those of the viewer.
-    MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch)
+    // The strokes of `touch` for its job, when they are those of the viewer; `answer`: with the colors that the model gave for them.
+    MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch, Engine::Fields const& answer)
     {
         if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.wanted) return {};
+        if (m_layersAsked.answer != answer || m_layersAsked.asked != (answer != nullptr)) return {};
         auto const wanted = m_layersAsked.wanted;
         ++*wanted;
         return {m_layersAsked.drawn, std::shared_ptr<void const>(wanted.get(), [wanted](void const*) { --*wanted; })};

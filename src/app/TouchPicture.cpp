@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "Adapters.h"
+#include "StrokeWishes.h"
 
 namespace srup_app
 {
@@ -16,6 +17,7 @@ namespace srup_app
         s->text = s->key.Text();
         s->whole = TouchKey{s->key.tones, s->key.colors, 0}.Text();
         if (s->key.tones) s->tones = TouchKey{s->key.tones, 0, 0}.Text().substr(0, 16);
+        s->wishes = WishKey(touch.actions);
         s->touch = std::move(touch);
         return s;
     }

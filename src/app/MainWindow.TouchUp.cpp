@@ -4,6 +4,10 @@
 // waits like that of a photo with Recover tones (InputWaits), also when nothing else is on: HealJob makes it of the photo as EditedInput
 // (PhotoEdits.h) gives it. What the steps after the upscale have to know of the color laid on by hand comes with it (TouchedPicture).
 //
+// Brush and Fill do not color the photo themselves: they tell the 4B model which color is wanted (StrokeWishes.h). A signal of its own answers in
+// one more pass, StrokePass, after the other steps before the upscale have been asked for; what it gives is laid on the photo in place of the strokes.
+// The viewer has the strokes until then. With another model, or without that signal, they are laid on as they are.
+//
 // A build with the earlier color methods (OldColor.h) has none of it: they put their colors over the finished upscale.
 #include "pch.h"
 #include "MainWindow.xaml.h"
@@ -26,6 +30,8 @@ namespace winrt::SRUpscale::implementation
 {
     namespace
     {
+        constexpr char kStrokesKey[] = "|strokes "; // in the key of a pass (StrokeKey)
+
         // SRUP_TOUCH_TEST=<file>: every photo gets the touch-up of that file (TouchTest.h), as if the user had made it. When the file is
         // written anew, the photo shown gets what it says then. For tests of the window. Not set: "".
         std::wstring const& TouchTestPath()
@@ -188,7 +194,68 @@ namespace winrt::SRUpscale::implementation
         if (!touch) return {};
         std::wstring key = L"|touch " + touch->text;
         if (int32_t const strength = StrengthInside(touch, o); strength >= 0) key += L"," + std::to_wstring(strength);
+        if (Adapters::Entry const* const signal = StrokeSignal(touch)) key += L"|by " + std::wstring(to_hstring(signal->info.id));
         return key;
+    }
+
+    Adapters::Entry const* MainWindow::StrokeSignal() const { return !kOldColor && m_adapters && AdaptersRun() ? m_adapters->LatestStrokes() : nullptr; }
+
+    Adapters::Entry const* MainWindow::StrokePass(uint64_t id)
+    {
+        QueueItem const* item = m_queue.Find(id);
+        auto const it = m_work.find(id);
+        if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
+        if (!it->second.job) return StrokeSignal(TouchOf(id));
+        return !it->second.strokesId.empty() && AdaptersRun() ? m_adapters->Find(it->second.strokesId) : nullptr;
+    }
+
+    // Another one for each stroke, and for all that ColorKey has: the signal sees the photo as the others do.
+    std::string MainWindow::StrokeKey(uint64_t id, std::string const& signal)
+    {
+        auto const it = m_work.find(id);
+        TouchStatePtr const touch = it != m_work.end() && it->second.job ? it->second.touch : TouchOf(id);
+        return ColorKey(id, signal) + kStrokesKey + std::to_string(touch ? touch->wishes : 0);
+    }
+
+    // For the strokes of `touch`, whatever its sliders say: they may be on their way.
+    Engine::Fields MainWindow::StrokeAnswer(uint64_t id, TouchStatePtr const& touch)
+    {
+        auto const it = m_work.find(id);
+        bool const job = it != m_work.end() && it->second.job;
+        Adapters::Entry const* const signal = job ? StrokePass(id) : StrokeSignal(touch);
+        TouchStatePtr const of = job ? it->second.touch : TouchOf(id);
+        if (!signal || !touch || !of || of->wishes != touch->wishes) return nullptr;
+        std::string const key = StrokeKey(id, signal->info.id);
+        if (it != m_work.end())
+            if (auto const made = it->second.fields.find(key); made != it->second.fields.end()) return made->second;
+        auto const written = m_touchResults.find(id);
+        return written != m_touchResults.end() && written->second.answerKey == key ? written->second.answer : nullptr;
+    }
+
+    // A photo whose work was given back is shown from its file, and drawn on: what the strokes in it look like has to be known, and the pass for
+    // them need not be made again. Megabytes each: of the last few.
+    void MainWindow::KeepAnswer(uint64_t id, TouchResult& result, Engine::Fields answer, std::string key)
+    {
+        constexpr size_t kMost = 8;
+        std::erase(m_answersKept, id);
+        result.answer = std::move(answer);
+        result.answerKey = std::move(key);
+        if (!result.answer) return;
+        m_answersKept.push_back(id);
+        if (m_answersKept.size() <= kMost) return;
+        if (auto const oldest = m_touchResults.find(m_answersKept.front()); oldest != m_touchResults.end()) oldest->second.answer = nullptr;
+        m_answersKept.erase(m_answersKept.begin());
+    }
+
+    // A new job of a photo whose saved file has these strokes.
+    void MainWindow::TakeAnswer(uint64_t id, ItemWork& w)
+    {
+        if (w.strokesId.empty() || !w.source || !w.input) return;
+        std::string const key = StrokeKey(id, w.strokesId);
+        auto const written = m_touchResults.find(id);
+        if (w.fields.count(key) || written == m_touchResults.end() || !written->second.answer || written->second.answerKey != key) return;
+        if (ShowsPlace(*written->second.answer, PlaceOf(Ctx().engine, SourceOf(Ctx().engine, w.source, w.input, w.options, w.measures, nullptr))))
+            w.fields.emplace(key, written->second.answer);
     }
 
     // The job of `w`, whose settings are those of now, is to have the photo's touch-up as it is now. Until HealJob has made it, it waits (JobWaits).
@@ -197,6 +264,8 @@ namespace winrt::SRUpscale::implementation
         UpscaleOptions const& o = Ctx().settings.options;
         w.touch = TouchOf(id);
         w.strength = StrengthInside(w.touch, o);
+        Adapters::Entry const* const signal = StrokeSignal(w.touch);
+        w.strokesId = signal ? signal->info.id : "";
         w.options.recolorStrength = o.recolorStrength; // not of the job's settings, but in its key
         w.key = w.base + TouchPart(id, o);
     }
@@ -235,6 +304,7 @@ namespace winrt::SRUpscale::implementation
             std::wstring const before = sliders();
             TakeTouch(id, w);
             if (sliders() != before) w.passDeclined.clear(); // a pass of a new choice
+            else std::erase_if(w.passDeclined, [](std::string const& key) { return key.find(kStrokesKey) != std::string::npos; });
             w.healing = nullptr;
             w.healFailed = false;
             w.second = nullptr;
@@ -260,17 +330,23 @@ namespace winrt::SRUpscale::implementation
         else RequestPreview();
     }
 
-    // Each position of a slider for the tones gives a signal or a style another photo to see, and what its pass gives (with a photo drawn anew
-    // tens of megabytes) is kept. Called with a new one: the last eight stay, and those that this version of the picture or an earlier one has.
+    // Each position of a slider for the tones gives a signal or a style another photo to see, and each stroke asks the model anew; what a pass gives (with
+    // a photo drawn anew tens of megabytes) is kept. Called with a new one: the last eight of its kind stay, and those that this version of the picture
+    // or an earlier one has.
     void MainWindow::LimitPasses(ItemWork& w, Engine::Fields const& made)
     {
-        if (made->info.kind != SRUP_ADAPTER_PAINT) return;
-        constexpr size_t kMost = 8;
+        int32_t const kind = made->info.kind;
+        if (kind != SRUP_ADAPTER_PAINT && kind != SRUP_ADAPTER_STROKES) return;
+        constexpr ptrdiff_t kMost = 8;
         w.lastPasses.push_back(made);
         std::erase_if(w.lastPasses, [](auto const& p) { return p.expired(); });
-        if (w.lastPasses.size() > kMost) w.lastPasses.erase(w.lastPasses.begin(), w.lastPasses.end() - std::ptrdiff_t(kMost));
+        auto const ofKind = [&](auto const& p) {
+            auto const f = p.lock();
+            return f && f->info.kind == kind;
+        };
+        if (std::count_if(w.lastPasses.begin(), w.lastPasses.end(), ofKind) > kMost) w.lastPasses.erase(std::find_if(w.lastPasses.begin(), w.lastPasses.end(), ofKind));
         auto const stays = [&](Engine::Fields const& f) {
-            return f->info.kind != SRUP_ADAPTER_PAINT || f == w.painted ||
+            return f->info.kind != kind || f == w.painted ||
                    std::any_of(w.kept.begin(), w.kept.end(), [&](Version const& v) { return v.painted == f; }) ||
                    std::any_of(w.lastPasses.begin(), w.lastPasses.end(), [&](auto const& p) { return p.lock() == f; });
         };

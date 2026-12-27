@@ -26,6 +26,7 @@
 #include "Settings.h"
 #include "Sizes.h"
 #include "SkinTones.h"
+#include "StrokeWishes.h"
 #include "TestSources.h"
 #include "TileStore.h"
 #include "TouchLive.h"
@@ -331,6 +332,9 @@ namespace winrt::SRUpscale::implementation
             // job waits as it does for the tones. nullptr: none.
             srup_app::TouchStatePtr touch, touched;
             int32_t strength = -1, strengthIn = -1; // the same of the Recolor strength, where it is in the tiles (StrengthInside); -1: it is not
+            // The signal that colors what its strokes and fills ask for (StrokePass), the one the job is to have and the one its picture has; "": none, they
+            // are laid on as they are.
+            std::string strokesId, strokesIn;
             std::shared_ptr<srup_app::TouchedPicture const> touchPicture; // what `touched` made of the picture
             std::shared_ptr<srup_app::PhotoLight> light;                  // of `input`, for the touch-up
             std::wstring key;                          // JobKey() the job was made for
@@ -374,6 +378,8 @@ namespace winrt::SRUpscale::implementation
         struct ItemWork : Version // the version of the settings as they are, or were when it was made (`key`)
         {
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
+            std::string plainKey;         // what the photo is like without strokes (Engine::PlainColors), for this signal, input and tones
+            std::shared_ptr<srup_app::Engine::PlainColors> plain;
             srup_app::EngineImage source; // the file as the engine read it (hash, metadata)
             std::shared_ptr<std::vector<uint8_t> const> alpha; // and, in Auto, its transparency, when it has any (PhotoSource)
             std::shared_ptr<Healing> healing;
@@ -422,6 +428,12 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr TouchOf(uint64_t id) const;
         srup_app::TouchStatePtr TestTouch(uint64_t id) const;
         int32_t StrengthInside(srup_app::TouchStatePtr const& touch, srup_app::UpscaleOptions const& o) const;
+        // Brush and Fill ask the model for their colors in a pass of their own, before the upscale. Who answers, or nullptr: nobody; for a file: its pass.
+        srup_app::Adapters::Entry const* StrokeSignal() const;
+        srup_app::Adapters::Entry const* StrokeSignal(srup_app::TouchStatePtr const& touch) const { return touch && touch->wishes ? StrokeSignal() : nullptr; }
+        srup_app::Adapters::Entry const* StrokePass(uint64_t id);
+        std::string StrokeKey(uint64_t id, std::string const& signal); // of ItemWork::fields
+        srup_app::Engine::Fields StrokeAnswer(uint64_t id, srup_app::TouchStatePtr const& touch); // when it is there
         std::wstring TouchPart(uint64_t id, srup_app::UpscaleOptions const& o) const { return TouchPart(TouchOf(id), o); } // of JobKey
         std::wstring TouchPart(srup_app::TouchStatePtr const& touch, srup_app::UpscaleOptions const& o) const;
         bool SetTouch(uint64_t id, srup_app::TouchStatePtr touch);
@@ -534,7 +546,7 @@ namespace winrt::SRUpscale::implementation
         {
             return (!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted) || TouchWaits(w);
         }
-        static bool TouchWaits(ItemWork const& w) { return !srup_app::SameTouch(w.touch, w.touched) || w.strength != w.strengthIn; }
+        static bool TouchWaits(ItemWork const& w) { return !srup_app::SameTouch(w.touch, w.touched) || w.strength != w.strengthIn || w.strokesId != w.strokesIn; }
         static bool JobWaits(ItemWork const& w) { return w.job && (InputWaits(w) || !FirstJob(w)->PlanStands()); }
         // For nothing but another touch-up: its picture is much the same.
         static bool OnlyTouchWaits(ItemWork const& w)
@@ -869,9 +881,20 @@ namespace winrt::SRUpscale::implementation
             bool known = false;
             srup_app::TouchStatePtr last;  // of the last result: written, also by Save as, or finished and not saved
             srup_app::TouchStatePtr saved; // of the one that the row points to (QueueItem::outputPath)
+            srup_app::Engine::Fields answer; // the colors that the model gave for the strokes of `saved` (StrokeAnswer), and for what it was asked
+            std::string answerKey;
         };
+        struct TouchWritten // what is in a result that is being written
+        {
+            srup_app::TouchStatePtr touch;
+            srup_app::Engine::Fields answer;
+            std::string answerKey;
+        };
+        void KeepAnswer(uint64_t id, TouchResult& result, srup_app::Engine::Fields answer, std::string key);
+        void TakeAnswer(uint64_t id, ItemWork& w);
+        std::vector<uint64_t> m_answersKept; // the photos with a TouchResult::answer, the newest last
         std::unordered_map<uint64_t, TouchResult> m_touchResults;
-        std::unordered_map<uint64_t, srup_app::TouchStatePtr> m_touchWriting; // of the results being written, by the number of the write
+        std::unordered_map<uint64_t, TouchWritten> m_touchWriting; // by the number of the write
         bool TouchToRun(srup_app::QueueItem const& item) const;
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.
         std::shared_ptr<srup_app::TileStore> m_undoTiles = std::make_shared<srup_app::TileStore>();
@@ -945,13 +968,13 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
-        void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::TouchDrawn const& drawn);
+        void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);
         struct LayersWish
         {
             std::shared_future<srup_app::TouchDrawn> drawn;
             std::shared_ptr<void const> held; // let go: whoever asked does not wait any more
         };
-        LayersWish LayersFor(uint64_t id, srup_app::TouchStatePtr const& touch);
+        LayersWish LayersFor(uint64_t id, srup_app::TouchStatePtr const& touch, srup_app::Engine::Fields const& answer);
         void ShowTouch();
         srup_app::TouchPlace LivePlace() const;
         void BeginStroke(srup_app::ViewPoint at);
@@ -968,11 +991,13 @@ namespace winrt::SRUpscale::implementation
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
         std::unique_ptr<srup_app::SerialWorker> m_layersWorker;
-        std::shared_ptr<srup_app::TouchLayers> m_layers = std::make_shared<srup_app::TouchLayers>(); // of that thread
+        std::shared_ptr<srup_app::StrokeLayers> m_layers = std::make_shared<srup_app::StrokeLayers>(); // of that thread
         std::shared_ptr<std::atomic<uint64_t>> m_layersNewest = std::make_shared<std::atomic<uint64_t>>(0);
         struct LayersAsked // the last strokes that were to be drawn exactly
         {
             uint64_t item = 0, number = 0, strokes = 0, local = 0;
+            bool asked = false;              // the model gives their colors, ...
+            srup_app::Engine::Fields answer; // ... and has done so
             srup_app::TouchPlace place;
             std::shared_ptr<std::atomic<bool>> stop;
             std::shared_ptr<std::atomic<int32_t>> wanted; // so many wait for them: they are not left out for newer ones

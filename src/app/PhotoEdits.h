@@ -28,7 +28,8 @@ namespace srup_app
         double strength = 1;                        // Recolor strength, for those colors: laid on here only with Warmth or Tint
         TouchStatePtr touch;                        // the touch-up; needs `light`
         std::shared_ptr<PhotoLight> light;
-        std::shared_future<TouchDrawn> drawn; // its strokes and fills, which another thread draws already; not valid, or another place's in the end: drawn here
+        std::shared_ptr<AdapterFields const> strokes; // the colors that the model gave for its strokes and fills; none: they are laid on as they are
+        std::shared_future<TouchDrawn> drawn; // all that is laid on, which another thread draws already; not valid, or another place's in the end: drawn here
         bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || touch; }
     };
 

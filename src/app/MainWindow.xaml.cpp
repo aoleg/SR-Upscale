@@ -482,6 +482,7 @@ namespace winrt::SRUpscale::implementation
         ToolTipService::SetToolTip(ToneRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
+        UpdateTouchUi(); // whether the model takes the color of strokes depends on the same things
     }
 
     void MainWindow::OnToneToggled(IInspectable const&, RoutedEventArgs const&)
@@ -514,6 +515,7 @@ namespace winrt::SRUpscale::implementation
                 if (a) wanted.push_back(a->path);
         if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
         if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
+        if (Adapters::Entry const* const strokes = StrokeSignal()) wanted.push_back(strokes->path); // at every stroke
         if (m_engine) m_engine->KeepAdapters(std::move(wanted));
         if (auto w = m_work.find(m_current); w != m_work.end())
         {
