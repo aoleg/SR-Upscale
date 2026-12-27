@@ -1,5 +1,7 @@
 #include "Compose.h"
 
+#include "RedrawLayer.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -39,6 +41,36 @@ namespace srup_app
             o.coverage = coverage;
             o.coverage_stride = coverage ? size_t(region.width) : 0;
             return job.Blend(o, cancel);
+        }
+
+        // The upscale with what has been redrawn of it, before any operation.
+        EngineError ModelInto(EngineJob const& job, PostOptions const& post, srup_rect region, srup_blend_mode mode, srup_pixel_format format, void* pixels,
+                              size_t stride, uint8_t* coverage, srup_cancel* cancel)
+        {
+            EngineError e = BlendInto(job, region, mode, SRUP_LAYER_MODEL, format, pixels, stride, coverage, cancel);
+            if (!e.Ok() || !post.redrawn) return e;
+            RedrawLayer const& redrawn = *post.redrawn;
+            if (format == SRUP_FORMAT_RGB_F32) return redrawn.LayOnto(job, region, static_cast<float*>(pixels), stride / sizeof(float), cancel);
+            // Bytes: only the pixels that it changes are worked out in float and written again; all others stay the engine's own.
+            size_t const each = format == SRUP_FORMAT_BGRA8 ? 4 : 3;
+            size_t const red = format == SRUP_FORMAT_BGRA8 ? 2 : 0;
+            for (srup_rect const& r : redrawn.In(job, region))
+            {
+                size_t const row = size_t(r.width) * 3;
+                std::vector<float> normal(row * r.height);
+                e = BlendInto(job, r, mode, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, normal.data(), row * sizeof(float), nullptr, cancel);
+                if (!e.Ok()) return e;
+                std::vector<float> laid = normal;
+                if (e = redrawn.LayOnto(job, r, laid.data(), row, cancel); !e.Ok()) return e;
+                for (int32_t y = 0; y < r.height; ++y)
+                {
+                    float const *a = normal.data() + size_t(y) * row, *b = laid.data() + size_t(y) * row;
+                    uint8_t* d = static_cast<uint8_t*>(pixels) + size_t(r.y - region.y + y) * stride + size_t(r.x - region.x) * each;
+                    for (int32_t x = 0; x < r.width; ++x, a += 3, b += 3, d += each)
+                        if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) d[red] = ToByte(b[0]), d[1] = ToByte(b[1]), d[2 - red] = ToByte(b[2]);
+                }
+            }
+            return e;
         }
 
         // The second pass of 16x: a pixel of the original is four times as wide there as at 4x, and so must be the Wavelet color
@@ -122,8 +154,8 @@ namespace srup_app
             std::vector<uint8_t> coverage(n, 0);
             if (post.IsIdentity())
             {
-                EngineError e = BlendInto(job, region, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_BGRA8, bgra.data(), size_t(region.width) * 4,
-                                          coverage.data(), cancel);
+                EngineError e = ModelInto(job, post, region, SRUP_BLEND_PARTIAL, SRUP_FORMAT_BGRA8, bgra.data(), size_t(region.width) * 4, coverage.data(),
+                                          cancel);
                 if (!e.Ok()) return e;
             }
             else
@@ -136,7 +168,7 @@ namespace srup_app
                 model.h = bicubic.h = area.height;
                 model.px.assign(an * 3, 0.0f);
                 std::vector<uint8_t> areaCoverage(an, 0);
-                EngineError e = BlendInto(job, area, SRUP_BLEND_PARTIAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12,
+                EngineError e = ModelInto(job, post, area, SRUP_BLEND_PARTIAL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12,
                                           areaCoverage.data(), cancel);
                 if (!e.Ok()) return e;
                 FillUncovered(model, areaCoverage);
@@ -430,7 +462,7 @@ namespace srup_app
             colors.skin = {};
             ApplyColorStep(colors, photo.px.data(), photo.w, photo.h, all);
             skin.skin = color.skin;
-            if (t.tones.After() || !t.actions.empty())
+            if (t.tones.After() || t.HasLayers())
             {
                 TouchedPicture made; // (Recolor strength is in the colors already)
                 if (!ApplyTouchColors(api, t, at, nullptr, 1, photo, made, touch.stop).Ok()) return false;
@@ -559,8 +591,8 @@ namespace srup_app
                 model.w = bicubic.w = area.width;
                 model.h = bicubic.h = area.height;
                 model.px.assign(size_t(area.width) * area.height * 3, 0.0f);
-                EngineError e = BlendInto(job, area, SRUP_BLEND_FINAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12, nullptr,
-                                          cancel);
+                EngineError e =
+                    ModelInto(job, post, area, SRUP_BLEND_FINAL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12, nullptr, cancel);
                 if (!e.Ok()) return e;
                 if (post.NeedsBicubic())
                 {
@@ -693,7 +725,7 @@ namespace srup_app
         size_t const rowBytes = size_t(g.output_width) * 3;
         rgb.assign(rowBytes * g.output_height, 0);
         srup_rect const whole{0, 0, g.output_width, g.output_height};
-        if (post.IsIdentity()) return BlendInto(job, whole, SRUP_BLEND_FINAL, SRUP_LAYER_MODEL, SRUP_FORMAT_RGB8, rgb.data(), rowBytes, nullptr, cancel);
+        if (post.IsIdentity()) return ModelInto(job, post, whole, SRUP_BLEND_FINAL, SRUP_FORMAT_RGB8, rgb.data(), rowBytes, nullptr, cancel);
         return ComposeBands(
             job, post,
             [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {

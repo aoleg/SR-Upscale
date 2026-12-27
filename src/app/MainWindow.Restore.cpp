@@ -261,6 +261,9 @@ namespace winrt::SRUpscale::implementation
         else if (s.options.recolorStrength != before.recolorStrength)
             strengthNote = std::wstring(StrF(L"MsgRecolorStrength", {std::to_wstring(s.options.recolorStrength)}));
 
+        // A picture without rebuilt faces is made again without them. That holds for the next photos too, so it is said.
+        std::wstring const facesNote = before.smallFaces && !s.options.smallFaces ? std::wstring(Str(L"MsgSmallFacesOff")) : std::wstring();
+
         // The model: the same file by fingerprint, else one of the same name and precision.
         int32_t match = -1;
         for (size_t i = 0; i < m_catalog.transformers.size() && match < 0; ++i)
@@ -341,7 +344,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring const name = FileNameOnly(d.path);
-        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + touchNote + tilingNote + vaeNote + strengthNote + modelNote + methodNote + colorNote + colorOther + toneNote + toneOther + engineNote;
+        std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultRestoredAlone" : L"MsgResultRestored", {name})) + touchNote + tilingNote + vaeNote + strengthNote + facesNote + modelNote + methodNote + colorNote + colorOther + toneNote + toneOther + engineNote;
         std::vector<std::pair<hstring, std::function<void()>>> actions = {{Str(L"UndoButton"), [this] { UndoRestore(); }},
                                                                           {Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }}};
         if (colorFile && !DownloadState(*colorFile))

@@ -140,6 +140,7 @@
     X(srup_touch_position_destroy)                                                                                     \
     X(srup_touch_move_options_init)                                                                                    \
     X(srup_touch_move)                                                                                                 \
+    X(srup_touch_move_numbers)                                                                                         \
     X(srup_touch_tones_init)                                                                                           \
     X(srup_touch_tones_apply)                                                                                          \
     X(srup_touch_colors_init)                                                                                          \
@@ -157,7 +158,10 @@
     X(srup_selection_prepare)                                                                                          \
     X(srup_selection_photo_destroy)                                                                                    \
     X(srup_selection_init)                                                                                             \
-    X(srup_selection_click)
+    X(srup_selection_click)                                                                                            \
+    X(srup_sky_model_load)                                                                                             \
+    X(srup_sky_model_destroy)                                                                                          \
+    X(srup_sky_find)
 
 namespace srup_app
 {

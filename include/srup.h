@@ -48,8 +48,9 @@ extern "C" {
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints), and what their sliders do as they
-                                 move (srup_touch_position_create, srup_touch_move);
-                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click);
+                                 move (srup_touch_position_create, srup_touch_move), also with a shader (srup_touch_move_numbers);
+                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click), and its sky
+                                 (srup_sky_model_load, srup_sky_find);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
@@ -1200,7 +1201,8 @@ SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* 
    One position: the tones and, of `colors`, saturation, vibrance, warmth and tint, which has no color and no light then. x, y, full_width and
    full_height do not count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0, and some 50 once in a process
    for saturation or vibrance. rough: 1: for a frame that the next one replaces: how light it is around a place may then be less exact, in 1 to 2
-   milliseconds; else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
+   milliseconds; 2: how light it is around a place is found when the first srup_touch_move asks for it: for srup_touch_move_numbers; 3: both;
+   else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
 typedef struct srup_touch_position srup_touch_position;
 SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors, int32_t rough,
                                                 srup_touch_position** out);
@@ -1221,6 +1223,34 @@ SRUP_API void srup_touch_move_options_init(srup_touch_move_options* o); /* the w
    is cut to 0..1. All of it on the calling thread. */
 SRUP_API srup_status srup_touch_move(const srup_touch_position* was, const srup_touch_position* now, const srup_touch_move_options* o,
                                      float* linear, int32_t width, int32_t height);
+
+/* For a viewer that moves the sliders on the graphics card, with a shader of its own: the numbers that srup_touch_move goes by. The arithmetic is
+   that of src/engine/touch_lanes.inl; the app's shader is src/app/shaders/Move.hlsli. */
+typedef struct srup_touch_plane {
+    const float* light;     /* how light the photo measured is, L* before any slider: means over squares of it, width * height, no gaps. NULL: highlights
+                               and shadows are 0, and nobody asks how light it is around a place */
+    int32_t width, height;
+    int32_t radius;         /* so many of them to each side go into a mean: over 2 * radius + 1, fewer at the edges */
+    int32_t reserved;
+    double across, down;    /* so many of them the photo is wide and high: the last ones may be parts of one */
+} srup_touch_plane;
+typedef struct srup_touch_numbers {
+    uint32_t size;
+    float was[24], now[24]; /* of a position: 0 the curve's power, 1 contrast, 2 with levels, 3 the curve changes something; 4 the levels' low, 5 middle and
+                               6 high L*, 7 the slope at the low one; 8 to 10 where these go, 11 the slope at the middle and 12 at the high one; 13 the
+                               stops of highlights, 14 of shadows, 15 one of the two is not 0; 16 what is added to a* and 17 to b*; 20 the gain of all
+                               colors, 21 more for pale ones, 22 less for strong ones; the others 0 */
+    float steps[8];         /* 1 or 0: 0 laid, 1 the tones are others, 2 a* and b* are taken away, 3 added, 4 colors made weaker, 5 stronger, 6 these two are not
+                               the same: else they are left out, but where a picture without sliders is given; 7: 0 */
+    int32_t back_count;
+    const float* back;      /* the way back along the curve of `was`, back_count times 4: the light there was, how much more at the next, how much farther
+                               apart two pixels were, how much more at the next; at place i for the light that is now (i / 1024)^2. NULL: there is no curve */
+    const float* gamut;     /* the strongest color there is, gamut_height rows from L* 0 to 100, gamut_width hues once around; NULL: not needed */
+    int32_t gamut_width, gamut_height;
+    srup_touch_plane was_plane, now_plane;
+} srup_touch_numbers;
+/* was, now, laid: as in srup_touch_move. The pointers are good for as long as both positions are there; gamut always. */
+SRUP_API srup_status srup_touch_move_numbers(const srup_touch_position* was, const srup_touch_position* now, int32_t laid, srup_touch_numbers* out);
 
 /* ---- skin tones -------------------------------------------------------------------------------------------------- */
 /* Skin that is too strong in colour, made calmer in a finished picture (API version 11). A small network finds the skin once
@@ -1333,6 +1363,18 @@ SRUP_API void srup_selection_init(srup_selection* s);
    further from 0 is surer. Between the middles of the cells the maps are to be interpolated. */
 SRUP_API srup_status srup_selection_click(srup_selection_model* m, const srup_selection_photo* photo, float x, float y,
                                           srup_selection* out, float* maps, size_t count);
+
+/* The sky of a photo (API version 13), for what a click on it does not find: a small network of its own. A CUDA device; 5 MB of
+   weights there, and about 160 MB of working memory only during a call, some hundredths of a second. */
+typedef struct srup_sky_model srup_sky_model;
+
+/* As srup_selection_model_load; metadata srup.kind "sky", 2 MB. */
+SRUP_API srup_status srup_sky_model_load(const wchar_t* path, int32_t device, srup_sky_model** out);
+SRUP_API void srup_sky_model_destroy(srup_sky_model* m);
+/* rgb and stride: as in srup_selection_prepare, with the colors that the photo has. map: SRUP_SELECTION_SIDE x SRUP_SELECTION_SIDE
+   values (count: all of them) like those of srup_selection_click: above 0 is sky. One call at a time per model. */
+SRUP_API srup_status srup_sky_find(srup_sky_model* m, const uint8_t* rgb, int32_t width, int32_t height, int64_t stride, float* map,
+                                   size_t count);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

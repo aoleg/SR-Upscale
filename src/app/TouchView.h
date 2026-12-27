@@ -57,9 +57,10 @@ namespace srup_app
         Eraser,
         Dodge,
         Burn,
-        Pick, // the eyedropper
+        Redraw, // "Restore" on its button: what is painted over is drawn once more, larger (Redraw.h)
+        Pick,   // the eyedropper
     };
-    constexpr bool Draws(ViewTool t) { return t == ViewTool::Brush || t == ViewTool::Eraser || t == ViewTool::Dodge || t == ViewTool::Burn; }
+    constexpr bool Draws(ViewTool t) { return t == ViewTool::Brush || t == ViewTool::Eraser || t == ViewTool::Dodge || t == ViewTool::Burn || t == ViewTool::Redraw; }
     constexpr bool TakesColor(ViewTool t) { return t == ViewTool::Brush || t == ViewTool::Fill; }
 
     struct PointerNow

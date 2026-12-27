@@ -70,6 +70,9 @@ add_library(srup_engine STATIC
     api_selection.cpp
     selection_net.cpp
     selection_net_kernels.cu
+    api_sky.cpp
+    sky_net.cpp
+    sky_net_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp

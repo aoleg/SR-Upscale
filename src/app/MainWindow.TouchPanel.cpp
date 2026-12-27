@@ -42,7 +42,7 @@ namespace winrt::SRUpscale::implementation
             w.SettleMoving();
             w.EditTouch({});
         }
-        void TouchOriginalShown(bool on) override { w.RepaintTouch(w.m_touchShow.Original(on)); }
+        void TouchOriginalShown(bool on) override { w.RepaintTouch(w.m_touchShow.Original(on)), w.RepaintTouch(w.m_veil.Original(on)); }
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }

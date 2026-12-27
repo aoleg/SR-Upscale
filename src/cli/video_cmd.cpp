@@ -145,6 +145,7 @@ int cmd_video(const std::vector<std::string>& args) {
         else if (k == "--bicubic") a.bicubic = true;
         else if (k == "--rewrite") a.rewrite = true;
         else if (k == "--quiet") a.quiet = true;
+        else if (k == "--small-faces") return usage_error("--small-faces is for photos, not for videos");
         else if (k.rfind("--", 0) == 0) return usage_error("unknown option " + k + " for video");
         else pos.push_back(k);
     }

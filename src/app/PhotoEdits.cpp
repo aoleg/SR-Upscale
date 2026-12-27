@@ -126,7 +126,7 @@ namespace srup_app
         };
         EngineImage const drawn = edits.paint ? edits.paint->drawn : nullptr;
         TouchUp const* const touch = edits.touch ? &edits.touch->touch : nullptr;
-        bool const after = touch && (touch->tones.After() || !touch->actions.empty()); // steps that follow the pass
+        bool const after = touch && (touch->tones.After() || touch->HasLayers()); // steps that follow the pass
         std::shared_ptr<srup_touch_measure const> light;
         if (touch && touch->tones.Before() && !drawn) // before the photo's own buffer is there: it takes one of its own
         {
@@ -134,7 +134,7 @@ namespace srup_app
             if (stopped()) return {};
         }
         TouchDrawn strokes;
-        if (after && !touch->actions.empty()) // before that buffer too: jobs that wait hold no pixels
+        if (after && touch->HasLayers()) // before that buffer too: jobs that wait hold no pixels
         {
             strokes = WaitFor(edits.drawn, stop);
             if (TouchPlace const place = PlaceOf(api, from); edits.strokes && !stopped() && !(strokes.Place() == place))
@@ -171,7 +171,7 @@ namespace srup_app
     {
         error = {};
         if (touched) *touched = {};
-        bool const after = edits.touch && (edits.touch->touch.tones.After() || !edits.touch->touch.actions.empty());
+        bool const after = edits.touch && (edits.touch->touch.tones.After() || edits.touch->touch.HasLayers());
         if (edits.paint && edits.paint->drawn && !after) return edits.paint->drawn;
         if (!edits.Any()) return from.input;
         // Strokes and fills alone: all beside them stays the input's own bytes, so that the tiles there need not be made again. Rounded from the

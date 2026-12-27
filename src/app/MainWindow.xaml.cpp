@@ -220,6 +220,7 @@ namespace winrt::SRUpscale::implementation
         ColorRestoreCombo().SelectedIndex(o.colorRestore == ColorRestoreMode::Auto ? 0 : o.colorRestore == ColorRestoreMode::Always ? 1 : 2);
         ColorInputCombo().SelectedIndex(static_cast<int32_t>(o.colorInput));
         SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
+        UpdateSmallFacesUi();
         ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
         ResizeWidthBox().Value(o.resize.width);
         ResizeHeightBox().Value(o.resize.height);
@@ -483,7 +484,8 @@ namespace winrt::SRUpscale::implementation
         ToolTipService::SetToolTip(ToneRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
-        UpdateTouchUi(); // whether the model takes the color of strokes depends on the same things
+        UpdateSmallFacesUi(); // these two depend on the same things
+        UpdateTouchUi();
     }
 
     void MainWindow::OnToneToggled(IInspectable const&, RoutedEventArgs const&)
@@ -517,6 +519,11 @@ namespace winrt::SRUpscale::implementation
         if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
         if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
         if (Adapters::Entry const* const strokes = StrokeSignal()) wanted.push_back(strokes->path); // at every stroke
+        if (TouchStatePtr const touch = TouchOf(m_current); touch && touch->key.redraw && BlurrySignal() &&
+                                                            std::any_of(touch->touch.actions.begin(), touch->touch.actions.end(), [](TouchActionPtr const& a) {
+                                                                return a->tool == TouchTool::Redraw && a->method == RedrawMethod::Blurred;
+                                                            }))
+            wanted.push_back(BlurrySignal()->path);
         if (m_engine) m_engine->KeepAdapters(std::move(wanted));
         if (auto w = m_work.find(m_current); w != m_work.end())
         {

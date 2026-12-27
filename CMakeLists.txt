@@ -64,10 +64,11 @@ if(SRUP_RELEASE_DIR)
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/cublasLt64_${CUDAToolkit_VERSION_MAJOR}.dll"
         # the engine DLL used to sit at the top level; now it is in res\ only
         COMMAND ${CMAKE_COMMAND} -E rm -f "${SRUP_RELEASE_DIR}/srupengine.dll"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res/color" "${SRUP_RELEASE_DIR}/res/skin"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SRUP_RELEASE_DIR}/res/color" "${SRUP_RELEASE_DIR}/res/skin" "${SRUP_RELEASE_DIR}/res/faces"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupengine>" "${SRUP_RELEASE_DIR}/res"
         COMMAND ${CMAKE_COMMAND} -E ${SRUP_COLOR_COPY} "${SRUP_RELEASE_DIR}/res/color"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/assets/skin/skin-1.safetensors" "${SRUP_RELEASE_DIR}/res/skin" # finds skin, for Skin tones
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/assets/faces/faces-1.safetensors" "${SRUP_RELEASE_DIR}/res/faces" # finds faces, for Rebuild small faces
         ${SRUP_COLORIZE_COPY}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:srupscale>"
                 "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${CMAKE_SOURCE_DIR}/README.md"

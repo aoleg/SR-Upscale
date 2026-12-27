@@ -373,7 +373,7 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::ColoringWaited() const
     {
-        return std::any_of(m_colorings.begin(), m_colorings.end(), [](auto const& c) { return !c->waiters.empty(); });
+        return RedrawWaited(0) || std::any_of(m_colorings.begin(), m_colorings.end(), [](auto const& c) { return !c->waiters.empty(); });
     }
 
     // Colours the finished upscale of `id` with the selected adapter; `then` (if set) runs on the UI thread at its end.
@@ -899,8 +899,16 @@ namespace winrt::SRUpscale::implementation
         UpdateColoringUi();
     }
 
-    void MainWindow::StopColoring() { StopColoring([](ColorRun const&) { return true; }); }
-    void MainWindow::StopColoringOf(uint64_t id) { StopColoring([id](ColorRun const& c) { return c.item == id; }); }
+    void MainWindow::StopColoring()
+    {
+        StopColoring([](ColorRun const&) { return true; });
+        StopRedraw(0);
+    }
+    void MainWindow::StopColoringOf(uint64_t id)
+    {
+        StopColoring([id](ColorRun const& c) { return c.item == id; });
+        StopRedraw(id);
+    }
 
     // Cancel outside a run: the colour steps stop, and do not start again by themselves.
     void MainWindow::CancelColoring()
@@ -911,6 +919,7 @@ namespace winrt::SRUpscale::implementation
                 if (c->pass) it->second.passDeclined.insert(c->key);
                 else it->second.colorDeclined = c->key;
             }
+        if (RedrawWaited(0)) m_previewHeld = PreviewView(); // or the preview would go on with it
         StopColoring();
         SyncAfter(); // what the picture shown had of them goes
         if (!m_running && !m_videoRunning) RunStatusText().Text(Str(L"RunStatusCancelled"));
@@ -1195,7 +1204,7 @@ namespace winrt::SRUpscale::implementation
     // adapters' steps (and the model's load, if it is not loaded). Not Ok: cancelled, or why there are none.
     void MainWindow::WithColors(uint64_t id, std::function<void(EngineError const&)> then)
     {
-        if (!NeedsPass(id) && !NeedsColoring(id))
+        if (!NeedsPass(id) && !NeedsColoring(id) && !RedrawLacks(id))
         {
             then({});
             return;
@@ -1206,7 +1215,8 @@ namespace winrt::SRUpscale::implementation
         };
         auto step = [this, id, again] {
             if (NeedsPass(id)) StartPasses(id, again);
-            else StartColoring(id, again);
+            else if (NeedsColoring(id)) StartColoring(id, again);
+            else WithRedraw(id, again); // the strokes of the Restore brush, and the small faces
         };
         if (m_modelState == ModelState::Loaded && SamePath(m_loadedModel, Ctx().settings.model))
         {
@@ -1215,7 +1225,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (!m_running) RunStatusText().Text(Str(L"RunStatusLoading"));
         LoadSelectedModel([this, id, then, step](bool ok) {
-            if (ok && (NeedsPass(id) || NeedsColoring(id)))
+            if (ok && (NeedsPass(id) || NeedsColoring(id) || RedrawLacks(id)))
             {
                 step();
                 return;

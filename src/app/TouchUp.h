@@ -32,6 +32,13 @@ namespace srup_app
         Dodge = 3,
         Burn = 4,
         Fill = 5,
+        Redraw = 6, // the Restore brush: what lies under it is drawn once more, larger (Redraw.h). It leaves the photo and its layers alone
+    };
+    enum class RedrawMethod : uint8_t // of a Redraw stroke; the numbers are in saved pictures
+    {
+        Faithful = 1, // enlarged 2x plainly, then upscaled 4x: the closest to the photo; keeps glasses and mustaches
+        Clean = 2,    // upscaled 4x, halved, upscaled 4x again: the clearest eyes and skin; it draws the first pass's mistakes well
+        Blurred = 3,  // drawn anew by the signal for blurry prints, then upscaled 4x; only its lightness is used
     };
 
     struct TouchPoint // in quarters of a pixel of the original photo: 0, 0 is the outer corner of its first pixel
@@ -60,10 +67,11 @@ namespace srup_app
     {
         TouchTool tool = TouchTool::Brush;
         int16_t a = 0, b = 0;   // Brush, Fill: a* and b* in hundredths, -12800..12800
-        uint8_t strength = 100; // 0..100; the Eraser's is always 100
+        uint8_t strength = 100; // 0..100; the Eraser's and that of Redraw are always 100
         uint8_t feather = 50;   // 0..100; not of a Fill
         int32_t radius = 0;     // in 1/64 pixel of the original photo, at least 1; not of a Fill
         uint8_t area = 1;       // Fill: 0 small, 1 medium, 2 large
+        RedrawMethod method = RedrawMethod::Faithful; // Redraw
         std::shared_ptr<std::vector<TouchPoint> const> points; // of the stroke, at least one; of a Fill the click alone
         std::shared_ptr<FillMap const> map;                    // Fill
         uint32_t group = 0;                                    // Brush, Fill: see GroupFor. In no hash, no comparison and no record
@@ -86,16 +94,19 @@ namespace srup_app
         ToneSliders tones;
         std::vector<TouchActionPtr> actions; // those in force, the oldest first; none is nullptr
         bool Empty() const;                  // nothing to do on the photo
+        bool HasLayers() const;              // any action that is drawn on the photo's layers: all but Redraw
         bool operator==(TouchUp const& o) const;
     };
 
-    // Its fingerprint in three parts: `tones`, which a coloring pass sees; `colors`, Saturation, Vibrance, Warmth and Tint, which come after
-    // the pass but are of the whole photo; and `local`, the actions. A part without anything in it is 0.
+    // Its fingerprint in four parts: `tones`, which a coloring pass sees; `colors`, Saturation, Vibrance, Warmth and Tint, which come after
+    // the pass but are of the whole photo; `local`, the actions but those of Redraw; and `redraw`, those, with each Eraser after the first of them.
+    // A part without anything in it is 0.
     struct TouchKey
     {
-        uint64_t tones = 0, colors = 0, local = 0;
+        uint64_t tones = 0, colors = 0, local = 0, redraw = 0;
         bool operator==(TouchKey const&) const = default;
-        std::wstring Text() const;
+        std::wstring Text() const;                                      // (without Redraw the one it had before there was any)
+        TouchKey OfPhoto() const { return {tones, colors, local, 0}; } // what the photo is like before its upscale
     };
     TouchKey KeyOf(TouchUp const& touch);
 
@@ -120,7 +131,7 @@ namespace srup_app
         bool operator==(PixelRect const&) const = default;
     };
 
-    // The actions, drawn: a color with its weight, and an exposure in stops, for each pixel of the job's input. Kept in blocks, only where
+    // The actions but those of Redraw, drawn: a color with its weight, and an exposure in stops, for each pixel of the job's input. Kept in blocks, only where
     // something is. This is how they were at one moment: it never changes, a copy costs nothing, and several threads may read it while the
     // user draws on. Blocks that are still the same are not kept twice.
     class TouchDrawn

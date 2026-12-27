@@ -55,6 +55,10 @@ private:
 // The photo as the network sees it: `side` x `side` pixels, interleaved RGB; for gray first lightness as in PIL's convert("L"). The
 // bytes are those of PIL's resize with Image.BILINEAR: a triangle as wide as the reduction, first along the rows, then along the
 // columns, rounded to 8 bits after each. (PIL 13 begins with the columns where a photo is much higher than wide: 1 of 255 at most.)
-std::vector<uint8_t> selection_copy(const uint8_t* rgb, int width, int height, size_t stride, bool gray, int side = 1024);
+// The sky model (sky_net.h) asks for the average of the pixels whose middles a new one covers (Image.BOX), and for Image.BICUBIC. (There
+// the order matters up to 6 of 255.)
+enum class Shrink { Bilinear, Area, Bicubic };
+std::vector<uint8_t> selection_copy(const uint8_t* rgb, int width, int height, size_t stride, bool gray, int side = 1024,
+                                    Shrink how = Shrink::Bilinear);
 
 }  // namespace srup

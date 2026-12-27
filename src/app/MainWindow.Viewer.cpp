@@ -172,7 +172,10 @@ namespace winrt::SRUpscale::implementation
         m_renderer->Moving(moves, m_dragPace.Down());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
-        if (moves) m_dragPace.Took(since(m_moveWaits.value_or(begun)), since(begun), m_renderer->LastStats().paintMs, m_renderer->LastStats().lighter ? 4 : 1);
+        // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
+        auto const& s = m_renderer->LastStats();
+        double const card = 2 * s.onCard > s.painted ? s.cardMs : 0, frame = since(begun) + card;
+        if (moves) m_dragPace.Took(2 * s.onCard > s.painted ? frame : since(m_moveWaits.value_or(begun)), frame, s.paintMs + card, s.lighter ? 4 : 1);
         m_moveWaits.reset();
         TimeMove(MoveTime::Shown);
         if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));

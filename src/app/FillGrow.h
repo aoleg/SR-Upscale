@@ -19,6 +19,9 @@ namespace srup_app
         // Interleaved RGB, packed.
         GrowPhoto(uint8_t const* rgb, int32_t w, int32_t h);
         bool Empty() const { return m_light.empty(); }
+        int32_t Width() const { return m_w; }
+        std::vector<uint8_t> const& Light() const { return m_light; }     // of each pixel, row by row
+        float CellLight(size_t cell) const { return m_cells[cell].mean; } // of a cell of a fill's map
 
     private:
         friend class Growing;

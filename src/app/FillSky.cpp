@@ -1,0 +1,92 @@
+#include "FillSky.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace srup_app
+{
+    namespace
+    {
+        constexpr int32_t n = kFillSide;
+        constexpr size_t kAll = size_t(n) * n;
+
+        // The numbers were found on 37 photos with their sky marked by hand, with 63 clicks on the sky and 197 on other things.
+        constexpr float kMostly = 0.5f;  // more of the medium area is sky than this: the click is on the sky
+        constexpr float kPartly = 0.2f;  // so much is enough when the click itself is on the model's sky,
+        constexpr int32_t kAround = 2;   // most of the cells this far around it
+
+        // Darker than the middle of the model's sky by this much (lightness is 0..255):
+        constexpr float kNoSky = 35;     // a cell that only the network has is no sky. Else one twig in its area brings the whole tree
+        constexpr float kTree = 75;      // the place of the click is a tree (trunks: 98 and more; between twigs and on a thin one: 46 at most)
+        constexpr float kPlace = 0.003f; // it is a disc with this radius, in parts of the photo's longer side,
+        constexpr float kLightest = 0.9f; // as light as its lightest tenth: beside a thin twig there is sky
+
+        constexpr float kSureNot = -5; // of the model's values, log(p / (1 - p)): below 1 % sky. Between branches it is seldom so sure
+
+        float Quantile(std::vector<float>& v, float part)
+        {
+            auto const at = v.begin() + ptrdiff_t(part * float(v.size() - 1));
+            std::nth_element(v.begin(), at, v.end());
+            return *at;
+        }
+
+        float LightOfPlace(GrowPhoto const& photo, float x, float y)
+        {
+            int32_t const w = photo.Width(), h = int32_t(photo.Light().size() / size_t(w));
+            int32_t const px = std::clamp(int32_t(x * float(w)), 0, w - 1), py = std::clamp(int32_t(y * float(h)), 0, h - 1);
+            float const radius = std::max(1.0f, kPlace * float(std::max(w, h)));
+            int32_t const r = int32_t(radius);
+            std::vector<float> light;
+            for (int32_t j = std::max(-r, -py); j <= std::min(r, h - 1 - py); ++j)
+                for (int32_t i = std::max(-r, -px); i <= std::min(r, w - 1 - px); ++i)
+                    if (float(i * i + j * j) <= radius * radius) light.push_back(photo.Light()[size_t(py + j) * w + px + i]);
+            return Quantile(light, kLightest);
+        }
+    }
+
+    bool JoinSky(float* areas, float const* sky, GrowPhoto const& photo, float x, float y)
+    {
+        if (photo.Empty()) return false;
+        float const* const medium = areas + kAll;
+        size_t inside = 0, both = 0;
+        std::vector<float> light; // of the model's sky
+        for (size_t i = 0; i < kAll; ++i)
+        {
+            inside += medium[i] > 0;
+            both += medium[i] > 0 && sky[i] > 0;
+            if (sky[i] > 0) light.push_back(photo.CellLight(i));
+        }
+        if (light.empty()) return false;
+        int32_t const cx = std::clamp(int32_t(x * n), 0, n - 1), cy = std::clamp(int32_t(y * n), 0, n - 1);
+        int32_t near = 0, of = 0;
+        for (int32_t j = std::max(cy - kAround, 0); j <= std::min(cy + kAround, n - 1); ++j)
+            for (int32_t i = std::max(cx - kAround, 0); i <= std::min(cx + kAround, n - 1); ++i) near += sky[size_t(j) * n + i] > 0, ++of;
+        float const part = inside ? float(both) / float(inside) : 0;
+        if (part <= kMostly && (2 * near <= of || part <= kPartly)) return false;
+
+        float const middle = Quantile(light, 0.5f);
+        if (LightOfPlace(photo, x, y) < middle - kTree) return false;
+        for (size_t area = 1; area < 3; ++area)
+            for (size_t i = 0; i < kAll; ++i)
+            {
+                float& v = areas[area * kAll + i];
+                if (v > 0 && !(sky[i] > 0) && photo.CellLight(i) < middle - kNoSky) v = -v;
+                v = std::max(v, sky[i]);
+            }
+        return true;
+    }
+
+    void GrowJoined(std::shared_ptr<FillMap const>* areas, size_t count, GrowPhoto const& photo, float const* sky)
+    {
+        std::vector<std::shared_ptr<FillMap const>> const before(areas, areas + count);
+        GrowAreas(areas, count, photo);
+        for (size_t area = 0; area < count; ++area)
+        {
+            if (!before[area] || areas[area] == before[area]) continue;
+            auto map = std::make_shared<FillMap>(*areas[area]);
+            for (size_t i = 0; i < kAll; ++i)
+                if (sky[i] < kSureNot) (*map)[i] = (*before[area])[i];
+            areas[area] = std::move(map);
+        }
+    }
+}

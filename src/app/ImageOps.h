@@ -158,6 +158,7 @@ namespace srup_app
     // Film grain, the same way.
     void ApplyGrain(ColorStep const& color, float* rgb, int32_t width, int32_t height, ImagePlace const& place);
 
+    class RedrawLayer;
     struct PostOptions
     {
         double fidelity = 0;   // 0..1: 0 the upscaled image only, 1 the original enlarged
@@ -170,6 +171,8 @@ namespace srup_app
         bool waveletLightness = false;
         ColorStats stats;      // for AdaIN
         ColorStep color;       // Recover tones and Restore colors; per picture, so PostOptionsFrom leaves it off
+        // What has been redrawn of the upscale (RedrawLayer.h), which lies on it before all these: Compose.h's, not one of these operations.
+        std::shared_ptr<RedrawLayer const> redrawn;
 
         bool IsIdentity() const { return fidelity <= 0 && sharpen <= 0 && colorFix == ColorFix::None && !color.Active(); }
         bool NeedsBicubic() const { return fidelity > 0 || colorFix == ColorFix::Wavelet; }

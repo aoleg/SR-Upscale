@@ -119,6 +119,25 @@ TouchEnd TouchMove::end(const TouchPosition* p) {
     return e;
 }
 
+TouchNumbers TouchMove::numbers() const {
+    TouchNumbers n;
+    const auto end_of = [](const TouchPosition* p, float* to) {
+        to[0] = to[20] = 1;  // the curve's power, and the gain of all colors
+        if (!p) return;
+        const TouchCurve& c = p->curve_;
+        const auto flag = [](bool b) { return b ? 1.0f : 0.0f; };
+        const float all[24] = {c.power_, c.contrast_, flag(c.levels_), flag(p->curved_), c.lo_, c.mid_, c.hi_, c.at_lo_, c.to_lo_, c.to_mid_, c.to_hi_, c.at_mid_, c.at_hi_,
+                               kHighlights * p->tones_.highlights / 100.0f, kShadows * p->tones_.shadows / 100.0f, flag(p->tones_.local()), p->to_a_, p->to_b_, 0, 0,
+                               p->chroma_.gain, p->chroma_.more, p->chroma_.less, 0};
+        std::copy(std::begin(all), std::end(all), to);
+    };
+    end_of(was_, n.was), end_of(now_, n.now);
+    const bool steps[] = {laid_, tones_, undo_, lay_, was_ && was_->scaled_, now_ && now_->scaled_, scales_};
+    for (int i = 0; i < 7; ++i) n.steps[i] = steps[i] ? 1.0f : 0.0f;
+    if (was_ && was_->curved_) n.back = was_->back_.data(), n.back_count = static_cast<int>(was_->back_.size());
+    return n;
+}
+
 bool TouchMove::eight() {
     static const bool can = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != 0;
     return can;
