@@ -1,4 +1,5 @@
 #include "ImageDecode.h"
+#include "WorkPool.h"
 
 #include <windows.h>
 #include <wincodec.h>
@@ -350,15 +351,11 @@ namespace srup_app
             HostImage next;
             HostImage const& src = pyramid.levels.back();
             if (!next.Allocate((src.w + 1) / 2, (src.h + 1) / 2)) return false;
-            std::vector<std::thread> workers;
             uint32_t const per = (next.h + threads - 1) / threads;
-            for (unsigned t = 0; t < threads; ++t)
-            {
-                uint32_t const y0 = t * per, y1 = std::min(next.h, y0 + per);
-                if (y0 >= y1) break;
-                workers.emplace_back([&src, &next, y0, y1] { Downsample(src, next, y0, y1); });
-            }
-            for (auto& w : workers) w.join();
+            Workers().Run((next.h + per - 1) / per, [&](size_t i) {
+                uint32_t const y0 = uint32_t(i) * per;
+                Downsample(src, next, y0, std::min(next.h, y0 + per));
+            });
             pyramid.levels.push_back(std::move(next));
         }
         return true;

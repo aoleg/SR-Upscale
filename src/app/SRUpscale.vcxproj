@@ -194,6 +194,7 @@
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
     <ClInclude Include="Team.h" />
+    <ClInclude Include="WorkPool.h" />
     <ClInclude Include="DragPace.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />
@@ -225,6 +226,8 @@
     <ClInclude Include="Engine.h" />
     <ClInclude Include="ModelCatalog.h" />
     <ClInclude Include="ImageOps.h" />
+    <ClInclude Include="AfterPicture.h" />
+    <ClInclude Include="FrameTimes.h" />
     <ClInclude Include="Compose.h" />
     <ClInclude Include="TwoPasses.h" />
     <ClInclude Include="TileStore.h" />
@@ -281,6 +284,8 @@
     <ClCompile Include="Engine.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ModelCatalog.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageOps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="AfterPicture.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FrameTimes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Compose.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TwoPasses.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TileStore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
