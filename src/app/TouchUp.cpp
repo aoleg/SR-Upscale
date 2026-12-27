@@ -227,10 +227,24 @@ namespace srup_app
     }
 
     bool TouchUp::Empty() const { return actions.empty() && tones == ToneSliders{}; }
-    bool TouchUp::HasLayers() const
+    namespace
     {
-        return std::any_of(actions.begin(), actions.end(), [](TouchActionPtr const& a) { return OnLayers(a->tool); });
+        // The actions that are drawn on the photo's layers. An Eraser that has only strokes of Redraw before it takes away nothing there: the photo is
+        // the same to all that asks for the layers. (With nothing at all before it, it counts: such a touch-up has had its key since before Redraw.)
+        std::vector<TouchAction const*> LayerActions(std::vector<TouchActionPtr> const& actions)
+        {
+            std::vector<TouchAction const*> out;
+            bool redraw = false;
+            for (TouchActionPtr const& a : actions)
+            {
+                redraw = redraw || a->tool == TouchTool::Redraw;
+                if (OnLayers(a->tool) && !(a->tool == TouchTool::Eraser && redraw && out.empty())) out.push_back(a.get());
+            }
+            return out;
+        }
     }
+
+    bool TouchUp::HasLayers() const { return !LayerActions(actions).empty(); }
     bool TouchUp::operator==(TouchUp const& o) const
     {
         return tones == o.tones && std::equal(actions.begin(), actions.end(), o.actions.begin(), o.actions.end(), Same);
@@ -254,14 +268,12 @@ namespace srup_app
             k.colors = std::max<uint64_t>(Hash(b), 1);
         }
         std::vector<uint8_t> local, redraw;
+        auto const add = [](std::vector<uint8_t>& b, TouchAction const& a) {
+            for (int i = 0; i < 64; i += 8) b.push_back(static_cast<uint8_t>(a.hash >> i));
+        };
+        for (TouchAction const* const a : LayerActions(t.actions)) add(local, *a);
         for (auto const& a : t.actions)
-        {
-            auto const add = [&](std::vector<uint8_t>& b) {
-                for (int i = 0; i < 64; i += 8) b.push_back(static_cast<uint8_t>(a->hash >> i));
-            };
-            if (OnLayers(a->tool)) add(local);
-            if (a->tool == TouchTool::Redraw || (a->tool == TouchTool::Eraser && !redraw.empty())) add(redraw); // the Eraser takes both away
-        }
+            if (a->tool == TouchTool::Redraw || (a->tool == TouchTool::Eraser && !redraw.empty())) add(redraw, *a); // the Eraser takes both away
         if (!local.empty()) k.local = std::max<uint64_t>(Hash(local), 1);
         if (!redraw.empty()) k.redraw = std::max<uint64_t>(Hash(redraw), 1);
         return k;

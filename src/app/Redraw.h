@@ -122,7 +122,8 @@ namespace srup_app
     // `settings`: all that the model's tiles depend on but for the photo (MainWindow::JobKeyBase). `cut` as it is used, after MovedCut.
     RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, bool withPlain, std::wstring const& settings);
 
-    // The drawings of the photos that were worked on: undo, redo and a stroke elsewhere need no graphics card. Thread-safe.
+    // The drawings of the photos that were worked on: undo, redo and a stroke elsewhere need no graphics card. Those that somebody still uses do
+    // not count and do not go: to forget them here would free nothing, and they would have to be drawn again. Thread-safe.
     class RedrawStore
     {
     public:
@@ -154,6 +155,7 @@ namespace srup_app
         TouchActionPtr stroke;
         RedrawMethod method = RedrawMethod::Faithful;
         std::vector<TouchActionPtr> later; // the strokes of the Eraser after it; others are left alone
+        bool off = false; // it cannot be drawn here (Blurred without its signal): no place, and the strokes under it stay
     };
     std::vector<RedrawWish> RedrawWishesOf(std::vector<TouchActionPtr> const& actions); // of a touch-up, in its order
     struct RedrawPlace // what is redrawn and laid back in one piece
@@ -172,7 +174,7 @@ namespace srup_app
     };
     inline constexpr size_t kFoundPlace = SIZE_MAX;
     // In the order of the strokes, the ones first that are to be drawn first. A stroke on another gives way to nobody: the older one keeps what
-    // is left of it. `tooLarge`: the strokes that want too much at once (PartsOf), and have no place here.
+    // is left of it. `tooLarge`: the strokes that want too much at once (PartsOf), and have no place here; those under them stay whole.
     std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge = nullptr);
     // A drawn place, ready for LayBack.h. `normal`: the upscale under the whole of the window, whose rows are `stride` values apart. A drawing that came
     // out soft: the plain tile instead, and at 4x nothing at all, for that is what is there.

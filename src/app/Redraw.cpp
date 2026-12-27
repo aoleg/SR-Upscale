@@ -201,6 +201,7 @@ namespace srup_app
                         line = {down, ((down ? in.y0 : in.x0) + i) * kCell, false};
                     }
                 }
+                if (must && best >= kWorth * double(Area(cut))) Even(cut.h > cut.w, in, rows, columns, first, second, line);
                 if (!divided) return Put(all, lines, out);
                 std::vector<Line> with = lines;
                 with.push_back(line);
@@ -211,6 +212,20 @@ namespace srup_app
             Box All() const { return {0, 0, m_cells.w, m_cells.h}; }
 
         private:
+            // A place with no gap to gain from: in even parts, as few as kRedrawMostCut allows. (By the least area it would lose a strip at its
+            // edge, again and again: many small drawings that meet inside one face.) `in` has something in its first and its last strip.
+            static void Even(bool down, Box const& in, std::vector<Box> const& rows, std::vector<Box> const& columns, Box& first, Box& second, Line& line)
+            {
+                // A part of 60 cells still fits, and each of two that meet goes one cell over the line: n parts are up to 58 n + 2 cells.
+                constexpr int32_t kStep = (kRedrawMostCut - 2 * kRedrawMargin) / kCell - 2;
+                std::vector<Box> const& strips = down ? rows : columns;
+                int32_t const cells = int32_t(strips.size()), n = std::max(2, (cells - 2 + kStep - 1) / kStep), k = n / 2;
+                int32_t const i = std::clamp((2 * cells * k + n) / (2 * n), std::max(2, cells - 1 - kStep * (n - k)), std::min(cells - 2, kStep * k + 1));
+                first = second = {};
+                for (int32_t s = 0; s <= i; ++s) first.Add(strips[size_t(s)]);
+                for (int32_t s = i - 1; s < cells; ++s) second.Add(strips[size_t(s)]);
+                line = {down, ((down ? in.y0 : in.x0) + i) * kCell, false};
+            }
             PixelRect Pixels(Box const& b) const
             {
                 int32_t const x1 = std::min(b.x1 * kCell, m_mask.at.w), y1 = std::min(b.y1 * kCell, m_mask.at.h);
@@ -469,13 +484,19 @@ namespace srup_app
     {
         std::deque<std::pair<RedrawKey, RedrawnCutPtr>> gone; // given back after the lock
         std::lock_guard<std::mutex> guard(m_lock);
+        auto const idle = [](auto const& k) { return k.second.use_count() == 1; };
         uint64_t bytes = 0;
-        for (auto const& k : m_kept) bytes += k.second->Bytes();
-        while (!m_kept.empty() && bytes > most)
+        for (auto const& k : m_kept) bytes += idle(k) ? k.second->Bytes() : 0;
+        for (auto it = m_kept.begin(); it != m_kept.end() && bytes > most;)
         {
-            bytes -= m_kept.front().second->Bytes();
-            gone.push_back(std::move(m_kept.front()));
-            m_kept.pop_front();
+            if (!idle(*it))
+            {
+                ++it;
+                continue;
+            }
+            bytes -= it->second->Bytes();
+            gone.push_back(std::move(*it));
+            it = m_kept.erase(it);
         }
     }
 
@@ -549,27 +570,51 @@ namespace srup_app
         return out;
     }
 
+    namespace
+    {
+        // `part` of `whole`, of which `left` is what the Eraser has left.
+        void KeepShare(RedrawMask& part, RedrawMask const& whole, RedrawMask const& left)
+        {
+            for (int32_t y = 0; y < part.at.h; ++y)
+                for (int32_t x = 0; x < part.at.w; ++x)
+                {
+                    auto const of = [&](RedrawMask const& m) {
+                        int32_t const u = part.at.x + x - m.at.x, v = part.at.y + y - m.at.y;
+                        return u >= 0 && v >= 0 && u < m.at.w && v < m.at.h ? m.weight[size_t(v) * m.at.w + u] : 0.0f;
+                    };
+                    float const before = of(whole), now = of(left);
+                    if (now < before) part.weight[size_t(y) * part.at.w + x] *= now / before; // else as it was, to the last bit
+                }
+            part = Tight(std::move(part));
+        }
+    }
+
     std::vector<RedrawPlace> PlacesOf(std::vector<RedrawWish> const& wishes, TouchPlace const& place, int32_t scale, std::vector<size_t>* tooLarge)
     {
         if (tooLarge) tooLarge->clear();
-        std::vector<RedrawStroke> strokes; // each as it was painted: an Eraser does not make the next one a first try again
-        std::vector<RedrawMask> masks;
-        for (RedrawWish const& w : wishes)
+        PixelSize const input{uint32_t(place.input.w), uint32_t(place.input.h)};
+        // Each as it was painted: an Eraser neither moves its cut-outs, and so changes the drawing, nor makes the next one a first try again.
+        std::vector<RedrawStroke> strokes;
+        std::vector<std::vector<RedrawPart>> divided;
+        std::vector<RedrawMask> whole, masks; // `masks`: less what the Eraser took. Empty: nothing is drawn, and the older ones stay as they are.
+        for (size_t i = 0; i < wishes.size(); ++i)
         {
-            RedrawMask whole = w.stroke ? MaskOf(*w.stroke, {}, place) : RedrawMask{};
-            strokes.push_back({w.method, whole.at});
-            masks.push_back(whole.Empty() || w.later.empty() ? std::move(whole) : MaskOf(*w.stroke, w.later, place));
+            RedrawWish const& w = wishes[i];
+            bool large = false;
+            whole.push_back(w.stroke ? MaskOf(*w.stroke, {}, place) : RedrawMask{});
+            divided.push_back(PartsOf(whole[i], input, &large));
+            masks.push_back(whole[i].Empty() || w.later.empty() ? whole[i] : MaskOf(*w.stroke, w.later, place));
+            if (large && !w.later.empty()) divided[i] = PartsOf(whole[i] = masks[i], input, &large); // the Eraser may have made it small enough
+            if (large && tooLarge) tooLarge->push_back(i);
+            strokes.push_back({w.method, large ? PixelRect{} : whole[i].at});
+            if (w.off) divided[i].clear();
+            if (divided[i].empty()) masks[i] = {};
         }
         std::vector<RedrawPlace> out;
         for (size_t i = 0; i < wishes.size(); ++i)
         {
-            bool large = false;
-            PixelSize const input{uint32_t(place.input.w), uint32_t(place.input.h)};
-            // Divided before what lies on top is taken away: the cut-outs, and so the drawings, stay the same when another stroke is added.
-            std::vector<RedrawPart> parts = PartsOf(masks[i], input, &large);
-            if (large && tooLarge) tooLarge->push_back(i);
             int32_t const attempt = AttemptOf(strokes, i);
-            for (RedrawPart& part : parts)
+            for (RedrawPart& part : divided[i])
             {
                 RedrawPlace p;
                 p.wish = i, p.method = wishes[i].method;
@@ -577,6 +622,7 @@ namespace srup_app
                 p.sigma = LaySigma(wishes[i].stroke->radius / 64.0, place, scale);
                 p.ask = CanBeSoft(p.method);
                 p.plain = p.ask && scale < 4;
+                if (!wishes[i].later.empty()) KeepShare(part.mask, whole[i], masks[i]);
                 for (size_t above = i + 1; above < wishes.size(); ++above) GiveWay(part.mask, masks[above]);
                 if (part.mask.Empty()) continue;
                 p.mask = std::move(part.mask);
