@@ -279,6 +279,8 @@ namespace srup_app
         OnWorker(work, task, [work, task]() -> EngineError {
             srup_job_settings settings = work->settings;
             settings.gentle = task->gentle;
+            EngineApi const& api = work->request.job->Api();
+            SetRedrawTiles(settings, api.srup_image_width(task->picture.get()), api.srup_image_height(task->picture.get()), api.srup_grid_compute_ex);
             EngineError error;
             task->job = EngineJob::Create(work->request.job->Api(), std::exchange(task->picture, nullptr), settings, error);
             return error;

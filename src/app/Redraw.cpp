@@ -56,6 +56,15 @@ namespace srup_app
         }
     }
 
+    void SetRedrawTiles(srup_job_settings& settings, int32_t w, int32_t h, decltype(&srup_grid_compute_ex) grid)
+    {
+        srup_grid g{};
+        g.size = sizeof(g);
+        if (grid(w, h, settings.scale, settings.overlap, settings.tiling, &g) != SRUP_OK || g.tile_count <= 1) return; // what is wrong, the job says
+        settings.tiling = SRUP_TILING_FITTED;
+        settings.overlap = std::max(settings.overlap, kRedrawOverlap);
+    }
+
     // ---- which parts of the photo ----------------------------------------------------------------------------------
 
     RedrawMask MaskOf(TouchAction const& stroke, std::vector<TouchActionPtr> const& later, TouchPlace const& place)
