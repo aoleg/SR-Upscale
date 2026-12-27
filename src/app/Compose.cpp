@@ -430,7 +430,7 @@ namespace srup_app
             colors.skin = {};
             ApplyColorStep(colors, photo.px.data(), photo.w, photo.h, all);
             skin.skin = color.skin;
-            if (t.tones.After() || !t.actions.empty())
+            if (t.tones.After() || t.HasLayers())
             {
                 TouchedPicture made; // (Recolor strength is in the colors already)
                 if (!ApplyTouchColors(api, t, at, nullptr, 1, photo, made, touch.stop).Ok()) return false;

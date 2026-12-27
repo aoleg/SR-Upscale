@@ -26,6 +26,7 @@ namespace srup_app
     using TouchStatePtr = std::shared_ptr<TouchState const>; // nullptr: nothing is done to the photo
     TouchStatePtr StateOf(TouchUp touch);
     bool SameTouch(TouchStatePtr const& a, TouchStatePtr const& b); // by what they say, not by the object
+    bool SamePhoto(TouchStatePtr const& a, TouchStatePtr const& b); // the same but for Redraw: the photo before its upscale is no other one
 
     // What the sliders for the tones have to know of a photo (srup_touch_measure): one for each input, measured by the first thread that asks.
     // Everything made of the photo gets the same, whatever its size.

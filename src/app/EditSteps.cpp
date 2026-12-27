@@ -57,6 +57,7 @@ namespace srup_app
             case TouchTool::Dodge: return StepName::Dodge;
             case TouchTool::Burn: return StepName::Burn;
             case TouchTool::Fill: return StepName::Fill;
+            case TouchTool::Redraw: return StepName::Redraw;
             }
             return StepName::Touch;
         }

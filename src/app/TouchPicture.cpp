@@ -23,6 +23,7 @@ namespace srup_app
     }
 
     bool SameTouch(TouchStatePtr const& a, TouchStatePtr const& b) { return a == b || (a && b && a->key == b->key); }
+    bool SamePhoto(TouchStatePtr const& a, TouchStatePtr const& b) { return (a ? a->key.OfPhoto() : TouchKey{}) == (b ? b->key.OfPhoto() : TouchKey{}); }
 
     std::shared_ptr<srup_touch_measure const> PhotoLight::Of(EngineApi const& api, srup_image const& input, EngineError& error)
     {
