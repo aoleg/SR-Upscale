@@ -38,7 +38,8 @@ namespace srup_app
         if (!ParseJson(json, root) || root.type != JsonValue::Type::Object) return bad("not a JSON object");
         JsonValue const* const levels = root.Find("auto_levels");
         out.tones = {levels && levels->boolean, Slider(root, "brightness"), Slider(root, "contrast"), Slider(root, "highlights"),
-                     Slider(root, "shadows"),   Slider(root, "warmth"),     Slider(root, "tint")};
+                     Slider(root, "shadows"),   Slider(root, "warmth"),     Slider(root, "tint"),     Slider(root, "saturation"),
+                     Slider(root, "vibrance")};
         JsonValue const* const actions = root.Find("actions");
         if (actions && actions->type != JsonValue::Type::Array) return bad("actions is not a list");
         for (size_t i = 0; actions && i < actions->items.size(); ++i)

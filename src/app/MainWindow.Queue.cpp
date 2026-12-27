@@ -614,10 +614,10 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ShowItem(uint64_t id)
     {
         uint64_t const previous = m_current;
-        if (previous != id) // a stroke or a slider that is still under way belongs to the photo before
+        if (previous != id) // a stroke, a slider or a number that is still under way belongs to the photo before
         {
             LeaveStroke();
-            SettleMoving();
+            TakeMoving();
         }
         m_current = id;
         if (previous != id)

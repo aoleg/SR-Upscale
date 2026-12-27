@@ -5,7 +5,6 @@
     x:Class="SRUpscale.TouchPane"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     IsTabStop="False">
     <UserControl.Resources>
         <Style x:Key="TouchToolStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
@@ -110,12 +109,12 @@
                         IsEnabled="False">
                     <FontIcon Glyph="&#xE777;" FontSize="16" />
                 </Button>
-                <StackPanel x:Uid="TouchHintsRow" Grid.Column="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
+                <StackPanel x:Uid="TouchOriginalRow" Grid.Column="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
                             Background="Transparent">
-                    <TextBlock x:Name="TouchHintsLabel" x:Uid="TouchHintsLabel" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TouchOriginalLabel" x:Uid="TouchOriginalLabel" VerticalAlignment="Center" />
                     <!-- Without its texts the switch still keeps 12 at the right for them. -->
-                    <ToggleSwitch x:Name="TouchHintsSwitch" x:Uid="TouchHintsSwitch" MinWidth="0" OnContent="" OffContent="" Margin="0,-4,-12,-4"
-                                  Toggled="OnHintsToggled" />
+                    <ToggleSwitch x:Name="TouchOriginalSwitch" x:Uid="TouchOriginalSwitch" MinWidth="0" OnContent="" OffContent="" Margin="0,-4,-12,-4"
+                                  Toggled="OnOriginalToggled" />
                 </StackPanel>
             </Grid>
             <Grid ColumnSpacing="2" XYFocusKeyboardNavigation="Enabled">
@@ -247,7 +246,7 @@
                                ValueChanged="OnToolBox" />
                 </Grid>
 
-                <!-- The color that Brush and Fill lay on the photo. Closed and disabled with a tool that has none. -->
+                <!-- The color that Brush and Fill lay on the photo. With a tool that has none its contents are dimmed and do nothing. -->
                 <Expander x:Name="TouchColorGroup" x:Uid="TouchColorGroup" Style="{StaticResource PaneGroupStyle}" Expanding="OnGroupExpanding"
                           Collapsed="OnGroupCollapsed">
                     <Expander.Header>
@@ -262,6 +261,7 @@
                                        TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Grid>
                     </Expander.Header>
+                    <ContentControl x:Name="TouchColorContents" HorizontalContentAlignment="Stretch" IsTabStop="False">
                     <StackPanel Spacing="6" Padding="0,4,0,10">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -270,39 +270,9 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <!-- The bar is content and not the button's background, which the button changes under the mouse. -->
-                            <Button x:Name="TouchColorBar" x:Uid="TouchColorBar" Width="84" Height="36" Padding="0"
+                            <Button x:Name="TouchColorBar" x:Uid="TouchColorBar" Width="84" Height="36" Padding="0" Click="OnColorBarClick"
                                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                                 <Border x:Name="TouchColorFill" CornerRadius="3" />
-                                <Button.Flyout>
-                                    <Flyout x:Name="TouchPicker" Placement="BottomEdgeAlignedLeft" Opening="OnPickerOpening">
-                                        <StackPanel Width="268" Spacing="8">
-                                            <primitives:ColorSpectrum x:Name="TouchSpectrum" x:Uid="TouchSpectrum" Width="268" Height="268"
-                                                                      Shape="Box" Components="HueSaturation" ColorChanged="OnSpectrumChanged" />
-                                            <Grid ColumnSpacing="10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="112" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border x:Name="TouchPickedFill" Height="32" CornerRadius="4" BorderThickness="1"
-                                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" />
-                                                <TextBox x:Name="TouchHexBox" x:Uid="TouchHexBox" Grid.Column="1" MaxLength="9"
-                                                         IsSpellCheckEnabled="False" TextChanged="OnHexChanged" KeyDown="OnHexKeyDown" />
-                                            </Grid>
-                                            <TextBlock x:Uid="TouchPickerNote" Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Button x:Name="TouchPickerAddButton" x:Uid="TouchPickerAddButton" HorizontalAlignment="Stretch"
-                                                        Click="OnPickerAddClick" Style="{StaticResource AccentButtonStyle}" />
-                                                <Button x:Name="TouchPickerCancelButton" x:Uid="TouchPickerCancelButton" Grid.Column="1"
-                                                        HorizontalAlignment="Stretch" Click="OnPickerCancelClick" />
-                                            </Grid>
-                                        </StackPanel>
-                                    </Flyout>
-                                </Button.Flyout>
                             </Button>
                             <TextBlock x:Name="TouchColorName" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
@@ -358,8 +328,12 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Grid x:Name="TouchOwnRow" ColumnSpacing="4" TabFocusNavigation="Once" XYFocusKeyboardNavigation="Enabled">
                             <Grid.Resources>
+                                <!-- One for a color, one for the "+": InitializeComponent shows that of the button. -->
                                 <MenuFlyout x:Key="OwnColorMenu">
                                     <MenuFlyoutItem x:Uid="TouchRemoveColorItem" Click="OnRemoveOwnClick">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Uid="TouchRemoveColorsItem" Click="OnRemoveOwnsClick">
                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                 </MenuFlyout>
@@ -382,21 +356,84 @@
                                        Stroke="{ThemeResource ControlStrongStrokeColorDisabledBrush}" />
                             <Rectangle Grid.Column="4" RadiusX="4" RadiusY="4" StrokeThickness="1" StrokeDashArray="2,2"
                                        Stroke="{ThemeResource ControlStrongStrokeColorDisabledBrush}" />
-                            <ToggleButton x:Name="TouchOwn1Swatch" Tag="0" Grid.Column="0" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn1Swatch" Tag="0" Grid.Column="0" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn2Swatch" Tag="1" Grid.Column="1" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn2Swatch" Tag="1" Grid.Column="1" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn3Swatch" Tag="2" Grid.Column="2" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn3Swatch" Tag="2" Grid.Column="2" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn4Swatch" Tag="3" Grid.Column="3" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn4Swatch" Tag="3" Grid.Column="3" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
-                            <ToggleButton x:Name="TouchOwn5Swatch" Tag="4" Grid.Column="4" Click="OnOwnClick" ContextRequested="OnOwnContextRequested"
+                            <ToggleButton x:Name="TouchOwn5Swatch" Tag="4" Grid.Column="4" Click="OnOwnClick"
                                           KeyDown="OnOwnKeyDown" Style="{StaticResource TouchSwatchStyle}" Visibility="Collapsed" />
                             <Button x:Name="TouchAddColorButton" x:Uid="TouchAddColorButton" Grid.Column="5" Click="OnAddColorClick"
                                     HorizontalAlignment="Stretch" Height="32" MinWidth="0" Padding="0">
                                 <FontIcon Glyph="&#xE710;" FontSize="14" />
                             </Button>
                         </Grid>
+                        <!-- What the chosen color is made of. The tracks show the colors that the sliders give. -->
+                        <StackPanel Spacing="6" Margin="0,4,0,0">
+                            <StackPanel.Resources>
+                                <SolidColorBrush x:Key="SliderTrackFill" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackFillDisabled" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillDisabled" Color="Transparent" />
+                            </StackPanel.Resources>
+                            <Grid x:Uid="TouchHintBrightnessRow" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchHintBrightnessLabel" x:Uid="TouchHintBrightnessLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnShadeLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle x:Name="TouchHintBrightnessTrack" Height="8" RadiusX="4" RadiusY="4" Margin="5,0,5,0" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" StrokeThickness="1" Stroke="{ThemeResource ControlStrokeColorDefaultBrush}">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop x:Name="TouchHintBrightnessLow" Offset="0" />
+                                                <GradientStop x:Name="TouchHintBrightnessHigh" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Slider x:Name="TouchHintBrightnessSlider" x:Uid="TouchHintBrightnessSlider" Minimum="0" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnShadeSlider" />
+                                </Grid>
+                                <NumberBox x:Name="TouchHintBrightnessValueBox" x:Uid="TouchHintBrightnessValueBox" Grid.Column="2" Minimum="0" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnShadeBox" />
+                            </Grid>
+                            <Grid x:Uid="TouchHintSaturationRow" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchHintSaturationLabel" x:Uid="TouchHintSaturationLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnShadeLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle x:Name="TouchHintSaturationTrack" Height="8" RadiusX="4" RadiusY="4" Margin="5,0,5,0" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" StrokeThickness="1" Stroke="{ThemeResource ControlStrokeColorDefaultBrush}">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop x:Name="TouchHintSaturationLow" Offset="0" />
+                                                <GradientStop x:Name="TouchHintSaturationHigh" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Slider x:Name="TouchHintSaturationSlider" x:Uid="TouchHintSaturationSlider" Minimum="0" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnShadeSlider" />
+                                </Grid>
+                                <NumberBox x:Name="TouchHintSaturationValueBox" x:Uid="TouchHintSaturationValueBox" Grid.Column="2" Minimum="0" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnShadeBox" />
+                            </Grid>
+                        </StackPanel>
                         <Grid x:Uid="TouchStrengthRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="76" />
@@ -411,6 +448,7 @@
                                        ValueChanged="OnToolBox" />
                         </Grid>
                     </StackPanel>
+                    </ContentControl>
                 </Expander>
 
                 <!-- Sliders for the whole photo. Auto levels stands in the line of the header, over it: inside the header it would open and close
@@ -523,6 +561,46 @@
                                             SmallChange="1" LargeChange="10" ValueChanged="OnToneSlider" SizeChanged="OnToneSliderSized" />
                                 </Grid>
                                 <NumberBox x:Name="TouchShadowsValueBox" x:Uid="TouchShadowsValueBox" Grid.Column="2" Minimum="-100" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnToneBox" />
+                            </Grid>
+                            <Grid x:Uid="TouchSaturationRow" ColumnSpacing="8" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchSaturationLabel" x:Uid="TouchSaturationLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnToneLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                                    <Rectangle x:Name="TouchSaturationFill" Height="4" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    <Slider x:Name="TouchSaturationSlider" x:Uid="TouchSaturationSlider" Minimum="-100" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnToneSlider" SizeChanged="OnToneSliderSized" />
+                                </Grid>
+                                <NumberBox x:Name="TouchSaturationValueBox" x:Uid="TouchSaturationValueBox" Grid.Column="2" Minimum="-100" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnToneBox" />
+                            </Grid>
+                            <Grid x:Uid="TouchVibranceRow" ColumnSpacing="8" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchVibranceLabel" x:Uid="TouchVibranceLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnToneLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                                    <Rectangle x:Name="TouchVibranceFill" Height="4" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    <Slider x:Name="TouchVibranceSlider" x:Uid="TouchVibranceSlider" Minimum="-100" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnToneSlider" SizeChanged="OnToneSliderSized" />
+                                </Grid>
+                                <NumberBox x:Name="TouchVibranceValueBox" x:Uid="TouchVibranceValueBox" Grid.Column="2" Minimum="-100" Maximum="100"
                                            SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                            ValueChanged="OnToneBox" />
                             </Grid>

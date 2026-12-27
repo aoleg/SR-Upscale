@@ -108,7 +108,8 @@ namespace srup_app
     namespace
     {
         // The means of what the touch-up changed over the cells of the signal's planes, as far as a block of the photo reaches into them: of a*, of
-        // b* and of the hints' weight. A cell may be larger than a pixel or smaller; each pixel counts with the part of the cell it covers.
+        // b* and of the share of the signal's color that is gone. A cell may be larger than a pixel or smaller; each pixel counts with the part of
+        // the cell it covers.
         struct Cells
         {
             int32_t x0 = 0, y0 = 0, w = 0, h = 0;
@@ -129,14 +130,15 @@ namespace srup_app
 
         struct Scratch
         {
-            std::vector<float> before, after, kept;
+            std::vector<float> before, after, kept, scaled, times;
             std::vector<double> line;
         };
 
-        // `before` and `after`: L*, a*, b* of the block's pixels. `color`: its hints, or nullptr. A pixel that neither they nor `warm` have changed does
-        // not count.
-        Cells Changes(PixelRect const& r, Side const& across, Side const& down, float const* before, float const* after, float const* color, bool warm,
-                      std::vector<double>& line)
+        // `before` and `after`: L*, a*, b* of the block's pixels. `color`: its hints, or nullptr. `times`: how many times stronger Saturation and Vibrance
+        // have made each; nullptr: 1. A pixel that neither the hints nor the sliders (`whole`) have changed does not count. The third sum is of how much
+        // of its own color is gone: the weight, or below 0 where it has become more.
+        Cells Changes(PixelRect const& r, Side const& across, Side const& down, float const* before, float const* after, float const* color, float const* times,
+                      bool whole, std::vector<double>& line)
         {
             Cells c;
             c.x0 = across.First(r.x), c.y0 = down.First(r.y);
@@ -150,13 +152,14 @@ namespace srup_app
                 {
                     size_t const i = (size_t(y) * r.w + x) * 3;
                     float const weight = color ? color[i + 2] : 0.0f;
-                    if (!warm && weight == 0) continue;
-                    double const da = after[i + 1] - (1.0 - weight) * before[i + 1], db = after[i + 2] - (1.0 - weight) * before[i + 2];
+                    if (!whole && weight == 0) continue;
+                    double const left = times ? (1.0 - weight) * times[i / 3] : 1.0 - weight, gone = times ? 1.0 - left : weight;
+                    double const da = after[i + 1] - left * before[i + 1], db = after[i + 2] - left * before[i + 2];
                     for (int32_t k = across.First(r.x + x); k <= across.Last(r.x + x); ++k)
                     {
                         double const share = across.Share(k, r.x + x);
                         double* const to = &line[size_t(k - c.x0) * 3];
-                        to[0] += share * da, to[1] += share * db, to[2] += share * weight;
+                        to[0] += share * da, to[1] += share * db, to[2] += share * gone;
                     }
                 }
                 for (int32_t k = down.First(r.y + y); k <= down.Last(r.y + y); ++k)
@@ -185,10 +188,13 @@ namespace srup_app
         if (stopped()) return error;
         TouchDrawn const drawn = there ? *there : layers.Now();
         made.drawn = drawn;
-        bool const warm = touch.tones.After(), hints = drawn.HasHints();
+        bool const hints = drawn.HasHints();
         bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
-        made.color = warm || hints;
-        made.strengthInside = signal && warm;
+        ToneSliders tones = touch.tones;
+        if (neutral) tones.saturation = tones.vibrance = 0; // no color there to be made stronger or paler
+        bool const whole = tones.After(), scales = tones.Scales();
+        made.color = tones.Tints() || hints;
+        made.strengthInside = signal && whole;
         // The strength is laid on as a hint without color that leaves so much of what is there. Not by srup_contrast_apply, which calculates on the
         // pixel as it can be shown: a blue past the ends would then leave a shadow of its own when it is made weaker.
         float const paler = made.strengthInside ? 1.0f - float(std::clamp(strength, 0.0, 1.0)) : 0.0f;
@@ -198,19 +204,19 @@ namespace srup_app
         int32_t const columns = (photo.w + kTouchBlock - 1) / kTouchBlock, rows = (photo.h + kTouchBlock - 1) / kTouchBlock;
         std::vector<TouchDrawn::Block> at(size_t(columns) * rows);
         for (TouchDrawn::Block const& b : drawn.Blocks()) at[size_t(b.at.y / kTouchBlock) * columns + b.at.x / kTouchBlock] = b;
-        bool const hold = signal && (warm || hints), share = signal && hints && !warm;
+        bool const hold = signal && (whole || hints), share = signal && hints && !whole;
         Side const across{signal ? signal->width : 1, photo.w}, down{signal ? signal->height : 1, photo.h};
         std::vector<TouchHints::Block> packed(hints ? at.size() : 0);
         std::vector<Cells> changes(hold ? at.size() : 0);
         std::mutex lock; // of `error`
         ForEach<Scratch>(at.size(), [&](size_t i, Scratch& s) {
             TouchDrawn::Block const& b = at[i];
-            if (!warm && !b.color && !b.light) return;
+            if (!whole && !b.color && !b.light) return;
             int32_t const bx = int32_t(i % columns) * kTouchBlock, by = int32_t(i / columns) * kTouchBlock;
             PixelRect const r{bx, by, std::min(kTouchBlock, photo.w - bx), std::min(kTouchBlock, photo.h - by)};
             size_t const n = size_t(r.w) * r.h;
             float* const px = photo.Row(r.y) + size_t(r.x) * 3;
-            bool const measured = hold && (warm || b.color);
+            bool const measured = hold && (whole || b.color);
             EngineError e;
             auto const call = [&](srup_status status) {
                 if (status == SRUP_OK) return true;
@@ -231,7 +237,26 @@ namespace srup_app
             {
                 s.before.resize(n * 3);
                 for (int32_t y = 0; y < r.h; ++y) std::copy_n(px + size_t(y) * photo.w * 3, size_t(r.w) * 3, &s.before[size_t(y) * r.w * 3]);
+                if (scales) s.scaled = s.before;
                 if (!call(api.srup_lab_from_rgb(s.before.data(), s.before.data(), n))) return;
+            }
+            // The colors to hold are the signal's planes with what was done here. Warmth and Tint add the same to the planes and to the pixels, but
+            // Saturation and Vibrance multiply: so what they do to a pixel is done to the planes too. Else, where a pixel's color is not quite that
+            // of the planes, the difference would be held as it was before, at -100 on a gray photo.
+            if (measured && scales)
+            {
+                srup_touch_colors only{};
+                api.srup_touch_colors_init(&only);
+                only.saturation = float(tones.saturation);
+                only.vibrance = float(tones.vibrance);
+                if (!call(api.srup_touch_colors_apply(&only, s.scaled.data(), r.w, r.h)) || !call(api.srup_lab_from_rgb(s.scaled.data(), s.scaled.data(), n))) return;
+                float const all = 1.0f + float(tones.saturation) / 100.0f; // of a gray pixel, which has no ratio; and at -100, where nothing is to be left
+                s.times.resize(n);
+                for (size_t k = 0; k < n; ++k)
+                {
+                    float const own = std::hypot(s.before[3 * k + 1], s.before[3 * k + 2]);
+                    s.times[k] = own < 0.5f || all == 0 ? all : std::hypot(s.scaled[3 * k + 1], s.scaled[3 * k + 2]) / own;
+                }
             }
             if (b.color)
             {
@@ -249,8 +274,10 @@ namespace srup_app
                 }
                 packed[i] = TouchHints::Pack(r, b.color, share ? s.kept.data() : nullptr);
             }
-            lay.warmth = float(touch.tones.warmth);
-            lay.tint = float(touch.tones.tint);
+            lay.saturation = float(tones.saturation);
+            lay.vibrance = float(tones.vibrance);
+            lay.warmth = float(tones.warmth);
+            lay.tint = float(tones.tint);
             lay.color = b.color;
             lay.light = b.light;
             if (!call(api.srup_touch_colors_apply(&lay, px, r.w, r.h)) || !measured) return;
@@ -259,7 +286,7 @@ namespace srup_app
             for (int32_t y = 0; y < r.h; ++y)
                 std::transform(px + size_t(y) * photo.w * 3, px + (size_t(y) * photo.w + r.w) * 3, &s.after[size_t(y) * r.w * 3], [](float v) { return std::clamp(v, 0.0f, 1.0f); });
             if (!call(api.srup_lab_from_rgb(s.after.data(), s.after.data(), n))) return;
-            changes[i] = Changes(r, across, down, s.before.data(), s.after.data(), b.color, warm, s.line);
+            changes[i] = Changes(r, across, down, s.before.data(), s.after.data(), b.color, scales ? s.times.data() : nullptr, whole, s.line);
         }, [&] {
             if (Stopped(stop)) return true;
             std::lock_guard<std::mutex> guard(lock);
@@ -283,7 +310,7 @@ namespace srup_app
                     double* const to = &sums[(size_t(c.y0 + y) * signal->width + c.x0) * 3];
                     for (size_t k = 0; k < size_t(c.w) * 3; ++k) to[k] += c.sums[size_t(y) * c.w * 3 + k];
                 }
-            double const own = neutral ? 0.0 : warm ? std::clamp(strength, 0.0, 1.0) : 1.0;
+            double const own = neutral ? 0.0 : whole ? std::clamp(strength, 0.0, 1.0) : 1.0;
             auto held = std::make_shared<std::vector<float>>(cells * 2);
             for (size_t k = 0; k < cells; ++k)
                 for (size_t c = 0; c < 2; ++c)

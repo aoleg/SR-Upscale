@@ -10,6 +10,7 @@
 
 #include "cielab.h"
 #include "parallel.h"
+#include "touch_chroma.h"
 
 namespace srup {
 
@@ -146,26 +147,44 @@ TouchMeasure touch_measure(const float* rgb, int width, int height) {
     const int64_t total = static_cast<int64_t>(width - 2 * bx) * (height - 2 * by);
     m.lo = quantile(counts[0], total, 0.005);
     m.hi = quantile(counts[0], total, 0.995);
+    m.mid = quantile(counts[0], total, 0.5);
     return m;
 }
 
 TouchCurve::TouchCurve(const TouchMeasure& m, const TouchTones& t) {
-    // Auto levels: the ends go to 2 and 98. An end that lies beyond that already stays, and so does a picture of one tone.
-    if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 2.0f || m.hi < 98.0f)) {
-        const float lo = std::min(m.lo, 2.0f), hi = std::max(m.hi, 98.0f), middle = 0.5f * (m.lo + m.hi);
-        gain_ = std::min(3.0f, (hi - lo) / (m.hi - m.lo));
-        // where the limit leaves room, as near to its own place as it can be
-        const float half = 0.5f * gain_ * (m.hi - m.lo);
-        shift_ = std::min(std::max(middle, lo + half), hi - half) - gain_ * middle;
+    // Auto levels: the ends go a part of the way to 5 and 98, for old prints never had a black of 2, and neither half is stretched more than 3
+    // times: a very flat photo is mostly grain. The middle tone does not get darker, unless it lies in the darkest quarter between the ends; where
+    // the ends alone would make it lighter it goes half of that way. A picture with full tones stays, and so does one of a single tone.
+    if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 5.0f || m.hi < 98.0f)) {
+        const float lo = m.lo, hi = m.hi, quarter = 0.25f * (hi - lo), mid = std::clamp(m.mid, lo + quarter, hi - quarter);
+        const float to_lo = std::max(lo - 0.6f * std::max(0.0f, lo - 5.0f), mid - 3.0f * (mid - lo));
+        const float to_hi = std::min(hi + 0.7f * std::max(0.0f, 98.0f - hi), mid + 3.0f * (hi - mid));
+        const float to_mid = mid + 0.5f * std::max(0.0f, to_lo + (mid - lo) * (to_hi - to_lo) / (hi - lo) - mid);
+        // The slopes of the two halves; at the middle their harmonic mean, at the ends what keeps each half without a bend back.
+        const float dark = (to_mid - to_lo) / (mid - lo), light = (to_hi - to_mid) / (hi - mid), both = 2 * dark * light / (dark + light);
+        lo_ = lo, mid_ = mid, hi_ = hi, to_lo_ = to_lo, to_mid_ = to_mid, to_hi_ = to_hi, at_mid_ = both;
+        at_lo_ = std::clamp(0.5f * (3 * dark - both), 0.0f, 3 * dark);
+        at_hi_ = std::clamp(0.5f * (3 * light - both), 0.0f, 3 * light);
+        levels_ = true;
     }
     power_ = std::exp2(-t.brightness / 100.0f);
     contrast_ = t.contrast / 100.0f;
-    same_ = gain_ == 1.0f && shift_ == 0.0f && power_ == 1.0f && contrast_ == 0.0f;
+    same_ = !levels_ && power_ == 1.0f && contrast_ == 0.0f;
+}
+
+// Rising everywhere. Black and white stay, so nothing is newly cut off, and beyond them it goes on one to one.
+float TouchCurve::levels(float l) const {
+    if (l < lo_) return lo_ <= 0.0f || l <= 0.0f ? l + (lo_ <= 0.0f ? to_lo_ - lo_ : 0.0f) : l * (to_lo_ / lo_);
+    if (l > hi_) return hi_ >= 100.0f || l >= 100.0f ? l + (hi_ >= 100.0f ? to_hi_ - hi_ : 0.0f) : 100.0f - (100.0f - l) * ((100.0f - to_hi_) / (100.0f - hi_));
+    const bool dark = l <= mid_;
+    const float a = dark ? lo_ : mid_, w = dark ? mid_ - lo_ : hi_ - mid_, u = (l - a) / w, v = 1 - u;
+    return (1 + 2 * u) * v * v * (dark ? to_lo_ : to_mid_) + u * v * v * w * (dark ? at_lo_ : at_mid_) +
+           u * u * (3 - 2 * u) * (dark ? to_mid_ : to_hi_) - u * u * v * w * (dark ? at_mid_ : at_hi_);
 }
 
 float TouchCurve::operator()(float l) const {
     if (same_) return l;
-    l = gain_ * l + shift_;
+    if (levels_) l = levels(l);
     if (power_ != 1.0f && l > 0.0f) {
         const float x = l / 100.0f;
         l = 100.0f * (x <= 1.0f ? std::pow(x, power_) : 1.0f + power_ * (x - 1.0f));
@@ -259,9 +278,65 @@ void touch_tones_apply(const TouchMeasure& m, const TouchTones& t, const TouchSu
     });
 }
 
+const TouchGamut& TouchGamut::get() {
+    static const TouchGamut one;
+    return one;
+}
+
+TouchGamut::TouchGamut() : most_(static_cast<size_t>(kLights) * (kHues + 1)) {
+    std::vector<float> a(kHues), b(kHues), apart(kHues);  // each hue, and how many degrees it lies from the one before
+    for (int i = 0; i < kHues; ++i) {
+        const float t = 4.0f * i / kHues, u = t < 1.0f ? t : t < 3.0f ? 2.0f - t : t - 4.0f;  // as turn() has it
+        const float side = (t < 1.0f || t > 3.0f ? 1.0f : -1.0f) * (1.0f - std::fabs(u)), length = std::hypot(side, u);
+        a[i] = side / length, b[i] = u / length;
+    }
+    for (int i = 0; i < kHues; ++i) {
+        const int k = (i + kHues - 1) % kHues;
+        apart[i] = std::acos(std::min(1.0f, a[i] * a[k] + b[i] * b[k])) * 57.29578f;
+    }
+    const auto row = [&](int j) { return &most_[static_cast<size_t>(j) * (kHues + 1)]; };
+    parallel_strided(kLights, threads(), [&](int j) {
+        const float fy = (100.0f * j / (kLights - 1) + 16.0f) / 116.0f;
+        for (int i = 0; i < kHues; ++i) {
+            const auto inside = [&](float c) {
+                float rgb[3];
+                srgb_from_lab_open(fy, c * a[i], c * b[i], rgb);
+                return std::min({rgb[0], rgb[1], rgb[2]}) >= 0.0f && std::max({rgb[0], rgb[1], rgb[2]}) <= 1.0f;
+            };
+            float in = 0.0f, out = 2.0f;  // where it goes out first: a light yellow comes in again beyond that
+            while (inside(out)) in = out, out += 2.0f;
+            for (int k = 0; k < 12; ++k) (inside(0.5f * (in + out)) ? in : out) = 0.5f * (in + out);
+            row(j)[i] = in;
+        }
+    });
+    // no steeper than the limits: each at most its neighbor's and the step to it
+    constexpr float kHue = 6.0f, kLight = 12.0f * 100.0f / (kLights - 1);
+    for (int again = 0; again < 2; ++again) {
+        for (int j = 0; j < kLights; ++j) {
+            float* p = row(j);
+            for (int i = 1; i < 2 * kHues; ++i) p[i % kHues] = std::min(p[i % kHues], p[(i - 1) % kHues] + kHue * apart[i % kHues]);
+            for (int i = 2 * kHues - 1; i > 0; --i) p[(i - 1) % kHues] = std::min(p[(i - 1) % kHues], p[i % kHues] + kHue * apart[i % kHues]);
+        }
+        for (int j = 1; j < kLights; ++j)
+            for (int i = 0; i < kHues; ++i) row(j)[i] = std::min(row(j)[i], row(j - 1)[i] + kLight);
+        for (int j = kLights - 1; j > 0; --j)
+            for (int i = 0; i < kHues; ++i) row(j - 1)[i] = std::min(row(j - 1)[i], row(j)[i] + kLight);
+    }
+    for (int j = 0; j < kLights; ++j) row(j)[kHues] = row(j)[0];
+}
+
 void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h) {
-    const bool warm = c.warmth != 0.0f || c.tint != 0.0f;
-    if ((!warm && !c.color && !c.light) || w <= 0 || h <= 0) return;
+    const bool warm = c.warmth != 0.0f || c.tint != 0.0f, scaled = c.saturation != 0.0f || c.vibrance != 0.0f;
+    if ((!warm && !scaled && !c.color && !c.light) || w <= 0 || h <= 0) return;
+    const TouchChroma sliders(c.saturation, c.vibrance);
+    const TouchGamut* const gamut = scaled ? &TouchGamut::get() : nullptr;
+    // What a* and b* are multiplied by. A gray stays one: the matrices give it up to 0.005 of a color, which is not to grow.
+    const auto scale = [&](float fy, float a, float b) {
+        const float chroma = std::sqrt(a * a + b * b), l = 116.0f * fy - 16.0f;
+        if (!(chroma >= 0.01f)) return std::min(sliders.gain, 1.0f);
+        const float asked = touch_chroma(sliders, chroma, touch_skin(a / chroma, b / chroma), l, gamut->most(l, a, b));
+        return asked == chroma ? 1.0f : asked / chroma;
+    };
     const float to_a = (3.0f * c.warmth + 20.0f * c.tint) / 100.0f, to_b = 20.0f * c.warmth / 100.0f;
     const size_t stride = c.stride ? c.stride : w, layer = c.layer_stride ? c.layer_stride : w;
     parallel_strided(h, static_cast<int64_t>(w) * h <= 65536 ? 1 : threads(), [&](int y) {
@@ -269,12 +344,15 @@ void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h) {
         const float *color = c.color ? c.color + y * layer * 3 : nullptr, *light = c.light ? c.light + y * layer : nullptr;
         for (int x = 0; x < w; ++x, p += 3) {
             const float weight = color ? color[3 * static_cast<size_t>(x) + 2] : 0.0f, stops = light ? light[x] : 0.0f;
-            if (!warm && weight == 0.0f && stops == 0.0f) continue;
+            if (!warm && !scaled && weight == 0.0f && stops == 0.0f) continue;
             float fy, a, b;
             lab_from_srgb(p[0], p[1], p[2], fy, a, b);
+            const float times = scaled ? scale(fy, a, b) : 1.0f;
+            if (times == 1.0f && !warm && weight == 0.0f && stops == 0.0f) continue;
+            if (times != 1.0f) a *= times, b *= times;
             if (warm) {
                 const float l = 116.0f * fy - 16.0f, share = fade(l, 20.0f) * fade(100.0f - l, 20.0f);
-                if (share == 0.0f && weight == 0.0f && stops == 0.0f) continue;
+                if (share == 0.0f && times == 1.0f && weight == 0.0f && stops == 0.0f) continue;
                 a += share * to_a, b += share * to_b;
             }
             if (stops != 0.0f) fy = lab_f(lab_finv(fy) * std::exp2(stops));

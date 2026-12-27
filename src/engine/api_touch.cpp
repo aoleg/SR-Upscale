@@ -116,9 +116,10 @@ srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* rgb, int3
         srup_touch_colors_init(&d);
         const srup_touch_colors o = read_struct(c, d);
         if (!slider(o.warmth) || !slider(o.tint)) bad("srup_touch_colors_apply: warmth and tint go from -100 to 100");
+        if (!slider(o.saturation) || !slider(o.vibrance)) bad("srup_touch_colors_apply: saturation and vibrance go from -100 to 100");
         if ((o.stride && o.stride < width) || (o.layer_stride && o.layer_stride < width))
             bad("srup_touch_colors_apply: a row is longer than the stride");
-        touch_colors_apply({o.warmth, o.tint, o.color, o.light, o.stride, o.layer_stride}, rgb, width, height);
+        touch_colors_apply({o.warmth, o.tint, o.color, o.light, o.stride, o.layer_stride, o.saturation, o.vibrance}, rgb, width, height);
         return SRUP_OK;
     });
 }

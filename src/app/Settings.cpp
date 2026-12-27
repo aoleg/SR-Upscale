@@ -71,6 +71,29 @@ namespace srup_app
         return otherwise;
     }
 
+    namespace
+    {
+        // Each once, and nothing that is no name.
+        std::vector<std::string> QuestionNames(std::vector<std::string> const& from)
+        {
+            std::vector<std::string> names;
+            for (std::string const& name : from)
+            {
+                bool const good = !name.empty() && name.size() <= 64 &&
+                                  std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+                if (good && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+            }
+            return names;
+        }
+    }
+
+    bool Settings::Silenced(std::string_view question) const { return std::find(silenced.begin(), silenced.end(), question) != silenced.end(); }
+
+    void Settings::Silence(std::string_view question)
+    {
+        if (!Silenced(question)) silenced.emplace_back(question);
+    }
+
     void Settings::Normalize()
     {
         if (theme != Theme::System && theme != Theme::Dark && theme != Theme::Light) theme = Theme::System;
@@ -136,6 +159,7 @@ namespace srup_app
         earlierVersions = std::clamp(earlierVersions, 0, 20);
         threadCount = std::clamp(threadCount, 1, 64);
         gpus = NormalizeGpuList(gpus);
+        silenced = QuestionNames(silenced);
         if (!std::isfinite(divider)) divider = 0.5;
         divider = std::clamp(divider, 0.0, 1.0);
         // The window clamps it again to its own limits (at least the default, at most 30 % of the window).
@@ -325,6 +349,9 @@ namespace srup_app
         ki("earlier_versions", s.earlierVersions);
         kb("show_fidelity", s.showFidelity);
         kb("after_on_left", s.afterOnLeft);
+        std::string silenced;
+        for (std::string const& name : QuestionNames(s.silenced)) silenced += (silenced.empty() ? "" : ",") + name;
+        kv("silenced_questions", silenced);
         kb("crash_log", s.crashLog);
         kd("tile_overlap", s.overlap);
         kv("tiling", TilingName(s.tiling));
@@ -439,6 +466,16 @@ namespace srup_app
             else if (key == "show_fidelity") b(s.showFidelity);
             else if (key == "earlier_versions" && ParseInt(v, i)) s.earlierVersions = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "after_on_left") b(s.afterOnLeft);
+            else if (key == "silenced_questions")
+            {
+                s.silenced.clear();
+                for (std::string_view rest = v; !rest.empty();)
+                {
+                    size_t const end = rest.find(',');
+                    s.silenced.push_back(std::string(Trim(rest.substr(0, end))));
+                    rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+                }
+            }
             else if (key == "crash_log") b(s.crashLog);
             else if (key == "tile_overlap" && ParseDouble(v, d)) s.overlap = d, overlapKnown = true;
             else if (key == "overlap" && ParseDouble(v, d)) earlierOverlap = d;

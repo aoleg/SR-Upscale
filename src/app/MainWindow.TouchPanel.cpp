@@ -42,22 +42,26 @@ namespace winrt::SRUpscale::implementation
             w.SettleMoving();
             w.EditTouch({});
         }
-        void TouchHintsShown() override { w.RepaintTouch(w.m_touchShow.Hints(TouchValues().showHints)); }
+        void TouchOriginalShown(bool on) override { w.RepaintTouch(w.m_touchShow.Hints(!on)); }
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
-        void TouchHoldChanged(bool pressed) override { w.m_hold = pressed; }
-        void TouchColorChosen() override
+        void TouchColorChosen(bool moving, bool other) override
         {
+            if (moving && other && TouchValues().hold) // both sliders give the step the same name, and each drag is to be one of its own
+            {
+                w.SettleSteps();
+                w.m_heldSlider = StepName::None;
+            }
             HeldChange change;
-            change.color = {TouchValues().color.a, TouchValues().color.b};
-            w.HoldTouch(std::move(change));
+            change.color = {TouchValues().color.hint.a, TouchValues().color.hint.b};
+            w.HoldTouch(std::move(change), moving ? StepName::HeldColor : StepName::None);
         }
         void TouchStrengthChanged() override
         {
             HeldChange change;
             change.strength = uint8_t(TouchValues().strength);
-            w.HoldTouch(std::move(change));
+            w.HoldTouch(std::move(change), StepName::HeldStrength);
         }
         void TouchAreaChanged() override
         {
@@ -66,6 +70,7 @@ namespace winrt::SRUpscale::implementation
             w.HoldTouch(std::move(change));
         }
         void TouchFillDownload() override { w.OpenSettings(true, false, PageGroup::Selection); }
+        void TouchMenuOpened() override { w.FixPopupCursor(); }
         void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) override
         {
             // (A copy: SettleMoving shows the panel what there is, and with that its own values are others.)
@@ -134,7 +139,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::StepBrush(int32_t by, bool feather) { get_self<implementation::TouchPane>(TouchPanelView())->StepBrush(by, feather); }
     void MainWindow::TakeTypedValue() { get_self<implementation::TouchPane>(TouchPanelView())->TakeTypedValue(); }
-    void MainWindow::GivePickedColor(HintColor color) { get_self<implementation::TouchPane>(TouchPanelView())->PickedColor(color); }
+    void MainWindow::GivePickedColor(Rgb8 color) { get_self<implementation::TouchPane>(TouchPanelView())->PickedColor(color); }
     void MainWindow::LeavePicker()
     {
         if (m_tool == ViewTool::Pick) get_self<implementation::TouchPane>(TouchPanelView())->PickedColor({});

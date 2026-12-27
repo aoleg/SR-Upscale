@@ -356,6 +356,10 @@
   <data name="TouchLossText" xml:space="preserve"><value>Photos with touch-ups that are in no saved picture: {0}.</value></data>
   <data name="TouchLossYes" xml:space="preserve"><value>Close anyway</value></data>
   <data name="TouchLossNo" xml:space="preserve"><value>Cancel</value></data>
+  <data name="NeverAskAgain" xml:space="preserve"><value>Never ask again</value></data>
+  <data name="NeverAskAgainTip" xml:space="preserve"><value>Settings &gt; Advanced brings the question back</value></data>
+  <data name="AskAgainButton.Content" xml:space="preserve"><value>Show all warnings again</value></data>
+  <data name="AskAgainNote.Text" xml:space="preserve"><value>Brings back every question that you turned off with "Never ask again". Dimmed when there are none.</value></data>
   <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgTouchUpFull" xml:space="preserve"><value>This was not added: the photo has as many strokes and fills as a saved picture can keep. Take some back, or save this picture and go on with that one.</value></data>
   <data name="MsgFillFailed" xml:space="preserve"><value>Fill did not work: {0}</value></data>
@@ -859,10 +863,10 @@
   <data name="TouchRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.AcceleratorKey" xml:space="preserve"><value>Ctrl+Y</value></data>
   <data name="TouchResetButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset: remove all touch-ups from this photo</value></data>
   <data name="TouchResetButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset: remove all touch-ups from this photo</value></data>
-  <data name="TouchHintsRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Show your strokes on the Before side</value></data>
-  <data name="TouchHintsLabel.Text" xml:space="preserve"><value>Show hints</value></data>
-  <data name="TouchHintsSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show hints</value></data>
-  <data name="TouchHintsSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Show your strokes on the Before side</value></data>
+  <data name="TouchOriginalRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Show the photo on the Before side as it is in the file, without your touch-up</value></data>
+  <data name="TouchOriginalLabel.Text" xml:space="preserve"><value>Show original</value></data>
+  <data name="TouchOriginalSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show original</value></data>
+  <data name="TouchOriginalSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Show the photo on the Before side as it is in the file, without your touch-up</value></data>
   <data name="TouchMoveText.Text" xml:space="preserve"><value>Move</value></data>
   <data name="TouchMoveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Move</value></data>
   <data name="TouchMoveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Move and zoom the photo</value></data>
@@ -941,19 +945,44 @@
   <data name="TouchOwnLabel.Text" xml:space="preserve"><value>Your colors</value></data>
   <data name="TouchOwnNamed" xml:space="preserve"><value>Your color {0}: {1}</value></data>
   <data name="TouchChosen" xml:space="preserve"><value>{0}, chosen</value></data>
-  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add a color</value></data>
-  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add a color</value></data>
+  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose another color</value></data>
+  <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose another color</value></data>
   <data name="TouchRemoveColorItem.Text" xml:space="preserve"><value>Remove</value></data>
+  <data name="TouchRemoveColorsItem.Text" xml:space="preserve"><value>Remove all</value></data>
+  <data name="TouchHintBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
+  <data name="TouchHintBrightnessRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>A darker color comes out duller: a dark orange makes a brown. Light and dark stay as they are in the photo</value></data>
+  <data name="TouchHintBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness, hint color</value></data>
+  <data name="TouchHintBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>A darker color comes out duller: a dark orange makes a brown. Light and dark stay as they are in the photo</value></data>
+  <data name="TouchHintBrightnessValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness, hint color value</value></data>
+  <data name="TouchHintSaturationLabel.Text" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchHintSaturationRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How strong the color is. 0: gray</value></data>
+  <data name="TouchHintSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation, hint color</value></data>
+  <data name="TouchHintSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How strong the color is. 0: gray</value></data>
+  <data name="TouchHintSaturationValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation, hint color value</value></data>
   <data name="TouchStrengthLabel.Text" xml:space="preserve"><value>Strength</value></data>
   <data name="TouchStrengthRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much of the new color is used. 100: all of it</value></data>
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color</value></data>
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much of the new color is used. 100: all of it</value></data>
   <data name="TouchStrengthValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color value</value></data>
-  <data name="TouchSpectrum.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color</value></data>
-  <data name="TouchHexBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color as a hex value</value></data>
-  <data name="TouchPickerNote.Text" xml:space="preserve"><value>Light and dark stay as they are in the photo.</value></data>
-  <data name="TouchPickerAddButton.Content" xml:space="preserve"><value>Add</value></data>
-  <data name="TouchPickerCancelButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ColorDialogTitle" xml:space="preserve"><value>Choose a color</value></data>
+  <data name="ColorDialogUse" xml:space="preserve"><value>OK</value></data>
+  <data name="ColorDialogAdd" xml:space="preserve"><value>Add to your colors</value></data>
+  <data name="ColorDialogCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ColorDialogNote.Text" xml:space="preserve"><value>Light and dark stay as they are in the photo. A darker color is a duller one there: a dark orange makes a brown.</value></data>
+  <data name="ColorField.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Hue and saturation</value></data>
+  <data name="ColorBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness</value></data>
+  <data name="ColorHexBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Color as a hex value</value></data>
+  <data name="ColorPickButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Pick a color from the photo</value></data>
+  <data name="ColorPickButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Pick a color from the photo</value></data>
+  <data name="ColorModeCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Numbers as</value></data>
+  <data name="ColorModeRgb.Content" xml:space="preserve"><value>RGB</value></data>
+  <data name="ColorModeHsl.Content" xml:space="preserve"><value>HSL</value></data>
+  <data name="ColorRed" xml:space="preserve"><value>Red</value></data>
+  <data name="ColorGreen" xml:space="preserve"><value>Green</value></data>
+  <data name="ColorBlue" xml:space="preserve"><value>Blue</value></data>
+  <data name="ColorHue" xml:space="preserve"><value>Hue</value></data>
+  <data name="ColorSaturation" xml:space="preserve"><value>Saturation</value></data>
+  <data name="ColorLightness" xml:space="preserve"><value>Lightness</value></data>
   <data name="TouchWholeGroup.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchWholeGroupLabel.Text" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchWholeGroupLabel.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Applied before the upscale</value></data>
@@ -961,8 +990,8 @@
   <data name="TouchNotChanged" xml:space="preserve"><value>Not changed</value></data>
   <data name="TouchAutoLevelsButton.Content" xml:space="preserve"><value>Auto levels</value></data>
   <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Auto levels</value></data>
-  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Stretch the tones over the full range</value></data>
-  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Stretch the tones over the full range</value></data>
+  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Bring back the contrast of a faded photo</value></data>
+  <data name="TouchAutoLevelsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Bring back the contrast of a faded photo</value></data>
   <data name="TouchBrightnessLabel.Text" xml:space="preserve"><value>Brightness</value></data>
   <data name="TouchBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brightness</value></data>
   <data name="TouchBrightnessSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>
@@ -979,6 +1008,16 @@
   <data name="TouchShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows</value></data>
   <data name="TouchShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchShadowsValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows value</value></data>
+  <data name="TouchSaturationRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Makes all colors stronger or paler alike. -100: black and white</value></data>
+  <data name="TouchSaturationLabel.Text" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo. Makes all colors stronger or paler alike. -100: black and white</value></data>
+  <data name="TouchSaturationValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation value</value></data>
+  <data name="TouchVibranceRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Above 0 makes pale colors stronger, skin less so. Below 0 calms the strong ones</value></data>
+  <data name="TouchVibranceLabel.Text" xml:space="preserve"><value>Vibrance</value></data>
+  <data name="TouchVibranceSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vibrance</value></data>
+  <data name="TouchVibranceSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo. Above 0 makes pale colors stronger, skin less so. Below 0 calms the strong ones</value></data>
+  <data name="TouchVibranceValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vibrance value</value></data>
   <data name="TouchWarmthLabel.Text" xml:space="preserve"><value>Warmth</value></data>
   <data name="TouchWarmthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Warmth</value></data>
   <data name="TouchWarmthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>
@@ -1000,6 +1039,8 @@
   <data name="StepContrast" xml:space="preserve"><value>contrast</value></data>
   <data name="StepHighlights" xml:space="preserve"><value>highlights</value></data>
   <data name="StepShadows" xml:space="preserve"><value>shadows</value></data>
+  <data name="StepSaturation" xml:space="preserve"><value>saturation</value></data>
+  <data name="StepVibrance" xml:space="preserve"><value>vibrance</value></data>
   <data name="StepWarmth" xml:space="preserve"><value>warmth</value></data>
   <data name="StepTint" xml:space="preserve"><value>tint</value></data>
   <data name="StepReset" xml:space="preserve"><value>reset</value></data>

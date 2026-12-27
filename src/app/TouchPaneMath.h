@@ -1,11 +1,9 @@
 // What the Touch-up panel calculates for its controls. Plain C++.
 #pragma once
 
-#include "TouchPanel.h"
-
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,31 +58,5 @@ namespace srup_app
         }
         if (!digits) return {};
         return minus ? -value : value;
-    }
-
-    // The lightest color a screen can show with this a* and b*: where the field of the picker starts. The field keeps the brightness of the color it is
-    // given (the V of HSV), and in a darker one the strong colors could not be reached any more.
-    inline Rgb8 BrightestOf(HintColor color)
-    {
-        auto const light = [&](double l) -> std::array<double, 3> { // linear sRGB from CIELAB, D65, as in TouchPanel.cpp
-            auto const back = [](double f) { return f > 6.0 / 29 ? f * f * f : (f - 16.0 / 116) * 3 * (6.0 / 29) * (6.0 / 29); };
-            double const y = (l + 16) / 116;
-            double const X = back(y + color.a / 50000.0) * 0.95047, Y = back(y), Z = back(y - color.b / 20000.0) * 1.08883;
-            return {3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z, -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z,
-                    0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z};
-        };
-        double low = 0, high = 100;
-        for (int i = 0; i < 40; ++i)
-        {
-            double const l = (low + high) / 2;
-            auto const c = light(l);
-            (*std::max_element(c.begin(), c.end()) <= 1 ? low : high) = l;
-        }
-        auto const c = light(low);
-        auto const byte = [](double v) {
-            v = std::clamp(v, 0.0, 1.0);
-            return uint8_t(std::lround(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055)));
-        };
-        return {byte(c[0]), byte(c[1]), byte(c[2])};
     }
 }

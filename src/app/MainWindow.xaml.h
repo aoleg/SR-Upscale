@@ -961,7 +961,7 @@ namespace winrt::SRUpscale::implementation
         bool EditTouch(srup_app::TouchUp next, std::optional<srup_app::StepName> slider = {});
         void MoveTouch(srup_app::TouchUp next, srup_app::StepName slider);
         void SettleMoving();
-        void HoldTouch(srup_app::HeldChange change);
+        void HoldTouch(srup_app::HeldChange change, srup_app::StepName slider = srup_app::StepName::None);
         void TakeMoving();
         void EndEdits();
         void ForgetTouch(uint64_t id);
@@ -1052,7 +1052,7 @@ namespace winrt::SRUpscale::implementation
         void StepBrush(int32_t by, bool feather);
         void TakeTypedValue();
         void LeaveTouchPanel();
-        void GivePickedColor(srup_app::HintColor color);
+        void GivePickedColor(srup_app::Rgb8 color);
         void LeavePicker();
 
         // Fill (MainWindow.Fill.cpp).
@@ -1079,7 +1079,8 @@ namespace winrt::SRUpscale::implementation
             srup_app::EngineError error;
         };
         std::vector<FillAnswer> m_fillAnswers; // that came during a stroke
-        uint64_t m_heldMoved = 0;              // when the slider for the strength moved with Hold while a click waited, in GetTickCount64
+        uint64_t m_heldMoved = 0;              // when a slider of the hint color moved with Hold while a click waited, in GetTickCount64
+        srup_app::StepName m_heldSlider = srup_app::StepName::None; // which one; None: something else was chosen since
         struct FillPress
         {
             uint64_t ms = 0, item = 0;
@@ -1088,7 +1089,6 @@ namespace winrt::SRUpscale::implementation
             int32_t strength = 0, area = 0;
         };
         std::optional<FillPress> m_fillPress; // the last click, for the second one of a double-click
-        bool m_hold = false; // the button Hold is pressed: a new color, strength or area goes to what is held, too
 
         // The tools, and the state of the panel (MainWindow.TouchTools.cpp).
         srup_app::TouchBlock TouchBlocked();

@@ -187,6 +187,10 @@ namespace srup_app
         // a limit of their own (EditSteps.h).
         int32_t earlierVersions = 5;
         bool showFidelity = false;  // Settings, Advanced: the Fidelity slider. While it is hidden, options.fidelity is 0
+        // The questions that are not asked any more ("Never ask again"), by name; Settings, Advanced has them all asked again.
+        std::vector<std::string> silenced;
+        bool Silenced(std::string_view question) const;
+        void Silence(std::string_view question);
         bool crashLog = false;      // SRUpscale.log beside the program (Settings, Advanced; CrashLog.h): off, no logs at all
         double overlap = 0.10;      // MinOverlap(tiling)..0.75, step 0.05; "tile_overlap" in the file (before 0.4.1 "overlap", 0.25 by default)
         Tiling tiling = Tiling::Fitted; // Settings, Advanced
@@ -212,6 +216,8 @@ namespace srup_app
         // Clamps every value into its documented range; called after loading.
         void Normalize();
     };
+
+    inline constexpr std::string_view kTouchLossQuestion = "lose_touch_ups"; // before touch-ups that are in no saved picture are gone
 
     // Serialisation. Unknown keys and malformed lines are ignored; missing keys keep their defaults.
     std::string SerializeSettings(Settings const& s);

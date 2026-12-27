@@ -19,19 +19,19 @@ namespace srup_app
         virtual void TouchUndo() = 0;
         virtual void TouchRedo() = 0;
         virtual void TouchReset() = 0;
-        virtual void TouchHintsShown() = 0; // the switch was moved: TouchValues().showHints
+        virtual void TouchOriginalShown(bool on) = 0; // the Before side is the photo as it is in the file; at the start and else: with the touch-up
 
         // Another tool is chosen, also the eyedropper (Pick) and the tool that comes back after it. `byPointer`: with the mouse, a pen or a finger;
         // the window then gives the focus to the photo, so that the keys work there at once.
         virtual void TouchToolChanged(ViewTool tool, bool byPointer) = 0;
         virtual void TouchBrushChanged() = 0; // Size or Feather: the ring follows
-        // Hold was pressed or let go. While it is pressed, the color, the strength and the area go to what was painted last, too. The window knows how
-        // it is and nobody remembers it: at the start it is let go.
-        virtual void TouchHoldChanged(bool pressed) = 0;
-        virtual void TouchColorChosen() = 0;     // TouchValues().color, also when it was that one already
+        // One of these three was chosen: with TouchValues().hold it goes to what was painted last, too.
+        // TouchValues().color, also when it was that one already. moving: by a slider, for each move of it; other: by another one than the last time.
+        virtual void TouchColorChosen(bool moving, bool other) = 0;
         virtual void TouchStrengthChanged() = 0; // of the hint color; called for each move of the slider
         virtual void TouchAreaChanged() = 0;     // of Fill
         virtual void TouchFillDownload() = 0; // the selection model is wanted
+        virtual void TouchMenuOpened() = 0;   // a menu of the panel is there: its window brings a mouse pointer of its own
         // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
         virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
 

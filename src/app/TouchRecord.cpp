@@ -20,7 +20,8 @@ namespace srup_app
             int32_t ToneSliders::* value;
         };
         constexpr Slider kSliders[] = {{"brightness", &ToneSliders::brightness}, {"contrast", &ToneSliders::contrast}, {"highlights", &ToneSliders::highlights},
-                                       {"shadows", &ToneSliders::shadows},       {"warmth", &ToneSliders::warmth},     {"tint", &ToneSliders::tint}};
+                                       {"shadows", &ToneSliders::shadows},       {"saturation", &ToneSliders::saturation}, {"vibrance", &ToneSliders::vibrance},
+                                       {"warmth", &ToneSliders::warmth},         {"tint", &ToneSliders::tint}};
 
         std::string Quoted(std::string const& s)
         {
