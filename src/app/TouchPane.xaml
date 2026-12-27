@@ -532,6 +532,46 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="54" />
                                 </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchSaturationLabel" x:Uid="TouchSaturationLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnToneLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                                    <Rectangle x:Name="TouchSaturationFill" Height="4" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    <Slider x:Name="TouchSaturationSlider" x:Uid="TouchSaturationSlider" Minimum="-100" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnToneSlider" SizeChanged="OnToneSliderSized" />
+                                </Grid>
+                                <NumberBox x:Name="TouchSaturationValueBox" x:Uid="TouchSaturationValueBox" Grid.Column="2" Minimum="-100" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnToneBox" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TouchVibranceLabel" x:Uid="TouchVibranceLabel" VerticalAlignment="Center"
+                                           DoubleTapped="OnToneLabelDoubleTapped" />
+                                <Grid Grid.Column="1">
+                                    <Rectangle Height="4" RadiusX="2" RadiusY="2" Margin="9,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                               Fill="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                                    <Rectangle x:Name="TouchVibranceFill" Height="4" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    <Slider x:Name="TouchVibranceSlider" x:Uid="TouchVibranceSlider" Minimum="-100" Maximum="100" StepFrequency="1"
+                                            SmallChange="1" LargeChange="10" ValueChanged="OnToneSlider" SizeChanged="OnToneSliderSized" />
+                                </Grid>
+                                <NumberBox x:Name="TouchVibranceValueBox" x:Uid="TouchVibranceValueBox" Grid.Column="2" Minimum="-100" Maximum="100"
+                                           SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
+                                           ValueChanged="OnToneBox" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="76" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="54" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="TouchWarmthLabel" x:Uid="TouchWarmthLabel" VerticalAlignment="Center"
                                            DoubleTapped="OnToneLabelDoubleTapped" />
                                 <Grid Grid.Column="1">

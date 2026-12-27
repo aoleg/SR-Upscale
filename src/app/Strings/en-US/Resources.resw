@@ -979,6 +979,14 @@
   <data name="TouchShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows</value></data>
   <data name="TouchShadowsSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>
   <data name="TouchShadowsValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Shadows value</value></data>
+  <data name="TouchSaturationLabel.Text" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation</value></data>
+  <data name="TouchSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo. Makes all colors stronger or paler alike. -100: black and white</value></data>
+  <data name="TouchSaturationValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation value</value></data>
+  <data name="TouchVibranceLabel.Text" xml:space="preserve"><value>Vibrance</value></data>
+  <data name="TouchVibranceSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vibrance</value></data>
+  <data name="TouchVibranceSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo. Above 0 makes pale colors stronger, skin less so. Below 0 calms the strong ones</value></data>
+  <data name="TouchVibranceValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vibrance value</value></data>
   <data name="TouchWarmthLabel.Text" xml:space="preserve"><value>Warmth</value></data>
   <data name="TouchWarmthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Warmth</value></data>
   <data name="TouchWarmthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Whole photo</value></data>
@@ -1000,6 +1008,8 @@
   <data name="StepContrast" xml:space="preserve"><value>contrast</value></data>
   <data name="StepHighlights" xml:space="preserve"><value>highlights</value></data>
   <data name="StepShadows" xml:space="preserve"><value>shadows</value></data>
+  <data name="StepSaturation" xml:space="preserve"><value>saturation</value></data>
+  <data name="StepVibrance" xml:space="preserve"><value>vibrance</value></data>
   <data name="StepWarmth" xml:space="preserve"><value>warmth</value></data>
   <data name="StepTint" xml:space="preserve"><value>tint</value></data>
   <data name="StepReset" xml:space="preserve"><value>reset</value></data>
