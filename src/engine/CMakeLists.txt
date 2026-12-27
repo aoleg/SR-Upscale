@@ -25,6 +25,7 @@ add_library(srup_engine STATIC
     taef1_kernels.cu
     dit.cpp
     adapter.cpp
+    adapter_palette.cpp
     color_hold.cpp
     hint_hold.cpp
     adapter_pass.cpp

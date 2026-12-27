@@ -40,13 +40,6 @@ namespace srup_app
             return s;
         }
 
-        PanelColor WithLightness(HintColor hint, double l)
-        {
-            PanelColor c = hint == HintColor{} ? PanelColorOf(Hsv{0, 0, ShownAt(l, hint).rgb[0]}) : PanelColorOf(HsvOf(ShownAt(l, hint).rgb));
-            c.hint = hint; // as it was given, to the last digit
-            return c;
-        }
-
         HintColor HintOfRgb(double red, double green, double blue)
         {
             if (red == green && green == blue) return {}; // to the last digit: the matrix leaves a trace of color in gray
@@ -154,7 +147,14 @@ namespace srup_app
         for (int off = 1; off <= 35 && least > 0; ++off)
             for (int const l : {kMiddle + off, kMiddle - off})
                 if (double const outside = ShownAt(l, hint).outside; outside < least) least = outside, best = l;
-        return WithLightness(hint, best);
+        return PanelColorOf(hint, best);
+    }
+
+    PanelColor PanelColorOf(HintColor hint, double l)
+    {
+        PanelColor c = hint == HintColor{} ? PanelColorOf(Hsv{0, 0, ShownAt(l, hint).rgb[0]}) : PanelColorOf(HsvOf(ShownAt(l, hint).rgb));
+        c.hint = hint; // as it was given, to the last digit
+        return c;
     }
 
     Hsv HsvOf(PanelColor const& c) { return {c.hue / 100.0, c.saturation / 10000.0, c.value / 10000.0}; }
@@ -169,18 +169,18 @@ namespace srup_app
     // Each at a lightness that people have in mind with its name.
     std::array<HintPreset, 12> const& HintPresets()
     {
-        static std::array<HintPreset, 12> const all = {{{L"HintGray", WithLightness({0, 0}, 55)},
-                                                        {L"HintSkin", WithLightness({1900, 1500}, 72)},
-                                                        {L"HintBrown", WithLightness({1500, 3000}, 38)},
-                                                        {L"HintOlive", WithLightness({-500, 2600}, 46)},
-                                                        {L"HintGreen", WithLightness({-2800, 2200}, 46)},
-                                                        {L"HintNavy", WithLightness({300, -1800}, 27)},
-                                                        {L"HintRed", WithLightness({5000, 3000}, 45)},
-                                                        {L"HintPink", WithLightness({3000, 400}, 74)},
-                                                        {L"HintOrange", WithLightness({3200, 5000}, 66)},
-                                                        {L"HintYellow", WithLightness({400, 5600}, 80)},
-                                                        {L"HintBlue", WithLightness({-300, -3600}, 52)},
-                                                        {L"HintPurple", WithLightness({2600, -2600}, 40)}}};
+        static std::array<HintPreset, 12> const all = {{{L"HintGray", PanelColorOf(HintColor{0, 0}, 55)},
+                                                        {L"HintSkin", PanelColorOf(HintColor{1900, 1500}, 72)},
+                                                        {L"HintBrown", PanelColorOf(HintColor{1500, 3000}, 38)},
+                                                        {L"HintOlive", PanelColorOf(HintColor{-500, 2600}, 46)},
+                                                        {L"HintGreen", PanelColorOf(HintColor{-2800, 2200}, 46)},
+                                                        {L"HintNavy", PanelColorOf(HintColor{300, -1800}, 27)},
+                                                        {L"HintRed", PanelColorOf(HintColor{5000, 3000}, 45)},
+                                                        {L"HintPink", PanelColorOf(HintColor{3000, 400}, 74)},
+                                                        {L"HintOrange", PanelColorOf(HintColor{3200, 5000}, 66)},
+                                                        {L"HintYellow", PanelColorOf(HintColor{400, 5600}, 80)},
+                                                        {L"HintBlue", PanelColorOf(HintColor{-300, -3600}, 52)},
+                                                        {L"HintPurple", PanelColorOf(HintColor{2600, -2600}, 40)}}};
         return all;
     }
 

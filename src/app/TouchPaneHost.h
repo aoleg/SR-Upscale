@@ -7,6 +7,7 @@
 #include "TouchUp.h"
 #include "TouchView.h" // ViewTool
 
+#include <memory>
 #include <string>
 
 namespace srup_app
@@ -51,6 +52,7 @@ namespace srup_app
         std::wstring redrawOff;          // why Restore can do nothing here; empty: it can
         std::wstring blurredOff;         // the same of its method for blurred faces alone
         std::wstring flat;               // why the colors of Brush and Fill are laid on as they are; empty: they tell the model what is wanted
+        std::shared_ptr<LookPalette const> palette; // of the look that gives the strokes their colors; null: the presets
         std::wstring undoName, redoName; // for screen readers: "Undo: brush stroke"
         ToneSliders tones;               // of the photo shown
         bool operator==(TouchPaneState const&) const = default;

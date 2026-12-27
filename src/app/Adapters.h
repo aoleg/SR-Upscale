@@ -19,12 +19,14 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "EngineApi.h"
+#include "TouchPanel.h" // LookPalette
 
 namespace srup_app
 {
@@ -44,6 +46,7 @@ namespace srup_app
         {
             std::wstring path;
             srup_adapter_info info{}; // id, name, recipe, memory: as srup_adapter_identify gives them
+            std::shared_ptr<LookPalette const> palette; // of one that paints: its colors for strokes; null: it brings none
             bool Signal() const { return info.form == SRUP_ADAPTER_SIGNAL; }
             bool Paints() const { return info.kind == SRUP_ADAPTER_PAINT; }                 // an entry of the Color model list
             bool GreyOnly() const { return info.pass_input == SRUP_PASS_INPUT_GREY; }       // taught with black-and-white photos only

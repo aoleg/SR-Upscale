@@ -113,13 +113,7 @@ namespace winrt::SRUpscale::implementation
         RegisterPropertyChangedCallback(UIElement::VisibilityProperty(), [](DependencyObject const& pane, DependencyProperty const&) {
             get_self<TouchPane>(pane.as<SRUpscale::TouchPane>())->LeaveEyedropper();
         });
-        auto const presets = Presets();
-        for (size_t i = 0; i < presets.size(); ++i)
-        {
-            HintPreset const& preset = HintPresets()[i];
-            presets[i].Background(SwatchBrush(preset.color));
-            ToolTipService::SetToolTip(presets[i], box_value(Str(preset.key)));
-        }
+        ShowPalette();
         auto const menuOpened = [weak = get_weak()] {
             if (auto const self = weak.get(); self && self->m_host) self->m_host->TouchMenuOpened();
         };
@@ -157,7 +151,7 @@ namespace winrt::SRUpscale::implementation
         return {TouchMoveButton(), TouchFillButton(), TouchBrushButton(), TouchEraserButton(), TouchDodgeButton(), TouchBurnButton(), TouchRedrawButton()};
     }
 
-    // In the order of HintPresets().
+    // In the order of m_swatches.
     std::array<ToggleButton, 12> TouchPane::Presets()
     {
         return {TouchGraySwatch(), TouchSkinSwatch(), TouchBrownSwatch(),  TouchOliveSwatch(),  TouchGreenSwatch(), TouchNavySwatch(),
@@ -225,7 +219,13 @@ namespace winrt::SRUpscale::implementation
         SetName(TouchUndoButton(), state.undoName.empty() ? Str(L"UndoPlain") : hstring(state.undoName));
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
         bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
+        bool const palette = m_state ? m_state->palette != state.palette : state.palette != nullptr;
         m_state = state;
+        if (palette)
+        {
+            ShowPalette();
+            ShowColors();
+        }
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
         if (fill || flat)
         {
@@ -474,6 +474,29 @@ namespace winrt::SRUpscale::implementation
 
     // ---- hint color --------------------------------------------------------------------------------------------
 
+    // The presets, or Gray and the colors of the look. The chosen color stays as it is, whether one of them is it or not.
+    void TouchPane::ShowPalette()
+    {
+        m_swatches.clear();
+        for (HintPreset const& preset : HintPresets()) m_swatches.push_back({std::wstring(Str(preset.key)), preset.color});
+        auto const presets = Presets();
+        if (m_state && m_state->palette)
+        {
+            m_swatches.resize(1);
+            for (LookColor const& c : *m_state->palette)
+                if (m_swatches.size() < presets.size()) m_swatches.push_back(c);
+        }
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            bool const shown = i < m_swatches.size();
+            if (!shown && presets[i].FocusState() != FocusState::Unfocused) presets[0].Focus(presets[i].FocusState()); // or it would leave the panel
+            Show(presets[i], shown);
+            if (!shown) continue;
+            presets[i].Background(SwatchBrush(m_swatches[i].color));
+            ToolTipService::SetToolTip(presets[i], box_value(m_swatches[i].name));
+        }
+    }
+
     void TouchPane::ShowColors()
     {
         if (!m_host) return;
@@ -485,12 +508,10 @@ namespace winrt::SRUpscale::implementation
         };
         hstring current(HexOf(RgbOf(v.color)));
         auto const presets = Presets();
-        for (size_t i = 0; i < presets.size(); ++i)
+        for (size_t i = 0; i < m_swatches.size(); ++i)
         {
-            HintPreset const& preset = HintPresets()[i];
-            hstring const name = Str(preset.key);
-            show(presets[i], preset.color, name);
-            if (preset.color == v.color) current = name;
+            show(presets[i], m_swatches[i].color, hstring(m_swatches[i].name));
+            if (m_swatches[i].color == v.color) current = m_swatches[i].name;
         }
         auto const owns = Owns();
         for (size_t i = 0; i < owns.size(); ++i)
@@ -582,7 +603,10 @@ namespace winrt::SRUpscale::implementation
 
     void TouchPane::OnPresetClick(IInspectable const& sender, RoutedEventArgs const&)
     {
-        TakeColor(HintPresets()[size_t(TagOf(sender))].color, sender.as<Control>().FocusState() == FocusState::Pointer);
+        size_t const i = size_t(TagOf(sender));
+        if (i >= m_swatches.size()) return;
+        PanelColor const color = m_swatches[i].color;
+        TakeColor(color, sender.as<Control>().FocusState() == FocusState::Pointer);
     }
 
     void TouchPane::OnOwnClick(IInspectable const& sender, RoutedEventArgs const&)

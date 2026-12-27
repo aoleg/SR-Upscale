@@ -567,6 +567,8 @@ namespace winrt::SRUpscale::implementation
         void UpdateTreatAs();
         std::optional<srup_app::BwMeasure> MeasuredShown();
         std::optional<srup_app::Adapters::Entry const*> LinesShown();
+        std::optional<srup_app::Adapters::Entry const*> LinesChosen();
+        std::shared_ptr<srup_app::LookPalette const> m_palette; // of the look chosen, as the Touch-up panel shows it
         // The photo shown, measured from its picture on screen: for what is said of it before there is a job (MeasuredShown).
         std::weak_ptr<srup_app::ImagePyramid const> m_measuredOf;
         std::optional<srup_app::BwMeasure> m_measuredShown;

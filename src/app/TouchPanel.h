@@ -44,6 +44,7 @@ namespace srup_app
     PanelColor PanelColorOf(Hsv const& color); // with its hint
     PanelColor PanelColorOf(Rgb8 color);
     PanelColor PanelColorOf(HintColor hint); // of a hint alone: with a lightness that shows it well
+    PanelColor PanelColorOf(HintColor hint, double lightness); // L*, 0..100
     Hsv HsvOf(PanelColor const& color);
     Rgb8 RgbOf(PanelColor const& color);
     std::wstring HexOf(Rgb8 color); // "#8B8556"
@@ -55,7 +56,16 @@ namespace srup_app
         wchar_t const* key; // of its name in the text resources
         PanelColor color;
     };
-    std::array<HintPreset, 12> const& HintPresets();
+    std::array<HintPreset, 12> const& HintPresets(); // Gray is the first
+
+    // The colors that a look brings for its strokes (srup_adapter_palette): they are shown after Gray, in place of the other presets.
+    struct LookColor
+    {
+        std::wstring name;
+        PanelColor color;
+        bool operator==(LookColor const&) const = default;
+    };
+    using LookPalette = std::vector<LookColor>; // 1 to 11
 
     inline constexpr size_t kOwnColors = 5;
 

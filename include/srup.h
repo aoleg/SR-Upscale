@@ -53,6 +53,7 @@ extern "C" {
                                  (srup_sky_model_load, srup_sky_find);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes),
                                  or a photo colored once with the strokes on it (srup_engine_paint_strokes, strokes_shown);
+                                 the colors that an adapter's file proposes for them (srup_adapter_palette);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
@@ -870,6 +871,15 @@ SRUP_API void srup_adapter_info_init(srup_adapter_info* info);
    SRUP_E_UNSUPPORTED_SETTING: an adapter whose format, model or recipe this version does not know (never run by a
    recipe that is only partly understood), or a LoRA of the earlier color methods in a build without them. */
 SRUP_API srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out);
+/* The colors that the file proposes for strokes, typical of its look, in the order to show them (API version 13). The first
+   `capacity` go to `colors`, which may be NULL when that is 0; *count is how many there are, at most SRUP_PALETTE_COLORS.
+   0: the file has none, or none that this version can read, which is no error. Its status is that of srup_adapter_identify. */
+#define SRUP_PALETTE_COLORS 11
+typedef struct srup_palette_color {
+    int32_t l, a, b; /* CIELAB (D65), whole: a* and b* are the color of a stroke, L* only how light the list shows it */
+    char name[100];  /* 1 to 24 characters (UTF-8) */
+} srup_palette_color;
+SRUP_API srup_status srup_adapter_palette(const wchar_t* path, srup_palette_color* colors, int32_t capacity, int32_t* count);
 /* How many steps srup_engine_colorize takes for a picture of this size: the first pass (a guided colouriser's too, though
    it is made before) and every tile; 1 for the kinds with one pass, and for SRUP_ADAPTER_STROKES, whose
    srup_engine_color_strokes takes up to three. A step costs about what a tile of an upscale does. */

@@ -58,6 +58,9 @@ namespace winrt::SRUpscale::implementation
         }
         else if (m_adapters && !m_scanPending && !StrokeSignal()) // (not known yet: nothing is said)
             state.flat = Str(ColorizeDevice() < 0 ? L"TouchFlatGpu" : !AdaptersRun() ? L"TouchFlatModel" : L"TouchFlatSignal");
+        // (Not known yet, or no photo: the colors stay as they are, and do not change twice.)
+        if (auto const chosen = LinesChosen()) m_palette = *chosen ? (*chosen)->palette : nullptr;
+        state.palette = m_palette;
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         // Undo takes back a click that waits too, which is a new step: there is nothing to redo then.

@@ -9,6 +9,7 @@
 
 #include "adapter.h"
 #include "adapter_colorize.h"
+#include "adapter_palette.h"
 #include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
@@ -420,6 +421,23 @@ void srup_adapter_info_init(srup_adapter_info* info) {
     if (!info) return;
     std::memset(info, 0, sizeof *info);
     info->size = sizeof *info;
+}
+
+srup_status srup_adapter_palette(const wchar_t* path, srup_palette_color* colors, int32_t capacity, int32_t* count) {
+    static_assert(SRUP_PALETTE_COLORS == kPaletteColors && sizeof srup_palette_color::name > 4 * kPaletteNameLength);
+    return api_guard([&] {
+        if (!path || !count || capacity < 0 || (!colors && capacity)) throw ApiError(SRUP_E_INVALID_ARGUMENT, "path, colors or count is null, or capacity is below 0");
+        SafeTensors st;
+        open_adapter(path, st);
+        const auto text = st.metadata().find("palette");
+        const std::vector<PaletteColor> all = text == st.metadata().end() ? std::vector<PaletteColor>() : read_palette(text->second);
+        for (size_t i = 0; i < std::min(all.size(), static_cast<size_t>(capacity)); ++i) {
+            colors[i] = {all[i].l, all[i].a, all[i].b, {}};
+            copy_str(colors[i].name, sizeof colors[i].name, all[i].name);
+        }
+        *count = static_cast<int32_t>(all.size());
+        return SRUP_OK;
+    });
 }
 
 srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {

@@ -151,6 +151,12 @@ namespace winrt::SRUpscale::implementation
             Adapters::Entry const* const painter = PaintPass(m_current);
             return painter && ColoredFromGrey(it->second, painter->info) ? painter : nullptr;
         }
+        return LinesChosen();
+    }
+
+    // The same for the look that is chosen now, also when the photo's job was made for another one.
+    std::optional<Adapters::Entry const*> MainWindow::LinesChosen()
+    {
         Adapters::Entry const* const painter = PainterIn(Ctx().settings.options);
         if (!painter || MakesBlackAndWhite(painter->info)) return nullptr;
         std::optional<BwMeasure> const photo = MeasuredShown();
