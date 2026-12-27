@@ -27,6 +27,7 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
 #include "TestSources.h"
@@ -68,6 +69,11 @@ namespace winrt::SRUpscale::implementation
     };
     DroppedResult ReadDroppedResult(std::wstring const& path); // any thread
     bool HasResultRecord(std::wstring const& path);           // any thread
+}
+
+namespace srup_app
+{
+    class FaceNet;
 }
 
 namespace winrt::SRUpscale::implementation
@@ -379,6 +385,30 @@ namespace winrt::SRUpscale::implementation
             srup_app::SkinStep skinStep;
             uint64_t skinFamily = 0; // of the job that `skin` is of
         };
+        // The small faces of a photo (MainWindow.SmallFaces.cpp)
+        struct FaceSearchUnderWay // ends with whoever wanted it
+        {
+            std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+            ~FaceSearchUnderWay() { *stop = true; }
+        };
+        struct PhotoFaces
+        {
+            std::weak_ptr<srup_image const> of;                 // the photo, as it goes into the model
+            std::optional<std::vector<srup_app::FaceBox>> found; // all of them, in the photo itself
+            std::shared_ptr<srup_app::SmallFaces const> plan;   // what is rebuilt of them, for ...
+            double scale = 0;
+            std::unique_ptr<FaceSearchUnderWay> search;
+            bool failed = false;                                // they could not be looked for
+        };
+        struct FaceFile // the network's file, read once
+        {
+            explicit FaceFile(std::wstring p) : path(std::move(p)) {}
+            std::shared_ptr<srup_app::FaceNet const> Net();
+            std::wstring const path;
+            std::mutex lock;
+            std::shared_ptr<srup_app::FaceNet const> net;
+            bool failed = false;
+        };
         struct ItemWork : Version // the version of the settings as they are, or were when it was made (`key`)
         {
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
@@ -402,6 +432,7 @@ namespace winrt::SRUpscale::implementation
             std::vector<std::weak_ptr<srup_app::AdapterFields const>> lastPasses; // of signals and styles, the newest last (LimitPasses)
             bool skinMaking = false;     // a step is being made
             bool skinFailed = false;     // of the last result written: its skin could not be looked for
+            PhotoFaces faces;
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
         // tones the job is made for, and whether a guided colorizer is to colour it.
@@ -534,6 +565,13 @@ namespace winrt::SRUpscale::implementation
         srup_app::SkinWork SkinFor(uint64_t id);
         srup_app::SkinStep SkinShown(uint64_t id, srup_app::PostOptions const& post);
         void UpdateSkinNote();
+        // Rebuild small faces (MainWindow.SmallFaces.cpp)
+        bool WantsSmallFaces(uint64_t id);
+        std::shared_ptr<srup_app::SmallFaces const> SmallFacesOf(uint64_t id);
+        bool SmallFacesWait(uint64_t id);
+        void SmallFacesDrawn(uint64_t id, std::shared_ptr<srup_app::SmallFaces const> const& of, std::vector<srup_app::RedrawnCutPtr> windows);
+        void SmallFacesChanged(uint64_t id);
+        void LookForFaces(uint64_t id, PhotoFaces& f, std::vector<srup_app::RedrawnCutPtr> windows, double enlarged);
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
         // its tones, then its faded colours, those of the photo with its tones recovered; or a guided colorizer's first pass.
@@ -835,6 +873,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
+        std::shared_ptr<FaceFile> m_faceFile;                 // Rebuild small faces; when it is wanted first
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         struct SelectionFound
         {
