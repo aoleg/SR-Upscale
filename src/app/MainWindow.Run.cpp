@@ -3042,7 +3042,7 @@ namespace winrt::SRUpscale::implementation
         m_nextAsked = generation;
         m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction, generation,
                           current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over, touched = MadeOf(it->second), under = std::move(under), w, h, first,
-                          firstPlain]() mutable {
+                          firstPlain, inside = m_plainKey.ends_with(L"|s")]() mutable {
             if (current->load() != generation) return;
             // What the patches lie on, where it is not there yet: whichever comes first brings it along.
             std::shared_ptr<ImagePyramid> ground = under ? CopyOfPyramid(*under) : first ? std::make_shared<ImagePyramid>() : nullptr;
@@ -3069,6 +3069,7 @@ namespace winrt::SRUpscale::implementation
                     patch->next = ground;
                     patch->nextFor = copied;
                     patch->nextPlain = nextPlain;
+                    patch->strengthInside = inside;
                     dispatcher.TryEnqueue([weak, patch = std::move(patch), generation]() mutable {
                         if (auto self = weak.get()) self->OnAfterPatch(generation, *patch);
                         GiveBack(std::move(patch));
@@ -3146,7 +3147,7 @@ namespace winrt::SRUpscale::implementation
             m_afterSettled = 0;
         }
         if (patch.due) --m_patchesDue;
-        if (!patch.plain.empty())
+        if (!patch.plain.empty() && patch.strengthInside == m_plainKey.ends_with(L"|s")) // (a late one may come from before that changed)
         {
             if (!m_afterPlain || m_afterPlain->w != level.w || m_afterPlain->h != level.h)
             {

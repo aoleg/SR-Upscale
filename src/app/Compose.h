@@ -37,6 +37,7 @@ namespace srup_app
         std::weak_ptr<ImagePyramid const> nextFor;
         bool laid = false, whole = false;
         std::shared_ptr<HostImage> nextPlain; // a clear one for `plain`
+        bool strengthInside = false;          // of `plain`: Recolor strength is in the tiles already (TouchedPicture)
     };
 
     // Composes the part of the result that `changed` (output pixels) affects, at `reduction` (1, or below 1 when the
