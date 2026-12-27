@@ -863,10 +863,10 @@
   <data name="TouchRedoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.AcceleratorKey" xml:space="preserve"><value>Ctrl+Y</value></data>
   <data name="TouchResetButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Reset: remove all touch-ups from this photo</value></data>
   <data name="TouchResetButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Reset: remove all touch-ups from this photo</value></data>
-  <data name="TouchHintsRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Show your strokes on the Before side</value></data>
-  <data name="TouchHintsLabel.Text" xml:space="preserve"><value>Show hints</value></data>
-  <data name="TouchHintsSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show hints</value></data>
-  <data name="TouchHintsSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Show your strokes on the Before side</value></data>
+  <data name="TouchOriginalRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Show the photo on the Before side as it is in the file, without your touch-up</value></data>
+  <data name="TouchOriginalLabel.Text" xml:space="preserve"><value>Show original</value></data>
+  <data name="TouchOriginalSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Show original</value></data>
+  <data name="TouchOriginalSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Show the photo on the Before side as it is in the file, without your touch-up</value></data>
   <data name="TouchMoveText.Text" xml:space="preserve"><value>Move</value></data>
   <data name="TouchMoveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Move</value></data>
   <data name="TouchMoveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Move and zoom the photo</value></data>

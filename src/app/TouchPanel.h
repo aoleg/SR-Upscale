@@ -74,7 +74,6 @@ namespace srup_app
         int32_t feather = 50, strength = 100;        // Brush; the Eraser has its feather
         int32_t toneFeather = 70, toneStrength = 30; // Dodge, Burn
         int32_t area = 1;                            // Fill: 0 small, 1 medium, 2 large
-        bool showHints = true;
         bool colorsOpen = true, wholeOpen = true; // the two groups
         bool operator==(TouchPanel const&) const = default;
 

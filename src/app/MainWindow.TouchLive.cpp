@@ -36,7 +36,6 @@ namespace winrt::SRUpscale::implementation
         });
         m_layersWorker = std::make_unique<SerialWorker>();
         m_fillWorker = std::make_unique<SerialWorker>();
-        m_touchShow.Hints(Ctx().settings.touch.showHints);
     }
 
     // For the renderer, during a drawing, on several of its threads: nothing here changes meanwhile.

@@ -19,7 +19,7 @@ namespace srup_app
         virtual void TouchUndo() = 0;
         virtual void TouchRedo() = 0;
         virtual void TouchReset() = 0;
-        virtual void TouchHintsShown() = 0; // the switch was moved: TouchValues().showHints
+        virtual void TouchOriginalShown(bool on) = 0; // the Before side is the photo as it is in the file; at the start and else: with the touch-up
 
         // Another tool is chosen, also the eyedropper (Pick) and the tool that comes back after it. `byPointer`: with the mouse, a pen or a finger;
         // the window then gives the focus to the photo, so that the keys work there at once.

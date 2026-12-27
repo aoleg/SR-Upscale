@@ -284,7 +284,6 @@ namespace srup_app
         line("tone_feather", std::to_string(p.toneFeather));
         line("tone_strength", std::to_string(p.toneStrength));
         line("area", std::to_string(p.area));
-        line("show_hints", yes(p.showHints));
         line("colors_open", yes(p.colorsOpen));
         line("whole_open", yes(p.wholeOpen));
         return o;
@@ -340,7 +339,6 @@ namespace srup_app
         else if (key == "tone_feather") number(p.toneFeather, 0, 100);
         else if (key == "tone_strength") number(p.toneStrength, 0, 100);
         else if (key == "area") number(p.area, 0, 2);
-        else if (key == "show_hints") yes(p.showHints);
         else if (key == "colors_open") yes(p.colorsOpen);
         else if (key == "whole_open") yes(p.wholeOpen);
         else return false;

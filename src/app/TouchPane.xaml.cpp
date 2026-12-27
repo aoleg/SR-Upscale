@@ -191,7 +191,6 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::ShowValues()
     {
         if (!m_host) return;
-        if (bool const hints = m_host->TouchValues().showHints; TouchHintsSwitch().IsOn() != hints) TouchHintsSwitch().IsOn(hints);
         ShowNumbers();
         ShowColors();
     }
@@ -237,7 +236,7 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::DimTexts()
     {
         double const all = m_contents ? 1 : kDimmed, color = m_contents && m_colorFits ? 1 : kDimmed;
-        for (UIElement const& e : std::initializer_list<UIElement>{TouchHintsLabel(), TouchAreaLabel(), TouchSizeLabel(), TouchFeatherLabel(), TouchToneStrengthLabel(),
+        for (UIElement const& e : std::initializer_list<UIElement>{TouchOriginalLabel(), TouchAreaLabel(), TouchSizeLabel(), TouchFeatherLabel(), TouchToneStrengthLabel(),
                                                                    TouchColorGroupLabel(), TouchColorSummary(), TouchWholeGroupLabel(), TouchWholeSummary(),
                                                                    TouchAreaHelp(), TouchFillNote(), TouchFlatNote()})
             e.Opacity(all);
@@ -438,14 +437,9 @@ namespace winrt::SRUpscale::implementation
         if (m_host) m_host->TouchReset();
     }
 
-    void TouchPane::OnHintsToggled(IInspectable const&, RoutedEventArgs const&)
+    void TouchPane::OnOriginalToggled(IInspectable const&, RoutedEventArgs const&)
     {
-        if (!m_host) return;
-        bool& shown = m_host->TouchValues().showHints;
-        if (shown == TouchHintsSwitch().IsOn()) return; // set by ShowValues
-        shown = !shown;
-        m_host->TouchHintsShown();
-        m_host->SaveTouchValues();
+        if (m_host) m_host->TouchOriginalShown(TouchOriginalSwitch().IsOn());
     }
 
     // ---- hint color --------------------------------------------------------------------------------------------
