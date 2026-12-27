@@ -141,7 +141,8 @@ namespace srup_app
     }
 
     std::shared_ptr<EngineJob> MakeSecondPass(std::shared_ptr<EngineJob> const& first, std::wstring const& transformer,
-                                              std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like)
+                                              std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like,
+                                              std::shared_ptr<RedrawLayer const> redrawn)
     {
         EngineApi const& api = first->Api();
         try
@@ -158,11 +159,13 @@ namespace srup_app
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             std::vector<uint8_t> rgb;
             // As the engine blends it: Color fix, Fidelity and Sharpen come once, at the end.
+            PostOptions none;
+            none.redrawn = std::move(redrawn);
             if (first->Edited())
             {
                 rgb.resize(size_t(w) * h * 3);
                 std::shared_ptr<ImagePyramid> shown = view ? EmptyView(w, h) : nullptr;
-                error = ComposeFloat(*first, {}, BlurReach(kBetweenBlur), [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
+                error = ComposeFloat(*first, none, BlurReach(kBetweenBlur), [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
                     BlurRows(image, top, h, y0, y1, kBetweenBlur, rgb);
                     for (int32_t y = y0; shown && y < y1; ++y)
                         ViewRow(shown->levels[0].Row(uint32_t(y)), w, [s = image.Row(y - top)](size_t i) { return ToByte(s[i]); });
@@ -172,7 +175,7 @@ namespace srup_app
             }
             else
             {
-                error = ComposeResult(*first, {}, rgb);
+                error = ComposeResult(*first, none, rgb);
                 if (!error.Ok()) return {};
                 if (view) *view = ViewOf(rgb, w, h);
                 rgb = BlurRgb8(rgb, w, h, kBetweenBlur);

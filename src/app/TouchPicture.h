@@ -26,6 +26,7 @@ namespace srup_app
     using TouchStatePtr = std::shared_ptr<TouchState const>; // nullptr: nothing is done to the photo
     TouchStatePtr StateOf(TouchUp touch);
     bool SameTouch(TouchStatePtr const& a, TouchStatePtr const& b); // by what they say, not by the object
+    bool SamePhoto(TouchStatePtr const& a, TouchStatePtr const& b); // the same but for Redraw: the photo before its upscale is no other one
 
     // What the sliders for the tones have to know of a photo (srup_touch_measure): one for each input, measured by the first thread that asks.
     // Everything made of the photo gets the same, whatever its size.
@@ -51,9 +52,11 @@ namespace srup_app
 
     // For the viewer: all the sliders at one position, ready to be shown (TouchShow::Sliders). nullptr without an error: none of them does anything.
     // It takes some milliseconds with Highlights or Shadows, and the first one with Saturation or Vibrance takes 50. `rough`: for a slider on its way.
-    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough = false);
+    // `later`: these milliseconds are for the first Paint that needs them: for the graphics card, which does that part itself.
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough = false, bool later = false);
     // And the engine's part of showing it (TouchShow::Engine); `api` stays as long as that does.
     MoveSliders MoverOf(EngineApi const& api);
+    MoveNumbers NumbersOf(EngineApi const& api); // the same for the graphics card's way
 
     // What the photo is like after the steps that follow the pass, for the job made of it and for the steps after its upscale.
     struct TouchedPicture

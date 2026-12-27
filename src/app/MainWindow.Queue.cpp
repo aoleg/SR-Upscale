@@ -625,11 +625,15 @@ namespace winrt::SRUpscale::implementation
             if (previous == m_previewItem) StopPreview();
             ClearTouchView();
             StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
+            if (!RedrawWaited(previous)) StopRedraw(previous);
+            m_redrawnShown = nullptr; // of the "after" side, which is another now
+            m_laid.clear();
             ReleaseWork(previous);
         }
         OpenHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
+        UpdateSmallFacesUi();
         UpdateTouchUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)

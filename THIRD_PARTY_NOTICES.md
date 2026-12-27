@@ -493,6 +493,36 @@ Source: https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter , 
 
 `res\skin\skin-1.safetensors` holds this model's weights for Skin tones in the desktop application, changed by converting them to safetensors, folding its fixed linear steps into the convolutions beside them and storing the numbers in half precision. The code that runs it (`src/engine/skin_finder*`) is a new implementation in C++ and CUDA; no MediaPipe source code is included. The weights contain no pictures.
 
+## YuNet (the network that finds faces)
+
+Source: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet , the file `face_detection_yunet_2026may.onnx` (SHA-256 `ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0`), "YuNet: A Tiny Millisecond-level Face Detector", Wei Wu, Hanyang Peng and Shiqi Yu, Machine Intelligence Research, 2023. Licensed under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`res\faces\faces-1.safetensors` holds this model's weights for Rebuild small faces in the desktop application, changed by converting them to safetensors with other names, putting its three answers together and leaving out the one for eyes, nose and mouth. The code that runs it (`src/app/FaceFinder*`, `src/app/FaceLanes*`) is a new implementation in C++; no source code of YuNet or OpenCV is included. The weights contain no pictures.
+
 ## SAM 2.1 (the network that finds an object)
 
 Source: https://github.com/facebookresearch/sam2 , the model "SAM 2.1 (Segment Anything Model 2.1), Hiera tiny", "SAM 2: Segment Anything in Images and Videos", Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman Rädle, Chloe Rolland, Laura Gustafson, Eric Mintun, Junting Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-Yuan Wu, Ross Girshick, Piotr Dollár and Christoph Feichtenhofer, arXiv 2408.00714, 2024. Copyright (c) Meta Platforms, Inc. and affiliates; licensed under the Apache License, Version 2.0 (the text is reproduced in full under comfy-kitchen above).

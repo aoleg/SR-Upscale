@@ -114,8 +114,19 @@
       <ProcessorNumber Condition="'$(CL_MPCount)' == ''">6</ProcessorNumber>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /permissive-</AdditionalOptions>
       <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);SRUP_WINDOW_TESTS=$(SRUP_WINDOW_TESTS);%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(IntDir);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <!-- The shaders of the viewer (SliderPass.cpp): compiled into headers, with the compiler of the Windows SDK. -->
+    <FxCompile>
+      <EntryPointName>main</EntryPointName>
+      <ShaderType>Pixel</ShaderType>
+      <ShaderModel>4.0</ShaderModel>
+      <DisableOptimizations>false</DisableOptimizations>
+      <EnableDebuggingInformation>false</EnableDebuggingInformation>
+      <VariableName>k%(Filename)</VariableName>
+      <HeaderFileOutput>$(IntDir)shaders\%(Filename).h</HeaderFileOutput>
+      <ObjectFileOutput></ObjectFileOutput>
+    </FxCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalDependencies>shell32.lib;ole32.lib;user32.lib;gdi32.lib;advapi32.lib;shlwapi.lib;d3d11.lib;dxgi.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;propsys.lib;comctl32.lib;bcrypt.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -191,12 +202,23 @@
     <ClInclude Include="ObjectFinder.h" />
     <ClInclude Include="FillGrow.h" />
     <ClInclude Include="FillSky.h" />
+    <ClInclude Include="LayBack.h" />
+    <ClInclude Include="Redraw.h" />
+    <ClInclude Include="RedrawRun.h" />
+    <ClInclude Include="RedrawLayer.h" />
+    <ClInclude Include="FaceFinder.h" />
+    <ClInclude Include="FaceLanes.h" />
+    <ClInclude Include="FaceRules.h" />
+    <ClInclude Include="SmallFaces.h" />
+    <None Include="FaceLanes.inl" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="WorkPool.h" />
     <ClInclude Include="DragPace.h" />
+    <ClInclude Include="CardPace.h" />
+    <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />
     <ClInclude Include="TouchRecord.h" />
@@ -208,6 +230,7 @@
     <ClInclude Include="TouchPaneHost.h" />
     <ClInclude Include="TouchLive.h" />
     <ClInclude Include="TouchShow.h" />
+    <ClInclude Include="RedrawVeil.h" />
     <ClInclude Include="TouchPaneMath.h" />
     <ClInclude Include="ColorMix.h" />
     <ClInclude Include="PaneLayout.h" />
@@ -265,6 +288,8 @@
     <ClCompile Include="MainWindow.Paint.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchUp.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Skin.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.SmallFaces.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Redraw.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Fill.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchSave.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Versions.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -279,6 +304,7 @@
     <ClCompile Include="SizeSlider.cpp" />
     <ClCompile Include="ContextMenu.cpp" />
     <ClCompile Include="ViewRenderer.cpp" />
+    <ClCompile Include="SliderPass.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ViewMath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageDecode.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="EngineApi.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -329,6 +355,16 @@
     <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillGrow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillSky.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="LayBack.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Redraw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawRun.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawLayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceRules.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SmallFaces.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceLanes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <!-- For processors with AVX2 alone; FaceFinder.cpp asks for it. -->
+    <ClCompile Include="FaceLanes8.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet></ClCompile>
     <ClCompile Include="Measures.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -341,6 +377,7 @@
     <ClCompile Include="TouchPanel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchLive.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchShow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="RedrawVeil.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="EditSteps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillClicks.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="PhotoEdits.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -350,6 +387,16 @@
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.g.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.Impl.g.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="shaders\TileVs.hlsl"><ShaderType>Vertex</ShaderType></FxCompile>
+    <FxCompile Include="shaders\TilePs.hlsl" />
+    <FxCompile Include="shaders\AroundStart.hlsl" />
+    <FxCompile Include="shaders\AroundAcross.hlsl" />
+    <FxCompile Include="shaders\AroundDown.hlsl" />
+    <FxCompile Include="shaders\AroundLine.hlsl" />
+    <None Include="shaders\Move.hlsli" />
+    <None Include="shaders\Around.hlsli" />
   </ItemGroup>
   <ItemGroup>
     
@@ -470,6 +517,10 @@
   <!-- The network that finds skin (SkinTones.h), 7 MB. -->
   <Target Name="SrupCopySkinFinder" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\skin\skin-1.safetensors" DestinationFolder="$(OutDir)skin\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The network that finds faces (FaceFinder.h), 0.2 MB. -->
+  <Target Name="SrupCopyFaceFinder" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\faces\faces-1.safetensors" DestinationFolder="$(OutDir)faces\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

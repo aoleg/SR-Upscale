@@ -140,6 +140,7 @@
     X(srup_touch_position_destroy)                                                                                     \
     X(srup_touch_move_options_init)                                                                                    \
     X(srup_touch_move)                                                                                                 \
+    X(srup_touch_move_numbers)                                                                                         \
     X(srup_touch_tones_init)                                                                                           \
     X(srup_touch_tones_apply)                                                                                          \
     X(srup_touch_colors_init)                                                                                          \

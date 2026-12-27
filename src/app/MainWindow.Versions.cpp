@@ -80,6 +80,7 @@ namespace winrt::SRUpscale::implementation
             v.firstView = nullptr;
         }
         v.secondFailed = false;
+        v.secondOf = nullptr;
         v.before = nullptr;
         v.options.twice = twice;
         v.key = key;
@@ -127,6 +128,9 @@ namespace winrt::SRUpscale::implementation
             w.before.reset();
             w.input.reset();
             w.touchPicture.reset();
+            w.redrawn.reset();
+            w.secondOf.reset();
+            w.redrawMaking.reset();
             w.chroma.clear();
             w.parts.clear();
         }
@@ -176,6 +180,7 @@ namespace winrt::SRUpscale::implementation
             w.healing = nullptr;
             w.healFailed = false;
             w.second = nullptr;
+            w.redrawMaking = nullptr;
             if (!SameTouch(w.touch, touch)) TakeTouch(id, w);
             w.skipped = false;
             w.error.clear();
@@ -217,7 +222,7 @@ namespace winrt::SRUpscale::implementation
         if (it == m_work.end() || (!of(it->second) && std::none_of(it->second.kept.begin(), it->second.kept.end(), of))) return;
         if (!PartThere(it->second, m_afterPart)) return; // the same settings, whose colours have just been finished
         std::erase_if(m_sides, [&](AfterSide const& s) { return s.signature == m_afterSignature; });
-        m_sides.push_back({m_afterSignature, m_plainKey, m_sharpKey, m_afterJob, m_afterPart, m_after, m_plainKey.empty() ? nullptr : m_afterPlain});
+        m_sides.push_back({m_afterSignature, m_plainKey, m_sharpKey, m_afterJob, m_afterPart, m_after, m_plainKey.empty() ? nullptr : m_afterPlain, m_redrawnShown});
         TrimVersions();
     }
 
@@ -245,6 +250,7 @@ namespace winrt::SRUpscale::implementation
         m_afterWhole = true;
         m_afterJob = w.job;
         m_afterPart = side.part;
+        m_redrawnShown = std::move(side.redrawn); // (ShowRedrawn: if it is another by now)
         m_touchShow.AfterIs(MadeOf(w), {m_after->Width(), m_after->Height()});
         m_renderer->SetAfter(m_after);
         GiveBack(std::move(old)); // after the viewer has let go of it
@@ -264,6 +270,7 @@ namespace winrt::SRUpscale::implementation
     {
         GiveUpSides(m_sides.size());
         m_undoTiles->Clear();
+        m_redrawStore->Trim(RedrawStore::kMost / 4);
         for (auto& [id, w] : m_work)
         {
             w.kept.clear();

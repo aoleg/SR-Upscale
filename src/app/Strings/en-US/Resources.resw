@@ -68,6 +68,13 @@
   <data name="ToneLabel.Text" xml:space="preserve"><value>Recover tones</value></data>
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
+  <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
+  <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
+  <data name="SmallFacesSwitch.OnContent" xml:space="preserve"><value>On</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>
@@ -362,6 +369,7 @@
   <data name="AskAgainNote.Text" xml:space="preserve"><value>Brings back every question that you turned off with "Never ask again". Dimmed when there are none.</value></data>
   <data name="MsgTouchUpFailed" xml:space="preserve"><value>The touch-up could not be applied to the photo: {0}</value></data>
   <data name="MsgTouchUpFull" xml:space="preserve"><value>This was not added: the photo has as many strokes and fills as a saved picture can keep. Take some back, or save this picture and go on with that one.</value></data>
+  <data name="MsgRedrawTooLarge" xml:space="preserve"><value>This restore stroke covers too much to be drawn anew at once, so it is left out. Take it back and paint smaller places, one by one.</value></data>
   <data name="MsgFillFailed" xml:space="preserve"><value>Fill did not work: {0}</value></data>
   <data name="MsgFillNothing" xml:space="preserve"><value>No object was found there. Click another place, or choose another area and click again.</value></data>
   <data name="MsgFillLeftOut" xml:space="preserve"><value>The last fill was not finished and is left out.</value></data>
@@ -424,6 +432,7 @@
   <data name="MsgTilingFitted896" xml:space="preserve"><value> Tiles set to Fitted, 0.4.0 and earlier (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgRecolorStrength" xml:space="preserve"><value> Recolor strength set to {0} (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgSmallFacesOff" xml:space="preserve"><value> Rebuild small faces is now off to match it.</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
   <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
   <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files skipped: another file in their folder has the same result name (see the queue).</value></data>
@@ -580,12 +589,25 @@
   <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the job; the part made so far is kept</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
+  <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
+  <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
+  <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
+  <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
+  <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>
+  <data name="NotAllRedrawn" xml:space="preserve"><value>not every place redrawn</value></data>
+  <data name="RedrawPlaces" xml:space="preserve"><value>Redrawing: place {0} of {1}</value></data>
+  <data name="RedrawFailedPlaces" xml:space="preserve"><value>Could not be redrawn: {0} of {1} places.</value></data>
+  <data name="RedrawBlurredOff" xml:space="preserve"><value>{0} restore strokes left out: Blurred can't run here.</value></data>
+  <data name="RedrawBlurredOffOne" xml:space="preserve"><value>1 restore stroke left out: Blurred can't run here.</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
   <data name="RunStatusTones" xml:space="preserve"><value>{0}: recovering tones</value></data>
   <data name="RunStatusRedrawing" xml:space="preserve"><value>{0}: redrawing, tile {1} of {2}</value></data>
   <data name="RunStatusRedrawingFirst" xml:space="preserve"><value>{0}: redrawing</value></data>
+  <data name="RunStatusRedrawPlaces" xml:space="preserve"><value>{0}: redrawing, place {1} of {2}</value></data>
+  <data name="RunStatusSmallFaces" xml:space="preserve"><value>{0}: rebuilding small faces, part {1} of {2}</value></data>
+  <data name="RunStatusFindingFaces" xml:space="preserve"><value>{0}: looking for small faces</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>
@@ -880,6 +902,10 @@
   <data name="TouchFillDownload.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Download the selection model</value></data>
   <data name="TouchFlatModel" xml:space="preserve"><value>Without the 4B model, the color is only laid over the photo as you paint it.</value></data>
   <data name="TouchFlatGpu" xml:space="preserve"><value>Without a graphics card, the color is only laid over the photo as you paint it.</value></data>
+  <data name="RedrawOffGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
+  <data name="RedrawOffModel" xml:space="preserve"><value>Needs the 4B model.</value></data>
+  <data name="RedrawOffSignal" xml:space="preserve"><value>Blurred needs the signal for blurry prints, which is missing from res\signals.</value></data>
+  <data name="RedrawOffDrawn" xml:space="preserve"><value>Blurred is off: the whole photo is drawn with it already.</value></data>
   <data name="TouchFlatSignal" xml:space="preserve"><value>The color is only laid over the photo as you paint it: the color strokes file is missing from res\signals.</value></data>
   <data name="TouchBrushText.Text" xml:space="preserve"><value>Brush</value></data>
   <data name="TouchBrushButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Brush</value></data>
@@ -897,6 +923,23 @@
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Burn</value></data>
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Darken</value></data>
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Darken</value></data>
+  <data name="TouchRedrawText.Text" xml:space="preserve"><value>Restore</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
+  <data name="TouchMethodLabel.Text" xml:space="preserve"><value>Method</value></data>
+  <data name="TouchMethodFaithfulButton.Content" xml:space="preserve"><value>Faithful</value></data>
+  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: faithful</value></data>
+  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
+  <data name="TouchMethodHelpFaithful" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
+  <data name="TouchMethodCleanButton.Content" xml:space="preserve"><value>Clean</value></data>
+  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: clean</value></data>
+  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
+  <data name="TouchMethodHelpClean" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
+  <data name="TouchMethodBlurredButton.Content" xml:space="preserve"><value>Blurred</value></data>
+  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: blurred</value></data>
+  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
+  <data name="TouchMethodHelpBlurred" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
   <data name="TouchAreaLabel.Text" xml:space="preserve"><value>Area</value></data>
   <data name="TouchAreaSmallButton.Content" xml:space="preserve"><value>Small</value></data>
   <data name="TouchAreaSmallButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: small</value></data>
@@ -1031,6 +1074,7 @@
   <data name="StepDodge" xml:space="preserve"><value>dodge stroke</value></data>
   <data name="StepBurn" xml:space="preserve"><value>burn stroke</value></data>
   <data name="StepFill" xml:space="preserve"><value>fill</value></data>
+  <data name="StepRedraw" xml:space="preserve"><value>restore stroke</value></data>
   <data name="StepHeldColor" xml:space="preserve"><value>color of what you painted</value></data>
   <data name="StepHeldStrength" xml:space="preserve"><value>strength of what you painted</value></data>
   <data name="StepLastArea" xml:space="preserve"><value>area of the last fill</value></data>
@@ -1059,6 +1103,7 @@
   <data name="StepAutoContrast" xml:space="preserve"><value>auto contrast</value></data>
   <data name="StepFilmGrain" xml:space="preserve"><value>film grain</value></data>
   <data name="StepSkinTones" xml:space="preserve"><value>skin tones</value></data>
+  <data name="StepSmallFaces" xml:space="preserve"><value>rebuild small faces</value></data>
   <data name="StepRecoverTones" xml:space="preserve"><value>recover tones</value></data>
   <data name="StepToneHighlights" xml:space="preserve"><value>recover tones, highlights</value></data>
   <data name="StepToneShadows" xml:space="preserve"><value>recover tones, shadows</value></data>

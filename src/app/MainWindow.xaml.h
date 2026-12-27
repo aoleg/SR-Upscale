@@ -27,6 +27,9 @@
 #include "Queue.h"
 #include "Settings.h"
 #include "Sizes.h"
+#include "RedrawLayer.h"
+#include "RedrawRun.h"
+#include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
 #include "TestSources.h"
@@ -35,6 +38,7 @@
 #include "TouchPaneHost.h"
 #include "TouchRules.h"
 #include "TouchShow.h"
+#include "RedrawVeil.h"
 #include "TouchView.h"
 #include "TreeCopy.h"
 #include "VideoJob.h"
@@ -67,6 +71,11 @@ namespace winrt::SRUpscale::implementation
     };
     DroppedResult ReadDroppedResult(std::wstring const& path); // any thread
     bool HasResultRecord(std::wstring const& path);           // any thread
+}
+
+namespace srup_app
+{
+    class FaceNet;
 }
 
 namespace winrt::SRUpscale::implementation
@@ -120,6 +129,7 @@ namespace winrt::SRUpscale::implementation
         void OnSeedChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnDiceClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnComboChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnSmallFacesToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnToneToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnToneDownloadClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnColorModelListOpened(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&) { m_colorListOpen = true; }
@@ -298,6 +308,7 @@ namespace winrt::SRUpscale::implementation
             std::vector<std::function<void(srup_app::EngineError const&)>> waiters;
             std::atomic<bool> dropped{false}; // nobody wants it any more: the worker thread need not finish
             std::shared_ptr<void const> layers; // its wish for the exact strokes (LayersFor), until then
+            std::shared_ptr<srup_app::RedrawLayer const> redrawn; // 16x: what the second pass is made with (Version::secondOf)
         };
         // One upscale of a file: the job with its tiles, and what was made of its input and its result.
         // An adapter's colour step (MainWindow.Color.cpp) as far as it has come: one that was stopped goes on from there.
@@ -376,6 +387,33 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<srup_app::SkinOfPicture> skin;
             srup_app::SkinStep skinStep;
             uint64_t skinFamily = 0; // of the job that `skin` is of
+            // What is redrawn of it (MainWindow.Redraw.cpp): it lies on the tiles as the operations do, of 16x on those of the first pass; `secondOf`: what
+            // `job` was made with there.
+            std::shared_ptr<srup_app::RedrawLayer const> redrawn, secondOf;
+        };
+        // The small faces of a photo (MainWindow.SmallFaces.cpp)
+        struct FaceSearchUnderWay // ends with whoever wanted it
+        {
+            std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+            ~FaceSearchUnderWay() { *stop = true; }
+        };
+        struct PhotoFaces
+        {
+            std::weak_ptr<srup_image const> of;                 // the photo, as it goes into the model
+            std::optional<std::vector<srup_app::FaceBox>> found; // all of them, in the photo itself
+            std::shared_ptr<srup_app::SmallFaces const> plan;   // what is rebuilt of them, for ...
+            double scale = 0;
+            std::unique_ptr<FaceSearchUnderWay> search;
+            bool failed = false;                                // they could not be looked for
+        };
+        struct FaceFile // the network's file, read once
+        {
+            explicit FaceFile(std::wstring p) : path(std::move(p)) {}
+            std::shared_ptr<srup_app::FaceNet const> Net();
+            std::wstring const path;
+            std::mutex lock;
+            std::shared_ptr<srup_app::FaceNet const> net;
+            bool failed = false;
         };
         struct ItemWork : Version // the version of the settings as they are, or were when it was made (`key`)
         {
@@ -400,6 +438,13 @@ namespace winrt::SRUpscale::implementation
             std::vector<std::weak_ptr<srup_app::AdapterFields const>> lastPasses; // of signals and styles, the newest last (LimitPasses)
             bool skinMaking = false;     // a step is being made
             bool skinFailed = false;     // of the last result written: its skin could not be looked for
+            PhotoFaces faces;
+            struct RedrawMaking
+            {
+                std::wstring wish; // RedrawWishOf
+            };
+            std::shared_ptr<RedrawMaking> redrawMaking; // `redrawn` on its way
+            std::wstring redrawFailed;                  // the wish that could not be done: not again by itself
         };
         // What PrepareJob gives Colorize: the measure and, when a colorizer is selected, its chroma. And the adapter of Recover
         // tones the job is made for, and whether a guided colorizer is to colour it.
@@ -473,6 +518,7 @@ namespace winrt::SRUpscale::implementation
         void LoadColorModels();
         void UpdateColorUi();
         void UpdateToneUi(); // Recover tones: its controls, and why they are off
+        void UpdateSmallFacesUi(); // Rebuild small faces: the same (MainWindow.SmallFaces.cpp)
         void OnToneStrengthChanged(); // Highlights or Shadows: other tiles, a moment after the last change
         void OnColorStepsChanged(); // another choice in Recover tones or Restore colors
         void EnsureColorEstimate(uint64_t id);
@@ -531,6 +577,71 @@ namespace winrt::SRUpscale::implementation
         srup_app::SkinWork SkinFor(uint64_t id);
         srup_app::SkinStep SkinShown(uint64_t id, srup_app::PostOptions const& post);
         void UpdateSkinNote();
+        // Rebuild small faces (MainWindow.SmallFaces.cpp)
+        bool WantsSmallFaces(uint64_t id);
+        std::shared_ptr<srup_app::SmallFaces const> SmallFacesOf(uint64_t id, bool look = true);
+        bool SmallFacesWait(uint64_t id, bool look = true);
+        void SmallFacesDrawn(uint64_t id, std::shared_ptr<srup_app::SmallFaces const> const& of, std::vector<srup_app::RedrawnCutPtr> windows);
+        void SmallFacesChanged(uint64_t id);
+        void LookForFaces(uint64_t id, PhotoFaces& f, std::vector<srup_app::RedrawnCutPtr> windows, double enlarged);
+        // The Restore brush and the small faces on the picture (MainWindow.Redraw.cpp).
+        enum class RedrawNext { Nothing, Comes, Draw }; // nothing is missing; something is made or looked for; places are to be drawn
+        struct RedrawRun // the passes under way
+        {
+            uint64_t item = 0;
+            std::shared_ptr<srup_app::EngineJob> job;
+            std::wstring wish;
+            std::vector<srup_app::RedrawKey> keys;          // as they were asked for
+            std::vector<srup_app::RedrawKey> left, strokes; // still to come, one for each place; and those that are of strokes
+            size_t total = 0;                               // the places, with those that were there before
+            size_t Done() const { return total - std::min(total, left.size()); }
+        };
+        struct RedrawWaiter
+        {
+            uint64_t item = 0;
+            std::shared_ptr<srup_app::EngineJob> job;
+            std::function<void(srup_app::EngineError const&)> then;
+        };
+        std::wstring RedrawWishOf(uint64_t id, bool look = true);
+        srup_app::Adapters::Entry const* BlurredBy(uint64_t id);
+        srup_app::Redrawer::Signal SignalFor(uint64_t id, ItemWork& w);
+        static bool SecondStale(ItemWork& w);
+        bool RedrawLacks(uint64_t id, bool look = true);
+        RedrawNext SyncRedraw(uint64_t id);
+        void MakeLayer(uint64_t id, ItemWork& w, std::wstring const& wish);
+        void OnLayerMade(uint64_t id, std::shared_ptr<ItemWork::RedrawMaking> const& making, std::shared_ptr<srup_app::RedrawLayer const> layer,
+                         std::vector<srup_app::TouchActionPtr> const& tooLarge);
+        void LayRedrawn(uint64_t id, std::shared_ptr<srup_app::RedrawLayer const> layer);
+        static bool LayerComes(ItemWork const& w);
+        void RenewSecond(uint64_t id);
+        void GoOnRedraw(uint64_t id);
+        void StepRedraw(uint64_t id);
+        void WithRedraw(uint64_t id, std::function<void(srup_app::EngineError const&)> then);
+        std::vector<size_t> RedrawMissing(uint64_t id, bool all) const;
+        void StartRedraw(uint64_t id, bool all);
+        void OnRedrawn(std::shared_ptr<RedrawRun> const& run, size_t place, srup_app::RedrawnCutPtr const& cut);
+        void OnRedrawEnded(std::shared_ptr<RedrawRun> const& run, srup_app::EngineError const& e, std::vector<size_t> const& failed);
+        void RedrawFails(uint64_t id, std::wstring const& wish, srup_app::EngineError e);
+        bool RedrawWaited(uint64_t id) const; // 0: any
+        void TellRedraw(uint64_t id, srup_app::EngineError const& e);
+        void StopRedrawRun(uint64_t id); // 0: whichever
+        void StopRedraw(uint64_t id);
+        void DropStaleRedraws();
+        double FarFromView(uint64_t id, srup_app::EngineJob const& job, srup_rect const& r) const;
+        void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted) const;
+        void ShowRedrawn();
+        void ShowLaid();
+        std::wstring RedrawText(uint64_t id, std::wstring const& name);
+        bool RedrawProgress();
+        std::wstring RedrawNote(ItemWork const& w);
+        bool StrokesLeftOut(ItemWork const& w); // the brush was used, and with this model or card nothing can be redrawn
+        std::shared_ptr<srup_app::RedrawStore> m_redrawStore = std::make_shared<srup_app::RedrawStore>();
+        std::unique_ptr<srup_app::Redrawer> m_redrawer; // set with the engine
+        std::shared_ptr<RedrawRun> m_redrawRun;
+        std::vector<RedrawWaiter> m_redrawWaiters; // a Save as, a Copy or the run
+        std::shared_ptr<srup_app::RedrawLayer const> m_redrawnShown; // what the "after" side has of it, or gets from the patches under way
+        std::vector<uint64_t> m_laid;                                // the strokes that need no mask on the "after" side
+        std::set<uint64_t> m_tooLargeTold;                           // strokes: said once
         srup_app::Adapters::Entry const* ToneAdapter() const;
         // The passes that tone and restoration adapters make on a file's input, the first steps of the file, in their order:
         // its tones, then its faded colours, those of the photo with its tones recovered; or a guided colorizer's first pass.
@@ -548,7 +659,8 @@ namespace winrt::SRUpscale::implementation
         {
             return (!w.toneId.empty() && !w.toned) || (!w.paintId.empty() && !w.painted) || TouchWaits(w);
         }
-        static bool TouchWaits(ItemWork const& w) { return !srup_app::SameTouch(w.touch, w.touched) || w.strength != w.strengthIn || w.strokesId != w.strokesIn; }
+        // (The strokes of the Restore brush are not in its photo.)
+        static bool TouchWaits(ItemWork const& w) { return !srup_app::SamePhoto(w.touch, w.touched) || w.strength != w.strengthIn || w.strokesId != w.strokesIn; }
         static bool JobWaits(ItemWork const& w) { return w.job && (InputWaits(w) || !FirstJob(w)->PlanStands()); }
         // For nothing but another touch-up: its picture is much the same.
         static bool OnlyTouchWaits(ItemWork const& w)
@@ -695,7 +807,7 @@ namespace winrt::SRUpscale::implementation
         void OnPostOptionsChanged(bool now = false); // now: a list's choice, not a slider being dragged
         void OnJobOptionsChanged();
         void RequestPreview();
-        void StopPreview();
+        void StopPreview(bool redraw = true); // redraw: the places being redrawn for the preview too
         void UpdatePreview();
         bool PreviewUnderWay() const;
         void HoldPreview();
@@ -832,6 +944,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
+        std::shared_ptr<FaceFile> m_faceFile;                 // Rebuild small faces; when it is wanted first
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         struct SelectionFound
         {
@@ -938,6 +1051,7 @@ namespace winrt::SRUpscale::implementation
             uint64_t part = 0;                          // the unfinished colours it shows (ColorPart::id): gone with them
             std::shared_ptr<srup_app::ImagePyramid> after;
             std::shared_ptr<srup_app::HostImage> plain; // may be the one of other sides too
+            std::shared_ptr<srup_app::RedrawLayer const> redrawn; // as m_redrawnShown
         };
         std::vector<AfterSide> m_sides; // the oldest first; the one on screen is not among them
         void KeepSide();
@@ -988,7 +1102,8 @@ namespace winrt::SRUpscale::implementation
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
         void SetupTouchView();
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
-                        uint8_t* to, size_t stride) const;
+                        uint8_t* to, size_t stride, bool masks = true) const;
+        srup_app::TouchShow::UnderAt UnderTouch() const;
         void RepaintTouch(srup_app::SourceRect const& changed);
         void ClearTouchView();
         void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);
@@ -1006,6 +1121,12 @@ namespace winrt::SRUpscale::implementation
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
+        void DrawMasks(); // of the Restore brush
+        std::pair<std::wstring, std::wstring> RedrawOff();
+        bool RedrawWorks();
+        bool ToolDraws();
+        srup_app::RedrawMethod RedrawMethodNow();
+        srup_app::Adapters::Entry const* BlurrySignal() const;
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn);
         struct LayersWish
         {
@@ -1028,6 +1149,13 @@ namespace winrt::SRUpscale::implementation
         void PreviewAfterFrame();
         bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
+        srup_app::RedrawVeil m_veil; // the masks of the Restore brush, on top of it
+        struct MasksAsked            // the last ones that were to be drawn exactly
+        {
+            uint64_t item = 0, redraw = 0, strokes = 0;
+            srup_app::TouchPlace place;
+            std::shared_ptr<std::atomic<bool>> stop;
+        } m_masksAsked;
         srup_app::DragPace m_dragPace;
         std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer

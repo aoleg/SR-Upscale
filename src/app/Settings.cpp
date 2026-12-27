@@ -260,6 +260,7 @@ namespace srup_app
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
         const char* kTiling[] = {"fitted", "grid1024", "fitted_tiles", "fitted_896"};
+        const char* kSliderWay[] = {"automatic", "processor", "card"};
         const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
@@ -299,6 +300,7 @@ namespace srup_app
         kd("film_grain", s.options.filmGrain);
         ki("recolor_strength", s.options.recolorStrength);
         kv("skin_tones", SkinTonesKey(s.options.skinTones));
+        kb("rebuild_small_faces", s.options.smallFaces);
         kb("tone", s.options.tone);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
@@ -348,6 +350,7 @@ namespace srup_app
         kb("load_on_demand", s.loadOnDemand);
         ki("earlier_versions", s.earlierVersions);
         kb("show_fidelity", s.showFidelity);
+        kv("sliders_drawn_by", kSliderWay[std::clamp(static_cast<int>(s.sliderWay), 0, 2)]);
         kb("after_on_left", s.afterOnLeft);
         std::string silenced;
         for (std::string const& name : QuestionNames(s.silenced)) silenced += (silenced.empty() ? "" : ",") + name;
@@ -415,6 +418,7 @@ namespace srup_app
             else if (key == "recolor_strength" && ParseInt(v, i)) s.options.recolorStrength = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100));
             else if (key == "color_input") s.options.colorInput = ColorInputFromKey(v, s.options.colorInput);
             else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
+            else if (key == "rebuild_small_faces") b(s.options.smallFaces);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
@@ -464,6 +468,7 @@ namespace srup_app
             else if (key == "tile_pipeline") b(s.tilePipeline);
             else if (key == "load_on_demand") b(s.loadOnDemand);
             else if (key == "show_fidelity") b(s.showFidelity);
+            else if (key == "sliders_drawn_by") ParseEnum(v, s.sliderWay, kSliderWay);
             else if (key == "earlier_versions" && ParseInt(v, i)) s.earlierVersions = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "after_on_left") b(s.afterOnLeft);
             else if (key == "silenced_questions")
