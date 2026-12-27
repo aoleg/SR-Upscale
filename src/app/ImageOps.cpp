@@ -1,11 +1,12 @@
 #include "ImageOps.h"
 #include "TouchUp.h"
-#include "WorkPool.h"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <thread>
 
 // Strengths and radii below are first choices, to be judged by eye (UI design 3.3, "Open, on Sharpen": the amount
@@ -360,10 +361,35 @@ namespace srup_app
             return;
         }
         int32_t const per = (n + int32_t(threads) - 1) / int32_t(threads);
-        Workers().Run(size_t((n + per - 1) / per), [&](size_t i) {
-            int32_t const a = int32_t(i) * per;
-            fn(a, std::min(n, a + per));
-        });
+        std::mutex lock;
+        std::exception_ptr thrown;
+        auto const work = [&](int32_t a, int32_t b) {
+            try
+            {
+                fn(a, b);
+            }
+            catch (...) // for the caller: leaving a thread it would end the program
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                if (!thrown) thrown = std::current_exception();
+            }
+        };
+        std::vector<std::thread> workers;
+        workers.reserve(threads);
+        for (int32_t a = 0; a < n; a += per)
+        {
+            int32_t const b = std::min(n, a + per);
+            try
+            {
+                workers.emplace_back([&work, a, b] { work(a, b); });
+            }
+            catch (...) // no more threads: this part here
+            {
+                work(a, b);
+            }
+        }
+        for (auto& w : workers) w.join();
+        if (thrown) std::rethrow_exception(thrown);
     }
 
     int32_t OperationsMargin(PostOptions const& post)
