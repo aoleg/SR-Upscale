@@ -22,6 +22,7 @@
 #include "ImageDecode.h"
 #include "Sizes.h"
 #include "SliderPass.h"
+#include "Beside.h"
 #include "Team.h"
 #include "TouchShow.h"
 #include "ViewMath.h"
@@ -55,6 +56,9 @@ namespace srup_app
         // several threads at once, during Render only.
         using Paint = std::function<bool(ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to,
                                          size_t stride)>;
+        // Paint as it is at this moment, for threads that go on with it while everything changes; empty: not now. Whatever changes how a picture looks afterwards is told
+        // by Repaint or InvalidateAfter, and what was painted of it is dropped then.
+        void SetPaintLater(std::function<Paint()> now) { m_paintNow = std::move(now); }
         void SetPaint(Paint paint) { m_paint = std::move(paint); }
         // The graphics card's own way for what the sliders do, while one moves (SliderPass.h): where `ask` says that it can, Paint is not called, and the tile keeps
         // its own pixels beside those that are shown. When the slider is let go Paint makes all of them again: a few of the card's differ by more than one step.
@@ -77,15 +81,19 @@ namespace srup_app
         bool MostByProcessor() const { return m_beside; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
-        // What can wait is done in portions of a few ms a frame: the exact picture after a move, the new pixels of a finished tile, and what a move needs. More: there is
-        // some left for the next frame. Rest: a slider is held; only what its moves need is done then, and that only then.
+        // What can wait is painted on threads beside this one, and a tile shows it once all of it is there: the exact picture after a move, and the new pixels of a
+        // finished tile. What a move needs is made in portions of a few ms a frame. More: there is some left, for a later frame. Arrived: a frame now would get on
+        // with it. Rest: a slider is held; only what its moves need is done then, and that only then.
         bool More() const { return m_more; }
+        bool Arrived() const;
         void Rest(bool held)
         {
+            if (held && !m_rest) DropLate();
             m_rest = held;
             if (!held) m_prepare = false;
         }
         void Portion(double ms) { m_portion = ms; } // for tests
+        void WaitForLate(bool on) { m_waits = on; } // also
         // The next frame as it is on screen, for tests.
         void Shoot(HostImage* into) { m_shot = into; }
         void Budget(size_t bytes) { m_budget = bytes; } // also for tests
@@ -146,6 +154,7 @@ namespace srup_app
             PixelRect dirty;        // in level pixels: to be painted anew, ...
             PixelRect fresh;        // ... but for this part of it, which has been since (Moving)
             bool later = false;     // `dirty` may wait for as long as the tile stays in view (More)
+            uint64_t stamp = 0;     // another one whenever pixels of it are to be made anew
             uint64_t lastFrame = 0;
             size_t bytes = 0;
             // On the card's way: its own pixels, the same without sliders if it was made with some, and those that are shown: `bitmap` is these then.
@@ -184,7 +193,23 @@ namespace srup_app
         // Of the tiles [tx0, tx1] x [ty0, ty1] of a level what is not there as it is to be shown; `seen`: what of the level is in view.
         void FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
                         PixelRect const& seen);
+        // A piece that can wait, while threads paint it.
+        struct Late
+        {
+            std::shared_ptr<ImagePyramid const> src;
+            SourceRect region;
+            uint64_t key = 0, stamp = 0;
+            PixelRect tile, at;
+            Paint paint;
+            std::unique_ptr<uint8_t[]> px;
+            std::atomic<int32_t> left{0}; // parts to come
+            std::atomic<bool> painted{false}, failed{false};
+        };
         void MakePieces();
+        bool PaintLate(std::vector<Piece> const& pieces);
+        void TakeLate();
+        Tile* Awaits(Late const& late); // nullptr: it is of no use any more
+        void DropLate();
         void MakeNow(std::vector<Piece>& pieces);
         bool Spent(); // the portion of this frame
         void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
@@ -241,6 +266,11 @@ namespace srup_app
         bool m_beside = false, m_prepare = false;
         bool m_rest = false, m_more = false;
         double m_portion = 5, m_portionFrom = 0; // ms
+        bool m_waits = false;
+        uint64_t m_stamp = 0;
+        std::function<Paint()> m_paintNow;
+        std::vector<std::shared_ptr<Late>> m_late;
+        Beside m_latePainters{4};
         HostImage* m_shot = nullptr;
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;

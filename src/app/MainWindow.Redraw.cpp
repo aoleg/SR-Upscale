@@ -516,6 +516,7 @@ namespace winrt::SRUpscale::implementation
         auto const it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second) || LayerComes(it->second)) return;
         auto const now = it->second.first ? nullptr : it->second.redrawn;
+        if (m_redrawnTimer) m_redrawnTimer.Stop(); // with all there is by now
         if (now == m_redrawnShown) return;
         // First: with other operations by now, the side on screen is put away (KeepSide), and that with what it really has.
         DrawLayers();

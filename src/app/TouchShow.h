@@ -90,6 +90,8 @@ namespace srup_app
         uint64_t StrokeEnds();   // it stays on top until Now has it: its number, one more for each. Without a stroke: the last number
         Changed StrokeDropped();
         uint64_t LastStroke() const { return m_strokes; }
+        // No stroke is on its way: nothing that a copy of this shares with it changes any more.
+        bool Rests() const { return !m_drawing && m_finished.empty(); }
 
         // What the pixels of "after" were made with. All of them:
         void AfterIs(TouchMade made, PixelSize level0);

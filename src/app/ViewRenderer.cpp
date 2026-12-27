@@ -16,7 +16,6 @@ namespace srup_app
         constexpr uint64_t kSourceLayer = uint64_t(ViewLayer::Before), kAfterSourceLayer = uint64_t(ViewLayer::StandIn), kAfterLayer = uint64_t(ViewLayer::After);
         constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
         constexpr int32_t kRows = 64;    // of a tile that a thread paints at a time
-        constexpr int32_t kLaterRows = 176; // of a tile that can wait: a millisecond or less for all threads
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
         double Now()
@@ -315,6 +314,7 @@ namespace srup_app
         tile.later = later && (tile.later || tile.dirty.w <= 0);
         tile.dirty = Around(tile.dirty, here);
         tile.fresh = {};
+        tile.stamp = ++m_stamp;
         m_repaint = true;
     }
 
@@ -406,33 +406,123 @@ namespace srup_app
         return false;
     }
 
-    // What FindPieces has found goes to the graphics card.
+    // What FindPieces has found goes to the graphics card; what can wait, once it is painted.
     void ViewRenderer::MakePieces()
     {
         std::vector<Piece> now, later;
         for (Piece& p : std::exchange(m_pieces, {})) (p.later ? later : now).push_back(std::move(p));
         MakeNow(now);
-        // Some rows at a time, from the top down, until the portion is used up.
-        for (Piece const& p : later)
-        {
-            for (PixelRect left = p.at; left.w > 0;)
+        if (m_rest) return;
+        std::erase_if(later, [&](Piece const& p) {
+            uint64_t const stamp = m_tiles.at(p.key).stamp;
+            return std::any_of(m_late.begin(), m_late.end(), [&](auto const& l) { return l->key == p.key && l->stamp == stamp; });
+        });
+        if (!later.empty() && !PaintLate(later))
+            for (Piece& p : later) // not beside this thread: a tile at a time, until the portion is used up
             {
-                if (m_rest || Spent())
+                if (Spent())
                 {
-                    m_more = !m_rest;
-                    return;
+                    m_more = true;
+                    break;
                 }
-                int32_t const h = std::min(left.h, kLaterRows);
-                std::vector<Piece> part(1);
-                part[0].src = p.src, part[0].region = p.region, part[0].key = p.key, part[0].tile = p.tile, part[0].at = {left.x, left.y, left.w, h};
-                MakeNow(part);
-                auto const it = m_tiles.find(p.key);
-                if (it == m_tiles.end()) break;
-                left.y += h, left.h -= h;
-                if (left.h <= 0) left = {};
-                it->second.dirty = left, it->second.fresh = {}, it->second.later = left.w > 0;
+                std::vector<Piece> one;
+                one.push_back(std::move(p));
+                MakeNow(one);
             }
+        if (m_waits) m_latePainters.Wait();
+        TakeLate();
+    }
+
+    // Hands them out. false: it cannot be done now.
+    bool ViewRenderer::PaintLate(std::vector<Piece> const& pieces)
+    {
+        Paint const paint = m_paintNow ? m_paintNow() : nullptr;
+        if (!paint) return false;
+        std::vector<std::shared_ptr<Late>> late;
+        std::vector<std::function<void()>> tasks;
+        for (Piece const& p : pieces)
+        {
+            auto const l = std::make_shared<Late>();
+            uint64_t const layer = p.key >> 62;
+            l->src = layer == kAfterLayer ? m_after : layer == kAfterSourceLayer ? m_afterSource : m_source;
+            l->region = p.region, l->key = p.key, l->stamp = m_tiles.at(p.key).stamp, l->tile = p.tile, l->at = p.at, l->paint = paint;
+            l->px.reset(new (std::nothrow) uint8_t[p.Count() * 4]);
+            if (!l->px) return false;
+            for (int32_t y = 0; y < p.at.h; y += kRows)
+            {
+                ++l->left;
+                tasks.push_back([l, r = PixelRect{p.at.x, p.at.y + y, p.at.w, std::min(kRows, p.at.h - y)}] {
+                    // (The window's thread may lay new pixels into the picture meanwhile. Those read here are of no use then: the tile has another stamp.)
+                    size_t const row = size_t(r.w) * 4;
+                    uint8_t* const to = l->px.get() + size_t(r.y - l->at.y) * row;
+                    int const level = LevelOf(l->key);
+                    HostImage const& own = l->src->levels[size_t(level)];
+                    try
+                    {
+                        if (l->paint(ViewLayer(l->key >> 62), *l->src, l->region, level, r, to, row)) l->painted = true;
+                        else
+                            for (int32_t i = 0; i < r.h; ++i) std::memcpy(to + size_t(i) * row, own.Row(uint32_t(r.y + i)) + size_t(r.x) * 4, row);
+                    }
+                    catch (...)
+                    {
+                        l->failed = true;
+                    }
+                    --l->left;
+                });
+            }
+            late.push_back(l);
         }
+        if (!m_latePainters.Add(std::move(tasks))) return false;
+        m_late.insert(m_late.end(), late.begin(), late.end());
+        return true;
+    }
+
+    ViewRenderer::Tile* ViewRenderer::Awaits(Late const& l)
+    {
+        auto const it = m_tiles.find(l.key);
+        return it != m_tiles.end() && it->second.stamp == l.stamp && it->second.dirty.w > 0 && it->second.later ? &it->second : nullptr;
+    }
+
+    // Those that are finished, for as long as the portion lasts.
+    void ViewRenderer::TakeLate()
+    {
+        double const t0 = Now();
+        bool again = false;
+        std::erase_if(m_late, [&](std::shared_ptr<Late> const& l) {
+            Tile* const tile = Awaits(*l);
+            if (!tile) return true;
+            if (l->left > 0 || Spent()) return false;
+            if (l->failed)
+            {
+                tile->later = false; // the next frame does it itself
+                m_repaint = again = true;
+                return true;
+            }
+            D2D1_RECT_U const to = D2D1::RectU(UINT32(l->at.x - l->tile.x), UINT32(l->at.y - l->tile.y), UINT32(l->at.x - l->tile.x + l->at.w), UINT32(l->at.y - l->tile.y + l->at.h));
+            ++m_stats.uploads;
+            if (l->painted) m_stats.painted += size_t(l->at.w) * size_t(l->at.h);
+            if (SUCCEEDED(tile->bitmap->CopyFromMemory(&to, l->px.get(), UINT32(l->at.w) * 4))) Done(*tile, l->at);
+            else
+            {
+                m_cacheBytes -= tile->bytes; // made anew by the next frame
+                m_tiles.erase(l->key);
+                again = true;
+            }
+            return true;
+        });
+        m_more = m_more || !m_late.empty() || again;
+        m_stats.uploadMs += Now() - t0;
+    }
+
+    void ViewRenderer::DropLate()
+    {
+        m_latePainters.Clear();
+        m_late.clear();
+    }
+
+    bool ViewRenderer::Arrived() const
+    {
+        return m_late.empty() || std::any_of(m_late.begin(), m_late.end(), [](auto const& l) { return l->left <= 0; });
     }
 
     void ViewRenderer::MakeNow(std::vector<Piece>& pieces)
@@ -532,6 +622,7 @@ namespace srup_app
             D2D1_RECT_F const& all = tile.bordered;
             tile.dirty = {int32_t(all.left), int32_t(all.top), int32_t(all.right - all.left), int32_t(all.bottom - all.top)};
             tile.fresh = {};
+            tile.stamp = ++m_stamp;
         }
     }
 

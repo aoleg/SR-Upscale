@@ -148,6 +148,7 @@ namespace winrt::SRUpscale::implementation
             PictureSpan(m_view, left, right);
             m_divider->Limits(left, right); // the divider stays on the picture
         }
+        m_onlyLate = false;
         if (m_renderPending || !m_renderer) return;
         m_renderPending = true;
         m_frameAsked = std::chrono::steady_clock::now();
@@ -158,6 +159,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RenderViewer()
     {
+        if (m_onlyLate && m_renderer && !m_renderer->Arrived()) return; // the request stays, for the framework's next frame
         TimeMove(MoveTime::Frame);
         auto const begun = std::chrono::steady_clock::now();
         Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
@@ -178,7 +180,12 @@ namespace winrt::SRUpscale::implementation
                                                         : ViewRenderer::Sides::BeforeAfter;
         m_renderer->Moving(moves, m_dragPace.Down());
         m_renderer->Rest(m_slider.held);
-        if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows) || m_renderer->More()) RequestRender();
+        if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
+        else if (m_renderer->More())
+        {
+            RequestRender();
+            m_onlyLate = true;
+        }
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
         // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
         auto const& s = m_renderer->LastStats();

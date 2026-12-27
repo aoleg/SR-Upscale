@@ -214,6 +214,7 @@
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
+    <ClInclude Include="Beside.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="WorkPool.h" />
     <ClInclude Include="DragPace.h" />

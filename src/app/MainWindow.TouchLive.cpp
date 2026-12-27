@@ -35,6 +35,7 @@ namespace winrt::SRUpscale::implementation
         m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
             return PaintTouch(layer, picture, fills, level, at, to, stride);
         });
+        m_renderer->SetPaintLater([this] { return PaintLater(); });
         // The graphics card's way for the sliders goes by the same (ViewRenderer::OnCard).
         auto const place = [this](ImagePyramid const& picture, SourceRect const& fills, int level) {
             return LevelPlace(m_shownRegion, SizeOf(*m_image), fills, SizeOf(picture), {picture.levels[size_t(level)].w, picture.levels[size_t(level)].h});
@@ -74,6 +75,30 @@ namespace winrt::SRUpscale::implementation
         return [this](TouchPlace const& place, PixelRect const& r, std::vector<uint8_t>& bgra) {
             bool const edited = m_standIn && !m_standInFirst;
             return PictureAt(edited ? *m_standIn : *m_image, edited ? m_standInRegion : m_shownRegion, m_shownRegion, SizeOf(*m_image), place, r, bgra);
+        };
+    }
+
+    // The same with copies of all it goes by (they share the drawings and the pictures, which do not change).
+    ViewRenderer::Paint MainWindow::PaintLater() const
+    {
+        if (!m_image || m_shownRegion.w <= 0 || m_shownRegion.h <= 0 || !m_touchShow.Rests() || !m_veil.Rests()) return nullptr;
+        struct Now
+        {
+            TouchShow show;
+            RedrawVeil veil;
+            std::shared_ptr<ImagePyramid const> photo, under;
+            SourceRect shown, underRegion;
+        };
+        bool const edited = m_standIn && !m_standInFirst; // UnderTouch
+        auto const now = std::make_shared<Now const>(Now{m_touchShow, m_veil, m_image, edited ? m_standIn : m_image, m_shownRegion, edited ? m_standInRegion : m_shownRegion});
+        return [now](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
+            HostImage const& from = picture.levels[size_t(level)];
+            TouchPlace const place = LevelPlace(now->shown, SizeOf(*now->photo), fills, SizeOf(picture), {from.w, from.h});
+            Pixels const own{from.Row(uint32_t(at.y)) + size_t(at.x) * 4, from.stride};
+            bool const painted = now->show.Paint(layer, place, at, own, to, stride, [&](TouchPlace const& of, PixelRect const& r, std::vector<uint8_t>& bgra) {
+                return PictureAt(*now->under, now->underRegion, now->shown, SizeOf(*now->photo), of, r, bgra);
+            });
+            return now->veil.Paint(layer, place, at, painted ? Pixels{to, stride} : own, to, stride) || painted;
         };
     }
 
