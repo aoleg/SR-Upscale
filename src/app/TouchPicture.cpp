@@ -100,6 +100,13 @@ namespace srup_app
         error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, (rough ? 1 : 0) | (later ? 2 : 0) | (soon ? 4 : 0), &made));
         if (!error.Ok()) return nullptr;
         position->ready = {made, [destroy = api.srup_touch_position_destroy](srup_touch_position const* p) { destroy(const_cast<srup_touch_position*>(p)); }};
+        // (At rest: the thread that draws is not to wait for this one. "soon": it takes the rough surroundings, unless the others are there.)
+        if (later && !rough && !soon && (sliders.highlights != 0 || sliders.shadows != 0))
+        {
+            EngineError none; // then there is only the one
+            position->quick = PositionOf(api, light, sliders, none, false, true, true);
+            if (position->quick) position->exact = std::make_shared<std::atomic<bool>>(false);
+        }
         return position;
     }
 

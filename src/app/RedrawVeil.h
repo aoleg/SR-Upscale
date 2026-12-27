@@ -35,8 +35,9 @@ namespace srup_app
         uint64_t StrokeEnds();
         Changed StrokeDropped();
         uint64_t LastStroke() const { return m_strokes; }
-        bool Rests() const { return !m_drawing && m_finished.empty(); } // as TouchShow::Rests
-        bool Nothing() const { return Rests() && m_masks.empty(); }
+        void GaveUp(uint64_t strokes) { m_gaveUp = strokes; } // as TouchShow, this one too
+        bool Rests() const { return !m_drawing && std::all_of(m_finished.begin(), m_finished.end(), [&](Finished const& f) { return f.number <= m_gaveUp; }); }
+        bool Nothing() const { return !m_drawing && m_finished.empty() && m_masks.empty(); }
         Changed Everything() const; // where any mask is
 
         // Whether anything may lie on these pixels of a picture (TouchShow::Paint).
@@ -62,6 +63,6 @@ namespace srup_app
         TouchDrawn m_stroke;
         TouchTool m_tool = TouchTool::Redraw;
         bool m_drawing = false, m_original = false;
-        uint64_t m_strokes = 0;
+        uint64_t m_strokes = 0, m_gaveUp = 0;
     };
 }

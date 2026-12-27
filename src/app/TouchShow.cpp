@@ -220,7 +220,7 @@ namespace srup_app
         TouchShow next;
         next.m_original = m_original;
         next.m_move = m_move;
-        next.m_strokes = m_strokes; // (an answer about the photo before must not take a stroke of this one for its own)
+        next.m_strokes = next.m_gaveUp = m_strokes; // (an answer about the photo before must not take a stroke of this one for its own)
         *this = std::move(next);
     }
 
@@ -318,7 +318,7 @@ namespace srup_app
     bool TouchShow::Nothing() const
     {
         auto const bare = [](TouchMade const& m) { return !m.sliders && m.drawn.Blocks().empty(); };
-        return Rests() && !m_sliders && m_now.Blocks().empty() && m_hints.Blocks().empty() && bare(m_standIn) && bare(m_after) && bare(m_under) &&
+        return !m_drawing && m_finished.empty() && !m_sliders && m_now.Blocks().empty() && m_hints.Blocks().empty() && bare(m_standIn) && bare(m_after) && bare(m_under) &&
                std::all_of(m_parts.begin(), m_parts.end(), [&](Part const& p) { return bare(p.made); });
     }
 
@@ -372,6 +372,7 @@ namespace srup_app
         TouchSample was, now, stroke;
         std::vector<uint8_t> photo;
         std::vector<float> rgb, piece, plain, below, covered;
+        bool quick = false; // Paint
     };
     class TouchShow::Bench
     {
@@ -418,11 +419,15 @@ namespace srup_app
     };
 
     void TouchShow::Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
-                         float const* plain) const
+                         float const* plain, bool quick) const
     {
         if (SamePosition(was, now) || (was && !was->ready) || (now && !now->ready)) return;
         SourceRect const on = OnShown(at, r);
-        if (!m_move(was ? was->ready.get() : nullptr, now ? now->ready.get() : nullptr, laid, on, rgb, r.w, r.h, plain)) throw std::bad_alloc();
+        auto const by = [quick](SliderPositionPtr const& p) { return !p ? nullptr : quick && p->Waits() ? p->quick->ready.get() : p->ready.get(); };
+        srup_touch_position const *const from = by(was), *const to = by(now);
+        if (!m_move(from, to, laid, on, rgb, r.w, r.h, plain)) throw std::bad_alloc();
+        if (was && was->quick && from == was->ready.get()) *was->exact = true;
+        if (now && now->quick && to == now->ready.get()) *now->exact = true;
     }
 
     SourceRect TouchShow::OnShown(TouchPlace const& at, PixelRect const& r) const
@@ -458,14 +463,14 @@ namespace srup_app
         try
         {
             Here const here = At(layer, at, r);
-            if (!m_move || !here.moved || !here.strokes.empty() || Touches(*here.below, at, r)) return {};
+            if (!m_move || !here.strokes.empty() || Touches(*here.below, at, r)) return {};
             std::vector<CardPart> parts;
             std::vector<SliderPosition const*> positions; // the card has room for a few
             for (Cell const& c : here.cells)
             {
                 TouchMade const& made = *c.made;
                 if (Touches(made.drawn, at, r) || (made.sliders && !made.sliders->ready) || (here.sliders && !here.sliders->ready)) return {};
-                parts.push_back({c.Pixels(), {true, made.sliders, here.sliders, made.laid}});
+                parts.push_back({c.Pixels(), {here.moved, made.sliders, here.sliders, made.laid}});
                 if (std::find(positions.begin(), positions.end(), made.sliders.get()) == positions.end()) positions.push_back(made.sliders.get());
             }
             if (positions.size() > 4) return {};
@@ -484,6 +489,7 @@ namespace srup_app
         try
         {
             Bench bench;
+            bench.Get().quick = false;
             return Below(at, r, under, nullptr, bench.Get(), rgb);
         }
         catch (...)
@@ -500,7 +506,7 @@ namespace srup_app
         if (!under || !under(at, r, work.photo) || work.photo.size() < row * r.h) return false;
         out.resize(static_cast<size_t>(r.w) * r.h * 3);
         ToLinear({work.photo.data(), row}, r.w, r.h, out.data());
-        Move(m_under.sliders, with, m_under.laid, at, r, out.data(), nullptr);
+        Move(m_under.sliders, with, m_under.laid, at, r, out.data(), nullptr, work.quick);
         return true;
     }
 
@@ -545,12 +551,12 @@ namespace srup_app
                     if (has && was)
                     {
                         has = plain;
-                        if (has) w.below = w.plain, Move(nullptr, was, m_under.laid, at, q, w.below.data(), nullptr);
+                        if (has) w.below = w.plain, Move(nullptr, was, m_under.laid, at, q, w.below.data(), nullptr, w.quick);
                     }
                     else if (has) has = Below(at, q, under, nullptr, w, w.below);
                     MixTouch(rgb.data(), q.w, q.h, w.was, none, has ? w.below.data() : nullptr);
                 }
-                Move(was, here.sliders, c.made->laid, at, q, rgb.data(), plain ? w.plain.data() : nullptr);
+                Move(was, here.sliders, c.made->laid, at, q, rgb.data(), plain ? w.plain.data() : nullptr, w.quick);
                 if (!w.now.Empty()) MixTouch(rgb.data(), q.w, q.h, none, w.now, nullptr);
             }
             if (one) break;
@@ -571,7 +577,7 @@ namespace srup_app
         FromLinear(w.rgb.data(), from, r.w, r.h, to, stride);
     }
 
-    bool TouchShow::Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under) const
+    bool TouchShow::Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under, bool quick) const
     {
         if (r.w <= 0 || r.h <= 0 || !from.px || !to) return false;
         try
@@ -583,6 +589,7 @@ namespace srup_app
             size_t const row = static_cast<size_t>(r.w) * 4;
             Bench bench;
             Work& work = bench.Get();
+            work.quick = quick;
             TouchSample &was = work.was, &now = work.now;
             int32_t done = 0; // rows; none before the first one with something to do
             auto const leave = [&](int32_t end) { // as they are

@@ -59,8 +59,7 @@ namespace srup_app
     private:
         void Start()
         {
-            if (m_started) return;
-            m_started = true;
+            if (!m_threads.empty()) return; // (where none could be had it is tried again)
             size_t const cores = std::thread::hardware_concurrency(), most = cores && cores < m_size ? cores : m_size;
             try
             {
@@ -94,7 +93,7 @@ namespace srup_app
 
         size_t const m_size;
         void (*const m_begin)();
-        bool m_started = false, m_ends = false;
+        bool m_ends = false;
         size_t m_busy = 0;
         std::mutex m_lock;
         std::condition_variable m_wake, m_done;
