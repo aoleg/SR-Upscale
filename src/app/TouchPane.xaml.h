@@ -79,11 +79,11 @@ namespace winrt::SRUpscale::implementation
             srup_app::StepName name{};
         };
         Microsoft::UI::Xaml::Controls::Slider const& TouchSizeSlider() const { return m_sizeSlider; }
-        std::array<ToneRow, 6> ToneRows();
+        std::array<ToneRow, 8> ToneRows();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 6> Tools();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 12> Presets();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, srup_app::kOwnColors> Owns();
-        std::array<Microsoft::UI::Xaml::Controls::NumberBox, 12> Boxes();
+        std::array<Microsoft::UI::Xaml::Controls::NumberBox, 14> Boxes();
 
         // The tool whose controls are shown: the eyedropper has none, those of the tool that comes back after it stay.
         srup_app::ViewTool Shown() const { return m_tool == srup_app::ViewTool::Pick ? m_before : m_tool; }

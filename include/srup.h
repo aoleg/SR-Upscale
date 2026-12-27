@@ -1144,7 +1144,7 @@ SRUP_API srup_status srup_contrast_apply_kept(const srup_restore_curve* curve, f
 SRUP_API srup_status srup_lab_from_rgb(const float* rgb, float* lab, size_t count);
 
 /* ---- touch-up ------------------------------------------------------------------------------------------------------ */
-/* What a user corrects on a photo before its upscale (API version 13): the tones of the whole photo, warmth and tint, light and
+/* What a user corrects on a photo before its upscale (API version 13): the tones and colors of the whole photo, light and
    color laid on by hand. The order: srup_touch_tones_apply; the pass of an adapter that colors the photo, if there is one;
    srup_touch_colors_apply. On interleaved float RGB, sRGB values, in place. Unlike the functions above, which calculate on the pixel cut
    to 0..1 and add what was cut off (srup_color_apply), these calculate with values below 0 and above 1 as they are, and give them back
@@ -1174,8 +1174,8 @@ SRUP_API void srup_touch_tones_init(srup_touch_tones* t); /* all 0: no change, t
 SRUP_API srup_status srup_touch_tones_apply(const srup_touch_measure* m, const srup_touch_tones* t, float* rgb, int32_t width,
                                             int32_t height);
 
-/* In this order: warmth and tint, light, color. In two calls, the first with warmth and tint alone, the result is the same but for
-   the rounding of floats. Up to 65536 pixels are done on the calling thread: many small blocks are best called from several. */
+/* In this order: saturation, vibrance, warmth and tint, light, color. In two calls, the first with these four alone, the result is the same
+   but for the rounding of floats. Up to 65536 pixels are done on the calling thread: many small blocks are best called from several. */
 typedef struct srup_touch_colors {
     uint32_t size;
     float warmth, tint;   /* -100..100: up to 20 units of CIELAB b* (with a little a*) and a*, less toward black and white */
@@ -1183,6 +1183,10 @@ typedef struct srup_touch_colors {
     const float* light;   /* width * height: stops of light, the lightness alone; or NULL */
     int32_t stride;       /* pixels from one row of rgb to the next; 0: width */
     int32_t layer_stride; /* the same for color and light; 0: width */
+    float saturation;     /* -100..100: a* and b* times 0 to 2; at -100 every pixel is gray */
+    float vibrance;       /* -100..100: above 0 pale colors get stronger, strong ones hardly and skin half as much; below 0 strong ones get
+                             paler. What these two make stronger stays inside what sRGB can show, with its hue and lightness; nearly black
+                             gets less of it, gray stays gray to the last bit */
 } srup_touch_colors;
 SRUP_API void srup_touch_colors_init(srup_touch_colors* c);
 SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* rgb, int32_t width, int32_t height);

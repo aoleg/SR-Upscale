@@ -8,6 +8,7 @@
 
 #include "cielab.h"
 #include "parallel.h"
+#include "touch_chroma.h"
 
 namespace srup {
 
@@ -252,9 +253,65 @@ void touch_tones_apply(const TouchMeasure& m, const TouchTones& t, const TouchSu
     });
 }
 
+const TouchGamut& TouchGamut::get() {
+    static const TouchGamut one;
+    return one;
+}
+
+TouchGamut::TouchGamut() : most_(static_cast<size_t>(kLights) * (kHues + 1)) {
+    std::vector<float> a(kHues), b(kHues), apart(kHues);  // each hue, and how many degrees it lies from the one before
+    for (int i = 0; i < kHues; ++i) {
+        const float t = 4.0f * i / kHues, u = t < 1.0f ? t : t < 3.0f ? 2.0f - t : t - 4.0f;  // as turn() has it
+        const float side = (t < 1.0f || t > 3.0f ? 1.0f : -1.0f) * (1.0f - std::fabs(u)), length = std::hypot(side, u);
+        a[i] = side / length, b[i] = u / length;
+    }
+    for (int i = 0; i < kHues; ++i) {
+        const int k = (i + kHues - 1) % kHues;
+        apart[i] = std::acos(std::min(1.0f, a[i] * a[k] + b[i] * b[k])) * 57.29578f;
+    }
+    const auto row = [&](int j) { return &most_[static_cast<size_t>(j) * (kHues + 1)]; };
+    parallel_strided(kLights, threads(), [&](int j) {
+        const float fy = (100.0f * j / (kLights - 1) + 16.0f) / 116.0f;
+        for (int i = 0; i < kHues; ++i) {
+            const auto inside = [&](float c) {
+                float rgb[3];
+                srgb_from_lab_open(fy, c * a[i], c * b[i], rgb);
+                return std::min({rgb[0], rgb[1], rgb[2]}) >= 0.0f && std::max({rgb[0], rgb[1], rgb[2]}) <= 1.0f;
+            };
+            float in = 0.0f, out = 2.0f;  // where it goes out first: a light yellow comes in again beyond that
+            while (inside(out)) in = out, out += 2.0f;
+            for (int k = 0; k < 12; ++k) (inside(0.5f * (in + out)) ? in : out) = 0.5f * (in + out);
+            row(j)[i] = in;
+        }
+    });
+    // no steeper than the limits: each at most its neighbor's and the step to it
+    constexpr float kHue = 6.0f, kLight = 12.0f * 100.0f / (kLights - 1);
+    for (int again = 0; again < 2; ++again) {
+        for (int j = 0; j < kLights; ++j) {
+            float* p = row(j);
+            for (int i = 1; i < 2 * kHues; ++i) p[i % kHues] = std::min(p[i % kHues], p[(i - 1) % kHues] + kHue * apart[i % kHues]);
+            for (int i = 2 * kHues - 1; i > 0; --i) p[(i - 1) % kHues] = std::min(p[(i - 1) % kHues], p[i % kHues] + kHue * apart[i % kHues]);
+        }
+        for (int j = 1; j < kLights; ++j)
+            for (int i = 0; i < kHues; ++i) row(j)[i] = std::min(row(j)[i], row(j - 1)[i] + kLight);
+        for (int j = kLights - 1; j > 0; --j)
+            for (int i = 0; i < kHues; ++i) row(j - 1)[i] = std::min(row(j - 1)[i], row(j)[i] + kLight);
+    }
+    for (int j = 0; j < kLights; ++j) row(j)[kHues] = row(j)[0];
+}
+
 void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h) {
-    const bool warm = c.warmth != 0.0f || c.tint != 0.0f;
-    if ((!warm && !c.color && !c.light) || w <= 0 || h <= 0) return;
+    const bool warm = c.warmth != 0.0f || c.tint != 0.0f, scaled = c.saturation != 0.0f || c.vibrance != 0.0f;
+    if ((!warm && !scaled && !c.color && !c.light) || w <= 0 || h <= 0) return;
+    const TouchChroma sliders(c.saturation, c.vibrance);
+    const TouchGamut* const gamut = scaled ? &TouchGamut::get() : nullptr;
+    // What a* and b* are multiplied by. A gray stays one: the matrices give it up to 0.005 of a color, which is not to grow.
+    const auto scale = [&](float fy, float a, float b) {
+        const float chroma = std::sqrt(a * a + b * b), l = 116.0f * fy - 16.0f;
+        if (!(chroma >= 0.01f)) return std::min(sliders.gain, 1.0f);
+        const float asked = touch_chroma(sliders, chroma, touch_skin(a / chroma, b / chroma), l, gamut->most(l, a, b));
+        return asked == chroma ? 1.0f : asked / chroma;
+    };
     const float to_a = (3.0f * c.warmth + 20.0f * c.tint) / 100.0f, to_b = 20.0f * c.warmth / 100.0f;
     const size_t stride = c.stride ? c.stride : w, layer = c.layer_stride ? c.layer_stride : w;
     parallel_strided(h, static_cast<int64_t>(w) * h <= 65536 ? 1 : threads(), [&](int y) {
@@ -262,12 +319,15 @@ void touch_colors_apply(const TouchColors& c, float* rgb, int w, int h) {
         const float *color = c.color ? c.color + y * layer * 3 : nullptr, *light = c.light ? c.light + y * layer : nullptr;
         for (int x = 0; x < w; ++x, p += 3) {
             const float weight = color ? color[3 * static_cast<size_t>(x) + 2] : 0.0f, stops = light ? light[x] : 0.0f;
-            if (!warm && weight == 0.0f && stops == 0.0f) continue;
+            if (!warm && !scaled && weight == 0.0f && stops == 0.0f) continue;
             float fy, a, b;
             lab_from_srgb(p[0], p[1], p[2], fy, a, b);
+            const float times = scaled ? scale(fy, a, b) : 1.0f;
+            if (times == 1.0f && !warm && weight == 0.0f && stops == 0.0f) continue;
+            if (times != 1.0f) a *= times, b *= times;
             if (warm) {
                 const float l = 116.0f * fy - 16.0f, share = fade(l, 20.0f) * fade(100.0f - l, 20.0f);
-                if (share == 0.0f && weight == 0.0f && stops == 0.0f) continue;
+                if (share == 0.0f && times == 1.0f && weight == 0.0f && stops == 0.0f) continue;
                 a += share * to_a, b += share * to_b;
             }
             if (stops != 0.0f) fy = lab_f(lab_finv(fy) * std::exp2(stops));

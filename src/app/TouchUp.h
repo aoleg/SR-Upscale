@@ -48,8 +48,11 @@ namespace srup_app
         bool autoLevels = false;
         int32_t brightness = 0, contrast = 0, highlights = 0, shadows = 0; // before the coloring pass
         int32_t warmth = 0, tint = 0;                                      // after it
+        int32_t saturation = 0, vibrance = 0;                              // after it too, before Warmth and Tint
         bool Before() const { return autoLevels || brightness || contrast || highlights || shadows; }
-        bool After() const { return warmth || tint; }
+        bool After() const { return Scales() || Tints(); }
+        bool Scales() const { return saturation || vibrance; } // the colors there are: what has none stays gray
+        bool Tints() const { return warmth || tint; }          // gray too
         bool operator==(ToneSliders const&) const = default;
     };
 
@@ -86,8 +89,8 @@ namespace srup_app
         bool operator==(TouchUp const& o) const;
     };
 
-    // Its fingerprint in three parts: `tones`, which a coloring pass sees; `colors`, Warmth and Tint, which come after the pass but are of
-    // the whole photo; and `local`, the actions. A part without anything in it is 0.
+    // Its fingerprint in three parts: `tones`, which a coloring pass sees; `colors`, Saturation, Vibrance, Warmth and Tint, which come after
+    // the pass but are of the whole photo; and `local`, the actions. A part without anything in it is 0.
     struct TouchKey
     {
         uint64_t tones = 0, colors = 0, local = 0;

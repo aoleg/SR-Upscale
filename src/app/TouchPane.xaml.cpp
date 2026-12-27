@@ -133,7 +133,7 @@ namespace winrt::SRUpscale::implementation
         m_ownMenu->Add(TouchAddColorButton(), [this, entry] { entry(true).IsEnabled(m_host && !m_host->TouchValues().own.empty()); });
     }
 
-    std::array<TouchPane::ToneRow, 6> TouchPane::ToneRows()
+    std::array<TouchPane::ToneRow, 8> TouchPane::ToneRows()
     {
         using T = ToneSliders;
         using N = StepName;
@@ -141,6 +141,8 @@ namespace winrt::SRUpscale::implementation
                  {TouchContrastLabel(), TouchContrastSlider(), TouchContrastFill(), TouchContrastValueBox(), &T::contrast, N::Contrast},
                  {TouchHighlightsLabel(), TouchHighlightsSlider(), TouchHighlightsFill(), TouchHighlightsValueBox(), &T::highlights, N::Highlights},
                  {TouchShadowsLabel(), TouchShadowsSlider(), TouchShadowsFill(), TouchShadowsValueBox(), &T::shadows, N::Shadows},
+                 {TouchSaturationLabel(), TouchSaturationSlider(), TouchSaturationFill(), TouchSaturationValueBox(), &T::saturation, N::Saturation},
+                 {TouchVibranceLabel(), TouchVibranceSlider(), TouchVibranceFill(), TouchVibranceValueBox(), &T::vibrance, N::Vibrance},
                  {TouchWarmthLabel(), TouchWarmthSlider(), TouchWarmthFill(), TouchWarmthValueBox(), &T::warmth, N::Warmth},
                  {TouchTintLabel(), TouchTintSlider(), TouchTintFill(), TouchTintValueBox(), &T::tint, N::Tint}}};
     }
@@ -162,12 +164,13 @@ namespace winrt::SRUpscale::implementation
         return {TouchOwn1Swatch(), TouchOwn2Swatch(), TouchOwn3Swatch(), TouchOwn4Swatch(), TouchOwn5Swatch()};
     }
 
-    std::array<NumberBox, 12> TouchPane::Boxes()
+    std::array<NumberBox, 14> TouchPane::Boxes()
     {
         return {TouchSizeValueBox(),           TouchFeatherValueBox(),        TouchToneStrengthValueBox(),
                 TouchHintBrightnessValueBox(), TouchHintSaturationValueBox(), TouchStrengthValueBox(),
                 TouchBrightnessValueBox(),     TouchContrastValueBox(),       TouchHighlightsValueBox(),
-                TouchShadowsValueBox(),        TouchWarmthValueBox(),         TouchTintValueBox()};
+                TouchShadowsValueBox(),        TouchSaturationValueBox(),     TouchVibranceValueBox(),
+                TouchWarmthValueBox(),         TouchTintValueBox()};
     }
 
     // ---- what the window does ----------------------------------------------------------------------------------

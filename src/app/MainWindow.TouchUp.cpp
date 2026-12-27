@@ -183,8 +183,8 @@ namespace winrt::SRUpscale::implementation
         LogCrashNote("touch-up, at " + std::to_string(now) + " ms: " + text);
     }
 
-    // Below Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors): which it is, or -1. Not where the settings alone
-    // say that it is always 0 or 1 (PaintStrength); that it is so for this very photo is known too late for its key.
+    // Below Saturation, Vibrance, Warmth and Tint the strength of a signal's colors is in the tiles (ApplyTouchColors): which it is, or -1. Not
+    // where the settings alone say that it is always 0 or 1 (PaintStrength); that it is so for this very photo is known too late for its key.
     int32_t MainWindow::StrengthInside(TouchStatePtr const& touch, UpscaleOptions const& o) const
     {
         Adapters::Entry const* const painter = touch && touch->touch.tones.After() ? PainterIn(o) : nullptr;

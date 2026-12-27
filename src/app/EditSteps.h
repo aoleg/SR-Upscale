@@ -33,7 +33,7 @@ namespace srup_app
         Brush, Eraser, Dodge, Burn, Fill,    // one more action
         HeldColor, HeldStrength,             // of the last strokes and fills, with Hold
         LastArea,                            // of the last fill
-        AutoLevels, Brightness, Contrast, Highlights, Shadows, Warmth, Tint,
+        AutoLevels, Brightness, Contrast, Highlights, Shadows, Saturation, Vibrance, Warmth, Tint,
         Reset,
         Touch,                               // any other change of the touch-up
         Model, Scale, Creativity, Fidelity, Sharpen, SharpenMethod, ColorFix, RestoreColors, ColorModel, Colors, KeepTone,
