@@ -76,6 +76,7 @@ namespace winrt::SRUpscale::implementation
             int32_t srup_app::ToneSliders::*value = nullptr;
             srup_app::StepName name{};
         };
+        Microsoft::UI::Xaml::Controls::Slider const& TouchSizeSlider() const { return m_sizeSlider; }
         std::array<ToneRow, 6> ToneRows();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 6> Tools();
         std::array<Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, 12> Presets();
@@ -101,6 +102,7 @@ namespace winrt::SRUpscale::implementation
         void ShowPicked(bool field, bool text);
         void Later(void (TouchPane::*what)()); // after the event that is being handled
 
+        Microsoft::UI::Xaml::Controls::Slider m_sizeSlider{nullptr};
         srup_app::TouchPaneHost* m_host = nullptr; // null while the XAML loads: events come then too
         srup_app::ViewTool m_tool = srup_app::ViewTool::Move;
         srup_app::ViewTool m_before = srup_app::ViewTool::Move; // the one that comes back after the eyedropper

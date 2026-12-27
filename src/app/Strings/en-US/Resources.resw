@@ -903,8 +903,8 @@
   <data name="TouchAreaHelp.Text" xml:space="preserve"><value>Click a garment or an object. If too much is colored, choose a smaller area or use the Eraser.</value></data>
   <data name="TouchSizeLabel.Text" xml:space="preserve"><value>Size</value></data>
   <data name="TouchSizeRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Brush width on the screen. Zoom in for finer work</value></data>
-  <data name="TouchSizeSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Size</value></data>
-  <data name="TouchSizeSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Brush width on the screen. Zoom in for finer work</value></data>
+  <data name="TouchSizeSliderName" xml:space="preserve"><value>Size</value></data>
+  <data name="TouchSizeSliderHelp" xml:space="preserve"><value>Brush width on the screen. Zoom in for finer work</value></data>
   <data name="TouchSizeValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Size value</value></data>
   <data name="TouchFeatherLabel.Text" xml:space="preserve"><value>Feather</value></data>
   <data name="TouchFeatherRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Softness of the edge</value></data>

@@ -210,7 +210,7 @@
                 </Grid>
                 <TextBlock x:Name="TouchAreaHelp" x:Uid="TouchAreaHelp" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <!-- The slider of the size has its place, 0 to 100 (TouchView.h, SizeToSlider), so its own tooltip would show a wrong number. -->
+                <!-- Its slider, TouchSizeSlider, is made in code (SizeSlider.h). -->
                 <Grid x:Name="TouchSizeRow" x:Uid="TouchSizeRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="TouchSizeLabelColumn" Width="56" />
@@ -218,8 +218,6 @@
                         <ColumnDefinition Width="54" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TouchSizeLabel" x:Uid="TouchSizeLabel" VerticalAlignment="Center" />
-                    <Slider x:Name="TouchSizeSlider" x:Uid="TouchSizeSlider" Grid.Column="1" Minimum="0" Maximum="100" StepFrequency="0.5"
-                            SmallChange="2" LargeChange="10" IsThumbToolTipEnabled="False" ValueChanged="OnToolSlider" />
                     <NumberBox x:Name="TouchSizeValueBox" x:Uid="TouchSizeValueBox" Grid.Column="2" Minimum="2" Maximum="400" SmallChange="1"
                                LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten" ValueChanged="OnToolBox" />
                 </Grid>

@@ -5,6 +5,7 @@
 #endif
 
 #include "AppContext.h"
+#include "SizeSlider.h"
 #include "TouchPaneMath.h"
 
 using namespace winrt;
@@ -105,6 +106,13 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::InitializeComponent()
     {
         TouchPaneT::InitializeComponent();
+        m_sizeSlider = MakeSizeSlider();
+        AutomationProperties::SetAutomationId(m_sizeSlider, L"TouchSizeSlider");
+        AutomationProperties::SetName(m_sizeSlider, Str(L"TouchSizeSliderName"));
+        AutomationProperties::SetHelpText(m_sizeSlider, Str(L"TouchSizeSliderHelp"));
+        m_sizeSlider.ValueChanged({this, &TouchPane::OnToolSlider});
+        Grid::SetColumn(m_sizeSlider, 1);
+        TouchSizeRow().Children().InsertAt(1, m_sizeSlider); // before its box, also for the Tab key
         for (NumberBox const& box : Boxes())
         {
             box.NumberFormatter(MakeValueFormatter(0));
