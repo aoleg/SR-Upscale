@@ -227,14 +227,14 @@ namespace winrt::SRUpscale::implementation
         bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
         m_state = state;
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
-        if (fill)
+        if (fill || flat)
         {
-            // What disappears now (the button for the download, or the areas) must not have the focus: it would leave the panel.
-            for (Control const& gone : std::initializer_list<Control>{TouchFillDownload(), TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton()})
+            // What disappears or is dimmed now (the button for the download, the areas, the methods) must not have the focus: it would leave the panel.
+            for (Control const& gone : std::initializer_list<Control>{TouchFillDownload(), TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton(),
+                                                                      TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodBlurredButton()})
                 if (gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
             ShowTool();
         }
-        else if (flat) ShowTool();
         if (!tones) return;
         m_tones = state.tones;
         ShowTones();
