@@ -19,7 +19,6 @@ namespace srup_app
 
         bool IsStroke(TouchTool t) { return t != TouchTool::Fill; }
         bool Known(TouchTool t) { return t >= TouchTool::Brush && t <= TouchTool::Fill; }
-        bool HasColor(TouchTool t) { return t == TouchTool::Brush || t == TouchTool::Fill; }
 
         TouchPoint Held(TouchPoint p) { return {std::clamp(p.x, -kFarthest, kFarthest), std::clamp(p.y, -kFarthest, kFarthest)}; }
 
@@ -33,6 +32,7 @@ namespace srup_app
             a.feather = IsStroke(a.tool) ? std::min<uint8_t>(a.feather, 100) : d.feather;
             a.radius = IsStroke(a.tool) ? std::clamp(a.radius, 1, kFarthest) : d.radius;
             a.area = IsStroke(a.tool) ? d.area : std::min<uint8_t>(a.area, 2);
+            a.group = HasColor(a.tool) ? a.group : d.group;
         }
 
         // ---- bytes: whole numbers with 7 bits in each byte, the low ones first; signed ones with the sign in the lowest bit ----
@@ -115,7 +115,7 @@ namespace srup_app
             uint8_t const *m_p, *m_end;
         };
 
-        TouchActionPtr ReadAction(Reader& in)
+        TouchActionPtr ReadAction(Reader& in, std::vector<TouchActionPtr> const& before)
         {
             TouchAction a;
             uint8_t tool = 0;
@@ -164,6 +164,7 @@ namespace srup_app
                 }
                 a.map = std::move(map);
             }
+            a.group = GroupFor(before, a);
             return MakeAction(std::move(a));
         }
 
@@ -204,6 +205,15 @@ namespace srup_app
         a.hash = Hash(bytes);
         a.bytes = static_cast<uint32_t>(bytes.size());
         return std::make_shared<TouchAction const>(std::move(a));
+    }
+
+    uint32_t GroupFor(std::vector<TouchActionPtr> const& before, TouchAction const& next)
+    {
+        if (!HasColor(next.tool)) return 0;
+        auto const last = std::find_if(before.rbegin(), before.rend(), [](TouchActionPtr const& a) { return HasColor(a->tool); });
+        if (last == before.rend()) return 1;
+        TouchAction const& a = **last; // no other has a higher number
+        return a.a == next.a && a.b == next.b ? a.group : a.group + 1;
     }
 
     bool TouchUp::Empty() const { return actions.empty() && tones == ToneSliders{}; }
@@ -288,7 +298,7 @@ namespace srup_app
         Count so_far;
         for (uint64_t i = 0; i < n; ++i)
         {
-            TouchActionPtr a = ReadAction(in);
+            TouchActionPtr a = ReadAction(in, actions);
             if (!a || !so_far.Add(*a)) return false;
             actions.push_back(std::move(a));
         }

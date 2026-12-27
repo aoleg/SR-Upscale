@@ -83,9 +83,23 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         if (m_gesture.Taps()) DropStroke();            // a finger that rests on the photo fills nothing after this
-        if (by < 0 && DropFills()) return UpdateTouchUi(); // or a click that waits for its object
         if (EditsOff() || m_settingsOpen) return;
         SettleMoving();
+        if (m_fills.Any()) // or a click that waits for its object, or what was done since
+        {
+            if (by > 0) return; // the click is a new step already
+            m_fills.TakeBack();
+            if (!m_fills.Any()) RequestPreview(); // the click has stopped it
+            UpdateToolPointer();
+            TouchUp before = TouchWithFills();
+            if (before == TouchSeen()) return UpdateTouchUi();
+            EditSteps::Step const* const last = m_steps.Look(-1, CurrentStep());
+            if (!last || last->settings || !(last->touchFrom == before)) // a fill has come before it since, or the like
+            {
+                EditTouch(std::move(before));
+                return UpdateTouchUi();
+            }
+        }
         EditSteps::Step const* const next = m_steps.Look(by, CurrentStep());
         if (!next || (next->settings && m_scanPending)) return UpdateTouchUi(); // a model cannot be found during a scan
         EditSteps::Step const step = *next;                                     // the list may change under it
@@ -162,7 +176,6 @@ namespace winrt::SRUpscale::implementation
     {
         if (EditsOff() || !StepsHere()) return;
         if (m_touchMoving && (m_touchMoving->slider != slider || m_touchMoving->item != m_current)) SettleMoving();
-        if (slider != StepName::LastStrength) m_steps.CloseLast();
         m_touchMoving = MovingTouch{m_current, StateOf(std::move(next)), slider};
         ShowTouch();
         if (!m_movingTimer)
@@ -187,17 +200,27 @@ namespace winrt::SRUpscale::implementation
         ShowTouch(); // moved back to where it was
     }
 
-    // The color or the strength of the last stroke, as long as nothing else was done. `moving`: by a slider.
-    bool MainWindow::ChangeLastTouch(LastChange const& change, bool moving)
+    // A color, a strength or an area was chosen in the panel: one of the three. With Hold it goes to what is held, too, a click that waits for its
+    // object among it. Not during a stroke, which has begun with the values from before.
+    void MainWindow::HoldTouch(HeldChange change)
     {
-        if (!moving || (m_touchMoving && m_touchMoving->slider != StepName::LastStrength)) SettleMoving();
-        if (EditsOff() || !m_steps.LastOpen()) return false;
-        if (m_fillsAsked && FillReady()) return false; // it is meant for the click that waits, which takes it by itself
-        std::optional<TouchUp> next = ChangeLast(TouchSeen(), change);
-        if (!next) return false;
-        if (!moving) return EditTouch(std::move(*next));
-        MoveTouch(std::move(*next), StepName::LastStrength);
-        return true;
+        if (!m_hold || m_gesture.Strokes() || EditsOff()) return;
+        bool const moving = change.strength.has_value(); // by a slider
+        if (!moving || (m_touchMoving && m_touchMoving->slider != StepName::HeldStrength)) SettleMoving();
+        TouchUp const now = TouchSeen();
+        std::optional<TouchUp> next;
+        if (m_fills.Any())
+        {
+            m_fills.Held(std::move(change));
+            next = TouchWithFills();
+        }
+        else if (!change.area || m_fillsFound.Complete(change, m_current, now)) next = ChangeHeld(now, change);
+        if (next && !(*next == now))
+        {
+            if (moving) MoveTouch(std::move(*next), StepName::HeldStrength);
+            else EditTouch(std::move(*next));
+        }
+        UpdateTouchUi(); // the name of Undo
     }
 
     // A number that is still being typed and a slider on its way count: for a run, for what is saved or copied.
@@ -210,15 +233,14 @@ namespace winrt::SRUpscale::implementation
     // Before a run, a dialog or the end: what the user has in hand is finished.
     void MainWindow::EndEdits()
     {
+        LeaveStroke();
+        TakeMoving(); // also Ctrl+Enter in a number box
         // (Later: a run closes the message there is.)
         if (DropFills())
             DispatcherQueue().TryEnqueue([weak = get_weak()] {
                 if (auto self = weak.get(); self && !self->m_closing && !self->MessageBar().IsOpen()) self->ShowMessage(Str(L"MsgFillLeftOut"), InfoBarSeverity::Informational);
             });
-        LeaveStroke();
-        TakeMoving(); // also Ctrl+Enter in a number box
         SettleSteps();
-        m_steps.CloseLast();
     }
 
     // The photo is removed, or another picture is to have its number.
@@ -228,6 +250,7 @@ namespace winrt::SRUpscale::implementation
         if (m_touchMoving && m_touchMoving->item == id) m_touchMoving.reset();
         m_touchUps.erase(id);
         m_touchResults.erase(id);
+        m_fillsFound.Forget(id);
         m_steps.Forget(id);
     }
 
@@ -237,6 +260,7 @@ namespace winrt::SRUpscale::implementation
         m_touchMoving.reset();
         m_touchUps.clear();
         m_touchResults.clear();
+        m_fillsFound.Clear();
         m_steps.ForgetAll();
     }
 

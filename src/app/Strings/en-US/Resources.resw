@@ -900,7 +900,7 @@
   <data name="TouchAreaMediumButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: medium</value></data>
   <data name="TouchAreaLargeButton.Content" xml:space="preserve"><value>Large</value></data>
   <data name="TouchAreaLargeButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: large</value></data>
-  <data name="TouchAreaHelp.Text" xml:space="preserve"><value>Click a garment or an object. If too much is colored, choose a smaller area or use the Eraser.</value></data>
+  <data name="TouchAreaHelp.Text" xml:space="preserve"><value>Click a garment or an object. If too much is colored, choose a smaller area and click again, or use the Eraser.</value></data>
   <data name="TouchSizeLabel.Text" xml:space="preserve"><value>Size</value></data>
   <data name="TouchSizeRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Brush width on the screen. Zoom in for finer work</value></data>
   <data name="TouchSizeSliderName" xml:space="preserve"><value>Size</value></data>
@@ -921,6 +921,9 @@
   <data name="TouchNotForTool" xml:space="preserve"><value>Not for this tool</value></data>
   <data name="TouchColorNamed" xml:space="preserve"><value>Hint color: {0}</value></data>
   <data name="TouchColorBar.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Choose another color</value></data>
+  <data name="TouchHoldButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Hold</value></data>
+  <data name="TouchHoldButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>A new color or strength also changes what you have just painted in one color</value></data>
+  <data name="TouchHoldButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Hold: a new color or strength also changes what you have just painted in one color</value></data>
   <data name="TouchPickButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Pick a color from the photo</value></data>
   <data name="TouchPickButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Pick a color from the photo (Ctrl+click)</value></data>
   <data name="HintGray" xml:space="preserve"><value>Gray</value></data>
@@ -989,8 +992,8 @@
   <data name="StepDodge" xml:space="preserve"><value>dodge stroke</value></data>
   <data name="StepBurn" xml:space="preserve"><value>burn stroke</value></data>
   <data name="StepFill" xml:space="preserve"><value>fill</value></data>
-  <data name="StepLastColor" xml:space="preserve"><value>color of the last stroke or fill</value></data>
-  <data name="StepLastStrength" xml:space="preserve"><value>strength of the last stroke or fill</value></data>
+  <data name="StepHeldColor" xml:space="preserve"><value>color of what you painted</value></data>
+  <data name="StepHeldStrength" xml:space="preserve"><value>strength of what you painted</value></data>
   <data name="StepLastArea" xml:space="preserve"><value>area of the last fill</value></data>
   <data name="StepAutoLevels" xml:space="preserve"><value>auto levels</value></data>
   <data name="StepBrightness" xml:space="preserve"><value>brightness</value></data>

@@ -243,7 +243,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::ShowTouch()
     {
-        DrawLayers(); // the strength of the last stroke
+        DrawLayers(); // the strength of what is held
         SyncAfterSource();
         UpdateShowAfter();
         UpdateTouchUi();
@@ -348,29 +348,31 @@ namespace winrt::SRUpscale::implementation
         m_stroke.reset();
         TouchActionPtr const thinned = m_live.Drawing() ? m_live.End() : nullptr; // without the points that say nothing new
         m_live = TouchLayers();
-        TouchActionPtr action;
-        if (thinned)
+        TakeFillAnswers(); // these fills come before it
+        std::optional<TouchUp> next;
+        bool const waits = m_fills.Any();
+        if (thinned && s.item == m_current)
         {
             s.style.points = thinned->points;
-            action = MakeAction(std::move(s.style));
+            if (!waits) next = WithAction(TouchSeen(), std::move(s.style));
+            else if (m_fills.Stroke(std::move(s.style))) next = TouchWithFills();
         }
         m_touchShow.StrokeEnds(); // it stays on top until it is drawn exactly
         TouchNote("a stroke has ended");
-        if (action && s.item == m_current)
+        if (next)
         {
             // Its tiles first, from the pointer on.
             double const z = m_view.zoom * m_shownReduction;
             m_previewFocusX = (s.last.x - m_view.ox) / z;
             m_previewFocusY = (s.last.y - m_view.oy) / z;
             m_previewFocusSet = true;
-            TouchUp next = TouchSeen();
-            next.actions.push_back(action);
-            bool const fits = FitsRecord(next.actions);
-            if (EditTouch(std::move(next)))
+            bool const fits = FitsRecord(next->actions);
+            if (EditTouch(std::move(*next)))
             {
                 UpdateToolPointer();
                 return;
             }
+            if (waits) m_fills.TakeBack();
             if (!fits) ShowMessage(Str(L"MsgTouchUpFull"), Microsoft::UI::Xaml::Controls::InfoBarSeverity::Warning);
         }
         DrawLayers(); // without it
@@ -391,6 +393,7 @@ namespace winrt::SRUpscale::implementation
         m_stroke.reset();
         m_live = TouchLayers();
         RepaintTouch(m_touchShow.StrokeDropped());
+        TakeFillAnswers();
         RequestPreview();
         UpdateToolPointer();
     }

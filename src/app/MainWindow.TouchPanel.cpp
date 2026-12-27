@@ -40,28 +40,31 @@ namespace winrt::SRUpscale::implementation
             w.LeaveStroke();
             w.DropFills();
             w.SettleMoving();
-            w.m_steps.CloseLast();
             w.EditTouch({});
         }
         void TouchHintsShown() override { w.RepaintTouch(w.m_touchShow.Hints(TouchValues().showHints)); }
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
-        // The last stroke gets the new color or strength too. Not one that is being drawn: it has begun with the old one, and the one before it is done.
-        void TouchColorChanged() override
+        void TouchHoldChanged(bool pressed) override { w.m_hold = pressed; }
+        void TouchColorChosen() override
         {
-            LastChange change;
+            HeldChange change;
             change.color = {TouchValues().color.a, TouchValues().color.b};
-            if (!w.m_gesture.Strokes()) w.ChangeLastTouch(change, false);
+            w.HoldTouch(std::move(change));
         }
         void TouchStrengthChanged() override
         {
-            bool const tones = w.m_tool == ViewTool::Dodge || w.m_tool == ViewTool::Burn;
-            LastChange change;
-            change.strength = uint8_t(tones ? TouchValues().toneStrength : TouchValues().strength);
-            if (!w.m_gesture.Strokes()) w.ChangeLastTouch(change, true);
+            HeldChange change;
+            change.strength = uint8_t(TouchValues().strength);
+            w.HoldTouch(std::move(change));
         }
-        void TouchAreaChanged() override { w.ChangeFillArea(); }
+        void TouchAreaChanged() override
+        {
+            HeldChange change;
+            change.area = uint8_t(TouchValues().area);
+            w.HoldTouch(std::move(change));
+        }
         void TouchFillDownload() override { w.OpenSettings(true, false, PageGroup::Selection); }
         void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) override
         {

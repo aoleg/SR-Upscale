@@ -206,6 +206,7 @@
     <ClInclude Include="PaneLayout.h" />
     <ClInclude Include="StepText.h" />
     <ClInclude Include="EditSteps.h" />
+    <ClInclude Include="FillClicks.h" />
     <ClInclude Include="PhotoEdits.h" />
     <ClInclude Include="ImageInfo.h" />
     <ClInclude Include="ImageDecode.h" />
@@ -324,6 +325,7 @@
     <ClCompile Include="TouchLive.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchShow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="EditSteps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FillClicks.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="PhotoEdits.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageInfo.cpp" />
     <ClCompile Include="MainWindow.Shell.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>

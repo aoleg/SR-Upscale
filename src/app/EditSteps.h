@@ -31,7 +31,8 @@ namespace srup_app
     {
         None,
         Brush, Eraser, Dodge, Burn, Fill,    // one more action
-        LastColor, LastStrength, LastArea,   // the last one, changed
+        HeldColor, HeldStrength,             // of the last strokes and fills, with Hold
+        LastArea,                            // of the last fill
         AutoLevels, Brightness, Contrast, Highlights, Shadows, Warmth, Tint,
         Reset,
         Touch,                               // any other change of the touch-up
@@ -44,16 +45,21 @@ namespace srup_app
     StepName NameOf(TouchUp const& from, TouchUp const& to);
     StepName NameOf(SettingsStep const& from, SettingsStep const& to);
 
-    // What is to be another in the last stroke or fill.
-    struct LastChange
+    // `now` with one more action. A fill that is clicked on what the last action, a fill in the same color, has colored takes its place when another Area
+    // was chosen. nullopt: the last fill has done just that already, or the action is none. `photo`: its size, for a fill.
+    std::optional<TouchUp> WithAction(TouchUp const& now, TouchAction action, PixelSize photo = {});
+
+    // Hold: what is to be another in the last group of strokes and fills (GroupFor).
+    struct HeldChange
     {
-        std::optional<std::pair<int16_t, int16_t>> color; // a* and b* in hundredths: Brush, Fill
-        std::optional<uint8_t> strength;                  // all but the Eraser
-        std::shared_ptr<FillMap const> map;               // Fill, with its area
-        uint8_t area = 1;
+        std::optional<std::pair<int16_t, int16_t>> color; // a* and b* in hundredths
+        std::optional<uint8_t> strength;
+        std::optional<uint8_t> area; // of the last fill in the group, and
+        std::shared_ptr<FillMap const> map; // what that is: without it the fill stays
     };
-    // nullopt: there is nothing it could change, or it is so already.
-    std::optional<TouchUp> ChangeLast(TouchUp const& now, LastChange const& change);
+    // nullopt: nothing is held, or it is so already.
+    std::optional<TouchUp> ChangeHeld(TouchUp const& now, HeldChange const& change);
+    TouchActionPtr HeldFill(TouchUp const& now); // the last fill in the group, or nullptr
 
     // `now` everywhere: the settings as they are at this moment.
     class EditSteps
@@ -83,10 +89,6 @@ namespace srup_app
         Step const* Look(int by, SettingsStep const& now);
         void Took(int by, SettingsStep const& now); // `now`: the settings as they could be set
 
-        // Until something else is done, a change of the color or the strength goes for the last stroke too.
-        bool LastOpen() const { return m_last; }
-        void CloseLast() { m_last = false; }
-
     private:
         struct Moving
         {
@@ -98,7 +100,6 @@ namespace srup_app
         uint64_t m_photo = 0;
         bool m_undo = false;
         bool m_gone = false; // the photo shown was forgotten: the same number is another one now
-        bool m_last = false;
         SettingsStep m_settled;        // the settings at the last step
         std::optional<Moving> m_moves; // no step yet
     };

@@ -55,7 +55,8 @@ namespace winrt::SRUpscale::implementation
             state.flat = Str(ColorizeDevice() < 0 ? L"TouchFlatGpu" : !AdaptersRun() ? L"TouchFlatModel" : L"TouchFlatSignal");
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
-        StepName const back = m_fillsAsked ? StepName::Fill : m_steps.Name(-1, now), again = m_steps.Name(1, now); // Undo takes back a click that waits too
+        // Undo takes back a click that waits too, which is a new step: there is nothing to redo then.
+        StepName const back = m_fills.Any() ? m_fills.LastName() : m_steps.Name(-1, now), again = m_fills.Any() ? StepName::None : m_steps.Name(1, now);
         state.contents = look.contents;
         state.undo = look.contents && (back != StepName::None || (m_touchMoving && m_touchMoving->item == m_current));
         state.redo = look.contents && again != StepName::None;
@@ -70,12 +71,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ToolChosen(ViewTool tool, bool byPointer)
     {
         LeaveStroke();
-        // The last stroke can be changed until another tool is chosen; the eyedropper gives a color to the one that comes back after it.
-        if (tool != ViewTool::Pick && tool != m_toolBefore)
-        {
-            m_steps.CloseLast();
-            m_toolBefore = tool;
-        }
+        if (tool != ViewTool::Pick) m_toolBefore = tool; // the eyedropper gives a color to the one that comes back after it
         m_tool = tool;
         SyncFill();
         SyncAfterSource();
@@ -283,7 +279,7 @@ namespace winrt::SRUpscale::implementation
             SetViewerCursor(m_viewDragging               ? ViewCursor::Closed
                             : moves                      ? ViewCursor::Open
                             : tool == ViewTool::Pick     ? ViewCursor::Pick
-                            : fills && m_fillsAsked      ? ViewCursor::Busy
+                            : fills && m_fills.Any()    ? ViewCursor::Busy
                             : ring || fills              ? ViewCursor::Cross
                                                          : ViewCursor::Arrow);
         return true;

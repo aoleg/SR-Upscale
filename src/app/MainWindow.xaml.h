@@ -9,6 +9,7 @@
 #include "Divider.h"
 #include "Downloader.h"
 #include "EditSteps.h"
+#include "FillClicks.h"
 #include "Grey.h"
 #include "Engine.h"
 #include "Gpus.h"
@@ -960,7 +961,7 @@ namespace winrt::SRUpscale::implementation
         bool EditTouch(srup_app::TouchUp next, std::optional<srup_app::StepName> slider = {});
         void MoveTouch(srup_app::TouchUp next, srup_app::StepName slider);
         void SettleMoving();
-        bool ChangeLastTouch(srup_app::LastChange const& change, bool moving);
+        void HoldTouch(srup_app::HeldChange change);
         void TakeMoving();
         void EndEdits();
         void ForgetTouch(uint64_t id);
@@ -1059,26 +1060,25 @@ namespace winrt::SRUpscale::implementation
         srup_app::ObjectFinder::Where FinderWhere() const;
         void SyncFill();
         void FillAt(srup_app::ViewPoint at);
-        struct FillClick
-        {
-            uint64_t item = 0;
-            std::shared_ptr<srup_app::ImagePyramid const> photo;
-            srup_app::TouchPoint point;
-            float x = 0, y = 0; // the same, 0..1 of the photo
-            bool again = false; // after the upscaler has given back its working memory
-        };
-        void FindObject(FillClick click);
-        void OnFillAnswer(FillClick click, uint64_t number, srup_app::FoundAreas const& areas, srup_app::EngineError const& error);
-        bool OnObjectFound(srup_app::TouchPoint point, srup_app::FoundAreas const& areas, srup_app::EngineError const& error);
+        void FindObject(srup_app::FillClick click);
+        void OnFillAnswer(uint64_t number, srup_app::FoundAreas const& areas, srup_app::EngineError const& error);
+        bool OnObjectFound(srup_app::FillClick const& click, srup_app::FoundAreas const& areas, srup_app::EngineError const& error);
+        void TakeFillAnswers();
+        srup_app::TouchUp TouchWithFills() const;
         bool DropFills();
-        void ChangeFillArea();
         std::shared_ptr<srup_app::ObjectFinder> m_objects;         // set with the engine
         std::unique_ptr<srup_app::SerialWorker> m_fillWorker;
         std::shared_ptr<srup_app::ImagePyramid const> m_fillPhoto; // the one it was last asked to look at; nullptr: the network is not wanted
         std::shared_ptr<std::atomic<uint64_t>> m_fillNumber = std::make_shared<std::atomic<uint64_t>>(0); // of the last time it was asked that
-        int32_t m_fillsAsked = 0;                                  // clicks without an answer yet,
-        std::weak_ptr<srup_app::ImagePyramid const> m_fillAskedOf; // of this photo;
-        uint64_t m_fillClicks = 0;                                 // goes up when they are taken back: their answers have the old number
+        srup_app::FillsFound m_fillsFound;
+        srup_app::FillClicks m_fills{m_fillsFound}; // that wait for their object, all on the photo shown
+        struct FillAnswer
+        {
+            uint64_t number;
+            srup_app::FoundAreas areas;
+            srup_app::EngineError error;
+        };
+        std::vector<FillAnswer> m_fillAnswers; // that came during a stroke
         struct FillPress
         {
             uint64_t ms = 0, item = 0;
@@ -1087,12 +1087,7 @@ namespace winrt::SRUpscale::implementation
             int32_t strength = 0, area = 0;
         };
         std::optional<FillPress> m_fillPress; // the last click, for the second one of a double-click
-        struct
-        {
-            uint64_t item = 0;
-            srup_app::TouchPoint point;
-            srup_app::FoundAreas areas;
-        } m_fillFound; // of the last fill: another Area is at hand
+        bool m_hold = false; // the button Hold is pressed: a new color, strength or area goes to what is held, too
 
         // The tools, and the state of the panel (MainWindow.TouchTools.cpp).
         srup_app::TouchBlock TouchBlocked();

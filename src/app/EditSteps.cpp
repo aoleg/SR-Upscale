@@ -6,13 +6,46 @@ namespace srup_app
 {
     namespace
     {
-        // Equal but for the last one, which both have.
-        bool SameBefore(std::vector<TouchActionPtr> const& a, std::vector<TouchActionPtr> const& b, size_t count)
+        using Actions = std::vector<TouchActionPtr>;
+        bool Same(TouchActionPtr const& a, TouchActionPtr const& b) { return a == b || a->hash == b->hash; }
+        bool SameFirst(Actions const& a, Actions const& b, size_t count) { return std::equal(a.begin(), a.begin() + std::ptrdiff_t(count), b.begin(), Same); }
+
+        // Both have as many: what was changed in those that are there.
+        StepName ChangeName(Actions const& from, Actions const& to)
         {
-            TouchUp x, y;
-            x.actions.assign(a.begin(), a.begin() + std::ptrdiff_t(count));
-            y.actions.assign(b.begin(), b.begin() + std::ptrdiff_t(count));
-            return x == y;
+            StepName name = StepName::None;
+            size_t others = 0;
+            for (size_t i = 0; i < from.size(); ++i)
+            {
+                if (Same(from[i], to[i])) continue;
+                TouchAction const &a = *from[i], &b = *to[i];
+                ++others;
+                if (a.tool != b.tool || !HasColor(a.tool)) return StepName::Touch;
+                if (a.area != b.area) // also clicked anew
+                {
+                    name = StepName::LastArea;
+                    continue;
+                }
+                if (a.feather != b.feather || a.radius != b.radius || !(*a.points == *b.points) || (a.map != b.map && *a.map != *b.map)) return StepName::Touch;
+                if (name != StepName::LastArea) name = a.a != b.a || a.b != b.b ? StepName::HeldColor : name == StepName::None ? StepName::HeldStrength : name;
+            }
+            return name == StepName::LastArea && others > 1 ? StepName::Touch : name;
+        }
+
+        // The first of the last group, and behind it others that are none of it; end: there is no stroke and no fill.
+        Actions::const_iterator HeldFrom(Actions const& actions)
+        {
+            auto const last = std::find_if(actions.rbegin(), actions.rend(), [](TouchActionPtr const& a) { return HasColor(a->tool); });
+            if (last == actions.rend()) return actions.end();
+            return std::find_if(actions.begin(), actions.end(), [&](TouchActionPtr const& a) { return a->group == (*last)->group && HasColor(a->tool); });
+        }
+
+        // Whether the fill has colored what lies under the point: half of the cell there, or more.
+        bool Covers(TouchAction const& fill, TouchPoint p, PixelSize photo)
+        {
+            if (!photo.w || !photo.h) return false;
+            auto const cell = [](int32_t at, uint32_t size) { return size_t(std::clamp<int64_t>(int64_t{at} * kFillSide / (int64_t{size} * 4), 0, kFillSide - 1)); };
+            return (*fill.map)[cell(p.y, photo.h) * kFillSide + cell(p.x, photo.w)] >= 4;
         }
 
         StepName ToolName(TouchTool tool)
@@ -51,19 +84,14 @@ namespace srup_app
         size_t const n = from.actions.size(), m = to.actions.size();
         if (from.tones == to.tones)
         {
-            if (m == n + 1 && SameBefore(from.actions, to.actions, n)) return ToolName(to.actions.back()->tool);
-            if (m == n && n > 0 && SameBefore(from.actions, to.actions, n - 1))
+            if (m == n + 1) // also under what was done while it waited for its object
             {
-                TouchAction const &a = *from.actions.back(), &b = *to.actions.back();
-                if (a.tool == b.tool && a.points && b.points && *a.points == *b.points)
-                {
-                    if (a.area != b.area) return StepName::LastArea;
-                    if (a.a != b.a || a.b != b.b) return StepName::LastColor;
-                    if (a.strength != b.strength) return StepName::LastStrength;
-                }
+                size_t const at = size_t(std::mismatch(from.actions.begin(), from.actions.end(), to.actions.begin(), Same).second - to.actions.begin());
+                if (std::equal(from.actions.begin() + std::ptrdiff_t(at), from.actions.end(), to.actions.begin() + std::ptrdiff_t(at) + 1, Same)) return ToolName(to.actions[at]->tool);
             }
+            if (m == n && n > 0) return ChangeName(from.actions, to.actions);
         }
-        else if (n == m && SameBefore(from.actions, to.actions, n))
+        else if (n == m && SameFirst(from.actions, to.actions, n))
             if (StepName const slider = SliderName(from.tones, to.tones); slider != StepName::Touch) return slider;
         return to.Empty() ? StepName::Reset : StepName::Touch;
     }
@@ -106,18 +134,46 @@ namespace srup_app
         return rest == to && name != StepName::None ? name : StepName::Settings; // something without a row, also one that is new here
     }
 
-    std::optional<TouchUp> ChangeLast(TouchUp const& now, LastChange const& change)
+    std::optional<TouchUp> WithAction(TouchUp const& now, TouchAction action, PixelSize photo)
     {
-        if (now.actions.empty()) return {};
-        TouchAction last = *now.actions.back();
-        bool const color = last.tool == TouchTool::Brush || last.tool == TouchTool::Fill;
-        if (change.color && color) last.a = change.color->first, last.b = change.color->second;
-        if (change.strength && last.tool != TouchTool::Eraser) last.strength = *change.strength;
-        if (change.map && last.tool == TouchTool::Fill) last.map = change.map, last.area = change.area;
-        TouchActionPtr const made = MakeAction(std::move(last));
+        action.group = GroupFor(now.actions, action);
+        TouchActionPtr const made = MakeAction(std::move(action));
         if (!made) return {};
         TouchUp next = now;
-        next.actions.back() = made;
+        if (made->tool == TouchTool::Fill && !now.actions.empty())
+            if (TouchAction const& last = *now.actions.back(); last.tool == TouchTool::Fill && last.a == made->a && last.b == made->b)
+            {
+                if (last.strength == 100 && made->strength == 100 && *last.map == *made->map) return {};
+                if (last.area != made->area && Covers(last, made->points->front(), photo)) next.actions.pop_back();
+            }
+        next.actions.push_back(made);
+        return next;
+    }
+
+    TouchActionPtr HeldFill(TouchUp const& now)
+    {
+        auto const first = HeldFrom(now.actions);
+        for (auto i = now.actions.end(); i != first;)
+            if (--i; (*i)->tool == TouchTool::Fill && (*i)->group == (*first)->group) return *i;
+        return nullptr;
+    }
+
+    std::optional<TouchUp> ChangeHeld(TouchUp const& now, HeldChange const& change)
+    {
+        auto const first = HeldFrom(now.actions);
+        TouchActionPtr const fill = change.area && change.map ? HeldFill(now) : nullptr;
+        TouchUp next = now;
+        for (auto i = first; i != now.actions.end(); ++i)
+        {
+            if (!HasColor((*i)->tool) || (*i)->group != (*first)->group) continue;
+            TouchAction a = **i;
+            if (change.color) a.a = change.color->first, a.b = change.color->second;
+            if (change.strength) a.strength = *change.strength;
+            if (*i == fill) a.map = change.map, a.area = *change.area;
+            TouchActionPtr const made = MakeAction(std::move(a));
+            if (!made) return {};
+            next.actions[size_t(i - now.actions.begin())] = made;
+        }
         if (next == now) return {};
         return next;
     }
@@ -138,7 +194,6 @@ namespace srup_app
         m_photo = photo;
         m_undo = undo;
         m_gone = false;
-        m_last = false;
         m_settled = now;
         return true;
     }
@@ -149,7 +204,6 @@ namespace srup_app
         if (photo != m_photo) return;
         m_gone = true;
         m_undo = false;
-        m_last = false;
         m_moves.reset();
     }
 
@@ -163,7 +217,6 @@ namespace srup_app
     {
         if (!m_undo || now == m_settled) return false; // also a second, late note of the same change
         SettleMoves();
-        m_last = false;
         return true;
     }
 
@@ -171,10 +224,6 @@ namespace srup_app
     {
         if (!m_undo) return;
         Settle(now);
-        StepName const name = NameOf(from, to);
-        if (name == StepName::None) return;
-        m_last = name == StepName::Brush || name == StepName::Fill || name == StepName::Dodge || name == StepName::Burn || name == StepName::LastColor ||
-                 name == StepName::LastStrength || name == StepName::LastArea;
         m_photos[m_photo].Add(std::move(from), std::move(to));
     }
 
@@ -187,7 +236,6 @@ namespace srup_app
             Settle(now);
             m_moves = Moving{slider, from, std::move(to)};
         }
-        if (slider != StepName::LastStrength) m_last = false;
     }
 
     void EditSteps::SettleMoves()
@@ -202,11 +250,7 @@ namespace srup_app
     void EditSteps::Settle(SettingsStep const& now)
     {
         SettleMoves();
-        if (m_undo && !(now == m_settled))
-        {
-            m_photos[m_photo].AddSettings(m_settled, now);
-            m_last = false;
-        }
+        if (m_undo && !(now == m_settled)) m_photos[m_photo].AddSettings(m_settled, now);
         m_settled = now;
     }
 
@@ -233,6 +277,5 @@ namespace srup_app
     {
         if (auto const it = m_photos.find(m_photo); it != m_photos.end()) by < 0 ? it->second.Undo() : it->second.Redo();
         m_settled = now;
-        m_last = false;
     }
 }

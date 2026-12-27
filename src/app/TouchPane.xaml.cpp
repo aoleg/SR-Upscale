@@ -348,8 +348,8 @@ namespace winrt::SRUpscale::implementation
         int32_t& value = NumberOf(control);
         if (value == n) return;
         value = n;
-        if (&value == &v.strength || &value == &v.toneStrength) m_host->TouchStrengthChanged();
-        else m_host->TouchBrushChanged();
+        if (&value == &v.strength) m_host->TouchStrengthChanged();
+        else if (&value != &v.toneStrength) m_host->TouchBrushChanged(); // (that of Dodge and Burn is for the next stroke alone)
         m_host->SaveTouchValues();
     }
 
@@ -460,9 +460,13 @@ namespace winrt::SRUpscale::implementation
         bool const another = !(std::exchange(m_host->TouchValues().color, color) == color);
         ShowColors();                                                 // also for the same one: the click has taken the mark off
         if (m_tool == ViewTool::Pick) ChooseTool(m_before, byPointer); // there is a color now, wherever it came from
-        if (!another) return;
-        m_host->TouchColorChanged();
-        m_host->SaveTouchValues();
+        m_host->TouchColorChosen();
+        if (another) m_host->SaveTouchValues();
+    }
+
+    void TouchPane::OnHoldClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_host) m_host->TouchHoldChanged(TouchHoldButton().IsChecked().GetBoolean());
     }
 
     void TouchPane::OnPresetClick(IInspectable const& sender, RoutedEventArgs const&)

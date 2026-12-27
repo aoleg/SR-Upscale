@@ -11,7 +11,7 @@ namespace srup_app
     {
         // In the order of StepName.
         static constexpr wchar_t const* kKeys[] = {
-            nullptr, L"StepBrush", L"StepEraser", L"StepDodge", L"StepBurn", L"StepFill", L"StepLastColor", L"StepLastStrength", L"StepLastArea",
+            nullptr, L"StepBrush", L"StepEraser", L"StepDodge", L"StepBurn", L"StepFill", L"StepHeldColor", L"StepHeldStrength", L"StepLastArea",
             L"StepAutoLevels", L"StepBrightness", L"StepContrast", L"StepHighlights", L"StepShadows", L"StepWarmth", L"StepTint", L"StepReset", L"StepTouch",
             L"StepModel", L"StepScale", L"StepCreativity", L"StepFidelity", L"StepSharpen", L"StepSharpenMethod", L"StepColorFix", L"StepRestoreColors",
             L"StepColorModel", L"StepColors", L"StepKeepTone", L"StepAutoContrast", L"StepFilmGrain", L"StepSkinTones", L"StepRecoverTones",

@@ -63,13 +63,19 @@ namespace srup_app
         uint8_t area = 1;       // Fill: 0 small, 1 medium, 2 large
         std::shared_ptr<std::vector<TouchPoint> const> points; // of the stroke, at least one; of a Fill the click alone
         std::shared_ptr<FillMap const> map;                    // Fill
-        uint64_t hash = 0;                                     // of all of it, and
+        uint32_t group = 0;                                    // Brush, Fill: see GroupFor. In no hash, no comparison and no record
+        uint64_t hash = 0;                                     // of all the rest, and
         uint32_t bytes = 0;                                    // how long it is in a record: set by MakeAction
     };
     using TouchActionPtr = std::shared_ptr<TouchAction const>;
     // Holds the values to their ranges, sets those the tool does not have to their defaults, and hashes it. nullptr without a point,
     // for a Fill without a map, and for a tool that there is not.
     TouchActionPtr MakeAction(TouchAction action);
+    inline bool HasColor(TouchTool tool) { return tool == TouchTool::Brush || tool == TouchTool::Fill; }
+    // Strokes and fills painted one after another in the same color are a group, whatever Eraser, Dodge and Burn do between them; the last group is
+    // the one that Hold gives a new color to (EditSteps.h: ChangeHeld). It stays together in every color: a thing that is tried in the color of the
+    // one before does not take that one along from there on. This is the number for `next`, behind the actions that there are.
+    uint32_t GroupFor(std::vector<TouchActionPtr> const& before, TouchAction const& next);
 
     // The touch-up of a photo. A value: a copy is a saved state, and the actions themselves are shared.
     struct TouchUp

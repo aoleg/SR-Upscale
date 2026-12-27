@@ -92,6 +92,7 @@ namespace srup_app
                 if (points->empty()) return bad(where + "no points");
             }
             a.points = std::move(points);
+            a.group = GroupFor(out.actions, a);
             out.actions.push_back(MakeAction(std::move(a)));
         }
         if (!FitsRecord(out.actions)) return bad("too many actions");

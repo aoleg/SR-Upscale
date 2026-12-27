@@ -135,6 +135,7 @@ namespace winrt::SRUpscale::implementation
         if (item->viewOnly || d.original.empty()) return next ? std::wstring(Str(L"MsgTouchNoOriginal")) : std::wstring();
         if (!SameTouch(before, next))
         {
+            if (id == m_current) DropFills(); // the clicks were for what was there
             // (Of the photo shown: a step, as if it had been drawn.) Not while a video is being upscaled.
             if (id == m_current ? !EditTouch(r.touch) : !SetTouch(id, next)) return std::wstring(Str(L"MsgTouchNotNow"));
             m_restoreTouch = {id, before};
@@ -160,6 +161,7 @@ namespace winrt::SRUpscale::implementation
         auto const [id, before] = *std::exchange(m_restoreTouch, std::nullopt);
         if (!m_queue.Find(id)) return;
         if (id != m_current) ShowItem(id); // so that it is a step
+        DropFills();
         EditTouch(before ? before->touch : TouchUp{});
     }
 }

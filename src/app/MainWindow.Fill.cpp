@@ -25,7 +25,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::SyncFill()
     {
         if (!m_objects || !m_fillWorker) return;
-        if (m_fillsAsked && m_fillAskedOf.lock() != m_image) DropFills();
+        if (m_fills.Any() && m_fills.Photo() != m_image) DropFills();
         std::shared_ptr<ImagePyramid const> photo = FillReady() ? m_image : nullptr;
         if (photo == m_fillPhoto) return;
         m_fillPhoto = photo;
@@ -70,35 +70,35 @@ namespace winrt::SRUpscale::implementation
         TouchPoint point = TouchPointAt(place, at);
         point.x = std::clamp(point.x, 0, int32_t(4 * size.w) - 1); // the right and the bottom edge belong to the last pixel
         point.y = std::clamp(point.y, 0, int32_t(4 * size.h) - 1);
-        ++m_fillsAsked;
-        m_fillAskedOf = m_image;
+        FillClick const& click = m_fills.Add({m_current, m_image, size, point, values.color, values.strength, values.area}, TouchSeen().actions);
         TouchNote("a click of Fill");
-        FindObject({m_current, m_image, point, float(point.x / 4.0 / size.w), float(point.y / 4.0 / size.h)});
+        FindObject(click);
         UpdateToolPointer();
         UpdateTouchUi(); // Undo
     }
 
     void MainWindow::FindObject(FillClick click)
     {
-        m_fillWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), finder = m_objects, where = FinderWhere(), click = std::move(click), number = m_fillClicks] {
+        m_fillWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), finder = m_objects, where = FinderWhere(), click = std::move(click)] {
             FoundAreas areas;
             EngineError error;
+            auto const part = [](int32_t at, uint32_t size) { return float(at / 4.0 / std::max(size, 1u)); };
             try
             {
-                error = finder->Find(where, click.photo, click.x, click.y, areas);
+                error = finder->Find(where, click.photo, part(click.point.x, click.photo->Width()), part(click.point.y, click.photo->Height()), areas);
             }
             catch (std::bad_alloc const&)
             {
                 error.status = SRUP_E_HOST_OUT_OF_MEMORY;
             }
             if (click.again) finder->Release(); // on so full a card the next tiles need its place
-            dispatcher.TryEnqueue([weak, click, number, areas, error] {
-                if (auto self = weak.get(); self && !self->m_closing) self->OnFillAnswer(click, number, areas, error);
+            dispatcher.TryEnqueue([weak, number = click.number, areas, error] {
+                if (auto self = weak.get(); self && !self->m_closing) self->OnFillAnswer(number, areas, error);
             });
         });
     }
 
-    void MainWindow::OnFillAnswer(FillClick click, uint64_t number, FoundAreas const& areas, EngineError const& error)
+    void MainWindow::OnFillAnswer(uint64_t number, FoundAreas const& areas, EngineError const& error)
     {
         if (error.status == SRUP_E_DEVICE_LOST && m_engine) // whoever asked: nothing on the card can be used any more
             m_engine->DeviceLost([weak = get_weak()] {
@@ -108,40 +108,71 @@ namespace winrt::SRUpscale::implementation
                 self->m_loadedModel.clear();
                 self->UpdateModelUi();
             });
-        if (number != m_fillClicks) return; // taken back
-        if (error.status == SRUP_E_DEVICE_OUT_OF_MEMORY && !click.again && m_engine && !m_running && !m_videoRunning)
+        if (m_stroke) // nothing changes under it
+        {
+            m_fillAnswers.push_back({number, areas, error});
+            return;
+        }
+        FillClick* const click = m_fills.Waiting(number);
+        if (!click) return; // taken back
+        if (error.status == SRUP_E_DEVICE_OUT_OF_MEMORY && !click->again && m_engine && !m_running && !m_videoRunning)
         {
             // The upscaler may keep more for its next tiles than this needs.
-            click.again = true;
-            m_engine->Trim([weak = get_weak(), click, number] {
-                if (auto self = weak.get(); self && !self->m_closing && number == self->m_fillClicks) self->FindObject(click);
+            click->again = true;
+            m_engine->Trim([weak = get_weak(), number] {
+                auto self = weak.get();
+                if (!self || self->m_closing) return;
+                if (FillClick const* const again = self->m_fills.Waiting(number)) self->FindObject(*again);
             });
             return;
         }
-        --m_fillsAsked;
-        bool const added = click.item == m_current && click.photo == m_image && OnObjectFound(click.point, areas, error);
-        if (!added) RequestPreview(); // the click has stopped it
+        if (!OnObjectFound(FillClick(*click), areas, error)) RequestPreview(); // the click has stopped it
         UpdateToolPointer();
         UpdateTouchUi();
     }
 
-    // Takes back the clicks that still wait for their object. false: there are none.
+    // Those that came during a stroke, which is over.
+    void MainWindow::TakeFillAnswers()
+    {
+        for (FillAnswer const& a : std::exchange(m_fillAnswers, {})) OnFillAnswer(a.number, a.areas, a.error);
+    }
+
+    // The photo as it is to be with what was done while clicks wait.
+    TouchUp MainWindow::TouchWithFills() const
+    {
+        TouchUp next = TouchSeen();
+        next.actions = m_fills.Now();
+        return next;
+    }
+
+    // Leaves out the clicks that still wait for their object. What was done since stays. false: there are none.
     bool MainWindow::DropFills()
     {
-        if (!m_fillsAsked) return false;
-        m_fillsAsked = 0;
-        ++m_fillClicks;
+        if (!m_fills.Any()) return false;
+        m_fills.Drop();
         m_fillPress.reset();
         UpdateToolPointer();
         RequestPreview(); // the click has stopped it
         return true;
     }
 
-    // true: the photo has the fill.
-    bool MainWindow::OnObjectFound(TouchPoint point, FoundAreas const& areas, EngineError const& error)
+    // true: the photo is another now. (The fill may be hidden, or wait for one before it.)
+    bool MainWindow::OnObjectFound(FillClick const& click, FoundAreas const& areas, EngineError const& error)
     {
-        if (EditsOff() || !StepsHere()) return false;
-        if (m_stroke) return false; // another tool draws already
+        if (click.item != m_current || click.photo != m_image || EditsOff() || !StepsHere())
+        {
+            DropFills();
+            return false;
+        }
+        SettleMoving();
+        // What Hold changed after it may belong to what was there before.
+        auto const leave = [&] {
+            m_fills.Leave(click.number);
+            TouchUp next = TouchWithFills();
+            if (!(next == TouchSeen())) return EditTouch(std::move(next));
+            SetTouch(m_current, StateOf(next)); // what the click had parted may be one group now
+            return false;
+        };
         if (!error.Ok())
         {
             if (error.status == SRUP_E_NOT_FOUND) RenewSelectionModel(); // the file is gone: the panel offers it again
@@ -150,65 +181,34 @@ namespace winrt::SRUpscale::implementation
                         : error.status == SRUP_E_DEVICE_LOST        ? Str(L"MsgDeviceLost")
                                                                     : StrF(L"MsgFillFailed", {std::wstring(to_hstring(error.message))}),
                         InfoBarSeverity::Error);
-            return false;
+            return leave();
         }
-        SettleMoving();
-        TouchPanel const& values = Ctx().settings.touch;
-        size_t const area = size_t(std::clamp(values.area, 0, int32_t(areas.size()) - 1));
-        if (!areas[area])
+        if (!FillOf(click, areas))
         {
-            m_steps.CloseLast(); // another Area is meant for the next click, not for the fill before this one
             ShowMessage(Str(L"MsgFillNothing"), InfoBarSeverity::Informational);
-            return false;
+            return leave();
         }
-        TouchAction fill;
-        fill.tool = TouchTool::Fill;
-        fill.a = values.color.a;
-        fill.b = values.color.b;
-        fill.strength = uint8_t(values.strength);
-        fill.area = uint8_t(area);
-        fill.points = std::make_shared<std::vector<TouchPoint> const>(1, point);
-        fill.map = areas[area];
-        TouchUp next = TouchSeen();
-        // A second click on the same thing, as of a double-click: it is filled already.
-        if (!next.actions.empty() && fill.strength == 100)
-            if (TouchAction const& last = *next.actions.back();
-                last.tool == TouchTool::Fill && last.strength == 100 && last.a == fill.a && last.b == fill.b && *last.map == *fill.map)
-                return false;
-        TouchActionPtr const action = MakeAction(std::move(fill));
-        if (!action) return false;
-        next.actions.push_back(action);
+        m_fillsFound.Add(m_current, click.point, areas);
+        m_fills.Answer(click.number, areas);
+        TouchUp next = TouchWithFills();
+        if (next == TouchSeen()) return false; // it is filled already, or waits for one before it
         if (!FitsRecord(next.actions))
         {
             ShowMessage(Str(L"MsgTouchUpFull"), InfoBarSeverity::Warning);
+            m_fills.Drop(); // (it has none of them)
             return false;
         }
         // Its tiles first, from the click on.
         if (ViewPlace const place = PhotoPlace(); place.Ok())
         {
             double const z = m_view.zoom * m_shownReduction;
-            ViewPoint const at = ScreenAt(place, {point.x / 4.0, point.y / 4.0});
+            ViewPoint const at = ScreenAt(place, {click.point.x / 4.0, click.point.y / 4.0});
             m_previewFocusX = (at.x - m_view.ox) / z;
             m_previewFocusY = (at.y - m_view.oy) / z;
             m_previewFocusSet = true;
         }
-        m_fillFound = {m_current, point, areas};
-        EditTouch(std::move(next));
-        if (!FillReady()) m_steps.CloseLast(); // the tool was left meanwhile: its color is no longer this fill's
+        if (!EditTouch(std::move(next))) return false;
         TouchNote("an object is filled");
         return true;
-    }
-
-    // Another Area is chosen: the last fill gets it, as long as nothing else was done.
-    void MainWindow::ChangeFillArea()
-    {
-        TouchUp const now = TouchSeen();
-        if (m_gesture.Strokes() || now.actions.empty() || m_fillFound.item != m_current) return;
-        TouchAction const& last = *now.actions.back();
-        if (last.tool != TouchTool::Fill || !(last.points->front() == m_fillFound.point)) return;
-        LastChange change;
-        change.area = uint8_t(std::clamp(Ctx().settings.touch.area, 0, int32_t(m_fillFound.areas.size()) - 1));
-        change.map = m_fillFound.areas[change.area];
-        if (change.map) ChangeLastTouch(change, false);
     }
 }

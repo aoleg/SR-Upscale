@@ -25,11 +25,12 @@ namespace srup_app
         // the window then gives the focus to the photo, so that the keys work there at once.
         virtual void TouchToolChanged(ViewTool tool, bool byPointer) = 0;
         virtual void TouchBrushChanged() = 0; // Size or Feather: the ring follows
-        // Another color; TouchValues().color has it. It is one of the last stroke too, as long as nothing else was done.
-        virtual void TouchColorChanged() = 0;
-        // Strength of the hint color, or of Dodge and Burn. Called for each move of the slider.
-        virtual void TouchStrengthChanged() = 0;
-        virtual void TouchAreaChanged() = 0;  // Area of Fill: the last fill gets it, as long as nothing else was done
+        // Hold was pressed or let go. While it is pressed, the color, the strength and the area go to what was painted last, too. The window knows how
+        // it is and nobody remembers it: at the start it is let go.
+        virtual void TouchHoldChanged(bool pressed) = 0;
+        virtual void TouchColorChosen() = 0;     // TouchValues().color, also when it was that one already
+        virtual void TouchStrengthChanged() = 0; // of the hint color; called for each move of the slider
+        virtual void TouchAreaChanged() = 0;     // of Fill
         virtual void TouchFillDownload() = 0; // the selection model is wanted
         // A slider of the whole photo has moved (each move), or was set to 0 by a double-click, or Auto levels was pressed (`atOnce`: a step of its own).
         virtual void TouchTonesChanged(ToneSliders tones, StepName slider, bool atOnce) = 0;
