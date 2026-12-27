@@ -69,11 +69,11 @@
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
-  <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>
   <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
   <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="SmallFacesSwitch.OnContent" xml:space="preserve"><value>On</value></data>
-  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Rebuild small faces</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Small face fix</value></data>
   <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
@@ -432,7 +432,7 @@
   <data name="MsgTilingFitted896" xml:space="preserve"><value> Tiles set to Fitted, 0.4.0 and earlier (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgRecolorStrength" xml:space="preserve"><value> Recolor strength set to {0} (Settings &gt; Advanced) to match it.</value></data>
-  <data name="MsgSmallFacesOff" xml:space="preserve"><value> Rebuild small faces is now off to match it.</value></data>
+  <data name="MsgSmallFacesOff" xml:space="preserve"><value> Small face fix is now off to match it.</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
   <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
   <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files skipped: another file in their folder has the same result name (see the queue).</value></data>
@@ -591,6 +591,9 @@
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
+  <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
+  <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left as it is: out of focus.</value></data>
+  <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Blurred.</value></data>
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
   <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>

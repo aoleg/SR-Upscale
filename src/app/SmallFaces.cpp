@@ -130,7 +130,7 @@ namespace srup_app
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale)
     {
         PixelRect const at = WindowAt(place, scale);
-        if (!drawn || drawn->picture.w != at.w || drawn->picture.h != at.h) return std::nullopt;
+        if (!drawn || drawn->haze || drawn->picture.w != at.w || drawn->picture.h != at.h) return std::nullopt;
         FaceWindow window{place.cut, {}};
         for (uint32_t i = 0; i < place.heads.size(); ++i) window.heads.push_back(i);
         std::vector<LayWindow> out;

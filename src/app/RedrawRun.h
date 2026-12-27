@@ -22,7 +22,7 @@ namespace srup_app
         {
             PixelRect cut;
             RedrawMethod method = RedrawMethod::Faithful;
-            bool plain = false; // with the plain 4x tile (RedrawPlace::plain)
+            bool found = false; // a window with small faces: where the photo is out of focus it is not drawn a second time (RedrawnCut::haze)
         };
         struct Signal // the one for blurry prints, for RedrawMethod::Blurred; without a file such a place is an error
         {

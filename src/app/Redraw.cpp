@@ -382,6 +382,64 @@ namespace srup_app
 
     // ---- soft drawings ---------------------------------------------------------------------------------------------
 
+    double FineShare(FloatImage const& twice)
+    {
+        if (twice.w <= 0 || twice.h <= 0) return 0;
+        int32_t const w = twice.w, h = twice.h;
+        std::vector<float> light(size_t(w) * h);
+        for (size_t i = 0; i < light.size(); ++i) light[i] = (twice.px[i * 3] + twice.px[i * 3 + 1] + twice.px[i * 3 + 2]) / 3;
+        auto const mirror = [](int32_t i, int32_t n) {
+            while (i < 0 || i >= n) i = i < 0 ? -1 - i : 2 * n - 1 - i;
+            return i;
+        };
+        auto const blurred = [&](std::vector<float> const& from, double sigma) {
+            int32_t const reach = int32_t(std::ceil(4 * sigma));
+            std::vector<float> k;
+            double sum = 0;
+            for (int32_t i = -reach; i <= reach; ++i) sum += std::exp(-0.5 * i * i / (sigma * sigma));
+            for (int32_t i = -reach; i <= reach; ++i) k.push_back(float(std::exp(-0.5 * i * i / (sigma * sigma)) / sum));
+            std::vector<float> across(from.size()), out(from.size());
+            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+                std::vector<float> line(size_t(w + 2 * reach));
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    for (int32_t x = -reach; x < w + reach; ++x) line[size_t(x + reach)] = from[size_t(y) * w + mirror(x, w)];
+                    for (int32_t x = 0; x < w; ++x)
+                    {
+                        float v = 0;
+                        for (size_t i = 0; i < k.size(); ++i) v += k[i] * line[size_t(x) + i];
+                        across[size_t(y) * w + x] = v;
+                    }
+                }
+            });
+            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                    for (int32_t i = -reach; i <= reach; ++i)
+                    {
+                        float const* const s = across.data() + size_t(mirror(y + i, h)) * w;
+                        float* const d = out.data() + size_t(y) * w;
+                        float const by = k[size_t(i + reach)];
+                        for (int32_t x = 0; x < w; ++x) d[x] += by * s[x];
+                    }
+            });
+            return out;
+        };
+        auto const strength = [&](std::vector<float> const& a, std::vector<float> const& b) {
+            double mean = 0, square = 0;
+            for (size_t i = 0; i < a.size(); ++i)
+            {
+                double const v = double(a[i]) - b[i];
+                mean += v, square += v * v;
+            }
+            mean /= double(a.size());
+            return std::sqrt(std::max(0.0, square / double(a.size()) - mean * mean));
+        };
+        // One blur after the other: 1.5, then 3, then 6 pixels in all.
+        std::vector<float> const fine = blurred(light, 1.5), broad = blurred(fine, std::sqrt(9 - 2.25)), broader = blurred(broad, std::sqrt(36.0 - 9));
+        double const of = strength(broad, broader);
+        return of > 1e-4 ? strength(light, fine) / of : 1.0; // an empty wall is not out of focus
+    }
+
     double FineDetail(FloatImage const& image, PixelRect const& at, float const* weight)
     {
         PixelRect const in = Common(at, {0, 0, image.w, image.h});
@@ -435,7 +493,7 @@ namespace srup_app
 
     // ---- what is kept ----------------------------------------------------------------------------------------------
 
-    RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, bool withPlain, std::wstring const& settings)
+    RedrawKey KeyOf(uint8_t const* rgb, PixelSize size, PixelRect const& cut, RedrawMethod method, int32_t scale, std::wstring const& settings)
     {
         constexpr int32_t kAround = 2; // so far the enlargement reads
         int32_t const x0 = std::max(0, cut.x - kAround), y0 = std::max(0, cut.y - kAround);
@@ -452,7 +510,7 @@ namespace srup_app
                 key.more ^= key.more >> 29;
             }
         }
-        for (int32_t const v : {cut.x, cut.y, cut.w, cut.h, int32_t(size.w), int32_t(size.h), int32_t(method), scale, int32_t(withPlain)})
+        for (int32_t const v : {cut.x, cut.y, cut.w, cut.h, int32_t(size.w), int32_t(size.h), int32_t(method), scale})
             key.made += std::to_wstring(v) + L",";
         key.made += settings;
         return key;
@@ -620,8 +678,6 @@ namespace srup_app
                 p.wish = i, p.method = wishes[i].method;
                 p.cut = MovedCut(part.cut, part.mask.at, attempt, input);
                 p.sigma = LaySigma(wishes[i].stroke->radius / 64.0, place, scale);
-                p.ask = CanBeSoft(p.method);
-                p.plain = p.ask && scale < 4;
                 if (!wishes[i].later.empty()) KeepShare(part.mask, whole[i], masks[i]);
                 for (size_t above = i + 1; above < wishes.size(); ++above) GiveWay(part.mask, masks[above]);
                 if (part.mask.Empty()) continue;
@@ -643,23 +699,6 @@ namespace srup_app
         if (!drawn || drawn->picture.w != window.at.w || drawn->picture.h != window.at.h) return std::nullopt;
         window.redrawn = std::shared_ptr<FloatImage const>(drawn, &drawn->picture);
         window.masks = {LayMaskOf(place.mask, scale)};
-        if (place.ask)
-        {
-            RedrawMask const& m = place.mask;
-            PixelRect const at{m.at.x - place.cut.x, m.at.y - place.cut.y, m.at.w, m.at.h}; // in the cut-out
-            auto const detail = [&](FloatImage const& image) { return FineDetail(Reduced(image, scale), at, m.weight.data()); };
-            FloatImage under; // at 4x the upscale is the plain tile
-            if (!place.plain)
-            {
-                under.w = window.at.w, under.h = window.at.h;
-                for (int32_t y = 0; y < under.h; ++y) under.px.insert(under.px.end(), normal + size_t(y) * stride, normal + size_t(y) * stride + size_t(under.w) * 3);
-            }
-            if (FloatImage const& plain = place.plain ? drawn->plain : under; plain.w == window.at.w && detail(drawn->picture) < kSoftDetail * detail(plain))
-            {
-                if (!place.plain) return std::nullopt;
-                window.redrawn = std::shared_ptr<FloatImage const>(drawn, &drawn->plain);
-            }
-        }
         if (place.method == RedrawMethod::Blurred) window.redrawn = std::make_shared<FloatImage const>(LightnessOnly(*window.redrawn, normal, stride));
         return window;
     }

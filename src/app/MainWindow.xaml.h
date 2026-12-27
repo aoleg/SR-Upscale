@@ -518,7 +518,7 @@ namespace winrt::SRUpscale::implementation
         void LoadColorModels();
         void UpdateColorUi();
         void UpdateToneUi(); // Recover tones: its controls, and why they are off
-        void UpdateSmallFacesUi(); // Rebuild small faces: the same (MainWindow.SmallFaces.cpp)
+        void UpdateSmallFacesUi(); // Small face fix: the same (MainWindow.SmallFaces.cpp)
         void OnToneStrengthChanged(); // Highlights or Shadows: other tiles, a moment after the last change
         void OnColorStepsChanged(); // another choice in Recover tones or Restore colors
         void EnsureColorEstimate(uint64_t id);
@@ -577,7 +577,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::SkinWork SkinFor(uint64_t id);
         srup_app::SkinStep SkinShown(uint64_t id, srup_app::PostOptions const& post);
         void UpdateSkinNote();
-        // Rebuild small faces (MainWindow.SmallFaces.cpp)
+        // Small face fix (MainWindow.SmallFaces.cpp)
         bool WantsSmallFaces(uint64_t id);
         std::shared_ptr<srup_app::SmallFaces const> SmallFacesOf(uint64_t id, bool look = true);
         bool SmallFacesWait(uint64_t id, bool look = true);
@@ -944,7 +944,7 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::ColorModels> m_colorModels; // Restore colors; set with the engine, then fixed
         std::shared_ptr<srup_app::Colorizers> m_colorizers;   // Colorize, in the same list; set with the engine
         std::shared_ptr<srup_app::SkinFinder> m_skinFinder;   // Skin tones; set with the engine
-        std::shared_ptr<FaceFile> m_faceFile;                 // Rebuild small faces; when it is wanted first
+        std::shared_ptr<FaceFile> m_faceFile;                 // Small face fix; when it is wanted first
         std::shared_ptr<srup_app::Adapters> m_adapters;       // colour adapters, in the same list; set with the engine
         struct SelectionFound
         {

@@ -63,7 +63,7 @@ namespace srup_app
 
     RedrawKey KeyOf(EngineJob const& job, Redrawer::Place const& place, std::wstring const& settings, Redrawer::Signal const& signal)
     {
-        std::wstring made = settings;
+        std::wstring made = place.found ? settings + L"|found" : settings;
         if (StepsOf(place.method).signal)
         {
             std::string const id = signal.info.id;
@@ -73,7 +73,7 @@ namespace srup_app
         EngineApi const& api = job.Api();
         srup_image const* const image = job.Image().get();
         return KeyOf(api.srup_image_rgb8(image), {uint32_t(api.srup_image_width(image)), uint32_t(api.srup_image_height(image))}, place.cut, place.method, job.Grid().scale,
-                     place.plain, made);
+                     made);
     }
 
     struct Redrawer::Work
@@ -94,7 +94,7 @@ namespace srup_app
         size_t place = 0;
         RedrawSteps steps;
         int32_t pass = 0;    // of steps.passes, those behind it
-        bool plain = false;  // the drawing is there: this is the plain tile's turn
+        bool again = false;  // the drawing was haze: this is kPlainTile's turn
         RedrawKey key;
         std::shared_ptr<RedrawnCut> made;
         RedrawnCutPtr known; // from the store
@@ -193,7 +193,7 @@ namespace srup_app
         });
     }
 
-    // The cut-out, or the plain one once the drawing is there: from the store, or made ready for the card.
+    // The drawing from the store, or the cut-out made ready for the card.
     void Redrawer::Begin(std::shared_ptr<Work> const& work, std::shared_ptr<Task> const& task)
     {
         OnWorker(work, task, [store = m_store, work, task]() -> EngineError {
@@ -206,13 +206,13 @@ namespace srup_app
             if (place.cut.w <= 0 || place.cut.h <= 0 || place.cut.x < 0 || place.cut.y < 0 || place.cut.x + place.cut.w > int32_t(size.w) ||
                 place.cut.y + place.cut.h > int32_t(size.h))
                 return CaptureError(api, SRUP_E_INVALID_ARGUMENT);
-            if (!task->plain)
+            if (!task->again)
             {
                 task->key = KeyOf(job, place, work->request.settings, work->request.signal);
                 if (task->known = store->Find(task->key); task->known) return {};
                 task->made = std::make_shared<RedrawnCut>();
             }
-            RedrawSteps const steps = task->plain ? kPlainTile : task->steps;
+            RedrawSteps const steps = task->steps;
             std::vector<uint8_t> const pixels = CutOut(rgb, size, place.cut, steps.enlarge);
             int32_t const w = place.cut.w * steps.enlarge, h = place.cut.h * steps.enlarge;
             EngineError error;
@@ -225,7 +225,7 @@ namespace srup_app
                 task->made = nullptr;
                 return Drawn(work, task);
             }
-            if (task->plain || !task->steps.signal) return Draw(work, task);
+            if (!task->steps.signal) return Draw(work, task);
             Signal const& signal = work->request.signal;
             Engine::FieldsRequest request;
             request.picture = task->picture;
@@ -269,7 +269,7 @@ namespace srup_app
                 OnWorker(work, task, [store = m_store, work, task]() -> EngineError {
                     std::shared_ptr<EngineJob> const job = std::exchange(task->job, nullptr);
                     EngineApi const& api = job->Api();
-                    if (!task->plain && ++task->pass < task->steps.passes) // halved, for another one
+                    if (++task->pass < task->steps.passes) // halved, for another one
                     {
                         FloatImage half;
                         if (EngineError const error = ReducedResult(*job, 2, work->stopped, half); !error.Ok() || work->stopped) return error;
@@ -280,19 +280,27 @@ namespace srup_app
                         task->picture = EngineImageFromPixels(api, half.w, half.h, SRUP_FORMAT_RGB8, bytes.data(), size_t(half.w) * 3, error);
                         return error;
                     }
-                    int32_t const canvas = task->plain ? kPlainTile.canvas() : task->steps.canvas();
-                    EngineError const error = ReducedResult(*job, canvas / work->scale, work->stopped, task->plain ? task->made->plain : task->made->picture);
-                    if (!error.Ok() || work->stopped) return error;
-                    if (task->plain || !work->request.places[task->place].plain) store->Keep(task->key, task->made);
+                    Place const& place = work->request.places[task->place];
+                    FloatImage& picture = task->made->picture;
+                    int32_t const canvas = task->steps.canvas();
+                    if (EngineError const error = ReducedResult(*job, canvas / work->scale, work->stopped, picture); !error.Ok() || work->stopped) return error;
+                    if (!task->again && CanBeHaze(place.method))
+                    {
+                        FloatImage twice;
+                        if (work->scale != 2)
+                            if (EngineError const error = ReducedResult(*job, canvas / 2, work->stopped, twice); !error.Ok() || work->stopped) return error;
+                        task->made->haze = FineShare(work->scale == 2 ? picture : twice) < kHazeShare;
+                        if (task->made->haze && !place.found) return {};
+                    }
+                    store->Keep(task->key, task->made);
                     return {};
                 }, [this, work, task] {
                     if (task->picture) return Draw(work, task);
-                    if (!task->plain && work->request.places[task->place].plain)
-                    {
-                        task->plain = true;
-                        return Begin(work, task);
-                    }
-                    Drawn(work, task);
+                    if (task->again || !task->made->haze || work->request.places[task->place].found) return Drawn(work, task);
+                    task->again = true;
+                    task->steps = kPlainTile;
+                    task->pass = 0;
+                    Begin(work, task);
                 });
             };
             work->runs[task.get()] = m_engine.Run(std::move(request), std::move(callbacks));

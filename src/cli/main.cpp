@@ -3059,7 +3059,7 @@ void usage() {
         "      sides up to 2048, result sides up to 8192). whole asks for that at any size (Flash only); fitted is the\n"
         "      tile plan of versions up to 0.4.0, whose default overlap was 0.25 (name both to repeat an old result);\n"
         "      grid1024 is the reference's grid of 1024-pixel tiles.\n"
-        "      --small-faces: finds faces too small to come out well and draws them again, larger, as Rebuild small faces in\n"
+        "      --small-faces: finds faces too small to come out well and draws them again, larger, as Small face fix in\n"
         "      the app; everything around the heads stays as it is. A rebuilt face is a guess. At 2x and 4x, with the 4B model.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
