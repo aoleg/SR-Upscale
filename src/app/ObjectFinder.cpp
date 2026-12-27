@@ -20,6 +20,7 @@ namespace srup_app
         constexpr double kSpeck = 0.01; // of the area: a smaller piece that is not with the click, and not the largest, goes
         constexpr double kHole = 0.002; // a smaller hole is closed,
         constexpr int32_t kHoleMost = 24; // but in a large area, such as the sky, no larger one than this: things there that the network has left out are faint
+        constexpr float kNoSkyThere = -20; // of the sky model's values, on a border: surer than it ever is
         constexpr float kSure = 3;      // only when no value in it is this far from 0 (2.8 and 2.5 were the most there): a bird in the sky stays
 
         // Pieces of cells that are all inside or all outside and touch: with a side, or with a corner over which the outline leaves them
@@ -232,11 +233,13 @@ namespace srup_app
             m_skyDue = passes(status);
             return {};
         }
-        status = m_api.srup_sky_find(model, photo.px.data(), photo.w, photo.h, 0, map.data(), map.size());
+        PhotoBorder const& in = m_light.Border(); // the model takes a border for sky, and then little else
+        size_t const row = size_t(photo.w) * 3;
+        status = m_api.srup_sky_find(model, photo.px.data() + size_t(in.y) * row + size_t(in.x) * 3, in.w, in.h, in.cells.empty() ? 0 : int64_t(row), map.data(), map.size());
         m_api.srup_sky_model_destroy(model);
         m_skyDue = passes(status);
-        if (status != SRUP_OK) map.clear();
-        return map;
+        if (status != SRUP_OK) return {};
+        return InsideBorder(map, in, photo.w, photo.h, kNoSkyThere);
     }
     catch (std::bad_alloc const&)
     {

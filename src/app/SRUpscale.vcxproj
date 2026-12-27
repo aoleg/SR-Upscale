@@ -200,6 +200,7 @@
     <ClInclude Include="Colorize.h" />
     <ClInclude Include="SkinTones.h" />
     <ClInclude Include="ObjectFinder.h" />
+    <ClInclude Include="FillBorder.h" />
     <ClInclude Include="FillGrow.h" />
     <ClInclude Include="FillSky.h" />
     <ClInclude Include="LayBack.h" />
@@ -358,6 +359,7 @@
     <ClCompile Include="Colorize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SkinTones.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ObjectFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FillBorder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillGrow.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FillSky.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="LayBack.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
