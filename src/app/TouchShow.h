@@ -47,6 +47,7 @@ namespace srup_app
         bool can = false; // else `was` is still given where nothing moves yet, but could: there are no strokes
         SliderPositionPtr was, now;
         bool laid = false;
+        bool never = false; // the sliders are not for these pixels (Original)
     };
 
     // The pictures in the viewer, the lowest first (ViewRenderer): the photo, what the "after" side shows where no tile is there, and the tiles.

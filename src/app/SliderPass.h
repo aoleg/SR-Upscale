@@ -32,8 +32,9 @@ namespace srup_app
         };
         Picture Pixels(uint32_t w, uint32_t h, void const* bgra, size_t stride) const; // empty: it has failed
         Picture Target(uint32_t w, uint32_t h) const;
-        Picture Plain(uint32_t w, uint32_t h, float const* rgb) const; // linear light, w * h * 3
-        static constexpr size_t kPlainBytes = 8;                       // of a pixel
+        Picture Plain(uint32_t w, uint32_t h, uint16_t const* halves) const; // linear light, as Halves gives it, w * h * 4
+        static void Halves(float const* rgb, size_t pixels, uint16_t* to);   // on any thread
+        static constexpr size_t kPlainBytes = 8;                             // of a pixel
 
         // The pixels `part` of `to`: those of `own`, which has them as `move` says, `on`: all of it. `plain`: the same without any sliders, or nullptr. false: nothing
         // is drawn, and nothing will be. In any order with Direct2D's calls on the same device, but it must have been flushed. Done after the last one of a frame.
@@ -41,7 +42,12 @@ namespace srup_app
         void Done();
         // How long the card has worked from the first Draw to a Done, for one of the last frames, once: it is asked without waiting. false: not known yet.
         bool Took(double& ms);
-        void Forget() { m_planes.clear(), m_ready.clear(); } // another photo comes
+        // What it keeps from one frame to the next: another photo comes, or nothing moves any more.
+        void Forget()
+        {
+            m_planes.clear(), m_ready.clear();
+            m_between[0] = m_between[1] = {};
+        }
 
     private:
         struct Constants;

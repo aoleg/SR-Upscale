@@ -91,12 +91,16 @@ namespace srup_app
     SliderPass::Picture SliderPass::Pixels(uint32_t w, uint32_t h, void const* bgra, size_t stride) const { return Texture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, false, bgra, stride); }
     SliderPass::Picture SliderPass::Target(uint32_t w, uint32_t h) const { return Texture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, true, nullptr, 0); }
 
-    SliderPass::Picture SliderPass::Plain(uint32_t w, uint32_t h, float const* rgb) const
+    SliderPass::Picture SliderPass::Plain(uint32_t w, uint32_t h, uint16_t const* halves) const
+    {
+        return Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, false, halves, size_t(w) * kPlainBytes);
+    }
+
+    void SliderPass::Halves(float const* rgb, size_t pixels, uint16_t* to)
     {
         using namespace DirectX::PackedVector;
-        std::vector<HALF> px(size_t(w) * h * 4);
-        for (int c = 0; c < 3; ++c) XMConvertFloatToHalfStream(&px[size_t(c)], 4 * sizeof(HALF), rgb + c, 3 * sizeof(float), size_t(w) * h);
-        return Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, false, px.data(), size_t(w) * 4 * sizeof(HALF));
+        for (int c = 0; c < 3; ++c) XMConvertFloatToHalfStream(to + c, kPlainBytes, rgb + c, 3 * sizeof(float), pixels);
+        for (size_t i = 0; i < pixels; ++i) to[4 * i + 3] = 0; // (nobody reads it)
     }
 
     bool SliderPass::Write(ID3D11Buffer* buffer, void const* from, size_t bytes)
