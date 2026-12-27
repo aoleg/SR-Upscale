@@ -484,7 +484,8 @@ namespace winrt::SRUpscale::implementation
         ToolTipService::SetToolTip(ToneRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
-        UpdateTouchUi(); // whether the model takes the color of strokes depends on the same things
+        UpdateSmallFacesUi(); // these two depend on the same things
+        UpdateTouchUi();
     }
 
     void MainWindow::OnToneToggled(IInspectable const&, RoutedEventArgs const&)

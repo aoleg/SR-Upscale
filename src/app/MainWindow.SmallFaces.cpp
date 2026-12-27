@@ -13,16 +13,15 @@ using namespace srup_app;
 
 namespace winrt::SRUpscale::implementation
 {
-    // Off and dimmed, with the reason, while a video is shown; the setting is kept.
+    // Off and dimmed, with the reason, while a video is shown or where it cannot be done; the setting is kept.
     void MainWindow::UpdateSmallFacesUi()
     {
         bool const was = m_loading;
         m_loading = true;
         QueueItem const* const item = m_queue.Find(m_current);
-        bool const video = item && item->kind == ItemKind::Video;
-        SmallFacesSwitch().IsEnabled(!video);
-        SmallFacesSwitch().IsOn(!video && Ctx().settings.options.smallFaces);
-        hstring const note = video ? Str(L"SmallFacesNoteVideo") : hstring();
+        hstring const note = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
+        SmallFacesSwitch().IsEnabled(note.empty());
+        SmallFacesSwitch().IsOn(note.empty() && Ctx().settings.options.smallFaces);
         if (SmallFacesNote().Text() != note) SmallFacesNote().Text(note);
         SmallFacesNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
         m_loading = was;
@@ -157,7 +156,8 @@ namespace winrt::SRUpscale::implementation
                     // Where that search is not possible, those of the first are all there are.
                     if (!ok) found.assign(f.plan->windows.size(), {});
                     for (auto& boxes : found) // from the pixels of the drawings to the photo's
-                        for (FaceBox& b : boxes) b = Scaled(b, 1 / f.scale);
+                        for (FaceBox& b : boxes)
+                            for (float* const v : {&b.x0, &b.y0, &b.x1, &b.y1}) *v = float(*v / f.scale);
                     f.plan = std::make_shared<SmallFaces const>(WithMore(*f.plan, found, f.scale));
                 }
                 else if (!second && ok && found.size() == 1) f.found = std::move(found[0]);
