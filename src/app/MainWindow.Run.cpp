@@ -2717,6 +2717,8 @@ namespace winrt::SRUpscale::implementation
         bool const simple = Simple(m_current); // now: a file under way may be finished while the dialog is open
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
+        uint64_t const id = m_current;
+        std::shared_ptr<EngineJob> const job = m_work.at(id).job;
         std::set<std::wstring> none;
         std::wstring const automatic = ResultPathFor(*item, none, IsUltra(m_work.at(m_current)));
         std::wstring suggested = FileNameOf(automatic);
@@ -2735,8 +2737,14 @@ namespace winrt::SRUpscale::implementation
         OutputFormat format = s.outputFormat;
         if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
+        // While the dialog was open the window went on: a folder added before may have replaced the queue.
+        if (auto const it = m_work.find(id); id != m_current || it == m_work.end() || it->second.job != job || !CanSaveCurrent())
+        {
+            ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(Str(L"ErrorResultGone"))}), InfoBarSeverity::Error);
+            return;
+        }
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
-        WithColors(m_current, [this, id = m_current, path, format, simple](EngineError const& e) {
+        WithColors(id, [this, id, path, format, simple](EngineError const& e) {
             if (e.Ok() && simple == Simple(id)) WriteResult(id, path, format, true); // (else Advanced was switched: it would be another picture)
             else if (e.Ok() || e.Cancelled()) ShowMessage(StrF(L"MsgSaveCancelled", {FileNameOf(path)}), InfoBarSeverity::Informational);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(ColoringErrorText(e))}), InfoBarSeverity::Error);
