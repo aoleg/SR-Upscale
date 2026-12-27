@@ -136,11 +136,13 @@ TouchMeasure touch_measure(const float* rgb, int width, int height) {
 }
 
 TouchCurve::TouchCurve(const TouchMeasure& m, const TouchTones& t) {
-    // Auto levels: the ends go a part of the way to 5 and 98, for old prints never had a black of 2. The middle tone never gets darker; where
+    // Auto levels: the ends go a part of the way to 5 and 98, for old prints never had a black of 2, and neither half is stretched more than 3
+    // times: a very flat photo is mostly grain. The middle tone does not get darker, unless it lies in the darkest quarter between the ends; where
     // the ends alone would make it lighter it goes half of that way. A picture with full tones stays, and so does one of a single tone.
     if (t.auto_levels && m.hi - m.lo >= 1.0f && (m.lo > 5.0f || m.hi < 98.0f)) {
         const float lo = m.lo, hi = m.hi, quarter = 0.25f * (hi - lo), mid = std::clamp(m.mid, lo + quarter, hi - quarter);
-        const float to_lo = lo - 0.6f * std::max(0.0f, lo - 5.0f), to_hi = hi + 0.7f * std::max(0.0f, 98.0f - hi);
+        const float to_lo = std::max(lo - 0.6f * std::max(0.0f, lo - 5.0f), mid - 3.0f * (mid - lo));
+        const float to_hi = std::min(hi + 0.7f * std::max(0.0f, 98.0f - hi), mid + 3.0f * (hi - mid));
         const float to_mid = mid + 0.5f * std::max(0.0f, to_lo + (mid - lo) * (to_hi - to_lo) / (hi - lo) - mid);
         // The slopes of the two halves; at the middle their harmonic mean, at the ends what keeps each half without a bend back.
         const float dark = (to_mid - to_lo) / (mid - lo), light = (to_hi - to_mid) / (hi - mid), both = 2 * dark * light / (dark + light);
