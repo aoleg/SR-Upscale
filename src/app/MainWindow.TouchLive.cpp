@@ -6,7 +6,8 @@
 //
 //   The stroke under the pointer: drawn on the UI thread, once for each frame, for the part in view at the resolution of the screen (m_live).
 //   All strokes, exactly: on one worker thread, at the size of the job's input (DrawLayers); the job takes them from there (LayersFor).
-//   A slider of the whole photo: the photo is shown instead of the upscale, small while the slider moves (SyncAfterSource, ShowTouch).
+//   A slider of the whole photo: laid on as the strokes are, before each frame (ShowSliders), on whatever sliders a picture was made with. While it is
+//   held no tile is computed (SliderHeld); then the new ones take their places among those from before.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -34,6 +35,7 @@ namespace winrt::SRUpscale::implementation
         m_renderer->SetPaint([this](ViewLayer layer, ImagePyramid const& picture, SourceRect const& fills, int level, PixelRect const& at, uint8_t* to, size_t stride) {
             return PaintTouch(layer, picture, fills, level, at, to, stride);
         });
+        m_touchShow.Engine(MoverOf(Ctx().engine));
         m_layersWorker = std::make_unique<SerialWorker>();
         m_fillWorker = std::make_unique<SerialWorker>();
     }
@@ -78,8 +80,9 @@ namespace winrt::SRUpscale::implementation
         m_afterSourceKey.clear();
         m_afterSourcePlace.clear();
         m_afterSourcePart.clear();
-        m_smallStandIns.Drop();
         SetStandIn(nullptr, {});
+        m_sourceLight = {};
+        m_slidersLight = m_lightAsked = nullptr;
         if (m_layersAsked.stop) *m_layersAsked.stop = true;
         uint64_t const number = m_layersAsked.number;
         m_layersAsked = {};
@@ -97,25 +100,26 @@ namespace winrt::SRUpscale::implementation
 
     ViewPlace MainWindow::PhotoPlace() const { return {m_shownRegion, m_inputPixel, m_view}; }
 
-    // What the "after" side shows where the upscale has nothing. `tones`: the sliders of the touch-up in it. `first`: it is the result of a first
-    // pass, which has the strokes already.
-    void MainWindow::SetStandIn(std::shared_ptr<ImagePyramid const> picture, SourceRect const& region, std::wstring tones, bool first)
+    // What the "after" side shows where the upscale has nothing. `made`: what of the touch-up is in it. `first`: it is the result of a first pass.
+    void MainWindow::SetStandIn(std::shared_ptr<ImagePyramid const> picture, SourceRect const& region, TouchMade made, bool first)
     {
         if (!m_renderer) return;
-        m_standInTones = std::move(tones);
         if (picture == m_standIn && first == m_standInFirst && (!picture || SameRect(region, m_standInRegion))) return;
         m_standIn = std::move(picture);
         m_standInRegion = region;
         m_standInFirst = first;
-        auto const work = m_work.find(m_current);
-        m_touchShow.StandInIs(first && work != m_work.end() ? DrawnIn(work->second) : TouchDrawn{});
+        bool const under = m_standIn && !first; // PaintTouch
+        m_touchShow.UnderIs(under ? made.sliders : nullptr, under && made.laid);
+        m_touchShow.StandInIs(std::move(made));
         m_renderer->SetAfterSource(m_standIn, region);
-        UpdateShowAfter();
         RequestRender();
     }
 
-    // The strokes in the tiles of a version.
-    TouchDrawn MainWindow::DrawnIn(Version const& v) { return v.touchPicture ? v.touchPicture->drawn : TouchDrawn{}; }
+    // What the tiles of a version were made with.
+    TouchMade MainWindow::MadeOf(Version const& v)
+    {
+        return v.touchPicture ? TouchMade{v.touchPicture->drawn, v.touchPicture->sliders, v.painted != nullptr} : TouchMade{{}, {}, v.painted != nullptr};
+    }
 
     // Once every tile is there and on screen, the upscaled side is of one state of the strokes: exactly that of its job.
     void MainWindow::AfterSettles()
@@ -126,20 +130,95 @@ namespace winrt::SRUpscale::implementation
         EngineJob const& job = *it->second.job;
         if (job.Id() != m_afterJobId || job.Id() == m_afterSettled || job.TilesDone() != job.Grid().tile_count) return;
         m_afterSettled = job.Id();
-        m_touchShow.AfterIs(DrawnIn(it->second), SizeOf(*m_after));
+        m_touchShow.AfterIs(MadeOf(it->second), SizeOf(*m_after));
     }
 
-    // The upscaled side is hidden for as long as its photo had other sliders than are set now; from the moment on when there is something else to
-    // show.
-    void MainWindow::UpdateShowAfter()
+    // ---- the sliders for the whole photo -----------------------------------------------------------------------
+
+    // Whose light they go by on screen: the one the job goes by, as soon as it has an input.
+    LightOf MainWindow::ShownLight()
     {
-        if (!m_renderer) return;
+        if (auto const it = m_work.find(m_current); it != m_work.end() && it->second.light && it->second.input && it->second.base == JobKeyBase(m_current))
+            return {it->second.light, it->second.input, nullptr, {}};
+        if (m_sourceLight.photo != m_image || !SameRect(m_sourceLight.region, m_shownRegion)) m_sourceLight = {std::make_shared<PhotoLight>(), nullptr, m_image, m_shownRegion};
+        return m_sourceLight;
+    }
+
+    // Measured as soon as the panel can be used: the first move of a slider is to find it there, and the table that Saturation and Vibrance need once.
+    void MainWindow::MeasureLight(LightOf const& of)
+    {
+        if (m_lightAsked == of.light) return;
+        m_lightAsked = of.light;
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, LightOf of) -> fire_and_forget {
+            co_await resume_background();
+            ToneSliders any;
+            any.saturation = 1;
+            try
+            {
+                of.Position(Ctx().engine, any);
+            }
+            catch (std::bad_alloc const&) // the job of this photo tells of it
+            {
+            }
+            dispatcher.TryEnqueue([weak] {
+                if (auto self = weak.get(); self && !self->m_closing) self->ShowSliders();
+            });
+        }(get_weak(), DispatcherQueue(), of);
+    }
+
+    // Before each frame: the pictures in the viewer are to show the sliders as they are now.
+    void MainWindow::ShowSliders()
+    {
+        if (!m_image || m_imageId != m_current || !StepsHere() || m_shownRegion.w <= 0 || m_shownRegion.h <= 0) return; // TouchShow has nothing then
         TouchStatePtr const touch = ShownTouch();
-        bool const show = !m_after || m_afterTones == (touch ? touch->whole : std::wstring()) || m_standInTones == m_afterTones;
-        if (show == m_afterShown) return;
-        m_afterShown = show;
-        m_renderer->ShowAfter(show);
-        RequestRender();
+        ToneSliders const sliders = touch ? touch->touch.tones : ToneSliders{};
+        SliderPositionPtr const now = m_touchShow.SlidersNow();
+        bool const none = sliders == ToneSliders{};
+        if (none && now) RepaintTouch(m_touchShow.Sliders(nullptr));
+        if (none && !(m_touchLook && m_touchLook->panel && m_touchLook->contents)) return; // nothing is measured of a photo that is only looked at
+        LightOf const of = ShownLight();
+        bool const same = now && now->sliders == sliders, moves = PhotoMoves();
+        if (same && m_slidersLight == of.light && (moves || !now->rough)) return;
+        auto const measure = of.light->Made();
+        if (!measure) return MeasureLight(of); // then here again
+        if (none) return;
+        EngineError error;
+        SliderPositionPtr const next = PositionOf(Ctx().engine, *measure, sliders, error, moves);
+        if (!next) return;
+        SourceRect const changed = m_touchShow.Sliders(next);
+        m_slidersLight = of.light;
+        RepaintTouch(same ? AllOf(*m_image) : changed); // the same, by the light of the job's input now, or exact again
+    }
+
+    // A slider of the whole photo is on its way: only for these does the renderer draw less than it can (ViewRenderer::Moving).
+    bool MainWindow::PhotoMoves() const
+    {
+        return m_touchMoving && m_touchMoving->item == m_current && m_touchMoving->slider != StepName::HeldColor && m_touchMoving->slider != StepName::HeldStrength;
+    }
+
+    // The pointer is down on a slider that changes the photo: from its first move on no tile is computed, for the next move would make it useless. It
+    // goes up: the tiles for where the slider is now start at once, and the drag is one step, also when the next one comes right after it.
+    void MainWindow::SliderHeld(bool held, bool mouse)
+    {
+        if (std::exchange(m_slider.held, held) == held) return;
+        m_slider.mouse = held && mouse;
+        if (held)
+        {
+            m_steps.Settle(CurrentStep()); // what the keys did just before is a step of its own
+            RequestRender(); // nothing new: it wakes the graphics card up before the first move
+            if (m_touchMoving) SliderMoves(); // (a press beside the thumb has moved it already)
+            return;
+        }
+        if (!std::exchange(m_slider.moved, false)) return;
+        SettleMoving(TouchChange::Release);
+        SettleSteps();
+        m_heldSlider = StepName::None;
+        PreviewAfterFrame(); // also when it is back where it was: the tiles were stopped
+    }
+
+    void MainWindow::SliderMoves()
+    {
+        if (!std::exchange(m_slider.moved, true)) StopPreview(); // the tiles it has stay
     }
 
     // ---- the exact strokes -------------------------------------------------------------------------------------
@@ -238,14 +317,13 @@ namespace winrt::SRUpscale::implementation
         return {m_layersAsked.drawn, std::shared_ptr<void const>(wanted.get(), [wanted](void const*) { --*wanted; })};
     }
 
-    // ---- a slider on its way -----------------------------------------------------------------------------------
-
+    // A slider on its way, before the photo's touch-up has it.
     void MainWindow::ShowTouch()
     {
-        DrawLayers(); // the strength of what is held
-        SyncAfterSource();
-        UpdateShowAfter();
+        DrawLayers();      // the strength of what is held
+        SyncAfterSource(); // the first change of a photo gives the "after" side a picture of its own
         UpdateTouchUi();
+        RequestRender(); // ShowSliders
     }
 
     // ---- the stroke under the pointer --------------------------------------------------------------------------

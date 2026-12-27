@@ -42,7 +42,7 @@ namespace winrt::SRUpscale::implementation
             w.SettleMoving();
             w.EditTouch({});
         }
-        void TouchOriginalShown(bool on) override { w.RepaintTouch(w.m_touchShow.Hints(!on)); }
+        void TouchOriginalShown(bool on) override { w.RepaintTouch(w.m_touchShow.Original(on)); }
 
         void TouchToolChanged(ViewTool tool, bool byPointer) override { w.ToolChosen(tool, byPointer); }
         void TouchBrushChanged() override { w.UpdateToolPointer(); }
@@ -77,9 +77,11 @@ namespace winrt::SRUpscale::implementation
             if (atOnce) w.SettleMoving();
             TouchUp next = w.TouchSeen();
             next.tones = tones;
-            if (atOnce) w.EditTouch(std::move(next));
-            else w.MoveTouch(std::move(next), slider);
+            w.TimeMove(MoveTime::Moved);
+            if (!atOnce) return w.MoveTouch(std::move(next), slider);
+            if (w.EditTouch(std::move(next), {}, TouchChange::Release)) w.PreviewAfterFrame();
         }
+        void TouchSliderHeld(bool held, bool mouse) override { w.SliderHeld(held, mouse); }
     };
 
     void MainWindow::SetupTouchPanel()

@@ -3,14 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <new>
 #include <utility>
 
 namespace srup_app
 {
-    // A piece of a picture that was made with one state of the layers, in pixels of the level that is drawn: x0 <= x < x1, y0 <= y < y1.
+    // A piece of a picture that was made with one state of the layers and the sliders, in pixels of the level that is drawn: x0 <= x < x1, y0 <= y < y1.
     struct TouchShow::Cell
     {
-        TouchDrawn const* made = nullptr;
+        TouchMade const* made = nullptr;
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         bool Empty() const { return !(x0 < x1) || !(y0 < y1); }
         PixelRect Pixels() const // that it touches
@@ -158,7 +160,7 @@ namespace srup_app
         std::vector<Cell> left;
         for (Part const& p : m_parts)
         {
-            Cell c{&p.drawn, std::max(p.at.x * sx, x0), std::max(p.at.y * sy, y0), x1, y1};
+            Cell c{&p.made, std::max(p.at.x * sx, x0), std::max(p.at.y * sy, y0), x1, y1};
             if (p.at.x + p.at.w < w) c.x1 = std::min((p.at.x + p.at.w) * sx, x1); // (at the end of the picture: all of the last pixel)
             if (p.at.y + p.at.h < h) c.y1 = std::min((p.at.y + p.at.h) * sy, y1);
             if (c.Empty()) continue;
@@ -182,7 +184,7 @@ namespace srup_app
     {
         if (cells.size() == 1)
         {
-            SampleTouch(*cells[0].made, at, r, out);
+            SampleTouch(cells[0].made->drawn, at, r, out);
             return;
         }
         size_t const n = static_cast<size_t>(r.w) * r.h;
@@ -192,7 +194,7 @@ namespace srup_app
         for (Cell const& c : cells)
         {
             PixelRect const q = c.Pixels();
-            SampleTouch(*c.made, at, q, s);
+            SampleTouch(c.made->drawn, at, q, s);
             if (!s.color.empty()) out.color.resize(n * 3);
             if (!s.light.empty()) out.light.resize(n);
             for (int32_t y = 0; y < q.h; ++y)
@@ -216,7 +218,8 @@ namespace srup_app
     void TouchShow::Clear()
     {
         TouchShow next;
-        next.m_onBefore = m_onBefore;
+        next.m_original = m_original;
+        next.m_move = m_move;
         next.m_strokes = m_strokes; // (an answer about the photo before must not take a stroke of this one for its own)
         *this = std::move(next);
     }
@@ -225,22 +228,33 @@ namespace srup_app
     {
         if (shown.x == m_shown.x && shown.y == m_shown.y && shown.w == m_shown.w && shown.h == m_shown.h && photo == m_photo) return {};
         m_shown = shown, m_photo = photo;
-        auto const none = [](auto const& of) { return std::all_of(of.begin(), of.end(), [](auto const& one) { return one.drawn.Blocks().empty(); }); };
-        for (TouchDrawn const* d : {&m_now, &m_hints, &m_stroke, &m_standIn, &m_after})
+        if (m_sliders || m_standIn.sliders || m_after.sliders) return shown;
+        for (TouchDrawn const* d : {&m_now, &m_hints, &m_stroke, &m_standIn.drawn, &m_after.drawn})
             if (!d->Blocks().empty()) return shown;
-        return none(m_finished) && none(m_parts) ? Changed{} : shown;
+        for (Finished const& f : m_finished)
+            if (!f.drawn.Blocks().empty()) return shown;
+        for (Part const& p : m_parts)
+            if (p.made.sliders || !p.made.drawn.Blocks().empty()) return shown;
+        return {};
     }
 
-    TouchShow::Changed TouchShow::Hints(bool onBefore)
+    TouchShow::Changed TouchShow::Original(bool shown)
     {
-        if (std::exchange(m_onBefore, onBefore) == onBefore) return {};
-        return AreaOf(m_hints);
+        if (std::exchange(m_original, shown) == shown) return {};
+        return m_sliders ? Everywhere() : AreaOf(m_hints);
+    }
+
+    TouchShow::Changed TouchShow::Sliders(SliderPositionPtr now)
+    {
+        bool const same = SamePosition(m_sliders, now);
+        m_sliders = std::move(now);
+        return same ? Changed{} : Everywhere();
     }
 
     TouchShow::Changed TouchShow::Now(TouchDrawn drawn, TouchDrawn hints, uint64_t strokes)
     {
         Changed changed = AreaBetween(m_now, drawn);
-        if (m_onBefore) Join(changed, AreaBetween(m_hints, hints));
+        if (!m_original) Join(changed, AreaBetween(m_hints, hints));
         auto const has = [&](Finished const& f) { return f.number <= strokes; };
         for (Finished const& f : m_finished)
             if (has(f)) Join(changed, AreaOf(f.drawn));
@@ -279,14 +293,14 @@ namespace srup_app
         return changed;
     }
 
-    void TouchShow::AfterIs(TouchDrawn drawn, PixelSize level0)
+    void TouchShow::AfterIs(TouchMade made, PixelSize level0)
     {
-        m_after = std::move(drawn);
+        m_after = std::move(made);
         m_afterSize = level0;
         m_parts.clear();
     }
 
-    void TouchShow::AfterGot(std::vector<PixelRect> const& parts, TouchDrawn const& drawn)
+    void TouchShow::AfterGot(std::vector<PixelRect> const& parts, TouchMade const& made)
     {
         m_parts.reserve(m_parts.size() + parts.size()); // (nothing below fails)
         for (PixelRect const& p : parts)
@@ -295,11 +309,11 @@ namespace srup_app
             std::erase_if(m_parts, [&](Part const& o) { // those that lie in it
                 return o.at.x >= p.x && o.at.y >= p.y && o.at.x + o.at.w <= p.x + p.w && o.at.y + o.at.h <= p.y + p.h;
             });
-            m_parts.push_back({p, drawn});
+            m_parts.push_back({p, made});
         }
     }
 
-    void TouchShow::StandInIs(TouchDrawn drawn) { m_standIn = std::move(drawn); }
+    void TouchShow::StandInIs(TouchMade made) { m_standIn = std::move(made); }
 
     bool TouchShow::AfterDiffers() const
     {
@@ -308,34 +322,180 @@ namespace srup_app
         if (std::any_of(m_finished.begin(), m_finished.end(), [](Finished const& f) { return !f.drawn.Blocks().empty(); })) return true;
         TouchPlace const at{m_shown, m_photo, m_afterSize};
         std::vector<Cell> const cells = Cells(at, All(at));
-        return std::any_of(cells.begin(), cells.end(), [&](Cell const& c) { return Differs(*c.made, m_now, at, c.Pixels()); });
+        return std::any_of(cells.begin(), cells.end(), [&](Cell const& c) {
+            return !SamePosition(c.made->sliders, m_sliders) || Differs(c.made->drawn, m_now, at, c.Pixels());
+        });
     }
 
     // What there is at some pixels of a picture.
     struct TouchShow::Here
     {
         TouchDrawn const* below = nullptr; // the exact layers that it is to show
-        std::vector<Cell> cells;           // and those that it was made with
-        bool same = false;                 // below and in the cells
+        SliderPositionPtr sliders;         // and the sliders
+        std::vector<Cell> cells;           // and what it was made with
+        bool same = false;                 // the layers below and in the cells
+        bool moved = false;                // the sliders of some cell are others
         std::vector<std::pair<TouchDrawn const*, TouchTool>> strokes; // on top, the oldest first
 
-        bool Nothing() const { return same && strokes.empty(); }
+        bool Nothing() const { return same && !moved && strokes.empty(); }
     };
 
     TouchShow::Here TouchShow::At(ViewLayer layer, TouchPlace const& at, PixelRect const& r) const
     {
-        static TouchDrawn const none;
+        static TouchMade const none;
+        bool const plain = layer == ViewLayer::Before && m_original;
         Here h;
-        h.below = layer != ViewLayer::Before ? &m_now : m_onBefore ? &m_hints : &none;
+        h.below = layer != ViewLayer::Before ? &m_now : plain ? &none.drawn : &m_hints;
+        if (!plain) h.sliders = m_sliders;
         if (layer == ViewLayer::After) h.cells = Cells(at, r);
         else h.cells.resize(1), h.cells[0].made = layer == ViewLayer::StandIn ? &m_standIn : &none;
         h.same = std::all_of(h.cells.begin(), h.cells.end(), [&](Cell const& c) {
-            return SameBlocks(*c.made, *h.below, at, h.cells.size() == 1 ? r : c.Pixels());
+            return SameBlocks(c.made->drawn, *h.below, at, h.cells.size() == 1 ? r : c.Pixels());
         });
+        h.moved = m_move && std::any_of(h.cells.begin(), h.cells.end(), [&](Cell const& c) { return !SamePosition(c.made->sliders, h.sliders); });
         for (Finished const& f : m_finished)
             if (Touches(f.drawn, at, r)) h.strokes.emplace_back(&f.drawn, f.tool);
         if (Touches(m_stroke, at, r)) h.strokes.emplace_back(&m_stroke, m_tool);
         return h;
+    }
+
+    // Kept from one band to the next, and for the next picture: while a slider moves, getting this memory anew would take longer than the arithmetic.
+    struct TouchShow::Work
+    {
+        TouchSample was, now, stroke;
+        std::vector<uint8_t> photo;
+        std::vector<float> rgb, piece, plain, below, covered;
+    };
+    class TouchShow::Bench
+    {
+    public:
+        Bench()
+        {
+            std::lock_guard guard(Lock());
+            if (Free().empty()) return;
+            m_work = std::move(Free().back());
+            Free().pop_back();
+        }
+        ~Bench()
+        {
+            if (!m_work) return;
+            std::lock_guard guard(Lock());
+            if (Free().size() < kMost) Free().push_back(std::move(m_work)); // (there is room for so many)
+        }
+        Bench(Bench const&) = delete;
+        Bench& operator=(Bench const&) = delete;
+        Work& Get()
+        {
+            if (!m_work) m_work = std::make_unique<Work>();
+            return *m_work;
+        }
+
+    private:
+        static constexpr size_t kMost = 16; // threads
+        using All = std::vector<std::unique_ptr<Work>>;
+        static std::mutex& Lock()
+        {
+            static std::mutex m;
+            return m;
+        }
+        static All& Free()
+        {
+            static All all = [] {
+                All a;
+                a.reserve(kMost);
+                return a;
+            }();
+            return all;
+        }
+        std::unique_ptr<Work> m_work;
+    };
+
+    void TouchShow::Move(SliderPositionPtr const& was, SliderPositionPtr const& now, bool laid, TouchPlace const& at, PixelRect const& r, float* rgb,
+                         float const* plain) const
+    {
+        if (SamePosition(was, now) || (was && !was->ready) || (now && !now->ready)) return;
+        SourceRect const p = PhotoRect(at, r);
+        SourceRect const on{(p.x - m_shown.x) / m_shown.w, (p.y - m_shown.y) / m_shown.h, p.w / m_shown.w, p.h / m_shown.h};
+        if (!m_move(was ? was->ready.get() : nullptr, now ? now->ready.get() : nullptr, laid, on, rgb, r.w, r.h, plain)) throw std::bad_alloc();
+    }
+
+    // The photo without strokes at these pixels, in linear light, as it is `with` a position. false: there is none.
+    bool TouchShow::Below(TouchPlace const& at, PixelRect const& r, UnderAt const& under, SliderPositionPtr const& with, Work& work,
+                          std::vector<float>& out) const
+    {
+        size_t const row = static_cast<size_t>(r.w) * 4;
+        if (!under || !under(at, r, work.photo) || work.photo.size() < row * r.h) return false;
+        out.resize(static_cast<size_t>(r.w) * r.h * 3);
+        ToLinear({work.photo.data(), row}, r.w, r.h, out.data());
+        Move(m_under.sliders, with, m_under.laid, at, r, out.data(), nullptr);
+        return true;
+    }
+
+    // Some rows where the sliders of some piece, or of the photo below, are others: the strokes in it are taken away, then the sliders are moved, then the
+    // strokes that there are now are laid on.
+    void TouchShow::PaintMoved(Here const& here, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under,
+                               Work& w) const
+    {
+        size_t const n = static_cast<size_t>(r.w) * r.h;
+        bool const one = here.cells.size() == 1;
+        w.rgb.resize(n * 3);
+        if (!one) w.covered.assign(n, 0.0f);
+        for (Cell const& c : here.cells)
+        {
+            PixelRect const q = one ? r : c.Pixels();
+            size_t const m = static_cast<size_t>(q.w) * q.h;
+            std::vector<float>& rgb = one ? w.rgb : w.piece;
+            rgb.resize(m * 3);
+            Pixels const own{from.px + static_cast<size_t>(q.y - r.y) * from.stride + static_cast<size_t>(q.x - r.x) * 4, from.stride};
+            ToLinear(own, q.w, q.h, rgb.data());
+
+            SampleTouch(*here.below, at, q, w.now);
+            for (auto const& [drawn, tool] : here.strokes)
+                if (SampleTouch(*drawn, at, q, w.stroke)) LayStroke(w.now, w.stroke, tool);
+            SampleTouch(c.made->drawn, at, q, w.was);
+            SliderPositionPtr const& was = c.made->sliders;
+            if (SamePosition(was, here.sliders))
+            {
+                if (!Same(w.was.color, w.now.color) || !Same(w.was.light, w.now.light))
+                {
+                    bool const has = NeedsUnder(w.was, w.now) && Below(at, q, under, was, w, w.below);
+                    MixTouch(rgb.data(), q.w, q.h, w.was, w.now, has ? w.below.data() : nullptr);
+                }
+            }
+            else
+            {
+                static TouchSample const none;
+                bool const plain = was && Below(at, q, under, nullptr, w, w.plain); // (from no position there is nothing to ask it)
+                if (!w.was.Empty())
+                {
+                    bool has = NeedsUnder(w.was, none);
+                    if (has && was)
+                    {
+                        has = plain;
+                        if (has) w.below = w.plain, Move(nullptr, was, m_under.laid, at, q, w.below.data(), nullptr);
+                    }
+                    else if (has) has = Below(at, q, under, nullptr, w, w.below);
+                    MixTouch(rgb.data(), q.w, q.h, w.was, none, has ? w.below.data() : nullptr);
+                }
+                Move(was, here.sliders, c.made->laid, at, q, rgb.data(), plain ? w.plain.data() : nullptr);
+                if (!w.now.Empty()) MixTouch(rgb.data(), q.w, q.h, none, w.now, nullptr);
+            }
+            if (one) break;
+            for (int32_t y = 0; y < q.h; ++y) // a pixel with a line between two pieces in it: as in SampleCells
+            {
+                double const down = std::min(c.y1, q.y + y + 1.0) - std::max(c.y0, static_cast<double>(q.y) + y);
+                for (int32_t x = 0; x < q.w; ++x)
+                {
+                    double const across = std::min(c.x1, q.x + x + 1.0) - std::max(c.x0, static_cast<double>(q.x) + x);
+                    size_t const i = static_cast<size_t>(q.y + y - r.y) * r.w + (q.x + x - r.x), j = static_cast<size_t>(y) * q.w + x;
+                    float const share = static_cast<float>(across * down), f = share / (w.covered[i] += share);
+                    for (int k = 0; k < 3; ++k)
+                        if (f == 1) w.rgb[3 * i + k] = rgb[3 * j + k];
+                        else w.rgb[3 * i + k] += f * (rgb[3 * j + k] - w.rgb[3 * i + k]);
+                }
+            }
+        }
+        FromLinear(w.rgb.data(), from, r.w, r.h, to, stride);
     }
 
     bool TouchShow::Paint(ViewLayer layer, TouchPlace const& at, PixelRect const& r, Pixels from, uint8_t* to, size_t stride, UnderAt const& under) const
@@ -348,8 +508,9 @@ namespace srup_app
             // Some rows at a time, or the memory for the samples of a tile would take longer than the arithmetic.
             constexpr int32_t kBand = 32;
             size_t const row = static_cast<size_t>(r.w) * 4;
-            TouchSample was, now, stroke;
-            std::vector<uint8_t> photo;
+            Bench bench;
+            Work& work = bench.Get();
+            TouchSample &was = work.was, &now = work.now;
             int32_t done = 0; // rows; none before the first one with something to do
             auto const leave = [&](int32_t end) { // as they are
                 for (; done < end; ++done) std::memcpy(to + static_cast<size_t>(done) * stride, from.px + static_cast<size_t>(done) * from.stride, row);
@@ -359,17 +520,30 @@ namespace srup_app
                 PixelRect const band{r.x, r.y + y, r.w, std::min(kBand, r.h - y)};
                 Here const here = At(layer, at, band);
                 if (here.Nothing()) continue;
+                Pixels const own{from.px + static_cast<size_t>(y) * from.stride, from.stride};
+                uint8_t* const out = to + static_cast<size_t>(y) * stride;
+                if (here.moved)
+                {
+                    leave(y);
+                    PaintMoved(here, at, band, own, out, stride, under, work);
+                    done = y + band.h;
+                    continue;
+                }
                 SampleTouch(*here.below, at, band, now);
                 if (here.same) was = now;
                 else SampleCells(here.cells, at, band, was);
                 for (auto const& [drawn, tool] : here.strokes)
-                    if (SampleTouch(*drawn, at, band, stroke)) LayStroke(now, stroke, tool);
+                    if (SampleTouch(*drawn, at, band, work.stroke)) LayStroke(now, work.stroke, tool);
                 if (Same(was.color, now.color) && Same(was.light, now.light)) continue;
 
-                bool const has = under && NeedsUnder(was, now) && under(at, band, photo) && photo.size() >= row * band.h;
                 leave(y);
-                MixTouch({from.px + static_cast<size_t>(y) * from.stride, from.stride}, to + static_cast<size_t>(y) * stride, stride, band.w, band.h,
-                         was, now, has ? Pixels{photo.data(), row} : Pixels{});
+                bool const needs = under && NeedsUnder(was, now);
+                if (needs && m_move && !SamePosition(m_under.sliders, here.sliders)) PaintMoved(here, at, band, own, out, stride, under, work); // (`under` is)
+                else
+                {
+                    bool const has = needs && under(at, band, work.photo) && work.photo.size() >= row * band.h;
+                    MixTouch(own, out, stride, band.w, band.h, was, now, has ? Pixels{work.photo.data(), row} : Pixels{});
+                }
                 done = y + band.h;
             }
             if (!done) return false;

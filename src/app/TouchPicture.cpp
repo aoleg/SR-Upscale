@@ -43,6 +43,12 @@ namespace srup_app
         return m_measure;
     }
 
+    std::shared_ptr<srup_touch_measure const> PhotoLight::Made() const
+    {
+        std::unique_lock<std::mutex> guard(m_lock, std::try_to_lock);
+        return guard ? m_measure : nullptr;
+    }
+
     void PhotoLight::Measure(EngineApi const& api, float const* rgb, int32_t w, int32_t h, EngineError& error)
     {
         srup_touch_measure* made = nullptr;
@@ -50,20 +56,62 @@ namespace srup_app
         if (error.Ok()) m_measure = {made, [destroy = api.srup_touch_measure_destroy](srup_touch_measure const* m) { destroy(const_cast<srup_touch_measure*>(m)); }};
     }
 
+    namespace
+    {
+        srup_touch_tones TonesOf(EngineApi const& api, ToneSliders const& tones)
+        {
+            srup_touch_tones t{};
+            api.srup_touch_tones_init(&t);
+            t.auto_levels = tones.autoLevels ? 1 : 0;
+            t.brightness = float(tones.brightness);
+            t.contrast = float(tones.contrast);
+            t.highlights = float(tones.highlights);
+            t.shadows = float(tones.shadows);
+            return t;
+        }
+    }
+
     EngineError ApplyTouchTones(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& tones, float* rgb, int32_t w, int32_t h, ImagePlace const& place)
     {
-        srup_touch_tones t{};
-        api.srup_touch_tones_init(&t);
-        t.auto_levels = tones.autoLevels ? 1 : 0;
-        t.brightness = float(tones.brightness);
-        t.contrast = float(tones.contrast);
-        t.highlights = float(tones.highlights);
-        t.shadows = float(tones.shadows);
+        srup_touch_tones t = TonesOf(api, tones);
         t.x = place.x;
         t.y = place.y;
         t.full_width = place.fullWidth;
         t.full_height = place.fullHeight;
         return CaptureError(api, api.srup_touch_tones_apply(&light, &t, rgb, w, h));
+    }
+
+    SliderPositionPtr PositionOf(EngineApi const& api, srup_touch_measure const& light, ToneSliders const& sliders, EngineError& error, bool rough)
+    {
+        error = {};
+        if (sliders == ToneSliders{}) return nullptr;
+        srup_touch_tones const t = TonesOf(api, sliders);
+        srup_touch_colors c{};
+        api.srup_touch_colors_init(&c);
+        c.warmth = float(sliders.warmth);
+        c.tint = float(sliders.tint);
+        c.saturation = float(sliders.saturation);
+        c.vibrance = float(sliders.vibrance);
+        auto position = std::make_shared<SliderPosition>();
+        position->sliders = sliders;
+        position->rough = rough && (sliders.highlights != 0 || sliders.shadows != 0);
+        srup_touch_position* made = nullptr;
+        error = CaptureError(api, api.srup_touch_position_create(&light, &t, &c, rough ? 1 : 0, &made));
+        if (!error.Ok()) return nullptr;
+        position->ready = {made, [destroy = api.srup_touch_position_destroy](srup_touch_position const* p) { destroy(const_cast<srup_touch_position*>(p)); }};
+        return position;
+    }
+
+    MoveSliders MoverOf(EngineApi const& api)
+    {
+        return [&api](srup_touch_position const* was, srup_touch_position const* now, bool laid, SourceRect const& at, float* rgb, int32_t w, int32_t h, float const* plain) {
+            srup_touch_move_options o{};
+            api.srup_touch_move_options_init(&o);
+            o.laid = laid ? 1 : 0;
+            o.x = at.x, o.y = at.y, o.w = at.w, o.h = at.h;
+            o.plain = plain;
+            return api.srup_touch_move(was, now, &o, rgb, w, h) == SRUP_OK;
+        };
     }
 
     namespace

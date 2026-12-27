@@ -57,6 +57,8 @@ add_library(srup_engine STATIC
     api_draw.cpp
     api_touch.cpp
     touch.cpp
+    touch_move.cpp
+    touch_lanes8.cpp
     stroke_colors.cpp
     adapter_strokes.cpp
     color_restore.cpp
@@ -175,6 +177,8 @@ option(SRUP_TEST_SWITCHES "Compile the test-only environment switches into the e
 if(SRUP_TEST_SWITCHES)
     set_source_files_properties(device.cpp PROPERTIES COMPILE_DEFINITIONS SRUP_TEST_SWITCHES=1)
 endif()
+# For processors with AVX2 alone; TouchMove::eight asks for it.
+set_source_files_properties(touch_lanes8.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX2)
 target_compile_definitions(srup_engine PRIVATE SRUP_VERSION_STRING="${PROJECT_VERSION}")
 target_compile_options(srup_engine PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:/W4 /utf-8 /permissive- /Zc:__cplusplus>

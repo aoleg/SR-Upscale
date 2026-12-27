@@ -51,37 +51,13 @@ namespace srup_app
     // at the same pixels, for the color where a hint is taken away; without it that is gray there.
     void MixTouch(Pixels from, uint8_t* to, size_t toStride, int32_t w, int32_t h, TouchSample const& was, TouchSample const& now, Pixels under);
     bool NeedsUnder(TouchSample const& was, TouchSample const& now); // whether `under` counts for any pixel
+    // The same where the sliders change, too, between taking away and laying on: in place in linear light, w x h x 3, 1 = white, with the alpha taken
+    // out. `under`: such pixels, too, or nullptr.
+    void MixTouch(float* rgb, int32_t w, int32_t h, TouchSample const& was, TouchSample const& now, float const* under);
+    void ToLinear(Pixels from, int32_t w, int32_t h, float* rgb);
+    // And back, with the alpha of `like`. A byte that has only been there and back is the same.
+    void FromLinear(float const* rgb, Pixels like, int32_t w, int32_t h, uint8_t* to, size_t toStride);
     // `r` of a picture that lies as `at` says, taken from another one (`picture`, of whose level 0 `fills` lies over `shown`): for `under`.
     bool PictureAt(ImagePyramid const& picture, SourceRect const& fills, SourceRect const& shown, PixelSize photo, TouchPlace const& at, PixelRect const& r,
                    std::vector<uint8_t>& bgra);
-
-    // One is being made and only the newest waits: for a slider on its way. Of one thread.
-    template <class T>
-    class Newest
-    {
-    public:
-        std::optional<T> Ask(T t) // what is to be started now; nullopt: it waits, in place of the one that waited
-        {
-            if (m_busy)
-            {
-                m_waiting = std::move(t);
-                return {};
-            }
-            m_busy = true;
-            return t;
-        }
-        std::optional<T> Done() // one is finished: what is to be started next
-        {
-            std::optional<T> next;
-            std::swap(next, m_waiting);
-            m_busy = next.has_value();
-            return next;
-        }
-        void Drop() { m_waiting.reset(); } // what waits
-        bool Busy() const { return m_busy; }
-
-    private:
-        bool m_busy = false;
-        std::optional<T> m_waiting;
-    };
 }

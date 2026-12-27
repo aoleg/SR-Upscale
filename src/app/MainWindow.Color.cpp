@@ -757,6 +757,8 @@ namespace winrt::SRUpscale::implementation
                 EngineImage const seen = inputStands ? healing->job->Image()
                                                      : EditedInput(api, SourceOf(api, source, input, options, measures, alpha), edits, e, &made,
                                                                    [&] { return healing->dropped.load(); });
+                if (e.Ok() && !inputStands && edits.touch && !(edits.touch->touch.tones == ToneSliders{})) // the viewer shows its tiles with other sliders, too
+                    if (auto const light = edits.light->Of(api, *input, e)) made.sliders = PositionOf(api, *light, edits.touch->touch.tones, e);
                 if (!inputStands) touched = edits.touch ? std::make_shared<TouchedPicture const>(std::move(made)) : nullptr;
                 if (e.Ok()) e = CaptureError(api, api.srup_job_get_settings(healing->job->Get(), &js));
                 js.gentle = edits.paint ? edits.paint->gentle : 0;
@@ -1057,7 +1059,8 @@ namespace winrt::SRUpscale::implementation
     // Where no tile is computed yet the "after" side shows the source as it will be: with its tones recovered or its faded
     // colours restored by an adapter, and in the colours to come, a colorizer's or an adapter's overlay. Of 16x the first pass's result,
     // once it is there. Made on a worker thread; the one before stays until then, unless it is another picture's. Strokes are not in it, but for
-    // those that the first pass's result has: they are laid over it (TouchShow.h). While a slider of the touch-up moves, small ones.
+    // those that the first pass's result has, and best without the touch-up's sliders: all of that is laid over it (TouchShow.h). So a slider that
+    // moves asks for nothing here.
     void MainWindow::SyncAfterSource()
     {
         std::wstring key, place, part; // part: of which photo, whatever it is made from
@@ -1068,30 +1071,27 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(m_current);
         UpscaleOptions const o = OptionsFor(m_current);
         TouchStatePtr const shown = ShownTouch(), settled = TouchOf(m_current);
-        std::wstring const tones = shown ? shown->whole : std::wstring();
-        bool const moving = tones != (settled ? settled->whole : std::wstring());
-        // Of 16x the first pass's result, as long as it has the sliders that are shown.
-        bool const first = it != m_work.end() && it->second.key == JobKey() && tones == (it->second.touched ? it->second.touched->whole : std::wstring());
-        std::shared_ptr<ImagePyramid const> const second = first ? it->second.firstView : nullptr;
+        std::shared_ptr<ImagePyramid const> const second = it != m_work.end() && it->second.key == JobKey() ? it->second.firstView : nullptr; // of 16x
         std::shared_ptr<ImagePyramid const> const source = second ? second : m_image;
-        SourceTouch touch; // the photo's touch-up; the first pass's result has it
+        SourceTouch touch; // the sliders of the photo's touch-up, if they are to be in it
         bool const picture = m_image && HasImage(m_view) && item && item->kind == ItemKind::Picture && !item->viewOnly;
-        if (picture && !second && shown) touch.state = StateOf(TouchUp{shown->touch.tones, {}});
-        // Strokes, or a tool that makes them, need a picture here in any case: on the photo itself they may be hidden (Show hints).
-        bool const drawn = picture && ((shown && shown->key.local) || Draws(ActiveTool()));
+        // A touch-up, or a tool that makes strokes, needs a picture here in any case: on the photo itself it may be hidden (Show original).
+        bool const drawn = picture && (shown || Draws(ActiveTool()));
         bool bare = true;
         ItemWork nothing; // a photo with a touch-up shows it at once, before anything has been made of it
-        if (picture && (touch.state || drawn || (it != m_work.end() && (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))))
+        if (picture && (drawn || (it != m_work.end() && (o.colorRestore != ColorRestoreMode::Never || o.tone || second || it->second.skinStep.Active()))))
         {
             ItemWork& w = it != m_work.end() ? it->second : nothing;
             std::wstring fields;
             for (Pass const& pass : PassesFor(m_current))
             {
                 if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES) continue; // laid over it, as the strokes
-                auto const made = w.fields.find(pass.key);
+                auto made = w.fields.find(pass.key);
+                if (made == w.fields.end() && pass.adapter->info.kind == SRUP_ADAPTER_PAINT) // it is to see other tones: until then the colors it gave before
+                    made = std::find_if(w.fields.begin(), w.fields.end(), [&](auto const& f) { return f.second == w.painted; });
                 if (made == w.fields.end() || (second && pass.adapter->info.kind == SRUP_ADAPTER_TONE)) continue; // the first pass has the tones
                 fields += std::to_wstring(reinterpret_cast<uintptr_t>(made->second.get())) + L",";
-                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[pass.key], o);
+                if (pass.adapter->info.kind == SRUP_ADAPTER_PAINT) AddPaint(color, w, made->second, second ? nullptr : w.overlay[made->first], o);
                 else if (pass.adapter->info.kind == SRUP_ADAPTER_GUIDED)
                 {
                     color.grey = true; // its colours, as the overlay below, on the photo's tones alone
@@ -1110,6 +1110,9 @@ namespace winrt::SRUpscale::implementation
                 color.keepTint = color.grey ? 0 : o.keepTint;
             }
             if (w.job && w.job->TilesDone() < w.job->Grid().tile_count) color.skin = w.skinStep;
+            // Where the colors depend on the light, or on other colors, the sliders have to be below them: those that have settled.
+            if (!second && settled && !(settled->touch.tones == ToneSliders{}) && (color.Tones() || color.curve || color.restored || color.apply || color.skin.Active()))
+                touch.state = StateOf(TouchUp{settled->touch.tones, {}});
             if (second && w.touchPicture) color.hints = w.touchPicture->hints; // `place` tells it from that of another touch-up
             region = PlanInput({m_image->Width(), m_image->Height()}, o).region;
             part = std::to_wstring(m_current) + L"|" + std::to_wstring(region.x) + L"," + std::to_wstring(region.y) + L"," + std::to_wstring(region.w) + L"," +
@@ -1124,13 +1127,9 @@ namespace winrt::SRUpscale::implementation
             if (touch.state)
             {
                 touch.api = &Ctx().engine;
-                touch.input = w.light ? w.input : nullptr;
-                touch.light = touch.input ? w.light : nullptr;
-                if (!touch.light)
-                {
-                    if (!m_sourceLight || m_sourceLightOf != place) m_sourceLight = std::make_shared<PhotoLight>(), m_sourceLightOf = place;
-                    touch.light = m_sourceLight;
-                }
+                LightOf const of = ShownLight();
+                touch.light = of.light;
+                touch.input = of.input;
                 fields += (touch.input ? L"touch " : L"touch of the photo ") + touch.state->text;
             }
             if (color.Active() || touch.state)
@@ -1140,61 +1139,56 @@ namespace winrt::SRUpscale::implementation
             else if (second) key = place;
             bare = key.empty();
             if (bare && drawn) key = place + L"|the photo";
-            if (moving && !bare) key += L"|moving";
         }
-        if (key == m_afterSourceKey || (((passing && !moving) || (bare && pending)) && place == m_afterSourcePlace)) return;
+        if (key == m_afterSourceKey || ((passing || (bare && pending)) && place == m_afterSourcePlace)) return;
         m_afterSourceKey = key;
         if (m_afterSourceStop) *m_afterSourceStop = true;
         m_afterSourceStop = std::make_shared<std::atomic<bool>>(false);
         ++m_standInAsked;
-        // (Not when only its source is another, as when of 16x the first pass's result gives way to the photo, since a slider moves.)
+        // (Not when only its source is another, as when of 16x the first pass's result gives way to the photo.)
         if (key.empty() || part != m_afterSourcePart) drawn && !second ? SetStandIn(m_image, region) : SetStandIn(nullptr, {});
+        TouchMade made; // what it is made with, but for the sliders of `touch`
+        if (second) made = MadeOf(it->second);
+        else made.laid = color.colorize != nullptr;
         m_afterSourcePlace = place;
         m_afterSourcePart = part;
         if (key.empty() || (!color.Active() && !touch.state)) // the photo or the first result as it is
         {
-            m_smallStandIns.Drop();
             m_standInShown = m_standInAsked; // those under way are not wanted
-            if (!key.empty()) SetStandIn(source, region, tones, second != nullptr);
+            if (!key.empty()) SetStandIn(source, region, made, second != nullptr);
             return;
         }
-        StandInWork work{source, region, color, touch, place, tones, m_standInAsked, moving, second != nullptr};
-        MakeStandIn(std::move(work));
+        MakeStandIn({source, region, color, touch, place, made, m_standInAsked, second != nullptr});
     }
 
-    // One of full size at once; the one before was told to stop. Of the small ones only the newest waits, and the one under way is shown too, so
-    // that the picture moves with the slider.
+    // The one before was told to stop.
     void MainWindow::MakeStandIn(StandInWork work)
     {
-        if (!work.moving)
-        {
-            m_smallStandIns.Drop();
-            StartStandIn(std::move(work));
-        }
-        else if (auto now = m_smallStandIns.Ask(std::move(work))) StartStandIn(std::move(*now));
-    }
-
-    void MainWindow::StartStandIn(StandInWork work)
-    {
-        auto const stop = work.moving ? std::make_shared<std::atomic<bool>>(false) : m_afterSourceStop;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, StandInWork work, std::shared_ptr<std::atomic<bool>> stop) -> fire_and_forget {
             co_await resume_background();
             SourceRect placed;
             work.touch.stop = [stop] { return stop->load(); };
-            std::shared_ptr<ImagePyramid> const colored =
-                *stop ? nullptr : ColorSource(*work.source, work.region, work.color, placed, work.touch, work.moving ? 1e6 : 16e6);
+            std::shared_ptr<ImagePyramid> colored = *stop ? nullptr : ColorSource(*work.source, work.region, work.color, placed, work.touch);
+            if (colored && work.touch.state)
+                try
+                {
+                    LightOf const of{work.touch.light, work.touch.input, work.source, work.region};
+                    if (!(work.made.sliders = of.Position(Ctx().engine, work.touch.state->touch.tones))) colored = nullptr;
+                }
+                catch (std::bad_alloc const&)
+                {
+                    colored = nullptr;
+                }
             if (!colored && *stop) co_return;
             dispatcher.TryEnqueue([weak, colored, placed, work] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
-                if (work.moving)
-                    if (auto next = self->m_smallStandIns.Done()) self->StartStandIn(std::move(*next));
                 if (work.place != self->m_afterSourcePlace || work.number <= self->m_standInShown || !self->m_renderer) return;
                 self->m_standInShown = work.number;
-                self->SetStandIn(colored, placed, work.tones, work.first);
+                self->SetStandIn(colored, placed, work.made, work.first);
                 TouchNote("the source side is on screen");
             });
-        }(get_weak(), DispatcherQueue(), std::move(work), stop);
+        }(get_weak(), DispatcherQueue(), std::move(work), m_afterSourceStop);
     }
 
     // Runs `then` once the finished upscale of `id` has its tones and colours: at once when it needs none, else after the

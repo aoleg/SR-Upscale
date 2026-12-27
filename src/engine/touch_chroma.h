@@ -64,9 +64,11 @@ public:
         const float *q = p + kHues + 1, up = p[0] + u * (p[1] - p[0]), down = q[0] + u * (q[1] - q[0]);
         return up + v * (down - up);
     }
+    // For several at a time: the table, kLights rows of kHues + 1.
+    static constexpr int kLights = 401, kHues = 512;
+    const float* table() const { return most_.data(); }
 
 private:
-    static constexpr int kLights = 401, kHues = 512;
     // The hue without an angle: 0..4 once around, from +a* over +b*.
     static float turn(float a, float b) {
         const float u = b / (std::fabs(a) + std::fabs(b));

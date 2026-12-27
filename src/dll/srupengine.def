@@ -122,6 +122,10 @@ EXPORTS
     srup_touch_tones_apply
     srup_touch_colors_init
     srup_touch_colors_apply
+    srup_touch_position_create
+    srup_touch_position_destroy
+    srup_touch_move_options_init
+    srup_touch_move
     srup_stroke_wish_init
     srup_engine_color_strokes
     srup_skin_model_load

@@ -47,7 +47,8 @@ extern "C" {
                                  srup_paint_apply takes the curve;
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
-                                 srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
+                                 srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints), and what their sliders do as they
+                                 move (srup_touch_position_create, srup_touch_move);
                                  the object at a point of a photo (srup_selection_model_load, srup_selection_click);
                                  colors asked for by strokes, given by the model (SRUP_ADAPTER_STROKES, srup_engine_color_strokes);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
@@ -1191,6 +1192,35 @@ typedef struct srup_touch_colors {
 } srup_touch_colors;
 SRUP_API void srup_touch_colors_init(srup_touch_colors* c);
 SRUP_API srup_status srup_touch_colors_apply(const srup_touch_colors* c, float* rgb, int32_t width, int32_t height);
+
+/* The same sliders in a viewer, fast enough for every frame while one of them moves: a picture of the photo, or a part of one, that was
+   made with one position of them, or without any, as it is with another. From a picture without any the result is that of the two
+   functions above, but for less than one step of 8 bits. From one position to another it is as near as the pixels allow.
+
+   One position: the tones and, of `colors`, saturation, vibrance, warmth and tint, which has no color and no light then. x, y, full_width and
+   full_height do not count. NULL: none of that. It takes some milliseconds where highlights or shadows are not 0, and some 50 once in a process
+   for saturation or vibrance. rough: 1: for a frame that the next one replaces: how light it is around a place may then be less exact, in 1 to 2
+   milliseconds; else 0. The measure is not needed afterwards. Any number of calls may use a position at once. */
+typedef struct srup_touch_position srup_touch_position;
+SRUP_API srup_status srup_touch_position_create(const srup_touch_measure* m, const srup_touch_tones* tones, const srup_touch_colors* colors, int32_t rough,
+                                                srup_touch_position** out);
+SRUP_API srup_status srup_touch_position_destroy(srup_touch_position* p); /* NULL is fine; not while another call uses it */
+
+typedef struct srup_touch_move_options {
+    uint32_t size;
+    int32_t laid;       /* 0: the colors follow the light, as srup_touch_tones_apply has it. 1: they were laid on after the tones, on whatever
+                           light there was (srup_paint_apply): a* and b* stay as the light changes */
+    double x, y, w, h;  /* the buffer's place on the photo measured, which goes from 0 to 1 in both directions. It may reach beyond */
+    const float* plain; /* the picture without any of the sliders at the same pixels, linear too, width * height * 3; or NULL. It says what the
+                           pixels cannot: what the position before has pushed past black or white, and how light it was around them. It need
+                           not be as sharp */
+    int32_t stride;     /* pixels from one row of `linear` to the next; 0: width */
+} srup_touch_move_options;
+SRUP_API void srup_touch_move_options_init(srup_touch_move_options* o); /* the whole photo, colors that follow the light, no plain picture */
+/* was, now: NULL: none. `linear`: interleaved float RGB in linear light (sRGB values with their curve taken off), 1 = white, in place; nothing
+   is cut to 0..1. All of it on the calling thread. */
+SRUP_API srup_status srup_touch_move(const srup_touch_position* was, const srup_touch_position* now, const srup_touch_move_options* o,
+                                     float* linear, int32_t width, int32_t height);
 
 /* ---- skin tones -------------------------------------------------------------------------------------------------- */
 /* Skin that is too strong in colour, made calmer in a finished picture (API version 11). A small network finds the skin once

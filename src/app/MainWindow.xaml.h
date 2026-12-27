@@ -7,6 +7,7 @@
 #include "Compose.h"
 #include "Buckets.h"
 #include "Divider.h"
+#include "DragPace.h"
 #include "Downloader.h"
 #include "EditSteps.h"
 #include "FillClicks.h"
@@ -958,9 +959,9 @@ namespace winrt::SRUpscale::implementation
         void TakeStep(int32_t by);
         void ApplyStep(srup_app::SettingsStep const step);
         srup_app::TouchUp TouchSeen() const;
-        bool EditTouch(srup_app::TouchUp next, std::optional<srup_app::StepName> slider = {});
+        bool EditTouch(srup_app::TouchUp next, std::optional<srup_app::StepName> slider = {}, srup_app::TouchChange how = srup_app::TouchChange::Stroke);
         void MoveTouch(srup_app::TouchUp next, srup_app::StepName slider);
-        void SettleMoving();
+        void SettleMoving(srup_app::TouchChange how = srup_app::TouchChange::Slider);
         void HoldTouch(srup_app::HeldChange change, srup_app::StepName slider = srup_app::StepName::None);
         void TakeMoving();
         void EndEdits();
@@ -974,6 +975,11 @@ namespace winrt::SRUpscale::implementation
             srup_app::StepName slider{};
         };
         std::optional<MovingTouch> m_touchMoving; // a slider on its way: the photo's touch-up (TouchOf) has it once it settles
+        struct SliderNow // under the pointer (SliderHeld)
+        {
+            bool held = false, mouse = false;
+            bool moved = false; // since then: no tile is computed
+        } m_slider;
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_stepTimer{nullptr}, m_movingTimer{nullptr};
 
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
@@ -984,10 +990,15 @@ namespace winrt::SRUpscale::implementation
         void ClearTouchView();
         void PlaceTouch(srup_app::SourceRect const& region, srup_app::PixelSize input);
         srup_app::ViewPlace PhotoPlace() const;
-        void SetStandIn(std::shared_ptr<srup_app::ImagePyramid const> picture, srup_app::SourceRect const& region, std::wstring tones = {}, bool first = false);
-        static srup_app::TouchDrawn DrawnIn(Version const& v);
+        void SetStandIn(std::shared_ptr<srup_app::ImagePyramid const> picture, srup_app::SourceRect const& region, srup_app::TouchMade made = {}, bool first = false);
+        static srup_app::TouchMade MadeOf(Version const& v);
         void AfterSettles();
-        void UpdateShowAfter();
+        srup_app::LightOf ShownLight();
+        void MeasureLight(srup_app::LightOf const& of);
+        void ShowSliders();
+        bool PhotoMoves() const;
+        void SliderHeld(bool held, bool mouse = false);
+        void SliderMoves();
         srup_app::TouchStatePtr ShownTouch() const;
         srup_app::TouchPlace InputPlace() const;
         void DrawLayers();
@@ -1010,9 +1021,15 @@ namespace winrt::SRUpscale::implementation
         void PausePreview(srup_app::TouchChange how);
         bool PreviewPaused();
         void StartPreviewTimer(std::chrono::milliseconds wait);
+        void PreviewAfterFrame();
+        bool m_previewAfterFrame = false;
         srup_app::TouchShow m_touchShow;
+        srup_app::DragPace m_dragPace;
+        std::optional<std::chrono::steady_clock::time_point> m_moveWaits; // the first move of a slider that no frame shows yet
         srup_app::SourceRect m_shownRegion;              // the part of the photo that is in the viewer
         double m_inputPixel = 1;                         // the side of a pixel of the job's input, on the photo
+        srup_app::LightOf m_sourceLight;                 // of the photo itself, until there is an input
+        std::shared_ptr<srup_app::PhotoLight> m_slidersLight, m_lightAsked; // the one m_touchShow's sliders go by, and the last to be measured
         std::unique_ptr<srup_app::SerialWorker> m_layersWorker;
         std::shared_ptr<srup_app::StrokeLayers> m_layers = std::make_shared<srup_app::StrokeLayers>(); // of that thread
         std::shared_ptr<std::atomic<uint64_t>> m_layersNewest = std::make_shared<std::atomic<uint64_t>>(0);
@@ -1036,6 +1053,11 @@ namespace winrt::SRUpscale::implementation
             srup_app::ViewPoint last;
         };
         std::optional<StrokeNow> m_stroke;
+        // From a move of a slider to the screen, for tests of the window: into the log (TouchNote).
+        enum class MoveTime { Moved, Frame, Placed, Shown };
+        void TimeMove(MoveTime at);
+        std::array<std::chrono::steady_clock::time_point, 4> m_moveTimes{};
+        bool m_moveTimed = false; // one is on its way
         srup_app::TouchLayers m_live;
         std::chrono::steady_clock::time_point m_previewNotBefore{}; // no tile before then: the user may go on
         bool m_previewDue = false;                                  // the timer runs for that, and there are tiles to compute
@@ -1154,8 +1176,6 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_afterPlace; // the picture and its size on screen
         std::wstring m_afterBase; // its part before the operations: same file, same job but for its strokes, same displayed size
         uint64_t m_afterJobId = 0; // and the job (EngineJob::Id)
-        std::wstring m_afterTones;    // the touch-up's sliders in its pixels (TouchState::whole): with others set it is hidden, ...
-        bool m_afterShown = true;     // ... and this is false
         uint64_t m_afterSettled = 0;  // the job whose strokes are in all of it (AfterSettles)
         void SyncAfterTiles();
         bool SavedShows(srup_app::QueueItem const& item, srup_app::TouchStatePtr* saved = nullptr) const;
@@ -1185,8 +1205,6 @@ namespace winrt::SRUpscale::implementation
         // (SyncAfterSource), and the picture and part of it that belongs to.
         std::wstring m_afterSourceKey, m_afterSourcePlace, m_afterSourcePart;
         std::shared_ptr<std::atomic<bool>> m_afterSourceStop; // set when the one being made is no longer wanted
-        std::shared_ptr<srup_app::PhotoLight> m_sourceLight;  // of the photo itself, for its touch-up until there is an input, ...
-        std::wstring m_sourceLightOf;                                // ... and which one that is, and which part of it
         // What is on screen of it (SetStandIn), and which part of it lies over the photo's; `first`: it is the result of 16x's first pass.
         std::shared_ptr<srup_app::ImagePyramid const> m_standIn;
         srup_app::SourceRect m_standInRegion;
@@ -1198,15 +1216,11 @@ namespace winrt::SRUpscale::implementation
             srup_app::ColorStep color;
             srup_app::SourceTouch touch;
             std::wstring place;
-            std::wstring tones; // the touch-up's sliders in it
+            srup_app::TouchMade made;
             uint64_t number = 0;
-            bool moving = false; // for a slider on its way: a small one
             bool first = false; // of the first pass's result
         };
         void MakeStandIn(StandInWork work);
-        void StartStandIn(StandInWork work);
-        std::wstring m_standInTones; // of the one on screen
-        srup_app::Newest<StandInWork> m_smallStandIns;
         uint64_t m_standInAsked = 0, m_standInShown = 0; // numbers of these
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
         std::wstring m_sharpKey; // the Sharpen the "after" side shows

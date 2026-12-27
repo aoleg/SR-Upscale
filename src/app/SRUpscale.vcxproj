@@ -193,6 +193,8 @@
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
     <ClInclude Include="ForEach.h" />
+    <ClInclude Include="Team.h" />
+    <ClInclude Include="DragPace.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />
     <ClInclude Include="TouchRecord.h" />
