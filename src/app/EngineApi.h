@@ -143,7 +143,13 @@
     X(srup_skin_find)                                                                                                  \
     X(srup_skin_map_destroy)                                                                                           \
     X(srup_skin_measure)                                                                                               \
-    X(srup_skin_apply)
+    X(srup_skin_apply)                                                                                                 \
+    X(srup_selection_model_load)                                                                                       \
+    X(srup_selection_model_destroy)                                                                                    \
+    X(srup_selection_prepare)                                                                                          \
+    X(srup_selection_photo_destroy)                                                                                    \
+    X(srup_selection_init)                                                                                             \
+    X(srup_selection_click)
 
 namespace srup_app
 {

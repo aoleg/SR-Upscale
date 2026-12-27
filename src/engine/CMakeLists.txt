@@ -63,6 +63,8 @@ add_library(srup_engine STATIC
     skin_tones.cpp
     skin_finder.cpp
     skin_finder_kernels.cu
+    api_selection.cpp
+    selection_net.cpp
     job.cpp
     metadata.cpp
     record.cpp

@@ -48,6 +48,7 @@ extern "C" {
                               13: finished tiles in other jobs (srup_job_share_tile, srup_job_take_tile);
                                  touch-ups of a photo before its upscale (srup_touch_tones_apply, srup_touch_colors_apply,
                                  srup_contrast_apply_kept, srup_lab_from_rgb, srup_job_hold_hints);
+                                 the object at a point of a photo (srup_selection_model_load, srup_selection_click);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -1212,6 +1213,46 @@ SRUP_API srup_status srup_skin_measure(const srup_skin_map* map, const float* rg
    the whole picture). Pieces get the same pixels as the whole picture. No GPU. */
 SRUP_API srup_status srup_skin_apply(const srup_skin_map* map, const srup_skin_correction* c, float* rgb, int32_t width,
                                      int32_t height, int32_t x, int32_t y, int32_t full_width, int32_t full_height);
+
+/* ---- selection --------------------------------------------------------------------------------------------------- */
+/* The object at a point of a photo, for Fill (API version 13). A network looks at the photo once (srup_selection_prepare: some
+   hundredths of a second) and then answers each click with three areas around it, from a part of a thing to all of it
+   (srup_selection_click: some milliseconds). A CUDA device; about 130 MB of weights there, and its working memory only during a call. */
+
+typedef struct srup_selection_model srup_selection_model;
+
+/* Loads the network (safetensors with metadata srup.kind "selection", 63 MB). device: a CUDA device index (the CPU is not supported:
+   SRUP_E_UNSUPPORTED_SETTING for -1). It must be destroyed before srup_device_release(device). SRUP_E_UNSUPPORTED_FILE for another
+   kind of file. */
+SRUP_API srup_status srup_selection_model_load(const wchar_t* path, int32_t device, srup_selection_model** out);
+SRUP_API void srup_selection_model_destroy(srup_selection_model* m);
+
+/* What the network has seen of one photo: 16 MB of ordinary memory, none on the device. It does not need the model it was made
+   with: any model loaded from the same file takes it. */
+typedef struct srup_selection_photo srup_selection_photo;
+
+/* rgb: interleaved 8-bit sRGB, the whole photo at any size, `stride` bytes from one row to the next (0: width * 3). gray: not 0 for a
+   black-and-white or toned photo, which is then looked at without its tone. The network sees it squeezed to 1024 x 1024: a copy that
+   is smaller than the photo, but not than that, gives nearly the same. One call at a time per model, clicks included. */
+SRUP_API srup_status srup_selection_prepare(srup_selection_model* m, const uint8_t* rgb, int32_t width, int32_t height, int64_t stride,
+                                            int32_t gray, srup_selection_photo** out);
+SRUP_API void srup_selection_photo_destroy(srup_selection_photo* photo);
+
+#define SRUP_SELECTION_SIDE 256
+#define SRUP_SELECTION_AREAS 3
+typedef struct srup_selection {
+    uint32_t size;
+    float share[SRUP_SELECTION_AREAS]; /* of the photo that each area takes, 0..1; they come from the smallest to the largest */
+    float score[SRUP_SELECTION_AREAS]; /* 0..1: how well the network thinks that each fits a thing */
+    float milliseconds;
+} srup_selection;
+SRUP_API void srup_selection_init(srup_selection* s);
+
+/* x, y: the point, 0..1 from the left and the top edge of the photo. maps: SRUP_SELECTION_AREAS maps of SRUP_SELECTION_SIDE x
+   SRUP_SELECTION_SIDE values, row by row, whose cells cover the whole photo (count: all of them): above 0 is in the area, and
+   further from 0 is surer. Between the middles of the cells the maps are to be interpolated. */
+SRUP_API srup_status srup_selection_click(srup_selection_model* m, const srup_selection_photo* photo, float x, float y,
+                                          srup_selection* out, float* maps, size_t count);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 
