@@ -2250,7 +2250,7 @@ namespace winrt::SRUpscale::implementation
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
-            m_writesPending.insert(pendingId);
+            m_writesPending.try_emplace(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
             e.message = lacks               ? "a place of this picture has not been redrawn"
@@ -2350,14 +2350,23 @@ namespace winrt::SRUpscale::implementation
             sidecars = m_treeSources->SidecarsOf(item->path);
         }
         uint64_t const pendingId = ++m_writeCounter;
-        m_writesPending.insert(pendingId);
+        auto const done = std::make_shared<std::atomic<bool>>(false); // the file is there
+        auto& atClose = m_writesPending[pendingId];
+        if (!saveAs && !m_ultraWrites.count(pendingId)) // its line of the report, which a resumed run does not add
+            atClose = [this, done, id, path] {
+                QueueItem* const row = m_queue.Find(id);
+                if (!row || !*done) return;
+                row->outputPath = path;
+                AppendReport(id, "saved", {});
+            };
         Engine::Fields const answer = StrokeAnswer(id, w.touch);
         m_outputWriting[pendingId] = o.output;
         m_touchWriting[pendingId] = {w.touch, answer, answer ? StrokeKey(id, w.strokesId) : std::string(), w.touchPicture && w.touchPicture->inside}; // the user may draw on while it is written
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse, std::shared_ptr<std::atomic<int>> writers) -> fire_and_forget {
+           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse, std::shared_ptr<std::atomic<int>> writers,
+           std::shared_ptr<std::atomic<bool>> done) -> fire_and_forget {
             ++*writers;
             try
             {
@@ -2484,6 +2493,7 @@ namespace winrt::SRUpscale::implementation
                 e.message = ToUtf8(ex.message());
             }
             if (record) api.srup_record_destroy(record);
+            *done = e.Ok();
             --*writers;
             dispatcher.TryEnqueue([=] {
                 auto self = weak.get();
@@ -2493,7 +2503,7 @@ namespace winrt::SRUpscale::implementation
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse, m_writers);
+          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse, m_writers, done);
     }
 
     // The soft parts could not be laid on the result: it is written without any, once the faces are there that lay in them. That is no failure of the file
