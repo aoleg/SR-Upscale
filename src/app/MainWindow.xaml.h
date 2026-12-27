@@ -633,7 +633,8 @@ namespace winrt::SRUpscale::implementation
         void ShowLaid();
         std::wstring RedrawText(uint64_t id, std::wstring const& name);
         bool RedrawProgress();
-        std::wstring RedrawNote(ItemWork const& w) const;
+        std::wstring RedrawNote(ItemWork const& w);
+        bool StrokesLeftOut(ItemWork const& w); // the brush was used, and with this model or card nothing can be redrawn
         std::shared_ptr<srup_app::RedrawStore> m_redrawStore = std::make_shared<srup_app::RedrawStore>();
         std::unique_ptr<srup_app::Redrawer> m_redrawer; // set with the engine
         std::shared_ptr<RedrawRun> m_redrawRun;

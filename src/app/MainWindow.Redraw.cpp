@@ -556,9 +556,12 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
+    bool MainWindow::StrokesLeftOut(ItemWork const& w) { return w.touch && w.touch->key.redraw && !RedrawWorks(); }
+
     // What is to be said of a finished picture: how many small faces were rebuilt, and what could not be drawn. "": nothing.
-    std::wstring MainWindow::RedrawNote(ItemWork const& w) const
+    std::wstring MainWindow::RedrawNote(ItemWork const& w)
     {
+        if (StrokesLeftOut(w)) return RedrawOff().first;
         RedrawLayer const* const layer = w.redrawn.get();
         if (!layer || !layer->Whole()) return {};
         std::wstring out;

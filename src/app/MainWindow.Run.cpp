@@ -2266,7 +2266,8 @@ namespace winrt::SRUpscale::implementation
             {
                 std::wstring missing;
                 if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
-                if (auto const& layer = work->second.redrawn; layer && (layer->Failed() || layer->For().off)) missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
+                if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off)))
+                    missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
             }
             if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
