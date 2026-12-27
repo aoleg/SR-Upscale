@@ -16,7 +16,6 @@ namespace srup_app
         constexpr uint64_t kSourceLayer = uint64_t(ViewLayer::Before), kAfterSourceLayer = uint64_t(ViewLayer::StandIn), kAfterLayer = uint64_t(ViewLayer::After);
         constexpr size_t kAlone = 65536; // pixels to paint that are not worth starting threads for
         constexpr int32_t kRows = 64;    // of a tile that a thread paints at a time
-        constexpr size_t kCacheBudget = 256ull << 20;      // tiles kept on the graphics card
         constexpr D2D1_PIXEL_FORMAT kFormat{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
 
         double Now()
@@ -359,6 +358,13 @@ namespace srup_app
         return true;
     }
 
+    bool ViewRenderer::Hidden(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& lv, PixelRect const& at) const
+    {
+        if (layer != kAfterSourceLayer) return false;
+        double const fx = double(src.Width()) / lv.w / region.w, fy = double(src.Height()) / lv.h / region.h;
+        return AfterHides({at.x * fx - region.x / region.w, at.y * fy - region.y / region.h, at.w * fx, at.h * fy});
+    }
+
     void ViewRenderer::FindPieces(ImagePyramid const& src, SourceRect const& region, uint64_t layer, int level, uint32_t tx0, uint32_t ty0, uint32_t tx1, uint32_t ty1,
                                   PixelRect const& seen)
     {
@@ -381,8 +387,7 @@ namespace srup_app
                 {
                     at = Both(at, seen);
                     if (at.w <= 0 || (it != m_tiles.end() && Within(at, it->second.fresh))) continue;
-                    double const fx = double(src.Width()) / lv.w / region.w, fy = double(src.Height()) / lv.h / region.h;
-                    hidden = layer == kAfterSourceLayer && AfterHides({at.x * fx - region.x / region.w, at.y * fy - region.y / region.h, at.w * fx, at.h * fy});
+                    hidden = Hidden(layer, src, region, lv, at);
                     if (hidden && it != m_tiles.end()) continue;
                 }
                 m_pieces.push_back({&src, region, key, all, at, hidden});
@@ -431,7 +436,8 @@ namespace srup_app
                 if (r.of->painted && !r.painted)
                     for (int32_t y = 0; y < r.at.h; ++y)
                         std::memcpy(to(r) + size_t(y) * size_t(r.at.w) * 4, pictureOf(*r.of).Row(uint32_t(r.at.y + y)) + size_t(r.at.x) * 4, size_t(r.at.w) * 4);
-            m_stats.painted += pixels;
+            for (Piece const& p : pieces) // (where a picture only shows its own pixels, as with "Show original", the processor has nothing beside the card)
+                if (p.painted) m_stats.painted += p.Count();
             m_stats.paintMs += Now() - t0;
         }
 
@@ -479,6 +485,7 @@ namespace srup_app
     void ViewRenderer::LeaveCard()
     {
         m_repaint = true;
+        if (m_passFailed || m_cacheBytes > m_budget) FreeCard();
         for (auto& [key, tile] : m_tiles)
         {
             if (!std::exchange(tile.byCard, false)) continue;
@@ -488,16 +495,27 @@ namespace srup_app
         }
     }
 
+    void ViewRenderer::Free(Tile& tile, bool own)
+    {
+        size_t const pixels = size_t(tile.bordered.right - tile.bordered.left) * size_t(tile.bordered.bottom - tile.bordered.top);
+        size_t const bytes = (tile.plain ? pixels * SliderPass::kPlainBytes : 0) + (own && tile.own ? pixels * 4 : 0);
+        tile.plain = {};
+        if (own) tile.own = {};
+        tile.bytes -= bytes;
+        m_cacheBytes -= bytes;
+    }
+
     void ViewRenderer::DropPlain()
     {
-        for (auto& [key, tile] : m_tiles)
-        {
-            if (!tile.plain) continue;
-            size_t const bytes = size_t(tile.bordered.right - tile.bordered.left) * size_t(tile.bordered.bottom - tile.bordered.top) * SliderPass::kPlainBytes;
-            tile.plain = {};
-            tile.bytes -= bytes;
-            m_cacheBytes -= bytes;
-        }
+        for (auto& [key, tile] : m_tiles) Free(tile, false);
+    }
+
+    // What the card has kept for the next move: no use where it cannot do it, and in a large window too much to keep, for the next to need the card's memory is
+    // the upscale. (Else it stays: the next press would wait for it.) The tiles stay as they are shown.
+    void ViewRenderer::FreeCard()
+    {
+        for (auto& [key, tile] : m_tiles) Free(tile, true);
+        if (m_pass) m_pass->Forget();
     }
 
     // `whole`: all of its pixels will be drawn now; else those that are shown stay.
@@ -533,38 +551,44 @@ namespace srup_app
     // The photo below tiles that were made with sliders, for the threads to share. It is made once, and good for all moves.
     void ViewRenderer::MakePlain(std::vector<Piece*> const& pieces)
     {
+        // Some tiles at a time, in the same memory: all of a large window would be some hundred MB.
+        constexpr size_t kTogether = 8;
+        constexpr size_t kMost = size_t(kTile + 2 * kBorder) * (kTile + 2 * kBorder) * 4;
         struct Rows
         {
             size_t of;
             int32_t y, h;
         };
-        std::vector<Rows> rows;
-        std::vector<std::unique_ptr<float[]>> pixels(pieces.size());
-        std::vector<std::atomic<bool>> failed(pieces.size());
-        for (size_t i = 0; i < pieces.size(); ++i)
+        std::unique_ptr<uint16_t[]> pixels[kTogether];
+        for (size_t from = 0; from < pieces.size(); from += kTogether)
         {
-            PixelRect const& r = pieces[i]->tile;
-            pixels[i].reset(new (std::nothrow) float[size_t(r.w) * size_t(r.h) * 3]);
-            if (!pixels[i]) continue;
-            for (int32_t y = 0; y < r.h; y += kRows) rows.push_back({i, y, std::min(kRows, r.h - y)});
-        }
-        m_painters.Run(rows.size(), [&](size_t i) {
-            Rows const& r = rows[i];
-            Piece const& p = *pieces[r.of];
-            thread_local std::vector<float> rgb;
-            size_t const row = size_t(p.tile.w) * 3;
-            if (!m_way.plain(*p.src, p.region, LevelOf(p.key), {p.tile.x, p.tile.y + r.y, p.tile.w, r.h}, rgb) || rgb.size() < row * size_t(r.h)) failed[r.of] = true;
-            else std::memcpy(pixels[r.of].get() + row * size_t(r.y), rgb.data(), row * size_t(r.h) * sizeof(float));
-        });
-        for (size_t i = 0; i < pieces.size(); ++i)
-        {
-            if (!pixels[i] || failed[i]) continue; // Paint does without it as well then
-            Tile& tile = m_tiles.at(pieces[i]->key);
-            PixelRect const& r = pieces[i]->tile;
-            tile.plain = m_pass->Plain(uint32_t(r.w), uint32_t(r.h), pixels[i].get());
-            if (!tile.plain) continue;
-            size_t const bytes = size_t(r.w) * size_t(r.h) * SliderPass::kPlainBytes;
-            tile.bytes += bytes, m_cacheBytes += bytes;
+            size_t const count = std::min(kTogether, pieces.size() - from);
+            std::atomic<bool> failed[kTogether]{};
+            std::vector<Rows> rows;
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (!pixels[i]) pixels[i].reset(new (std::nothrow) uint16_t[kMost]);
+                if (!pixels[i]) continue;
+                for (int32_t y = 0; y < pieces[from + i]->tile.h; y += kRows) rows.push_back({i, y, std::min(kRows, pieces[from + i]->tile.h - y)});
+            }
+            m_painters.Run(rows.size(), [&](size_t i) {
+                Rows const& r = rows[i];
+                Piece const& p = *pieces[from + r.of];
+                thread_local std::vector<float> rgb;
+                size_t const row = size_t(p.tile.w), all = row * size_t(r.h);
+                if (!m_way.plain(*p.src, p.region, LevelOf(p.key), {p.tile.x, p.tile.y + r.y, p.tile.w, r.h}, rgb) || rgb.size() < all * 3) failed[r.of] = true;
+                else SliderPass::Halves(rgb.data(), all, pixels[r.of].get() + row * size_t(r.y) * 4);
+            });
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (!pixels[i] || failed[i]) continue; // Paint does without it as well then
+                Tile& tile = m_tiles.at(pieces[from + i]->key);
+                PixelRect const& r = pieces[from + i]->tile;
+                tile.plain = m_pass->Plain(uint32_t(r.w), uint32_t(r.h), pixels[i].get());
+                if (!tile.plain) continue;
+                size_t const bytes = size_t(r.w) * size_t(r.h) * SliderPass::kPlainBytes;
+                tile.bytes += bytes, m_cacheBytes += bytes;
+            }
         }
     }
 
@@ -625,7 +649,7 @@ namespace srup_app
         std::vector<Piece> pieces;
         for (auto const& [key, tile] : m_tiles)
         {
-            if (tile.lastFrame != m_frame || (tile.shown && tile.plain)) continue;
+            if (tile.lastFrame != m_frame || (tile.own && tile.plain)) continue;
             ViewLayer const layer = ViewLayer(key >> 62);
             bool const after = layer == ViewLayer::After, below = layer == ViewLayer::StandIn;
             ImagePyramid const* const src = (after ? m_after : below ? m_afterSource : m_source).get();
@@ -636,13 +660,14 @@ namespace srup_app
             p.region = after ? SourceRect{0, 0, double(src->levels[0].w), double(src->levels[0].h)} : below ? m_afterSourceRegion : m_region;
             p.key = key;
             p.tile = p.at = TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF));
-            pieces.push_back(std::move(p));
+            if (!Hidden(key >> 62, *src, p.region, lv, p.at)) pieces.push_back(std::move(p));
         }
         std::vector<Piece*> plain;
         for (Piece& p : pieces)
         {
             Tile& tile = m_tiles.at(p.key);
             p.move = m_way.ask(ViewLayer(p.key >> 62), *p.src, p.region, LevelOf(p.key), p.at);
+            if (p.move.never) continue;
             if (!Ready(p, tile, false)) return; // (the first move will find out)
             if (p.move.was && !tile.plain) plain.push_back(&p);
         }
@@ -651,14 +676,14 @@ namespace srup_app
 
     void ViewRenderer::Trim()
     {
-        if (m_cacheBytes <= kCacheBudget) return;
+        if (m_cacheBytes <= m_budget) return;
         std::vector<std::pair<uint64_t, uint64_t>> byAge; // last frame, key
         for (auto const& [key, tile] : m_tiles)
             if (tile.lastFrame != m_frame) byAge.emplace_back(tile.lastFrame, key);
         std::sort(byAge.begin(), byAge.end());
         for (auto const& [frame, key] : byAge)
         {
-            if (m_cacheBytes <= kCacheBudget * 3 / 4) break;
+            if (m_cacheBytes <= m_budget * 3 / 4) break;
             auto it = m_tiles.find(key);
             m_cacheBytes -= it->second.bytes;
             m_tiles.erase(it);
@@ -758,7 +783,7 @@ namespace srup_app
             D2D1_POINT_2F const a = Apply(inverse, afterPart.left, afterPart.top), b = Apply(inverse, afterPart.right, afterPart.bottom);
             return AfterHides({a.x / m_displayW, a.y / m_displayH, (b.x - a.x) / m_displayW, (b.y - a.y) / m_displayH});
         };
-        if (two && (afterSource || (m_moving && hidden())))
+        if (two && (afterSource || ((m_moving || m_prepare) && hidden())))
         {
             if (afterPart.left > targetVisible.left) rest.right = std::min(rest.right, afterPart.left + 1);
             else if (afterPart.right < targetVisible.right) rest.left = std::max(rest.left, afterPart.right - 1);

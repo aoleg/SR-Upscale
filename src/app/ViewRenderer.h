@@ -78,6 +78,7 @@ namespace srup_app
         void PrepareMove() { m_prepare = true; }
         // The next frame as it is on screen, for tests.
         void Shoot(HostImage* into) { m_shot = into; }
+        void Budget(size_t bytes) { m_budget = bytes; } // also for tests
         // Something else is to be laid over these pixels of the layer's level 0; the picture is the same. Done when they are drawn next.
         void Repaint(ViewLayer layer, PixelRect const& part);
         // For as long as every frame has all of the picture painted anew, since a slider moves: then only what is in view is painted, nothing that the
@@ -88,7 +89,7 @@ namespace srup_app
         void Moving(bool on, bool down)
         {
             if (m_moving && !on) LeaveCard();
-            if (on && !m_moving) m_beside = false;
+            if (on != m_moving) m_beside = false; // (it is asked before the first frame of the next drag)
             m_cardPace.Frame(on);
             m_moving = on, m_down = down;
         }
@@ -116,7 +117,7 @@ namespace srup_app
             int uploads = 0;       // tiles uploaded by it
             double uploadMs = 0;   // time spent uploading them
             int tilesDrawn = 0;
-            size_t painted = 0;    // pixels that Paint was asked for
+            size_t painted = 0;    // pixels that something was laid over: by Paint, or by the card
             double paintMs = 0;
             size_t onCard = 0;     // of `painted`: by the card, without Paint
             double cardMs = 0;     // how long it has worked for one of the last frames, 0 if none is known
@@ -176,10 +177,14 @@ namespace srup_app
         void MakePlain(std::vector<Piece*> const& pieces);
         void PrepareTiles();
         void DropPlain();
+        void Free(Tile& tile, bool own); // `plain`, and `own` too
         void LeaveCard();
+        void FreeCard();
         static void Done(Tile& tile, PixelRect const& at); // these pixels are as they are to be shown
         bool ReadTarget(HostImage& out);
         bool AfterHides(SourceRect const& part) const; // this part of the displayed image, which goes from 0 to 1
+        // Pixels of a level that are in no frame of a drag: the upscaled side is over them.
+        bool Hidden(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& level, PixelRect const& at) const;
         void DropLayer(uint64_t layer); // its cached tiles
         void Trim();
 
@@ -221,7 +226,7 @@ namespace srup_app
         HostImage* m_shot = nullptr;
         Team m_painters{8};
         std::unordered_map<uint64_t, Tile> m_tiles;
-        size_t m_cacheBytes = 0;
+        size_t m_cacheBytes = 0, m_budget = 256ull << 20; // on the graphics card: more than that is only what is in view
         uint64_t m_frame = 0;
         D2D1_COLOR_F m_background{0, 0, 0, 1};
         bool m_deviceLostReported = false; // Render has returned false for a loss and no frame has been presented since
