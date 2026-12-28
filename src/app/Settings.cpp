@@ -71,6 +71,29 @@ namespace srup_app
         return otherwise;
     }
 
+    namespace
+    {
+        // Each once, and nothing that is no name.
+        std::vector<std::string> QuestionNames(std::vector<std::string> const& from)
+        {
+            std::vector<std::string> names;
+            for (std::string const& name : from)
+            {
+                bool const good = !name.empty() && name.size() <= 64 &&
+                                  std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+                if (good && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+            }
+            return names;
+        }
+    }
+
+    bool Settings::Silenced(std::string_view question) const { return std::find(silenced.begin(), silenced.end(), question) != silenced.end(); }
+
+    void Settings::Silence(std::string_view question)
+    {
+        if (!Silenced(question)) silenced.emplace_back(question);
+    }
+
     void Settings::Normalize()
     {
         if (theme != Theme::System && theme != Theme::Dark && theme != Theme::Light) theme = Theme::System;
@@ -136,11 +159,13 @@ namespace srup_app
         earlierVersions = std::clamp(earlierVersions, 0, 20);
         threadCount = std::clamp(threadCount, 1, 64);
         gpus = NormalizeGpuList(gpus);
+        silenced = QuestionNames(silenced);
         if (!std::isfinite(divider)) divider = 0.5;
         divider = std::clamp(divider, 0.0, 1.0);
         // The window clamps it again to its own limits (at least the default, at most 30 % of the window).
         if (!std::isfinite(optionsPaneWidth) || optionsPaneWidth < 0.0) optionsPaneWidth = 0.0;
         optionsPaneWidth = std::min(optionsPaneWidth, 4000.0);
+        touch.Normalize();
         for (auto it = secondsPerTile.begin(); it != secondsPerTile.end();)
         {
             if (!std::isfinite(it->second) || it->second <= 0.0 || it->second > 600.0) it = secondsPerTile.erase(it);
@@ -227,6 +252,8 @@ namespace srup_app
         }
 
         const char* kThemes[] = {"system", "dark", "light"};
+        const char* kLooks[] = {"standard", "ink"};
+        const char* kAccents[] = {"windows", "red", "blue", "teal", "gray"};
         const char* kColorFix[] = {"none", "wavelet", "adain"};
         const char* kColorRestore[] = {"never", "auto", "always"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
@@ -235,6 +262,7 @@ namespace srup_app
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
         const char* kTiling[] = {"fitted", "grid1024", "fitted_tiles", "fitted_896"};
+        const char* kSliderWay[] = {"automatic", "processor", "card"};
         const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
         const char* kFit[] = {"proportional", "stretch", "crop"};
         const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
@@ -258,6 +286,8 @@ namespace srup_app
 
         o << "; SR Upscale settings. Plain text, UTF-8, one \"key = value\" per line. Delete this file to reset.\n";
         kv("theme", ThemeName(s.theme));
+        kv("look", kLooks[static_cast<size_t>(s.look)]);
+        kv("accent", kAccents[static_cast<size_t>(s.accent)]);
         kw("model", s.model);
         ki("scale", s.options.scale);
         ki("creativity", s.options.creativity);
@@ -274,6 +304,7 @@ namespace srup_app
         kd("film_grain", s.options.filmGrain);
         ki("recolor_strength", s.options.recolorStrength);
         kv("skin_tones", SkinTonesKey(s.options.skinTones));
+        kb("rebuild_small_faces", s.options.smallFaces);
         kb("tone", s.options.tone);
         kd("tone_highlights", s.options.toneHighlights);
         kd("tone_shadows", s.options.toneShadows);
@@ -324,7 +355,11 @@ namespace srup_app
         kb("load_on_demand", s.loadOnDemand);
         ki("earlier_versions", s.earlierVersions);
         kb("show_fidelity", s.showFidelity);
+        kv("sliders_drawn_by", kSliderWay[std::clamp(static_cast<int>(s.sliderWay), 0, 2)]);
         kb("after_on_left", s.afterOnLeft);
+        std::string silenced;
+        for (std::string const& name : QuestionNames(s.silenced)) silenced += (silenced.empty() ? "" : ",") + name;
+        kv("silenced_questions", silenced);
         kb("crash_log", s.crashLog);
         kd("tile_overlap", s.overlap);
         kv("tiling", TilingName(s.tiling));
@@ -339,6 +374,7 @@ namespace srup_app
         kw("last_save_folder", s.lastSaveFolder);
         kd("divider", s.divider);
         kd("options_pane_width", s.optionsPaneWidth);
+        if (!kOldColor) o << WriteTouchPanel(s.touch);
         for (auto const& [k, v] : s.secondsPerTile) kv("seconds_per_tile", ToUtf8(k) + "=" + Num(v));
         return o.str();
     }
@@ -371,6 +407,8 @@ namespace srup_app
             auto b = [&](bool& out) { if (v == "true") out = true; else if (v == "false") out = false; };
 
             if (key == "theme") ParseEnum(v, s.theme, kThemes);
+            else if (key == "look") ParseEnum(v, s.look, kLooks);
+            else if (key == "accent") ParseEnum(v, s.accent, kAccents);
             else if (key == "model") s.model = FromUtf8(v);
             else if (key == "scale" && ParseInt(v, i)) s.options.scale = static_cast<int32_t>(i);
             else if (key == "creativity" && ParseInt(v, i)) s.options.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
@@ -387,6 +425,7 @@ namespace srup_app
             else if (key == "recolor_strength" && ParseInt(v, i)) s.options.recolorStrength = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100));
             else if (key == "color_input") s.options.colorInput = ColorInputFromKey(v, s.options.colorInput);
             else if (key == "skin_tones") s.options.skinTones = SkinTonesFromKey(v, s.options.skinTones);
+            else if (key == "rebuild_small_faces") b(s.options.smallFaces);
             else if (key == "tone") b(s.options.tone);
             else if (key == "tone_highlights" && ParseDouble(v, d)) s.options.toneHighlights = d;
             else if (key == "tone_shadows" && ParseDouble(v, d)) s.options.toneShadows = d;
@@ -437,8 +476,19 @@ namespace srup_app
             else if (key == "tile_pipeline") b(s.tilePipeline);
             else if (key == "load_on_demand") b(s.loadOnDemand);
             else if (key == "show_fidelity") b(s.showFidelity);
+            else if (key == "sliders_drawn_by") ParseEnum(v, s.sliderWay, kSliderWay);
             else if (key == "earlier_versions" && ParseInt(v, i)) s.earlierVersions = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 100000));
             else if (key == "after_on_left") b(s.afterOnLeft);
+            else if (key == "silenced_questions")
+            {
+                s.silenced.clear();
+                for (std::string_view rest = v; !rest.empty();)
+                {
+                    size_t const end = rest.find(',');
+                    s.silenced.push_back(std::string(Trim(rest.substr(0, end))));
+                    rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+                }
+            }
             else if (key == "crash_log") b(s.crashLog);
             else if (key == "tile_overlap" && ParseDouble(v, d)) s.overlap = d, overlapKnown = true;
             else if (key == "overlap" && ParseDouble(v, d)) earlierOverlap = d;
@@ -466,6 +516,7 @@ namespace srup_app
             else if (key == "last_save_folder") s.lastSaveFolder = FromUtf8(v);
             else if (key == "divider" && ParseDouble(v, d)) s.divider = d;
             else if (key == "options_pane_width" && ParseDouble(v, d)) s.optionsPaneWidth = d;
+            else if (!kOldColor && ReadTouchPanel(s.touch, key, v)) {}
             else if (key == "seconds_per_tile")
             {
                 size_t e = v.rfind('=');

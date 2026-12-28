@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "Restore.h"
+#include "Settings.h" // FromUtf8
 
 namespace srup_app
 {
@@ -18,6 +19,17 @@ namespace srup_app
             if (hyphen != std::string_view::npos)
                 for (size_t i = hyphen + 1; i < id.size() && id[i] >= '0' && id[i] <= '9' && n < 1'000'000'000'000'000ull; ++i) n = n * 10 + uint64_t(id[i] - '0');
             return n;
+        }
+
+        std::shared_ptr<LookPalette const> PaletteOf(EngineApi const& api, std::wstring const& path)
+        {
+            srup_palette_color colors[SRUP_PALETTE_COLORS] = {};
+            int32_t count = 0;
+            if (api.srup_adapter_palette(path.c_str(), colors, SRUP_PALETTE_COLORS, &count) != SRUP_OK || count < 1) return nullptr;
+            LookPalette all;
+            for (int32_t i = 0; i < std::min(count, SRUP_PALETTE_COLORS); ++i)
+                all.push_back({FromUtf8(colors[i].name), PanelColorOf(HintColor{int16_t(100 * colors[i].a), int16_t(100 * colors[i].b)}, colors[i].l)});
+            return std::make_shared<LookPalette const>(std::move(all));
         }
     }
 
@@ -51,10 +63,20 @@ namespace srup_app
             // A file of another kind, a damaged one, one of an earlier method in a build without those, or one a newer version is
             // needed for: not listed.
             if (api.srup_adapter_identify(e.path.c_str(), &e.info) != SRUP_OK) continue;
+            if (e.Paints()) e.palette = PaletteOf(api, e.path);
             bool const style = e.Paints() && !e.Signal();
             if (holds == Folder::Signals ? e.Signal() : holds == Folder::Styles ? style : !e.Signal() && !style) Add(std::move(e));
         }
+        std::vector<Entry> kept;
+        for (Entry const& e : m_entries)
+            if (!Has(ReplacedBy(e.info.id), e.info.variant)) kept.push_back(e);
+        m_entries = std::move(kept);
         return m_entries.size();
+    }
+
+    std::string_view ReplacedBy(std::string_view id)
+    {
+        return id == "signal-modern-1" ? "signal-modern-2" : id == "signal-vintage-2" ? "signal-vintage-3" : std::string_view();
     }
 
     void Adapters::Add(Entry e)
@@ -84,6 +106,15 @@ namespace srup_app
             bool const runs = e.info.variant == m_variant, before = latest && latest->info.variant == m_variant;
             if (!latest || (runs == before ? LaterVersion(e.info.id, latest->info.id) : runs)) latest = &e;
         }
+        return latest;
+    }
+
+    Adapters::Entry const* Adapters::LatestRedraw() const
+    {
+        Entry const* latest = nullptr;
+        for (auto const& e : m_entries)
+            if (e.Signal() && RedrawsPhoto(e.info) && !MakesBlackAndWhite(e.info) && e.info.variant == m_variant && (!latest || LaterVersion(e.info.id, latest->info.id)))
+                latest = &e;
         return latest;
     }
 

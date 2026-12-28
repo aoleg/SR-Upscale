@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
+#include "Announce.h"
 #include "AppContext.h"
 #include "FakeVideo.h"
 #include "ModuleVideo.h"
@@ -296,6 +297,7 @@ namespace winrt::SRUpscale::implementation
         v.modelHeadline = m.headline;
         v.jobCreativity = m.creativity;
         v.jobVaePrecision = m.vaePrecision;
+        v.jobOwnTones = m.ownTones;
     }
 
     // The model as the Model list names it when its file is there, else as the job file does; empty without a model.
@@ -419,6 +421,8 @@ namespace winrt::SRUpscale::implementation
             return StrF(L"QueueStateVideoRunningNoEta", {done, total});
         case ItemState::Paused:
         {
+            // Stopped by a problem: why, which the status line says only for a moment.
+            if (!item.error.empty()) return StrF(L"QueueStateWithNote", {std::wstring(StrF(L"QueueStateVideoPaused", {done, total})), item.error});
             std::wstring const model = VideoModelName(v);
             return model.empty() ? StrF(L"QueueStateVideoPaused", {done, total}) : StrF(L"QueueStateVideoPausedModel", {done, total, model});
         }
@@ -439,7 +443,9 @@ namespace winrt::SRUpscale::implementation
         if (m_running || !m_videoBackend) return;
         if (!m_videoRunning)
         {
+            EndEdits();
             m_videoRunning = true;
+            UpdateTouchUi();
             DropVersions(); // the memory is the videos'
             m_runNote.clear(); // the videos say how they went
             m_videoTried.clear();
@@ -708,6 +714,7 @@ namespace winrt::SRUpscale::implementation
             }
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoDone", {name}));
+            Announce(RunStatusText(), RunStatusText().Text());
             ReestimateVideos();
             // A video made in more than one session is a fragmented MP4: the offer to rewrite it as a standard one.
             if (p.interrupted && Ctx().settings.video.afterInterrupted == AfterInterrupted::Ask && p.outputPath.size() > 4 &&
@@ -735,6 +742,7 @@ namespace winrt::SRUpscale::implementation
             RefreshVideoSources(id, true);
             RefreshRow(id);
             RunStatusText().Text(StrF(L"RunStatusVideoFailed", {name, error}));
+            Announce(RunStatusText(), RunStatusText().Text());
             if (lost) LoadSelectedModel();
             if (m_videoStopping) FinishVideoRun(L"");
             else RunNextVideo(0);
@@ -777,7 +785,11 @@ namespace winrt::SRUpscale::implementation
         SetThreadExecutionState(ES_CONTINUOUS);
         RunProgress().Value(0);
         if (auto tb = Taskbar()) tb->SetProgressState(m_hwnd, TBPF_NOPROGRESS);
-        if (!status.empty()) RunStatusText().Text(status);
+        if (!status.empty())
+        {
+            RunStatusText().Text(status);
+            Announce(RunStatusText(), status);
+        }
         if (GetForegroundWindow() != m_hwnd)
         {
             FLASHWINFO fi{sizeof(fi), m_hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0};
@@ -908,6 +920,7 @@ namespace winrt::SRUpscale::implementation
         q->video.modelHeadline.clear();
         q->video.jobCreativity = -1;
         q->video.jobVaePrecision.clear();
+        q->video.jobOwnTones = false;
         q->video.jobEncodeKnown = false;
         q->video.jobEncodingNote.clear();
         q->error.clear();
@@ -993,6 +1006,7 @@ namespace winrt::SRUpscale::implementation
     // how the file is written, and for a job already started what it keeps. Also the Pause button while a job exists.
     void MainWindow::UpdateVideoUi()
     {
+        UpdateEjectUi();
         bool const jobShown = m_videoJob != nullptr;
         PauseVideoButton().Visibility(jobShown ? Visibility::Visible : Visibility::Collapsed);
         if (jobShown)
@@ -1082,10 +1096,11 @@ namespace winrt::SRUpscale::implementation
         }
         VideoEncodingNote().Text(note);
         VideoEncodingNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
-        VideoEncodingNote().Foreground(Application::Current()
-                                           .Resources()
-                                           .Lookup(box_value(refused ? L"SystemFillColorCriticalBrush" : L"TextFillColorSecondaryBrush"))
-                                           .as<Media::Brush>());
+        // A style, not a brush: a brush looked up here is that of Windows' theme, not of the one chosen in the window.
+        VideoEncodingNote().Style(Application::Current()
+                                      .Resources()
+                                      .Lookup(box_value(refused ? L"CriticalCaptionStyle" : L"SecondaryCaptionStyle"))
+                                      .as<Microsoft::UI::Xaml::Style>());
         if (!r.ok) VideoEncodingText().Text(Str(L"VideoEncodingNone"));
         else
         {

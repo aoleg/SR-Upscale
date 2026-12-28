@@ -19,12 +19,14 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "EngineApi.h"
+#include "TouchPanel.h" // LookPalette
 
 namespace srup_app
 {
@@ -44,6 +46,7 @@ namespace srup_app
         {
             std::wstring path;
             srup_adapter_info info{}; // id, name, recipe, memory: as srup_adapter_identify gives them
+            std::shared_ptr<LookPalette const> palette; // of one that paints: its colors for strokes; null: it brings none
             bool Signal() const { return info.form == SRUP_ADAPTER_SIGNAL; }
             bool Paints() const { return info.kind == SRUP_ADAPTER_PAINT; }                 // an entry of the Color model list
             bool GreyOnly() const { return info.pass_input == SRUP_PASS_INPUT_GREY; }       // taught with black-and-white photos only
@@ -68,6 +71,10 @@ namespace srup_app
         // The same of the signals for the tiles of a painted photo. A LoRA for them runs only when the settings file names it
         // (Settings::upscaleAdapter).
         Entry const* LatestUpscale() const { return Latest(SRUP_ADAPTER_UPSCALE, true); }
+        // And of those that color what the touch-up's strokes and fills ask for (StrokeWishes.h).
+        Entry const* LatestStrokes() const { return Latest(SRUP_ADAPTER_STROKES, true); }
+        // And of those that draw a blurred photo anew, in its colors (RedrawsPhoto); only for the model in use.
+        Entry const* LatestRedraw() const;
 
         // The file's SHA-256 for the parameter record, read once (about 300 MB: not on the UI thread). Any thread.
         std::string Sha256(std::wstring const& path);
@@ -92,6 +99,9 @@ namespace srup_app
         bool redraws = false;     // draws the photo anew (RedrawsPhoto): never the choice of a new installation
         bool RunsOn(int32_t model) const { return !variant || variant == model; }
     };
+    // The signal that has taken the place of the shipped signal `id`; "" when none has. An update leaves the old file on the disk: it is not listed
+    // when the new one is there (Scan), and never offered as a download.
+    std::string_view ReplacedBy(std::string_view id);
     // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both by
     // name, the versions of a look in their order.
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries);

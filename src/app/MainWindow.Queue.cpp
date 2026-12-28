@@ -19,6 +19,8 @@ using namespace srup_app;
 
 namespace
 {
+    // Its job is unfinished: the row stays until the job is continued or cancelled (Queue::Remove).
+    bool PausedVideo(QueueItem const& q) { return q.kind == ItemKind::Video && q.state == ItemState::Paused; }
 
     std::wstring FileName(std::wstring const& path)
     {
@@ -75,7 +77,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!e.DataView().Contains(StandardDataFormats::StorageItems())) return;
         e.AcceptedOperation(DataPackageOperation::Copy);
-        e.DragUIOverride().Caption(Str(m_running ? L"DropCaptionAdd" : L"DropCaptionOpen"));
+        e.DragUIOverride().Caption(Str(m_running || m_videoRunning ? L"DropCaptionAdd" : L"DropCaptionOpen"));
         e.Handled(true);
     }
 
@@ -132,7 +134,7 @@ namespace winrt::SRUpscale::implementation
     fire_and_forget MainWindow::AddPaths(std::vector<std::wstring> paths, bool append)
     {
         if (paths.empty()) co_return;
-        append = append || m_running;
+        append = append || m_running || m_videoRunning; // else the videos waiting for their turn would go
         if (append && m_scanning)
         {
             m_addsWaiting.push_back(std::move(paths));
@@ -165,8 +167,13 @@ namespace winrt::SRUpscale::implementation
                         if (!self || generation->load() != mine) return;
                         self->m_scanning = false;
                         self->RunStatusText().Text(L"");
-                        self->OnResultDropped(std::move(d), append);
-                        self->NextAdd();
+                        auto const dropped = std::make_shared<DroppedResult>(std::move(d));
+                        auto const open = [self, dropped, append] {
+                            self->OnResultDropped(std::move(*dropped), append);
+                            self->NextAdd();
+                        };
+                        if (append || self->m_running) open();
+                        else self->BeforeTouchLoss({.replaces = true}, open);
                     });
                     co_return;
                 }
@@ -180,8 +187,13 @@ namespace winrt::SRUpscale::implementation
             if (!self || generation->load() != mine) return;
             self->m_scanning = false;
             self->RunStatusText().Text(L"");
-            self->ApplyPlan(std::move(*plan), paths, append);
-            self->NextAdd();
+            auto const open = [self, plan, paths, append] {
+                self->ApplyPlan(std::move(*plan), paths, append);
+                self->NextAdd();
+            };
+            bool const nothing = plan->files.empty() && plan->skipped.empty(); // the list stays (results that are left out replace it too)
+            if (append || self->m_running || nothing) open();
+            else self->BeforeTouchLoss({.replaces = true}, open);
         });
     }
 
@@ -235,6 +247,7 @@ namespace winrt::SRUpscale::implementation
             StopPreview();
             StopColoring();
             m_work.clear(); // the tiles of the files replaced
+            ForgetTouches();
             m_sizeById.clear();
             m_current = 0;
         }
@@ -525,8 +538,79 @@ namespace winrt::SRUpscale::implementation
     // Empties the queue. During a run the files in progress stay; everything else goes.
     void MainWindow::OnQueueClearClick(IInspectable const&, RoutedEventArgs const&)
     {
+        if (UnsavedHere() > 0) AskToClear();
+        else ClearAll();
+    }
+
+    void MainWindow::ClearAll(bool asked)
+    {
+        // Those in progress now stay, also when they are done before the question is answered: it does not name them.
         std::vector<uint64_t> ids;
-        for (auto const& item : m_queue.Items()) ids.push_back(item.id);
+        for (QueueItem const& item : m_queue.Items())
+            if (item.state != ItemState::Decoding && item.state != ItemState::Running && item.state != ItemState::Saving) ids.push_back(item.id);
+        if (asked) ClearQueue(ids);
+        else BeforeTouchLoss({}, [this, ids = std::move(ids)] { ClearQueue(ids); });
+    }
+
+    // ---- results that are only in memory ("Done, not saved") -------------------------------------------------------
+
+    // Still held: another scale or creativity lets the tiles go (DropStaleJobs), and the row still says "Done".
+    size_t MainWindow::UnsavedHere() const
+    {
+        return static_cast<size_t>(std::count_if(m_queue.Items().begin(), m_queue.Items().end(), [this](QueueItem const& q) {
+            auto const it = m_work.find(q.id);
+            bool const done = q.state == ItemState::Finished || q.state == ItemState::Failed; // the latter: when it could not be written
+            if (!done || it == m_work.end()) return false;
+            auto const whole = [](Version const& v) { return v.job && v.job->TilesDone() == v.job->Grid().tile_count; };
+            return whole(it->second) || std::any_of(it->second.kept.begin(), it->second.kept.end(), whole);
+        }));
+    }
+
+    fire_and_forget MainWindow::AskToClear()
+    {
+        auto strong = get_strong();
+        try
+        {
+            ContentDialog dialog;
+            dialog.XamlRoot(Content().XamlRoot());
+            dialog.RequestedTheme(RootGrid().RequestedTheme());
+            if (auto style = Application::Current().Resources().TryLookup(box_value(L"DefaultContentDialogStyle")))
+                dialog.Style(style.as<Microsoft::UI::Xaml::Style>());
+            dialog.Title(box_value(Str(L"UnsavedTitle")));
+            // Touch-ups that would be lost with them are in the same question.
+            std::wstring const touched = Ctx().settings.Silenced(kTouchLossQuestion) ? L"" : TouchesAtRisk({});
+            TextBlock text;
+            text.Text(touched.empty() ? StrF(L"UnsavedClearText", {std::to_wstring(UnsavedHere())})
+                                      : StrF(L"UnsavedClearTouchText", {std::to_wstring(UnsavedHere()), touched}));
+            text.TextWrapping(TextWrapping::Wrap);
+            dialog.Content(text);
+            dialog.PrimaryButtonText(Str(L"UnsavedClearYes"));
+            dialog.CloseButtonText(Str(L"CancelButtonText"));
+            dialog.DefaultButton(ContentDialogButton::Close);
+            if (co_await dialog.ShowAsync() == ContentDialogResult::Primary && !m_closing) ClearAll(true);
+        }
+        catch (...) // another dialog is open: as Cancel
+        {
+        }
+    }
+
+    // The X, or Alt+F4. A message box: it answers at once, so closing goes on as it would have.
+    bool MainWindow::AgreedToLoseUnsaved()
+    {
+        if (m_closeAnyway || GetSystemMetrics(SM_SHUTTINGDOWN)) return true;
+        size_t const count = UnsavedHere();
+        if (!count) return true;
+        std::wstring const touched = Ctx().settings.Silenced(kTouchLossQuestion) ? L"" : TouchesAtRisk({.closing = true});
+        hstring const text = touched.empty() ? StrF(L"UnsavedCloseText", {std::to_wstring(count)})
+                                             : StrF(L"UnsavedCloseTouchText", {std::to_wstring(count), touched});
+        hstring const title = Str(L"UnsavedTitle");
+        if (MessageBoxW(m_hwnd, text.c_str(), title.c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+        m_closeAnyway = true; // MayClose does not ask again
+        return true;
+    }
+
+    void MainWindow::ClearQueue(std::vector<uint64_t> const& ids)
+    {
         for (uint64_t id : ids)
             if (m_queue.Remove(id))
             {
@@ -535,22 +619,43 @@ namespace winrt::SRUpscale::implementation
                 if (id == m_previewItem) StopPreview();
                 StopColoringOf(id);
                 m_work.erase(id);
+                ForgetTouch(id);
                 if (id == m_playerItem) ClosePlayer();
                 m_videoSources.erase(id);
             }
         if (m_queue.Items().empty()) m_queue.Clear(); // also forgets the skipped files
+        if (!m_queue.Find(m_current)) m_redrawnShown = nullptr; // (ShowItem cannot see that it is another photo)
         if (!m_queue.Find(m_current)) m_current = m_queue.Items().empty() ? 0 : m_queue.Items().front().id;
         RefreshQueueRows();
         ShowItem(m_current);
         UpdateQueueSummary();
         MessageBar().IsOpen(false);
+        if (std::any_of(m_queue.Items().begin(), m_queue.Items().end(), PausedVideo)) ShowMessage(Str(L"MsgVideoJobStays"), InfoBarSeverity::Informational);
+        FocusQueue();
+    }
+
+    // The list has the focus after a removal, or the picture where the list is hidden (one file).
+    void MainWindow::FocusQueue()
+    {
+        if (QueuePanel().Visibility() == Visibility::Visible) QueueList().Focus(FocusState::Keyboard);
+        else ViewerPanel().Focus(FocusState::Programmatic);
     }
 
     void MainWindow::RemoveItem(uint64_t id)
     {
+        BeforeTouchLoss({.only = id}, [this, id] { RemoveNow(id); });
+    }
+
+    void MainWindow::RemoveNow(uint64_t id)
+    {
         auto const& items = m_queue.Items();
         auto it = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id; });
         if (it == items.end()) return;
+        if (PausedVideo(*it))
+        {
+            ShowMessage(Str(L"MsgVideoJobStays"), InfoBarSeverity::Informational);
+            return;
+        }
         size_t const index = static_cast<size_t>(it - items.begin());
         if (!m_queue.Remove(id)) return; // a file in progress stays until it finishes or is cancelled
         m_pipeline.Removed(id);
@@ -558,17 +663,19 @@ namespace winrt::SRUpscale::implementation
         if (id == m_previewItem) StopPreview();
         StopColoringOf(id);
         m_work.erase(id);
+        ForgetTouch(id);
         if (id == m_playerItem) ClosePlayer();
         m_videoSources.erase(id);
         if (m_current == id)
         {
+            m_redrawnShown = nullptr; // (ShowItem cannot see that it is another photo)
             m_current = 0;
             if (!items.empty()) m_current = items[std::min(index, items.size() - 1)].id; // the next row, or the new last
         }
         RefreshQueueRows();
         ShowItem(m_current);
         UpdateQueueSummary();
-        QueueList().Focus(FocusState::Keyboard);
+        FocusQueue();
     }
 
     // Explorer opens the result's folder with the result selected.
@@ -589,22 +696,34 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ShowItem(uint64_t id)
     {
         uint64_t const previous = m_current;
+        if (previous != id) // a stroke, a slider or a number that is still under way belongs to the photo before
+        {
+            LeaveStroke();
+            TakeMoving();
+        }
         m_current = id;
         if (previous != id)
         {
             if (previous == m_previewItem) StopPreview();
+            ClearTouchView();
             StopColoring([previous](ColorRun const& c) { return c.item == previous && c.waiters.empty(); }); // as a preview
+            if (!RedrawWaited(previous)) StopRedraw(previous);
+            m_redrawnShown = nullptr; // of the "after" side, which is another now
+            m_laid.clear();
             ReleaseWork(previous);
         }
-        ResetHistory(id);
+        OpenHistory(id);
         QueueItem* item = m_queue.Find(id);
         UpdateVideoUi();
+        UpdateSmallFacesUi();
+        UpdateTouchUi();
         if (m_playerItem != 0 && (!item || id != m_playerItem)) ClosePlayer();
         if (!item)
         {
             m_current = 0;
             UpdateSizesText();
             LoadViewerImage(0);
+            UpdateTouchUi();
             return;
         }
         if (auto row = m_rowById.find(id); row != m_rowById.end() && QueueList().SelectedItem() != row->second)

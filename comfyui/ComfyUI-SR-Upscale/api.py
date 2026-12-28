@@ -7,9 +7,9 @@ import os
 import threading
 
 # Later versions add fields at the end of structs. Those must be here: the engine's _init functions write the whole struct.
-# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1, 12 is 0.4.2.
+# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1, 12 is 0.4.2, 13 is 0.5.0.
 # A new version goes here once the structs below have its fields; until then the nodes refuse it.
-API_VERSIONS = 7, 8, 11, 12
+API_VERSIONS = 7, 8, 11, 12, 13
 AREA_VERSION = 11  # from here on tiles fitted by area are the default, with _OVERLAP_AREA (engine.py)
 
 OK, CANCELLED, E_DEVICE_OUT_OF_MEMORY, E_DEVICE_LOST = 0, 1, 14, 16
@@ -68,7 +68,8 @@ srup_device_info = _struct(
 srup_job_settings = _struct(
     "srup_job_settings", ("size", u32), ("scale", i32), ("creativity", i32), ("timestep", f32), ("overlap", f64),
     ("attention", i32), ("exact_input", i32), ("seed", i64), ("tiling", i32), ("upscale_adapter", C.c_char * 64),
-    ("gentle", i32))  # version 12; it takes what was padding, so the size is the same
+    ("gentle", i32),  # version 12
+    ("own_tones", i32))  # version 13
 srup_blend_options = _struct(
     "srup_blend_options", ("size", u32), ("region", srup_rect), ("mode", i32), ("layer", i32), ("format", i32),
     ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t))
@@ -94,7 +95,7 @@ srup_adapter_info = _struct(
     ("description", C.c_char * 512), ("recipe", C.c_char * 64), ("base_model", C.c_char * 128),
     ("weight_bytes", u64), ("first_long_side", i32), ("tile_side", i32), ("tile_overlap", i32),
     ("min_long_side", i32), ("kind", i32), ("numbers", f32 * 8), ("form", i32), ("scales", u32), ("variant", i32),
-    ("pass_input", i32))
+    ("pass_input", i32), ("strokes_shown", f32))  # strokes_shown: version 13
 srup_adapter_run_options = _struct(
     "srup_adapter_run_options", ("size", u32), ("tiling", i32), ("on_step", STEP_FN), ("user", ptr),
     ("focus_x", i32), ("focus_y", i32), ("on_colors", ptr), ("progress", ptr),

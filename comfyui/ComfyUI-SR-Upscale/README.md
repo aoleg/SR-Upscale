@@ -9,7 +9,7 @@ Status: run in ComfyUI 0.50.0 on an RTX 5090, with engine API version 12 and the
 
 - ComfyUI running natively on Windows. WSL and Linux do not work.
 - SR Upscale, installed, with at least one model downloaded in the app. The nodes run with engine API versions 7
-  (SR Upscale 0.4.0), 8, 11 (0.4.1) and 12 (0.4.2). They refuse a newer engine until its version is
+  (SR Upscale 0.4.0), 8, 11 (0.4.1), 12 (0.4.2) and 13 (0.5.0). They refuse a newer engine until its version is
   added to `API_VERSIONS` in `api.py`, after the structs there got its new fields.
 - A GeForce RTX 30-series card or newer.
 
@@ -66,7 +66,7 @@ ComfyUI, then pick your picture and your model.
 Download adapters in the app: Settings > Models > Choose adapters (0.4.0: Choose adapters and color models, which has the
 color models too). Then restart ComfyUI or refresh the page. Tone adapters and the Kandinsky color adapters need the 4B model, not Flash.
 
-## Engine 11 and 12 (SR Upscale 0.4.1 and later)
+## Engine 11 to 13 (SR Upscale 0.4.1 and later)
 
 Engine 11 replaced the earlier color methods with signals. The normal builds since then do not have DDColor (Colorize
 (fast)), the Kandinsky color adapters or the earlier tone adapters, and the nodes work like this with it:

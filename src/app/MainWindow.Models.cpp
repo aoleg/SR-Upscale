@@ -4,7 +4,9 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "Colorize.h"
 #include "Pickers.h"
+#include "SelectionModel.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -17,6 +19,7 @@ namespace srup_app
     std::wstring DownloadName(DownloadFile const& f)
     {
         if (!f.name) return std::wstring(Str(f.nameKey));
+        if (f.kind == DownloadKind::Selection) return f.name; // "Selection model"
         return std::wstring(StrF(L"PageNameAdapter", {f.name}));
     }
 
@@ -30,6 +33,7 @@ namespace srup_app
         case PageGroup::Colors: return Str(L"GroupColors");
         case PageGroup::Tones: return Str(L"GroupTones");
         case PageGroup::Styles: return Str(L"GroupStyles");
+        case PageGroup::Selection: return Str(L"GroupSelection");
         default: return {};
         }
     }
@@ -51,6 +55,20 @@ namespace srup_app
             if (s < 60) return std::to_wstring(s) + L" s";
             if (s < 3600) return std::to_wstring(s / 60) + L" min";
             return std::to_wstring(s / 3600) + L" h " + std::to_wstring((s % 3600) / 60) + L" min";
+        }
+    }
+
+    std::wstring DownloadFailureText(Downloader::Status const& s)
+    {
+        std::wstring const name = DownloadName(DownloadAt(s.key));
+        switch (s.failure)
+        {
+        case Downloader::Failure::Network: return std::wstring(StrF(L"MsgDownloadNetwork", {name, s.detail}));
+        case Downloader::Failure::Http: return std::wstring(StrF(L"MsgDownloadHttp", {name, s.httpStatus ? L"HTTP " + std::to_wstring(s.httpStatus) : s.detail}));
+        case Downloader::Failure::DiskFull: return std::wstring(StrF(L"MsgDownloadDiskFull", {name, s.folder, FormatBytes(s.needed), FormatBytes(s.available)}));
+        case Downloader::Failure::Damaged: return std::wstring(StrF(L"MsgDownloadDamaged", {name}));
+        case Downloader::Failure::CannotWrite:
+        default: return std::wstring(StrF(L"MsgDownloadCannotWrite", {name, s.folder, s.detail}));
         }
     }
 
@@ -198,7 +216,7 @@ namespace winrt::SRUpscale::implementation
             Border line;
             line.Height(1);
             line.HorizontalAlignment(HorizontalAlignment::Stretch);
-            line.Background(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).as<Media::Brush>());
+            line.Style(Application::Current().Resources().Lookup(box_value(L"MenuSeparatorLineStyle")).as<Microsoft::UI::Xaml::Style>());
             ComboBoxItem separator;
             separator.Content(line);
             separator.IsEnabled(false);
@@ -291,6 +309,7 @@ namespace winrt::SRUpscale::implementation
     std::wstring MainWindow::AdapterFolder() const { return Ctx().exeDir + L"adapters"; } // colour adapters likewise
     std::wstring MainWindow::SignalFolder() const { return Ctx().exeDir + L"signals"; }
     std::wstring MainWindow::StyleFolder() const { return Ctx().exeDir + L"styles"; }
+    std::wstring MainWindow::SelectionFolder() const { return Ctx().exeDir + L"selection"; }
 
     // Where a downloaded VAE goes: the VAE folder when one is settled or chosen, else the models folder (UI design 7).
     std::wstring MainWindow::VaeTarget() const
@@ -308,11 +327,13 @@ namespace winrt::SRUpscale::implementation
 
     // ---- downloads ---------------------------------------------------------------------------------------------
 
-    // The VAE: any VAE will do. An upscaler: a file the engine identified as that one (model, generation, precision).
+    // The VAE: any VAE will do. The selection model: that version or a later one. An upscaler: a file the engine identified as
+    // that one (model, generation, precision).
     bool MainWindow::Installed(DownloadFile const& f) const
     {
         if (std::string_view(f.id) == "taef1") return !m_catalog.tinyVae.path.empty();
         if (f.kind == DownloadKind::Vae) return !m_catalog.vae.path.empty();
+        if (f.kind == DownloadKind::Selection) return HasSelectionModel() && !LaterVersion(f.id, m_selectionModel->id);
         if (f.group != PageGroup::None) return m_adapters && m_adapters->Has(f.id, f.variant);
         std::string_view const id = f.id;
         srup_variant const variant = id == "flash-int8" ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B;
@@ -320,6 +341,34 @@ namespace winrt::SRUpscale::implementation
         for (auto const& m : m_catalog.transformers)
             if (m.info.variant == variant && m.info.generation == SRUP_GEN_B && m.info.precision == precision) return true;
         return false;
+    }
+
+    std::wstring const& MainWindow::SelectionModelFile() const
+    {
+        if (!m_selectionModel)
+        {
+            std::wstring path = FindSelectionModel(SelectionFolder());
+            std::string id = path.empty() ? std::string() : SafetensorsMetadata(path, "id");
+            m_selectionModel = SelectionFound{std::move(path), std::move(id)};
+        }
+        return m_selectionModel->path;
+    }
+
+    bool MainWindow::HasSelectionModel() const { return !SelectionModelFile().empty(); }
+
+    // Its folder looked at again, for a file that was put there or taken away by hand.
+    void MainWindow::RenewSelectionModel()
+    {
+        auto const before = std::exchange(m_selectionModel, std::nullopt);
+        if (before && before->path != SelectionModelFile()) OnSelectionModelChanged();
+    }
+
+    // Another file is the selection model now, or there is none any more: the Settings dialog's list and the Touch-up panel follow.
+    void MainWindow::OnSelectionModelChanged()
+    {
+        UpdateDownloadUi();
+        NotifyModelsListener(true);
+        UpdateTouchUi();
     }
 
     std::optional<Downloader::Status> MainWindow::DownloadState(DownloadFile const& f) const
@@ -382,7 +431,7 @@ namespace winrt::SRUpscale::implementation
 
     // A model is saved into the models folder, the VAE into the VAE folder, a file of the page into the application's own
     // folder for its kind (made if missing). What the file needs and is missing (a model: the VAE; a signal or a style: its
-    // model) comes with it, first (UI design 7).
+    // model; the selection model: nothing) comes with it, first (UI design 7).
     void MainWindow::StartDownload(DownloadFile const& f)
     {
         if (!m_downloader)
@@ -397,10 +446,11 @@ namespace winrt::SRUpscale::implementation
             r.key = DownloadKey(o);
             r.url = o.url;
             bool const own = o.group != PageGroup::None;
-            r.folder = o.kind == DownloadKind::Vae      ? VaeTarget()
-                       : o.kind == DownloadKind::Signal ? SignalFolder()
-                       : o.kind == DownloadKind::Style  ? StyleFolder()
-                                                        : Ctx().ModelsFolder();
+            r.folder = o.kind == DownloadKind::Vae         ? VaeTarget()
+                       : o.kind == DownloadKind::Signal    ? SignalFolder()
+                       : o.kind == DownloadKind::Style     ? StyleFolder()
+                       : o.kind == DownloadKind::Selection ? SelectionFolder()
+                                                           : Ctx().ModelsFolder();
             r.fileName = own ? FreeName(r.folder, o.fileName) : std::wstring(o.fileName);
             r.bytes = o.bytes;
             r.sha256 = o.sha256;
@@ -434,6 +484,13 @@ namespace winrt::SRUpscale::implementation
         if (!removed && s.state == Downloader::State::Done)
         {
             m_downloader->Forget(s.key); // its row goes; the file is now in the list
+            if (f.kind == DownloadKind::Selection)
+            {
+                m_selectionModel.reset();
+                ShowMessage(Str(L"MsgSelectionDownloaded"), InfoBarSeverity::Success);
+                OnSelectionModelChanged();
+                return;
+            }
             if (f.group != PageGroup::None)
             {
                 // Listed under Color model (or in use by Recover tones) at once; it loads on the card at its first use.
@@ -472,32 +529,27 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ReportDownloadFailure(Downloader::Status const& s)
     {
         DownloadFile const& f = DownloadAt(s.key);
-        std::wstring const name = DownloadName(f);
+        std::wstring const name = f.kind == DownloadKind::Selection ? std::wstring(Str(L"DownloadNameSelection")) : DownloadName(f); // inside a sentence
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         auto retry = [this, &f] { StartDownload(f); };
-        hstring text;
+        hstring const text(DownloadFailureText(s));
         switch (s.failure)
         {
         case Downloader::Failure::Network:
-            text = StrF(L"MsgDownloadNetwork", {name, s.detail});
             actions.push_back({Str(L"DownloadResume"), retry});
             break;
         case Downloader::Failure::Http:
-            text = StrF(L"MsgDownloadHttp", {name, s.httpStatus ? L"HTTP " + std::to_wstring(s.httpStatus) : s.detail});
             actions.push_back({Str(L"DownloadRetry"), retry});
             break;
         case Downloader::Failure::DiskFull:
-            text = StrF(L"MsgDownloadDiskFull", {name, s.folder, FormatBytes(s.needed), FormatBytes(s.available)});
             actions.push_back({Str(L"DownloadRetry"), retry});
             break;
         case Downloader::Failure::Damaged:
-            text = StrF(L"MsgDownloadDamaged", {name});
             actions.push_back({Str(L"DownloadRetry"), retry});
             break;
         case Downloader::Failure::CannotWrite:
         default:
             // The target cannot be written to: the application's own models folder instead (UI design 7).
-            text = StrF(L"MsgDownloadCannotWrite", {name, s.folder, s.detail});
             if (f.group == PageGroup::None && !SameFolder(s.folder, Ctx().DefaultModelsFolder()))
                 actions.push_back({Str(L"UseAppModelsFolder"), [this, &f] {
                                        if (f.kind == DownloadKind::Vae) ChangeVaeFolder(Ctx().DefaultModelsFolder());
@@ -556,6 +608,8 @@ namespace winrt::SRUpscale::implementation
                     else PauseDownload(f);
                 });
                 row.cancel = LinkButton(std::wstring(Str(L"DownloadCancel")), [this, &f] { CancelDownload(f); });
+                Automation::AutomationProperties::SetName(row.bar, hstring(DownloadName(f)));
+                Automation::AutomationProperties::SetName(row.cancel, hstring(std::wstring(Str(L"DownloadCancel")) + L": " + DownloadName(f)));
                 links.Children().Append(row.pause);
                 links.Children().Append(row.cancel);
                 row.panel.Children().Append(row.text);
@@ -571,7 +625,9 @@ namespace winrt::SRUpscale::implementation
             row.bar.Value(s.total ? double(s.done) / double(s.total) : 0.0);
             row.bar.ShowPaused(s.state == Downloader::State::Paused);
             row.bar.ShowError(s.state == Downloader::State::Failed);
-            row.pause.Content(box_value(active ? Str(L"DownloadPause") : Str(s.state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+            hstring const pause = Str(active ? L"DownloadPause" : s.state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume");
+            row.pause.Content(box_value(pause));
+            Automation::AutomationProperties::SetName(row.pause, hstring(std::wstring(pause) + L": " + DownloadName(f)));
         }
         DownloadPanel().Visibility(m_downloadRows.empty() ? Visibility::Collapsed : Visibility::Visible);
 

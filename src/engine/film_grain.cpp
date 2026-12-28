@@ -7,6 +7,7 @@
 
 #include "cielab.h"
 #include "color_hold.h"
+#include "cut_pixel.h"
 #include "parallel.h"
 
 namespace srup {
@@ -174,12 +175,13 @@ void lay_grain(const int8_t* grain, int gw, int gh, float amount, float* rgb, co
             float d = 0;
             for (size_t u = 0; u < tx[x].k.size(); ++u) d += tx[x].k[u] * g[u];
             d *= amount / kGrainStep;
+            const CutPixel in(p);
             float fy, a, b;
-            for (int c = 0; c < 3; ++c) p[c] = std::clamp(p[c], 0.0f, 1.0f);
-            lab_from_srgb(p[0], p[1], p[2], fy, a, b);
+            lab_from_srgb(in.q[0], in.q[1], in.q[2], fy, a, b);
             fy = std::clamp(fy + d / 116.0f, 16.0f / 116.0f, 1.0f);
-            if (p[0] == p[1] && p[1] == p[2]) p[0] = p[1] = p[2] = std::clamp(lin_srgb(lab_finv(fy)), 0.0f, 1.0f);  // neutral to the last bit
-            else srgb_from_lab(fy, a, b, p);
+            if (in.neutral()) p[0] = p[1] = p[2] = lin_srgb(lab_finv(fy));  // neutral to the last bit
+            else srgb_from_lab_open(fy, a, b, p);
+            in.add_rest(p);
         }
     });
 }
