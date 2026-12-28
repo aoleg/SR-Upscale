@@ -662,6 +662,12 @@
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the shown result to a file (Ctrl+S)</value></data>
   <data name="SaveAsButtonText.Text" xml:space="preserve"><value>Save as</value></data>
   <data name="SaveAsTitle" xml:space="preserve"><value>Save the upscaled image</value></data>
+  <data name="ResizeBackLabel.Text" xml:space="preserve"><value>Resize back to original size</value></data>
+  <data name="ResizeBackRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Saves and copies the result at the original's pixel dimensions. Not with Auto (training buckets).</value></data>
+  <data name="ResizeBackSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
+  <data name="ResizeBackSwitch.OnContent" xml:space="preserve"><value>On</value></data>
+  <data name="ResizeBackSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Saves and copies the result at the original's pixel dimensions. Not with Auto (training buckets).</value></data>
+  <data name="ResizeBackSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize back to original size</value></data>
   <data name="SaveAutoSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="SaveAutoSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="SaveAutoSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save automatically</value></data>
@@ -744,7 +750,7 @@
   <data name="TileCount" xml:space="preserve"><value>{0} tiles</value></data>
   <data name="TileCountOne" xml:space="preserve"><value>1 tile</value></data>
   <data name="TileCountOnePass" xml:space="preserve"><value>One pass</value></data>
-  <data name="TilePipelineNote.Text" xml:space="preserve"><value>Encodes and decodes the neighbouring tiles while the model works on one. Same result, about 5-8% faster, 0.3 GB more graphics memory; skipped when that memory is not free.</value></data>
+  <data name="TilePipelineNote.Text" xml:space="preserve"><value>Encodes and decodes the neighbouring tiles while the model works on one. Same result; the gain depends on the card. Takes 0.3 GB more graphics memory; skipped when that memory is not free.</value></data>
   <data name="TilePipelineSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Overlap tile stages</value></data>
   <data name="TilePipelineSwitch.Header" xml:space="preserve"><value>Overlap tile stages</value></data>
   <data name="VaePrecisionCombo.Header" xml:space="preserve"><value>VAE precision</value></data>
@@ -897,6 +903,7 @@
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>
   <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, upscaled result</value></data>
   <data name="ViewerSizes" xml:space="preserve"><value>{0}: {1} x {2} to {3} x {4}</value></data>
+  <data name="ViewerSizesBack" xml:space="preserve"><value>{0}, saved at {1} x {2}</value></data>
   <data name="ViewerSizesModel" xml:space="preserve"><value>{0}, model {1}</value></data>
   <data name="ViewerSizesVideoUnavailable" xml:space="preserve"><value>{0}: {1} x {2}; {3} is not possible for this video</value></data>
   <data name="ViewerSizeSkipped" xml:space="preserve"><value>{0}: {1} x {2}, too small</value></data>

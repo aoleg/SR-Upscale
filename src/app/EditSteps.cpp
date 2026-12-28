@@ -133,7 +133,7 @@ namespace srup_app
         row(StepName::RecoverTones, a.tone, b.tone);
         row(StepName::ToneHighlights, a.toneHighlights, b.toneHighlights);
         row(StepName::ToneShadows, a.toneShadows, b.toneShadows);
-        row(StepName::Resize, a.resize, b.resize);
+        row(StepName::Resize, a.resize, b.resize, a.resizeBack, b.resizeBack);
         row(StepName::Seed, a.seed, b.seed);
         return rest == to && name != StepName::None ? name : StepName::Settings; // something without a row, also one that is new here
     }
