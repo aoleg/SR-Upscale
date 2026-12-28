@@ -3149,7 +3149,8 @@ namespace winrt::SRUpscale::implementation
                     made.drawn = WaitFor(layers.drawn, cancelled);
                     layers = {};
                     if (cancelled()) co_return;
-                    if (!(made.drawn.Place() == place)) made.drawn = StrokeLayers().Set(saved->touch.actions, place, answer != nullptr, answer, cancelled).result;
+                    if (!(made.drawn.Place() == place))
+                        made.drawn = StrokeLayers().Set(inside ? StrokesOnGrey(saved->touch.actions, place.photo, cancelled) : saved->touch.actions, place, answer != nullptr, answer, cancelled).result;
                 }
                 if (light.light && !(made.sliders = light.Position(Ctx().engine, saved->touch.tones))) co_return;
             }

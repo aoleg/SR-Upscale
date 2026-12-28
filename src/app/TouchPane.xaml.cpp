@@ -220,7 +220,15 @@ namespace winrt::SRUpscale::implementation
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
         bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
         bool const palette = m_state ? m_state->palette != state.palette : state.palette != nullptr;
+        bool const strength = m_state ? m_state->strength != state.strength : !state.strength;
         m_state = state;
+        if (strength)
+        {
+            // (What disappears must not have the focus: it would leave the panel.)
+            for (Control const& gone : std::initializer_list<Control>{TouchStrengthSlider(), TouchStrengthValueBox()})
+                if (!state.strength && gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
+            Show(TouchStrengthRow(), state.strength);
+        }
         if (palette)
         {
             ShowPalette();

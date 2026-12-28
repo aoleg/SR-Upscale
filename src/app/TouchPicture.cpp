@@ -6,6 +6,7 @@
 
 #include "Adapters.h"
 #include "StrokeWishes.h"
+#include "StrokesOnGrey.h"
 
 namespace srup_app
 {
@@ -209,13 +210,13 @@ namespace srup_app
             return !error.Ok();
         };
         if (there && !(there->Place() == place)) there = nullptr;
+        bool const inside = signal && signal->strokes;
         TouchLayers layers;
-        if (!there) layers.Set(touch.actions, place, stop);
+        if (!there) layers.Set(inside ? StrokesOnGrey(touch.actions, place.photo, stop) : touch.actions, place, stop);
         if (stopped()) return error;
         TouchDrawn const drawn = there ? *there : layers.Now();
         made.drawn = drawn;
-        if (signal && signal->strokes) made.inside = TouchPaint(signal->strokes, &signal->strokes->actions);
-        bool const inside = made.inside != nullptr;
+        if (inside) made.inside = TouchPaint(signal->strokes, &signal->strokes->actions);
         bool const hints = !inside && drawn.HasHints();
         bool const neutral = signal && MakesBlackAndWhite(signal->info); // its picture is gray, whatever is left in the pixels
         ToneSliders tones = touch.tones;

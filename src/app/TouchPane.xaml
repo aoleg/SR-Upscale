@@ -473,7 +473,7 @@
                                            ValueChanged="OnShadeBox" />
                             </Grid>
                         </StackPanel>
-                        <Grid x:Uid="TouchStrengthRow" ColumnSpacing="8">
+                        <Grid x:Name="TouchStrengthRow" x:Uid="TouchStrengthRow" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />

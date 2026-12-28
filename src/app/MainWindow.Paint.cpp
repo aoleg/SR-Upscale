@@ -164,6 +164,13 @@ namespace winrt::SRUpscale::implementation
         return TreatPhoto(Ctx().settings.options.colorInput, painter->info, *photo).blackAndWhite ? painter : nullptr;
     }
 
+    // Of the next stroke or fill. One on a photo that is colored from black and white has no Strength (StrokesOnGrey.h), and the panel shows none.
+    int32_t MainWindow::HintStrength()
+    {
+        if (auto const lines = LinesChosen()) m_hintHasStrength = *lines == nullptr;
+        return m_hintHasStrength ? Ctx().settings.touch.strength : 100;
+    }
+
     // Recolor strength for the colors that a painting adapter gave: 0..1.
     double MainWindow::PaintStrength(ItemWork& w, srup_adapter_info const& painter, UpscaleOptions const& o)
     {

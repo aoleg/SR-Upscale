@@ -49,6 +49,7 @@ namespace srup_app
         bool contents = false; // it can be used; else all of it is dimmed
         bool undo = false, redo = false, reset = false;
         bool fill = true;                // the selection model is there
+        bool strength = true;            // of the hint color: not on a photo that is colored from black and white
         std::wstring redrawOff;          // why Restore can do nothing here; empty: it can
         std::wstring blurredOff;         // the same of its method for blurred faces alone
         std::wstring flat;               // why the colors of Brush and Fill are laid on as they are; empty: they tell the model what is wanted

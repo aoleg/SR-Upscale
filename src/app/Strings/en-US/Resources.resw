@@ -1014,9 +1014,9 @@
   <data name="TouchHintSaturationSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How strong the color is. 0: gray</value></data>
   <data name="TouchHintSaturationValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Saturation, hint color value</value></data>
   <data name="TouchStrengthLabel.Text" xml:space="preserve"><value>Strength</value></data>
-  <data name="TouchStrengthRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How strongly the color covers the photo below it</value></data>
+  <data name="TouchStrengthRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much of the new color goes over the photo's own</value></data>
   <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color</value></data>
-  <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How strongly the color covers the photo below it</value></data>
+  <data name="TouchStrengthSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>How much of the new color goes over the photo's own</value></data>
   <data name="TouchStrengthValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Strength, hint color value</value></data>
   <data name="ColorDialogTitle" xml:space="preserve"><value>Choose a color</value></data>
   <data name="ColorDialogUse" xml:space="preserve"><value>OK</value></data>

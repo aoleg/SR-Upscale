@@ -1,6 +1,7 @@
 // Brush, Fill and Eraser on their way to the model. Two ways, by what colors the photo (MainWindow::LinesBy):
-//   A photo that is colored from black and white: the strokes are laid on the black-and-white photo, see-through as their strength says, and the
-//   model colors that picture once (PaintedColors, srup_engine_paint_strokes). Its answer is the coloring of the photo, and nothing is mixed.
+//   A photo that is colored from black and white: the strokes (StrokesOnGrey.h) are laid on the black-and-white photo, see-through as the signal
+//   learned it, and the model colors that picture once (PaintedColors, srup_engine_paint_strokes). Its answer is the coloring of the photo, and
+//   nothing is mixed.
 //   Any other photo: questions (WishesOf, srup_engine_color_strokes), "this thing in this color", and the answer as the layer that is shown and
 //   upscaled instead of the strokes themselves (StrokeLayers).
 // Which signal, and when it runs: MainWindow.TouchUp.cpp. Plain C++. Memory that is not there: std::bad_alloc.

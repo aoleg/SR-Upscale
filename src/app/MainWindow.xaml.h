@@ -34,6 +34,7 @@
 #include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
+#include "StrokesOnGrey.h"
 #include "TestSources.h"
 #include "TileStore.h"
 #include "TouchLive.h"
@@ -572,6 +573,8 @@ namespace winrt::SRUpscale::implementation
         std::optional<srup_app::Adapters::Entry const*> LinesShown();
         std::optional<srup_app::Adapters::Entry const*> LinesChosen();
         std::shared_ptr<srup_app::LookPalette const> m_palette; // of the look chosen, as the Touch-up panel shows it
+        int32_t HintStrength();
+        bool m_hintHasStrength = true; // as was known last
         // The photo shown, measured from its picture on screen: for what is said of it before there is a job (MeasuredShown).
         std::weak_ptr<srup_app::ImagePyramid const> m_measuredOf;
         std::optional<srup_app::BwMeasure> m_measuredShown;
@@ -1246,6 +1249,7 @@ namespace winrt::SRUpscale::implementation
         struct LayersAsked // the last strokes that were to be drawn exactly
         {
             uint64_t item = 0, number = 0, strokes = 0, local = 0;
+            bool grey = false;               // as those on a photo that is colored from black and white (StrokesOnGrey.h)
             bool asked = false;              // the model gives their colors, ...
             srup_app::Engine::Fields answer; // ... and has done so
             std::vector<srup_app::TouchPaint> inside; // or the pictures have these in their colors

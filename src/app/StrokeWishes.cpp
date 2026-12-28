@@ -1,5 +1,7 @@
 #include "StrokeWishes.h"
 
+#include "StrokesOnGrey.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -75,18 +77,23 @@ namespace srup_app
         }
     }
 
-    TouchDrawn PaintedStrokes::Drawn(StopAsked const& stop) const
+    namespace
     {
-        TouchLayers layers;
-        layers.Set(Paint(actions), place, stop);
-        return layers.Now();
+        TouchDrawn DrawnOnly(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
+        {
+            TouchLayers layers;
+            layers.Set(actions, place, stop);
+            return layers.Now();
+        }
     }
+
+    TouchDrawn PaintedStrokes::Drawn(StopAsked const& stop) const { return DrawnOnly(Paint(StrokesOnGrey(actions, place.photo, stop)), place, stop); }
 
     TouchDrawn NewPaint(std::vector<TouchActionPtr> const& had, std::vector<TouchActionPtr> const& now, TouchPlace const& place, StopAsked const& stop)
     {
-        std::vector<TouchActionPtr> const a = Paint(had), b = Paint(now);
+        std::vector<TouchActionPtr> const a = Paint(StrokesOnGrey(had, place.photo, stop)), b = Paint(StrokesOnGrey(now, place.photo, stop));
         auto const first = std::mismatch(b.begin(), b.end(), a.begin(), a.end(), Same).first;
-        return first == b.end() ? TouchDrawn() : PaintedStrokes{{first, b.end()}, place}.Drawn(stop);
+        return first == b.end() ? TouchDrawn() : DrawnOnly({first, b.end()}, place, stop);
     }
 
     std::vector<float> PaintedColors(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)

@@ -334,12 +334,13 @@ namespace winrt::SRUpscale::implementation
         if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return; // TouchShow has nothing then
         TouchStatePtr const touch = ShownTouch();
         uint64_t const local = touch ? touch->key.local : 0, strokes = m_touchShow.LastStroke();
-        bool const asked = StrokeSignal(touch) && !LinesBy(m_current); // else they are shown as drawn, until the photo's colors have them
+        bool const grey = LinesBy(m_current) != nullptr;
+        bool const asked = StrokeSignal(touch) && !grey; // else they are shown as drawn, until the photo's colors have them
         Engine::Fields const answer = asked ? StrokeAnswer(m_current, touch) : nullptr;
         std::vector<TouchPaint> const inside = m_touchShow.Inside();
         auto const told = [&](TouchPaint const& p) { return std::find(m_layersAsked.inside.begin(), m_layersAsked.inside.end(), p) != m_layersAsked.inside.end(); };
         bool const known = m_layersAsked.item == m_current && m_layersAsked.local == local && m_layersAsked.strokes == strokes && m_layersAsked.asked == asked &&
-                           m_layersAsked.answer == answer && std::all_of(inside.begin(), inside.end(), told);
+                           m_layersAsked.grey == grey && m_layersAsked.answer == answer && std::all_of(inside.begin(), inside.end(), told);
         if (known && !local) return;
         TouchPlace const place = local ? InputPlace() : TouchPlace{};
         if (known && place == m_layersAsked.place) return;
@@ -353,6 +354,7 @@ namespace winrt::SRUpscale::implementation
         next.strokes = strokes;
         next.local = local;
         next.asked = asked;
+        next.grey = grey;
         next.answer = answer;
         next.inside = inside;
         next.place = place;
@@ -370,12 +372,14 @@ namespace winrt::SRUpscale::implementation
         auto const promise = std::make_shared<std::promise<TouchDrawn>>();
         next.drawn = promise->get_future().share();
         m_layersWorker->Post([weak = get_weak(), dispatcher = DispatcherQueue(), layers = m_layers, newest = m_layersNewest, id = m_current, number = next.number,
-                              strokes, touch, asked, answer, inside, place, stop = next.stop, wanted = next.wanted, promise] {
+                              strokes, touch, asked, grey, answer, inside, place, stop = next.stop, wanted = next.wanted, promise] {
             // (Who waits for one that is left out hears of it from the promise.)
             if (*stop || (newest->load() != number && !wanted->load())) return;
             try
             {
-                StrokeLayers::Drawn const drawn = layers->Set(touch->touch.actions, place, asked, answer, [stop] { return stop->load(); });
+                auto const stopped = [stop] { return stop->load(); };
+                std::vector<TouchActionPtr> const& all = touch->touch.actions;
+                StrokeLayers::Drawn const drawn = layers->Set(grey ? StrokesOnGrey(all, place.photo, stopped) : all, place, asked, answer, stopped);
                 std::vector<TouchShow::New> paint;
                 for (TouchPaint const& had : inside)
                     if (!*stop) paint.push_back({had, NewPaint(*had, touch->touch.actions, place, [stop] { return stop->load(); })});
@@ -452,7 +456,7 @@ namespace winrt::SRUpscale::implementation
     MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch, Engine::Fields const& answer)
     {
         if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.wanted) return {};
-        if (m_layersAsked.answer != answer || m_layersAsked.asked != (answer != nullptr)) return {};
+        if (m_layersAsked.answer != answer || m_layersAsked.asked != (answer != nullptr) || m_layersAsked.grey != (LinesBy(id) != nullptr)) return {};
         auto const wanted = m_layersAsked.wanted;
         ++*wanted;
         return {m_layersAsked.drawn, std::shared_ptr<void const>(wanted.get(), [wanted](void const*) { --*wanted; })};
@@ -498,7 +502,7 @@ namespace winrt::SRUpscale::implementation
                        tool == ViewTool::Redraw ? TouchTool::Redraw : TouchTool::Burn;
         if (tool == ViewTool::Redraw) s.style.method = RedrawMethodNow();
         if (tool == ViewTool::Brush) s.style.a = values.color.hint.a, s.style.b = values.color.hint.b;
-        s.style.strength = uint8_t(tones ? values.toneStrength : tool == ViewTool::Brush ? values.strength : 100);
+        s.style.strength = uint8_t(tones ? values.toneStrength : tool == ViewTool::Brush ? HintStrength() : 100);
         s.style.feather = uint8_t(values.FeatherOf(tool));
         s.style.radius = RadiusFor(place, values.size, ViewerPanel().CompositionScaleX());
         m_stroke = std::move(s);
