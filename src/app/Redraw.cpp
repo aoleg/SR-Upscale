@@ -1,5 +1,6 @@
 #include "Redraw.h"
 #include "SmallFaces.h"
+#include "Team.h"
 
 #include "Buckets.h" // PillowResize
 
@@ -80,7 +81,9 @@ namespace srup_app
             for (int32_t i = 0; i <= reach; ++i) sum += (i ? 2 : 1) * std::exp(-0.5 * i * i / (sigma * sigma));
             for (int32_t i = 0; i <= reach; ++i) k.push_back(float(std::exp(-0.5 * i * i / (sigma * sigma)) / sum));
             Plane across(from.size()), out(from.size());
-            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+            // Several threads take longer to begin than a small plane does.
+            auto const rows = [&](auto const& fn) { from.size() < size_t(1) << 20 ? fn(0, h) : ParallelFor(h, fn); };
+            rows([&](int32_t y0, int32_t y1) {
                 std::vector<float> line(size_t(w) + 2 * reach);
                 for (int32_t y = y0; y < y1; ++y)
                 {
@@ -95,7 +98,7 @@ namespace srup_app
                         for (int32_t x = 0; x < w; ++x) d[x] += k[size_t(i)] * (m[x - i] + m[x + i]);
                 }
             });
-            ParallelFor(h, [&](int32_t y0, int32_t y1) {
+            rows([&](int32_t y0, int32_t y1) {
                 for (int32_t y = y0; y < y1; ++y)
                 {
                     float* const d = out.data() + size_t(y) * w;
@@ -205,13 +208,12 @@ namespace srup_app
     void TakeTones(FloatImage& image, FloatImage const& from, double sigma)
     {
         Part const a(image, 0, image.w), b(from, 0, image.w);
-        for (int i = 0; i < 3; ++i)
-        {
+        Team(3).Run(3, [&](size_t i) {
             Plane d = b.c[i];
             for (size_t k = 0; k < d.size(); ++k) d[k] -= a.c[i][k];
             d = Blurred(d, image.w, image.h, sigma);
             for (size_t k = 0; k < d.size(); ++k) image.px[k * 3 + i] = std::clamp(image.px[k * 3 + i] + d[k], 0.0f, 1.0f);
-        }
+        });
     }
 
     FloatImage JoinTiles(FloatImage const& left, FloatImage const& right, int32_t overlap, double unit)
@@ -222,16 +224,20 @@ namespace srup_app
         int32_t const l = std::min(before, reach), r = std::min(right.w - n, reach), w = l + n + r;
         Part const a(left, before - l, left.w), b(right, 0, n + r); // a: columns 0..l+n of the part, b: from l on
         Plane strength[2][2];
-        for (int k = 0; k < 2; ++k) strength[k][0] = Strength(a.c[3], a.w, h, kFineBands[k], unit), strength[k][1] = Strength(b.c[3], b.w, h, kFineBands[k], unit);
+        Team team(4); // each plane is done by one thread; to begin new ones for its rows takes longer than the rows
+        team.Run(4, [&](size_t i) {
+            strength[i / 2][i % 2] = Strength((i % 2 ? b : a).c[3], (i % 2 ? b : a).w, h, kFineBands[i / 2], unit);
+        });
 
         // The difference without the broad tones, and that of the finest detail's strength
-        Plane cost(size_t(n) * h);
-        for (int i = 0; i < 3; ++i)
-        {
-            Plane const da = Band(a.c[i], a.w, h, 0, kJoinTones * unit), db = Band(b.c[i], b.w, h, 0, kJoinTones * unit);
+        Plane cost(size_t(n) * h), change[3];
+        team.Run(3, [&](size_t i) {
+            Plane d(cost.size());
             for (int32_t y = 0; y < h; ++y)
-                for (int32_t x = 0; x < n; ++x) cost[size_t(y) * n + x] += std::fabs(da[size_t(y) * a.w + l + x] - db[size_t(y) * b.w + x]) * (255.0f / 3);
-        }
+                for (int32_t x = 0; x < n; ++x) d[size_t(y) * n + x] = a.c[i][size_t(y) * a.w + l + x] - b.c[i][size_t(y) * b.w + x];
+            change[i] = Band(d, n, h, 0, kJoinTones * unit);
+        });
+        for (size_t i = 0; i < cost.size(); ++i) cost[i] = (std::fabs(change[0][i]) + std::fabs(change[1][i]) + std::fabs(change[2][i])) * (255.0f / 3);
         cost = Blurred(cost, n, h, unit);
         Plane unlike(cost.size());
         for (int32_t y = 0; y < h; ++y)
@@ -292,9 +298,11 @@ namespace srup_app
         for (int k = 0; k < 2; ++k)
         {
             Part const now(out, before - l, before + n + r);
-            Plane const has = Strength(now.c[3], w, h, kFineBands[k], unit);
-            Plane band[3];
-            for (int i = 0; i < 3; ++i) band[i] = Band(now.c[i], w, h, kFineBands[k][0] * unit, kFineBands[k][1] * unit);
+            Plane has, band[3];
+            team.Run(4, [&](size_t i) {
+                if (i < 3) band[i] = Band(now.c[i], w, h, kFineBands[k][0] * unit, kFineBands[k][1] * unit);
+                else has = Strength(now.c[3], w, h, kFineBands[k], unit);
+            });
             for (int32_t y = 0; y < h; ++y)
             {
                 float* d = out.Row(y) + size_t(before - l) * 3;
