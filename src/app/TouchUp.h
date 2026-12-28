@@ -67,7 +67,7 @@ namespace srup_app
     {
         TouchTool tool = TouchTool::Brush;
         int16_t a = 0, b = 0;   // Brush, Fill: a* and b* in hundredths, -12800..12800
-        uint8_t strength = 100; // 0..100; the Eraser's and that of Redraw are always 100
+        uint8_t strength = 100; // 0..100; the Eraser's and that of Redraw are always 100. Of a color how much of it there is; it covers what is below all the same
         uint8_t feather = 50;   // 0..100; not of a Fill
         int32_t radius = 0;     // in 1/64 pixel of the original photo, at least 1; not of a Fill
         uint8_t area = 1;       // Fill: 0 small, 1 medium, 2 large

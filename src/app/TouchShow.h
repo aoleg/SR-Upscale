@@ -114,7 +114,8 @@ namespace srup_app
         SliderPositionPtr const& SlidersNow() const { return m_sliders; }
         // The stroke under way: all of it as it is now, at a place of its own; `changed` in pixels of that place, w = 0: all of it. (Not what
         // Extend gives for a point that it leaves out: nothing has changed then, and there is nothing to call.)
-        Changed Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed);
+        // `strength`: of a color, which is drawn at 100 % (LayStroke).
+        Changed Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed, float strength = 1.0f);
         uint64_t StrokeEnds();   // it stays on top until Now has it: its number, one more for each. Without a stroke: the last number
         Changed StrokeDropped();
         uint64_t LastStroke() const { return m_strokes; }
@@ -158,6 +159,7 @@ namespace srup_app
         {
             TouchDrawn drawn;
             TouchTool tool;
+            float strength;
             uint64_t number;
         };
         struct Part
@@ -191,6 +193,7 @@ namespace srup_app
         std::vector<Part> m_parts;        // later ones count before earlier ones, all of them before m_after
         PixelSize m_afterSize;
         TouchDrawn m_stroke;
+        float m_strength = 1;
         TouchTool m_tool = TouchTool::Brush;
         bool m_drawing = false, m_original = false;
         uint64_t m_strokes = 0, m_gaveUp = 0;

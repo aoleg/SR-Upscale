@@ -38,9 +38,9 @@ namespace srup_app
     // 0 outside the part of the photo that `drawn` has. false, and `out` empty: nothing there. A pixel's values are the same whatever else is in
     // `r`. On the calling thread alone, as all of these: the viewer does several tiles at once.
     bool SampleTouch(TouchDrawn const& drawn, TouchPlace const& to, PixelRect const& r, TouchSample& out);
-    // One stroke on top of others, as TouchLayers does it. `stroke` was drawn alone on nothing; an Eraser as a Brush without color at 100 %: its
-    // weight is what it takes away.
-    void LayStroke(TouchSample& on, TouchSample const& stroke, TouchTool tool);
+    // One stroke on top of others, as TouchLayers does it. `stroke` was drawn alone on nothing, a color at 100 %: its weight is what it covers, and it has
+    // so much `strength`, 0..1. An Eraser as a Brush without color: its weight is what it takes away.
+    void LayStroke(TouchSample& on, TouchSample const& stroke, TouchTool tool, float strength = 1.0f);
 
     struct Pixels // premultiplied BGRA
     {

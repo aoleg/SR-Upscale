@@ -189,7 +189,7 @@ namespace srup_app
         return !out.Empty();
     }
 
-    void LayStroke(TouchSample& on, TouchSample const& stroke, TouchTool tool)
+    void LayStroke(TouchSample& on, TouchSample const& stroke, TouchTool tool, float strength)
     {
         if (tool == TouchTool::Redraw) return; // not on the layers
         if (on.Empty()) on.w = stroke.w, on.h = stroke.h;
@@ -214,7 +214,7 @@ namespace srup_app
         for (size_t i = 0; i < c.size(); i += 3)
         {
             float const rest = 1.0f - c[i + 2];
-            for (size_t j = i; j < i + 3; ++j) on.color[j] = rest * on.color[j] + c[j];
+            for (size_t j = i; j < i + 3; ++j) on.color[j] = rest * on.color[j] + strength * c[j];
         }
     }
 

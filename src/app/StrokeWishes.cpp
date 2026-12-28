@@ -127,7 +127,7 @@ namespace srup_app
         for (TouchActionPtr const& a : actions)
         {
             any = any || Colors(*a);
-            if (!Colors(*a) && !(any && a->tool == TouchTool::Eraser)) continue;
+            if (!Colors(*a) && !(any && (a->tool == TouchTool::Eraser || HasColor(a->tool)))) continue;
             for (int i = 0; i < 64; i += 8) key = (key ^ (a->hash >> i & 255)) * 1099511628211ull;
         }
         return any ? std::max<uint64_t>(key, 1) : 0;
@@ -207,7 +207,7 @@ namespace srup_app
         {
             if (Stopped(stop)) return out;
             TouchAction const& a = *action;
-            bool const eraser = a.tool == TouchTool::Eraser;
+            bool const eraser = a.tool == TouchTool::Eraser || (HasColor(a.tool) && a.strength == 0); // (that covers what is below, with nothing)
             if (!Colors(a) && !(eraser && !out.wishes.empty())) continue;
             TouchDrawn const drawn = Alone(a, place, stop);
             if (Stopped(stop)) return out;

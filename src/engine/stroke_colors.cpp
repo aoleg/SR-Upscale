@@ -626,29 +626,16 @@ StrokeColors::StrokeColors(const StrokeRule& rule, const float* light, int w, in
     Crew crew;
     const Field f{w, h, crew};
     const int count = static_cast<int>(wishes_.size());
-    for (StrokeWish& p : wishes_) p.strength = unit(p.strength), own_.push_back({p.a, p.b, p.strength, {}});
+    for (StrokeWish& p : wishes_) p.strength = unit(p.strength);
     goes_to_.assign(count, -1);
-    // What the later ones leave: of a stroke by all that they have painted, of an area by what is shown of them. solid: as they cover it.
-    Plane free(f.size(), 1.0f), beside(f.size(), 1.0f), solid(f.size(), 1.0f);
+    // What the later ones leave: of a stroke by all that they have painted, of an area by what is shown of them.
+    Plane free(f.size(), 1.0f), beside(f.size(), 1.0f);
     const auto all_of = [](const StrokeWish& p) { return p.painted ? p.painted : p.shape; };
-    const auto thin = [](const StrokeWish& p) { return p.filled && p.strength < 0.995f; };  // an area that others show through
     for (int k = count - 1; k >= 0; --k) {
         this->check();
         StrokeWish& wish = wishes_[k];
         if (!(wish.strength > 0)) continue;
         const Plane& over = wish.filled ? beside : free;
-        Plane below;  // of a thin area: what the earlier ones leave of what is shown
-        if (thin(wish)) {
-            below.assign(f.size(), 1.0f);
-            for (int j = 0; j < k; ++j) {
-                const StrokeWish& p = wishes_[j];
-                if (!(p.strength > 0)) continue;
-                f.each([&](size_t i) { below[i] *= 1 - unit(p.shape[i]); });
-                // One that would lie around a stroke would take its thing from it.
-                if (!p.filled && f.sum([&](size_t i) { return unit(p.shape[i]) * unit(wish.shape[i]); }) >= 0.5 * f.sum([&](size_t i) { return unit(p.shape[i]); }))
-                    below.assign(f.size(), 0.0f);
-            }
-        }
         Shown s;
         s.wish = k;
         s.shape = f.make<Stored>([&](size_t i) { return unit(wish.shape[i]) * over[i]; });
@@ -662,32 +649,27 @@ StrokeColors::StrokeColors(const StrokeRule& rule, const float* light, int w, in
         }
         if (wish.filled) {
             s.area = s.shape;
-            if (!below.empty()) f.each([&](size_t i) { s.shape[i] *= below[i]; });
             if (const double seen = f.sum([&](size_t i) { return s.shape[i]; }); shown && seen >= 4) {
                 const Plane in = f.narrowest(f.make([&](size_t i) { return s.shape[i]; }), 4);  // the edges may be a little off the thing's
                 if (f.sum([&](size_t i) { return in[i]; }) > 0.3 * seen) s.shape.assign(in.begin(), in.end());
-            } else if (!shown && all >= 4 && f.sum([&](size_t i) { return unit(wish.shape[i]) * solid[i]; }) >= 0.02 * all) {
-                // Later ones lie on all of it, but it shows through them.
+            } else if (!shown && all >= 4 && f.sum([&](size_t i) { return unit(wish.shape[i]) * beside[i]; }) >= 0.02 * all) {
+                // Of a very small one there is something left, but too little to be shown.
                 s.area = f.make<Stored>([&](size_t i) { return unit(wish.shape[i]); });
                 s.shape.assign(f.size(), 0.0f);
                 shown = s.under = true;
             }
         } else if (!shown && all >= 4) gone_.push_back(k);
-        if (!thin(wish))
-            f.each([&](size_t i) {
-                const float on = unit(wish.shape[i]);
-                free[i] *= 1 - unit(all_of(wish)[i]), beside[i] *= 1 - on, solid[i] *= 1 - on * wish.strength;
-            });
+        f.each([&](size_t i) { free[i] *= 1 - unit(all_of(wish)[i]), beside[i] *= 1 - unit(wish.shape[i]); });
         if (shown) shown_.push_back(std::move(s));
     }
-    // Of a stroke that a weak one was laid on, which the model is not shown, the color goes into that one's. From the lowest up.
+    // Of a stroke that is not shown: which one lies on it. From the lowest up.
     for (auto t = gone_.rbegin(); t != gone_.rend(); ++t) {
         const StrokeWish& low = wishes_[*t];
         const double all = f.sum([&](size_t i) { return unit(low.shape[i]); });
         int on = -1;
         double most = 0;
         for (int k = *t + 1; k < count && most < 0.5 * all; ++k) {
-            if (!(wishes_[k].strength > 0) || thin(wishes_[k])) continue;
+            if (!(wishes_[k].strength > 0)) continue;
             const float* const high = all_of(wishes_[k]);
             const double both = f.sum([&](size_t i) { return unit(low.shape[i]) * unit(high[i]); });
             if (both > most) most = both, on = k;
@@ -695,61 +677,16 @@ StrokeColors::StrokeColors(const StrokeRule& rule, const float* light, int w, in
         this->check();
         if (on < 0) continue;
         const StrokeWish& high = wishes_[on];
-        // By its own size: the later line may run beside it, below the same paint, and a scribble is long. A click has some 300 pixels.
-        if (all >= std::min(1200.0, 0.25 * f.sum([&](size_t i) { return unit(high.shape[i]); }))) {
-            lay_on(goes_to_[*t] = on, *t);
-            continue;
-        }
-        // A click under a long line: its color is not all of that thing's. It is laid below, where it was painted.
-        if (high.strength >= 0.995f) continue;
-        Shown s;
-        s.wish = *t;
-        s.area = f.make<Stored>([&](size_t i) { return unit(all_of(low)[i]); });
-        s.shape.assign(f.size(), 0.0f);
-        s.under = true;
-        shown_.push_back(std::move(s));
-        wishes_[*t].filled = true, wishes_[*t].shape = all_of(low);
+        // By its own size: the later line may run beside it, below the same paint, and a scribble is long. A click has some 300 pixels; under a long
+        // line its color was not all of that thing's.
+        if (all >= std::min(1200.0, 0.25 * f.sum([&](size_t i) { return unit(high.shape[i]); }))) goes_to_[*t] = on;
     }
     std::sort(shown_.begin(), shown_.end(), [](const Shown& p, const Shown& q) { return p.wish < q.wish; });
-    // The same where a weak stroke lies along a part of an earlier one, which stays: the model gives that part the weak one's color alone. So down
-    // to one of full strength. By the lines that are shown: what was painted runs over the edges of things.
-    for (const Shown& s : shown_) {
-        const StrokeWish& high = wishes_[s.wish];
-        if (high.filled || high.strength >= 0.995f) continue;
-        this->check();
-        const Own& own = own_[s.wish];
-        const double all = f.sum([&](size_t i) { return s.shape[i]; });
-        std::vector<int> areas;  // weak ones in between. They are laid whole, also below this one, unless a stroke has to show through them.
-        for (int j = s.wish; j-- > 0 && high.strength < 0.995f;) {
-            if (!(wishes_[j].strength > 0)) continue;
-            if (f.sum([&](size_t i) { return s.shape[i] * unit(wishes_[j].shape[i]); }) < 0.5 * all) continue;
-            const int seen = top_of(j);  // where another one was laid on it since, that is what is there
-            if (seen >= s.wish || std::any_of(own.below.begin(), own.below.end(), [&](const Below& b) { return b.wish == seen; })) continue;
-            if (std::find(gone_.begin(), gone_.end(), seen) != gone_.end()) continue;  // nothing is seen of it
-            if (wishes_[seen].filled) {
-                if (wishes_[seen].strength >= 0.995f) break;
-                areas.push_back(seen);
-                continue;
-            }
-            for (const int area : areas) lay_on(s.wish, area);
-            areas.clear();
-            lay_on(s.wish, seen);
-        }
-    }
 }
 
 int StrokeColors::top_of(int wish) const {
     while (goes_to_[wish] >= 0) wish = goes_to_[wish];
     return wish;
-}
-
-void StrokeColors::lay_on(int high, int low) {
-    Own &to = own_[high], &of = own_[low];
-    // Two of one color and strength are as one: the Eraser kept the app from joining them.
-    if (std::hypot(to.a - of.a, to.b - of.b) >= 3 || std::fabs(to.strength - of.strength) >= 0.02f) to.below.push_back({low, of.a, of.b, of.strength, wishes_[low].kept});
-    to.below.insert(to.below.end(), of.below.begin(), of.below.end());
-    StrokeWish& w = wishes_[high];
-    w.strength = to.with_below(w.a, w.b, [](const Below&) { return 1.0f; });
 }
 
 bool StrokeColors::needs_plain() const {
@@ -813,9 +750,9 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
     g.light.assign(light_, light_ + n);
     g.made = chroma_of(f, made);
 
-    // How much each has at a pixel, laid in their order (before: of a thin area, how much those before it have); and which pixels say what is
-    // missing to its color (without those that a later one covers, which are of another color in the answer).
-    std::vector<Plane> weight(count), counts(count), close(count), before(count);
+    // How much each covers of a pixel, laid in their order; and which pixels say what is missing to its color (without those that a later one covers,
+    // which are of another color in the answer).
+    std::vector<Plane> weight(count), counts(count), close(count);
     std::vector<bool> erased(count, false);  // the weight has what the Eraser took in it
     std::vector<size_t> strokes;
     for (size_t k = 0; k < count; ++k) {
@@ -972,10 +909,10 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
                 size_t from;  // of those shown: itself, or what was painted over it; count: none is
             };
             std::vector<Took> took;
-            const auto apart = [&](int j, size_t s) { return std::hypot(own_[j].a - own_[shown_[s].wish].a, own_[j].b - own_[shown_[s].wish].b); };
+            const auto apart = [&](int j, size_t s) { return std::hypot(wishes_[j].a - wishes_[shown_[s].wish].a, wishes_[j].b - wishes_[shown_[s].wish].b); };
             constexpr float kNear = 10, kFar = 20;  // about that color; another one, which the Eraser took nothing of
             for (int j = 0; j < static_cast<int>(wishes_.size()); ++j) {
-                if (!wishes_[j].kept || !(own_[j].strength > 0)) continue;
+                if (!wishes_[j].kept || !(wishes_[j].strength > 0)) continue;
                 if (std::none_of(p.with.begin(), p.with.end(), [&](size_t s) { return shown_[s].wish != j && apart(j, s) < kFar; })) continue;
                 const int seen = top_of(j);
                 took.push_back({j, static_cast<size_t>(std::find_if(shown_.begin(), shown_.end(), [&](const Shown& s) { return s.wish == seen; }) - shown_.begin())});
@@ -1089,10 +1026,20 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
                     for (const size_t s : p.with)
                         if (same(s, j)) f.each([&](size_t i) { tone[j][i] += share[s][i]; });
                 }
+            std::vector<Plane> open(count);  // where a later one of them of another strength lies on it, that one's counts alone
+            for (size_t x = 0; p.uneven && x < p.with.size(); ++x)
+                for (size_t y = x + 1; y < p.with.size(); ++y) {
+                    const size_t j = p.with[x], s = p.with[y];
+                    const StrokeWish &low = wishes_[shown_[j].wish], &on_it = wishes_[shown_[s].wish];
+                    if (std::fabs(low.strength - on_it.strength) < 0.02f) continue;
+                    if (open[j].empty()) open[j] = Plane(n, 1.0f);
+                    const float* const laid = on_it.painted ? on_it.painted : on_it.shape;
+                    f.each([&](size_t i) { open[j][i] *= 1 - unit(laid[i]); });
+                }
             const auto part_of = [&](size_t j, size_t i) {
                 if (!p.uneven) return area[j][i] * share[j][i];
-                const float t = (least[i] + 2) / (way[j][i] + 2), t2 = t * t;
-                return p.shades ? t2 * t2 * t2 * tone[j][i] : t2 * t2 * t2;
+                const float t = (least[i] + 2) / (way[j][i] + 2), t2 = t * t, part = p.shades ? t2 * t2 * t2 * tone[j][i] : t2 * t2 * t2;
+                return open[j].empty() ? part : part * open[j][i];
             };
             if (p.uneven) {
                 f.each([&](size_t i) {
@@ -1139,14 +1086,6 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
         }
     }
 
-    for (size_t k = 0; k < count; ++k) {
-        const StrokeWish& wish = wishes_[shown_[k].wish];
-        if (!wish.filled || wish.strength >= 0.995f || k == 0) continue;
-        Plane rest(n, 1.0f);
-        for (size_t j = 0; j < k; ++j) f.each([&](size_t i) { rest[i] *= 1 - std::min(weight[j][i], 1.0f); });
-        before[k] = f.make([&](size_t i) { return 1 - rest[i]; });
-    }
-
     // Of an area the answer says nothing where a later stroke's thing lies in it: it has that one's color there.
     std::vector<Plane> hidden(count);
     for (size_t k = 0; k < count; ++k)
@@ -1159,50 +1098,41 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
         if (!hidden[k].empty()) f.each([&](size_t i) { counts[k][i] *= 1 - hidden[k][i]; });
 
     // In their order, a filled area over what was there before. Strokes have parts that add up, also with an area between them that lies elsewhere:
-    // strokes_*: what of the layer is from strokes, and not under an area.
+    // strokes_*: what of the layer is from strokes, and not under an area. _w: how much color; _c: how much is covered, which takes the place of what
+    // is below whatever the strength is.
     float *la = layer, *lb = layer + n, *lw = layer + 2 * n;
-    Plane run_a(n, 0.0f), run_b(n, 0.0f), run_w(n, 0.0f), strokes_a(n, 0.0f), strokes_b(n, 0.0f), strokes_w(n, 0.0f);
+    Plane run_a(n, 0.0f), run_b(n, 0.0f), run_w(n, 0.0f), run_c(n, 0.0f), strokes_a(n, 0.0f), strokes_b(n, 0.0f), strokes_w(n, 0.0f), strokes_c(n, 0.0f);
     bool open = false;
     const auto lay = [&](bool filled) {
         if (!open) return;
         f.each([&](size_t i) {
-            const float w = std::min(run_w[i], 1.0f), k = run_w[i] > 1 ? 1 / run_w[i] : 1.0f, a = run_a[i] * k, b = run_b[i] * k;
-            run_a[i] = run_b[i] = run_w[i] = 0;
-            float &sa = strokes_a[i], &sb = strokes_b[i], &sw = strokes_w[i];
-            if (filled || !(sw > 0)) {
-                la[i] = la[i] * (1 - w) + a, lb[i] = lb[i] * (1 - w) + b, lw[i] = lw[i] * (1 - w) + w;
-                if (!filled) sa = a, sb = b, sw = w;
+            const float c = std::min(run_c[i], 1.0f), k = run_c[i] > 1 ? 1 / run_c[i] : 1.0f, a = run_a[i] * k, b = run_b[i] * k, w = run_w[i] < run_c[i] ? run_w[i] * k : c;
+            run_a[i] = run_b[i] = run_w[i] = run_c[i] = 0;
+            float &sa = strokes_a[i], &sb = strokes_b[i], &sw = strokes_w[i], &sc = strokes_c[i];
+            if (filled || !(sc > 0)) {
+                la[i] = la[i] * (1 - c) + a, lb[i] = lb[i] * (1 - c) + b, lw[i] = lw[i] * (1 - c) + w;
+                if (!filled) sa = a, sb = b, sw = w, sc = c;
                 return;
             }
-            if (!(w > 0)) return;
-            const float room = 1 - sw;  // what lies below makes room first, and then the earlier strokes
-            const float below = w < room ? (room - w) / room : 0.0f, keep = w > room ? (1 - w) / sw : 1.0f;
+            if (!(c > 0)) return;
+            const float room = 1 - sc;  // what lies below makes room first, and then the earlier strokes
+            const float below = c < room ? (room - c) / room : 0.0f, keep = c > room ? (1 - c) / sc : 1.0f;
             la[i] = sa * keep + (la[i] - sa) * below + a, lb[i] = sb * keep + (lb[i] - sb) * below + b, lw[i] = sw * keep + (lw[i] - sw) * below + w;
-            sa = sa * keep + a, sb = sb * keep + b, sw = std::min(sw * keep + w, 1.0f);
+            sa = sa * keep + a, sb = sb * keep + b, sw = std::min(sw * keep + w, 1.0f), sc = std::min(sc * keep + c, 1.0f);
         });
         open = false;
     };
     // m: how much of it is at a pixel; from: the pixels that say what is missing.
     const auto add = [&](size_t k, const Plane& m, const Plane& from) {
         const StrokeWish& wish = wishes_[shown_[k].wish];
-        const Own& alone = own_[shown_[k].wish];
         const float* const kept = erased[k] ? nullptr : wish.kept;
         const bool filled = !shown_[k].area.empty();
-        // Of what lies below it the Eraser may have taken something that it has not taken from this one: then its color is not the same everywhere.
-        const bool varies = std::any_of(alone.below.begin(), alone.below.end(), [](const Below& b) { return b.kept; });
-        const auto wanted = [&](size_t i, float& a, float& b) {  // its strength; and its color
-            a = wish.a, b = wish.b;
-            if (!varies) return wish.strength;
-            return alone.with_below(a, b, [&](const Below& p) { return p.kept ? unit(p.kept[i]) : 1.0f; });
-        };
         // What is missing to the color asked for, as a smooth field: beside the stroke finer, for the model follows more under it.
         Plane ea(n), eb(n);
         f.each([&](size_t i) {
             ea[i] = eb[i] = 0;
             if (!(from[i] > 0)) return;  // it does not count
-            float a, b;
-            wanted(i, a, b);
-            possible_color(g.light[i], a, b, ea[i], eb[i]);
+            possible_color(g.light[i], wish.a, wish.b, ea[i], eb[i]);
             ea[i] -= g.made.a[i], eb[i] -= g.made.b[i];
         });
         const auto spread = [&](const Plane& v, double sigma, Plane& a, Plane& b, Plane& s) {
@@ -1221,9 +1151,9 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
             spread(from, 6, fa, fb, fs);
         }
         f.each([&](size_t i) {
-            float a, b;
-            const float v = m[i] * wanted(i, a, b) * (kept ? unit(kept[i]) : 1.0f);
-            if (v <= 0) return;
+            float a = wish.a, b = wish.b;
+            const float c = m[i] * (kept ? unit(kept[i]) : 1.0f), v = c * wish.strength;
+            if (c <= 0) return;
             const float s = std::max(ws[i], 1e-4f);
             float ca = wa[i] / s, cb = wb[i] / s;
             if (!filled) {
@@ -1232,7 +1162,7 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
             }
             if (const float over = filled && !hidden[k].empty() ? hidden[k][i] : 0.0f; over > 0) ca += (a - g.made.a[i] - ca) * over, cb += (b - g.made.b[i] - cb) * over;
             possible_color(g.light[i], g.made.a[i] + ca, g.made.b[i] + cb, a, b);
-            run_a[i] += v * a, run_b[i] += v * b, run_w[i] += v;
+            run_a[i] += v * a, run_b[i] += v * b, run_w[i] += v, run_c[i] += c;
         });
         open = true;
     };
@@ -1241,17 +1171,13 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
         const Plane m = std::move(weight[k]), from = std::move(counts[k]);
         const bool filled = !shown_[k].area.empty();
         if (filled) lay(false);
-        if (const Plane& p = before[k]; p.empty() || f.sum([&](size_t i) { return from[i] * p[i]; }) < 4) add(k, m, from);
-        else {  // on the earlier ones the answer has their colors, and something else is missing than beside them
-            add(k, f.make([&](size_t i) { return m[i] * p[i]; }), f.make([&](size_t i) { return from[i] * p[i]; }));
-            add(k, f.make([&](size_t i) { return m[i] * (1 - p[i]); }), f.make([&](size_t i) { return from[i] * (1 - p[i]); }));
-        }
+        add(k, m, from);
         if (!filled) continue;
         lay(true);
         const float* const kept = wishes_[shown_[k].wish].kept;
         f.each([&](size_t i) {
             const float beside = 1 - unit(m[i]) * (kept ? unit(kept[i]) : 1.0f);
-            strokes_a[i] *= beside, strokes_b[i] *= beside, strokes_w[i] *= beside;
+            strokes_a[i] *= beside, strokes_b[i] *= beside, strokes_w[i] *= beside, strokes_c[i] *= beside;
         });
     }
     lay(false);

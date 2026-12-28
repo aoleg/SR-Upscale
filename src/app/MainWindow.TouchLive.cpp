@@ -535,6 +535,7 @@ namespace winrt::SRUpscale::implementation
                 TouchAction style = s.style;
                 if (style.tool == TouchTool::Eraser || style.tool == TouchTool::Redraw) // on nothing: how much it takes away (TouchLive.h), or its mask
                     style.tool = TouchTool::Brush, style.a = style.b = 0, style.strength = 100;
+                if (HasColor(style.tool)) style.strength = 100; // (LayStroke)
                 m_live.Begin(style);
                 s.place = place;
                 s.drawn = 0;
@@ -559,7 +560,8 @@ namespace winrt::SRUpscale::implementation
             if (changed.w <= 0 && !anew) return;
             PixelRect const part = anew ? PixelRect{} : changed;
             if (s.style.tool == TouchTool::Redraw || s.style.tool == TouchTool::Eraser) RepaintTouch(m_veil.Stroke(m_live.Now(), s.style.tool, part));
-            if (s.style.tool != TouchTool::Redraw) RepaintTouch(m_touchShow.Stroke(m_live.Now(), s.style.tool, part));
+            if (s.style.tool != TouchTool::Redraw)
+                RepaintTouch(m_touchShow.Stroke(m_live.Now(), s.style.tool, part, HasColor(s.style.tool) ? s.style.strength / 100.0f : 1.0f));
         }
         catch (std::bad_alloc const&)
         {

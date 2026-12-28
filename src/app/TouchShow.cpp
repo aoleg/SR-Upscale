@@ -5,6 +5,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <tuple>
 #include <utility>
 
 namespace srup_app
@@ -295,7 +296,7 @@ namespace srup_app
         return changed;
     }
 
-    TouchShow::Changed TouchShow::Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed)
+    TouchShow::Changed TouchShow::Stroke(TouchDrawn drawn, TouchTool tool, PixelRect const& changed, float strength)
     {
         // At another place (the view has moved) all of it is another, and what was drawn at the old one goes.
         bool const part = changed.w > 0 && changed.h > 0 && (m_stroke.Place() == drawn.Place() || m_stroke.Blocks().empty());
@@ -303,6 +304,7 @@ namespace srup_app
         if (!part) Join(all, AreaOf(drawn));
         m_stroke = std::move(drawn);
         m_tool = tool;
+        m_strength = strength;
         m_drawing = true;
         return all;
     }
@@ -311,7 +313,7 @@ namespace srup_app
     {
         if (!m_drawing) return m_strokes;
         TouchDrawn none;
-        m_finished.push_back({m_stroke, m_tool, m_strokes + 1}); // (nothing below fails)
+        m_finished.push_back({m_stroke, m_tool, m_strength, m_strokes + 1}); // (nothing below fails)
         m_stroke = std::move(none);
         m_drawing = false;
         return ++m_strokes;
@@ -374,7 +376,7 @@ namespace srup_app
         std::vector<Cell> cells;           // and what it was made with
         bool same = false;                 // the layers below and in the cells
         bool moved = false;                // the sliders of some cell are others
-        std::vector<std::pair<TouchDrawn const*, TouchTool>> strokes; // on top, the oldest first
+        std::vector<std::tuple<TouchDrawn const*, TouchTool, float>> strokes; // on top, the oldest first, each with its strength
 
         bool Nothing() const { return same && !moved && strokes.empty(); }
     };
@@ -393,8 +395,8 @@ namespace srup_app
         });
         h.moved = m_move && std::any_of(h.cells.begin(), h.cells.end(), [&](Cell const& c) { return !SamePosition(c.made->sliders, h.sliders); });
         for (Finished const& f : m_finished)
-            if (Touches(f.drawn, at, r)) h.strokes.emplace_back(&f.drawn, f.tool);
-        if (Touches(m_stroke, at, r)) h.strokes.emplace_back(&m_stroke, m_tool);
+            if (Touches(f.drawn, at, r)) h.strokes.emplace_back(&f.drawn, f.tool, f.strength);
+        if (Touches(m_stroke, at, r)) h.strokes.emplace_back(&m_stroke, m_tool, m_strength);
         return h;
     }
 
@@ -504,7 +506,7 @@ namespace srup_app
                 if ((made.sliders && !made.sliders->ready) || (here.sliders && !here.sliders->ready)) return {};
                 PixelRect const all = here.cells.size() == 1 ? r : c.Pixels();
                 auto const drawn = [&](PixelRect const& q) {
-                    return Touches(*here.below, at, q) || Touches(made.drawn, at, q) || std::any_of(here.strokes.begin(), here.strokes.end(), [&](auto const& s) { return Touches(*s.first, at, q); });
+                    return Touches(*here.below, at, q) || Touches(made.drawn, at, q) || std::any_of(here.strokes.begin(), here.strokes.end(), [&](auto const& s) { return Touches(*std::get<0>(s), at, q); });
                 };
                 CardMove const move{here.moved, made.sliders, here.sliders, made.laid};
                 if (!drawn(all)) parts.push_back({all, move});
@@ -583,8 +585,8 @@ namespace srup_app
             SampleTouch(*here.below, at, q, w.now);
             SampleTouch(c.made->drawn, at, q, w.was);
             OnlyNew(*c.made, at, q, w.was, w.now, w.stroke);
-            for (auto const& [drawn, tool] : here.strokes)
-                if (SampleTouch(*drawn, at, q, w.stroke)) LayStroke(w.now, w.stroke, tool);
+            for (auto const& [drawn, tool, strength] : here.strokes)
+                if (SampleTouch(*drawn, at, q, w.stroke)) LayStroke(w.now, w.stroke, tool, strength);
             SliderPositionPtr const& was = c.made->sliders;
             if (SamePosition(was, here.sliders))
             {
@@ -667,8 +669,8 @@ namespace srup_app
                 if (here.same) was = now;
                 else SampleCells(here.cells, at, band, was);
                 if (inside) OnlyNew(*here.cells[0].made, at, band, was, now, work.stroke);
-                for (auto const& [drawn, tool] : here.strokes)
-                    if (SampleTouch(*drawn, at, band, work.stroke)) LayStroke(now, work.stroke, tool);
+                for (auto const& [drawn, tool, strength] : here.strokes)
+                    if (SampleTouch(*drawn, at, band, work.stroke)) LayStroke(now, work.stroke, tool, strength);
                 if (Same(was.color, now.color) && Same(was.light, now.light)) continue;
 
                 leave(y);

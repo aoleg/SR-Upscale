@@ -33,9 +33,9 @@ struct StrokeWish {
 
 class StrokeColors {
 public:
-    // light: L* of the gray photo, w x h. A later wish lies over an earlier one, as thick as its strength; the model is shown one color at each
-    // place: of an area that is not of full strength that of the earlier ones below it. All pointers stay the caller's and must
-    // live as long. check: called on the calling thread now and then, here and in the functions; it may throw to end them.
+    // light: L* of the gray photo, w x h. A later wish covers an earlier one, whatever its strength: that is only how much of its color the result
+    // has, and the model is not told of it. One without any strength is none. All pointers stay the caller's and must live as long. check: called on the
+    // calling thread now and then, here and in the functions; it may throw to end them.
     StrokeColors(const StrokeRule& rule, const float* light, int w, int h, std::vector<StrokeWish> wishes, std::function<void()> check = {});
 
     StrokeColors(const StrokeColors&) = delete;
@@ -62,36 +62,14 @@ private:
         std::vector<float> painted;  // what later ones leave of StrokeWish::painted; empty: the shape
         bool under = false;          // filled: later ones lie on all of it, and it shows through them; the model is not shown it
     };
-    struct Below {  // of a wish: another one, whose color shows through it
-        int wish = 0;
-        float a = 0, b = 0, strength = 0;
-        const float* kept = nullptr;
-    };
-    struct Own {  // color and strength of a wish by itself (in wishes_ it has those of `below` in it), and what lies below it, the highest first
-        float a = 0, b = 0, strength = 0;
-        std::vector<Below> below;
-        // The strength of it and all below it; pa, pb: their color. of(one): how much of that one is there, 0..1.
-        template <typename F>
-        float with_below(float& pa, float& pb, F&& of) const {
-            float s = strength, sa = a * s, sb = b * s;
-            for (const Below& p : below) {
-                const float t = (1 - s) * p.strength * of(p);
-                sa += t * p.a, sb += t * p.b, s += t;
-            }
-            pa = sa / s, pb = sb / s;
-            return s;
-        }
-    };
     void check() const {
         if (check_) check_();
     }
-    void lay_on(int high, int low);  // what shows of `low` through `high` becomes part of that one's color
-    int top_of(int wish) const;      // the one that is seen where it was: itself, or what goes_to_ leads to
+    int top_of(int wish) const;  // the one that is seen where it was: itself, or what goes_to_ leads to
     StrokeRule rule_;
     const float* light_;
     int w_, h_;
     std::vector<StrokeWish> wishes_;
-    std::vector<Own> own_;  // of each
     std::vector<Shown> shown_;
     std::vector<int> gone_;     // strokes that later ones lie on: the model is not shown them
     std::vector<int> goes_to_;  // of each wish: the one that lies on it, of those in gone_; or -1

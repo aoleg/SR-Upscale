@@ -480,7 +480,7 @@ namespace srup_app
                     size_t const i = static_cast<size_t>(y) * w + x;
                     if (HasColor(a.tool))
                     {
-                        float const k = strength * c, rest = 1.0f - k;
+                        float const k = strength * c, rest = 1.0f - c; // it takes the place of what is there, also with less strength: nothing adds up
                         if (to.color.empty()) to.color.resize(n * 3);
                         float const old[3] = {was.color.empty() ? 0 : was.color[3 * i], was.color.empty() ? 0 : was.color[3 * i + 1],
                                               was.color.empty() ? 0 : was.color[3 * i + 2]};
