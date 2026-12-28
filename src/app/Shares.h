@@ -63,9 +63,15 @@ namespace srup_app
                 try
                 {
                     while (m_threads.size() < m_size) m_threads.emplace_back([this] { Wait(); });
+                }
+                catch (...) // fewer do as well
+                {
+                }
+                try
+                {
                     for (size_t k = 0; k < helpers && k < m_threads.size(); ++k) m_calls.push_back(of);
                 }
-                catch (...) // fewer do as well, or the caller alone
+                catch (...) // or the caller alone
                 {
                 }
             }

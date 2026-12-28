@@ -108,7 +108,11 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_renderer && m_renderer->Adjusts()) return; // the exact picture is still to come
         std::wstring const key = AdjustKey(slider);
-        if (key.empty()) return ForgetAdjust(); // (what there is of another kind of Sharpen, or of the job before)
+        if (key.empty())
+        {
+            if (m_patchesDue == 0 && m_partsToLay.empty() && m_afterStale.empty()) ForgetAdjust(); // of another kind of Sharpen, or of the job before; else it may still serve
+            return;
+        }
         if (key != m_adjust.key || slider != m_adjust.slider)
         {
             ForgetAdjust();
@@ -214,7 +218,8 @@ namespace winrt::SRUpscale::implementation
         bool const first = !m_renderer->Adjusts();
         if (first && (m_patchesDue != 0 || m_laying || !m_partsToLay.empty())) return; // the processor was faster
         double const now = ValueOf(m_adjust.slider, OptionsFor(m_current)), shown = m_adjustShown[size_t(m_adjust.slider)];
-        if (first && now == shown) return;
+        if (first && (now == shown || AdjustKey(m_adjust.slider) != m_adjust.key)) return;
+        if (m_adjust.slider == Adjusted::Sharpen && OptionsFor(m_current).sharpenMethod != SharpenMethod::Bilateral) return; // chosen while the picture is still on its way
         if (!m_renderer->Adjust(m_adjust.number, WeightsAt(m_adjust.slider, now), WeightsAt(m_adjust.slider, shown))) return;
         if (first) TouchNote("a slider of the options goes by the card");
         RequestRender();
