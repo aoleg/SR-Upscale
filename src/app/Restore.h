@@ -38,6 +38,7 @@ namespace srup_app
         double overlap = 0.25;
         // The tile plan as recorded, "upscale.tiling" or that of 16x's first pass, "" when absent (TilingOf).
         std::string tilingName;
+        bool evenTones = false;                  // "upscale.even_tones" (record 1.4): the tiles got the photo's broad brightness (UnevenTiles)
         std::string sourceName, sourceSha256;    // the original
         std::string modelName, modelFingerprint; // the checkpoint that made it
         std::string modelPrecision;              // "bf16", "int8-convrot"
@@ -72,6 +73,8 @@ namespace srup_app
     // with the 1024 grid; "Fitted to the picture" and "Fitted tiles only" are the same but for Flash with a picture that needs
     // more than one tile (`oneTile`: it does not).
     Tiling TilingOf(RecordSettings const& r, Tiling now, bool oneTile);
+    // Whether its tiles kept a brightness each of their own (4B in 0.4.1 and 0.4.2): made again, the picture has other pixels.
+    bool UnevenTiles(RecordSettings const& r, bool oneTile);
 
     // Lower-case hex SHA-256 of a file's bytes (Windows CNG), or "" when it cannot be read.
     std::string Sha256OfFile(std::wstring const& path);

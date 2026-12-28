@@ -256,6 +256,8 @@ namespace winrt::SRUpscale::implementation
             s.tiling = tiling;
         }
         if (r.hasOverlap) s.overlap = SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05);
+        bool const uneven = UnevenTiles(r, OneTile(r));
+        if (uneven) tilingNote += Str(L"MsgTilesUneven");
 
         // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
         VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;
@@ -339,9 +341,10 @@ namespace winrt::SRUpscale::implementation
         bool const sameStrokes = !touchNow || !touchNow->wishes || StrokesAs(r);
 
         // The dropped file is the result of these settings: the viewer shows it on the "after" side (when it is the
-        // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now.
+        // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now, or
+        // when its tiles were joined as they came: those made now would not go with the file's.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes ? JobKey(id) : std::wstring();
+            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven ? JobKey(id) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();

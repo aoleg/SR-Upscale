@@ -1276,6 +1276,7 @@ srup_status srup_job_create(const srup_image* image, const srup_job_settings* se
         *out = nullptr;
         srup_job_settings d = default_settings();
         if (settings->size <= offsetof(srup_job_settings, tiling)) d.tiling = SRUP_TILING_FITTED;  // a caller from before the choice
+        if (settings->size <= offsetof(srup_job_settings, own_tones)) d.own_tones = 1;
         const srup_job_settings s = read_struct(settings, d);
         validate_settings(s);
         auto j = std::make_unique<srup_job>();

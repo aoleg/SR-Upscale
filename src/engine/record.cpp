@@ -20,6 +20,7 @@
 #include "image_io.h"
 #include "image_write.h"
 #include "record_json.h"
+#include "ai_mark.h"
 #include "record_xmp.h"
 
 using Microsoft::WRL::ComPtr;
@@ -40,7 +41,8 @@ constexpr const char* kSoftwareName = "SR Upscale";
 // 1.1: "upscale.tiling" (a record without it is from the 1024 grid) and "model.variant"
 // 1.2: "vae.precision" ("fp16", "bf16"; a record without it is from the BF16 VAE)
 // 1.3: "upscale.adapter" (the tiles ran with it) and "upscale.hold_colors"; only where there is one
-constexpr int kMajor = 1, kMinor = 3;
+// 1.4: "upscale.even_tones" (tile_tones.h; without it every tile kept its own broad brightness)
+constexpr int kMajor = 1, kMinor = 4;
 // A longer record is not written, and not read from a file (a touch-up can have some megabytes); nor an XMP packet, or a JPEG's extension, that is
 // longer than the second one.
 constexpr uint64_t kMaxRecordBytes = 16u << 20, kMaxXmpBytes = 32u << 20;
@@ -285,7 +287,7 @@ void hr_ok(HRESULT hr, const char* what) {
     }
 }
 
-void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
+void write_png_file(const srup_png_write_options& o, const srup_record* rec, const std::string& source_type = {}) {
     if (rec) check_record_size(*rec);
     const std::filesystem::path target(o.path);
     const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
@@ -304,7 +306,8 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
         IWICImagingFactory* f = wic_factory();
         // source metadata first, then the record and Software
         std::vector<uint8_t> ins;
-        if (o.metadata_source) ins = metadata_chunks(o.metadata_source->meta, o.width, o.height);
+        if (o.metadata_source || !source_type.empty())
+            ins = metadata_chunks(o.metadata_source ? o.metadata_source->meta : SourceMetadata{}, o.width, o.height, source_type);
         if (rec) {
             const std::vector<uint8_t> r = record_chunks(*rec);
             ins.insert(ins.end(), r.begin(), r.end());
@@ -380,34 +383,41 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec) {
 // The record in the result's XMP packet (JPEG and WebP): merged into the source's packet, or a minimal packet. A JPEG
 // keeps its packet in one APP1 segment; when the merged packet does not fit, the source's padding goes, and when it
 // still does not fit, the record goes into segments of its own beside the source's packet (record_xmp.h), or beside a
-// minimal one when it is too long for a segment alone.
+// minimal one when it is too long for a segment alone. A packet without the source's still has the source type.
 void add_record_xmp(ResultMetadata& meta, const srup_record& r, bool jpeg) {
     if (!xml_can_carry(r.json) || !xml_can_carry(r.software))
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "the record holds a control character that XMP cannot carry");
     const size_t most = jpeg ? kJpegMaxXmpBytes : static_cast<size_t>(kMaxXmpBytes);
-    std::string x = xmp_with_record(meta.xmp, r.json, r.software);
+    std::string x = xmp_with_record(meta.xmp, r.json, r.software, meta.xmp_least);
     bool fits = x.size() <= most;
     const auto beside = [&](const std::string& source) {
         if (meta.xmp_extension.empty()) {
             meta.xmp_extension = xmp_extension_record(r.json);
             meta.xmp_extension_name = md5_name(meta.xmp_extension.data(), meta.xmp_extension.size());
         }
-        x = xmp_with_extension(source, r.software, meta.xmp_extension_name);
+        x = xmp_with_extension(source, r.software, meta.xmp_extension_name, meta.xmp_least);
         return x.size() <= most;
     };
     if (!fits && !meta.xmp.empty()) {
         const std::string tight = xmp_without_padding(meta.xmp);
-        x = xmp_with_record(tight, r.json, r.software);
+        x = xmp_with_record(tight, r.json, r.software, meta.xmp_least);
         fits = x.size() <= most || (jpeg && (beside(meta.xmp) || beside(tight)));
         if (!fits) {  // the record wins
             meta.xmp_extension.clear(), meta.xmp_extension_name.clear();
-            x = xmp_minimal_record(r.json, r.software);
+            x = xmp_with_record({}, r.json, r.software, meta.xmp_least);
             fits = x.size() <= most;
         }
     }
     if (!fits && jpeg) fits = beside({});
     if (!fits || meta.xmp_extension.size() > kMaxXmpBytes) throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the record is too large");
     meta.xmp = std::move(x);
+}
+
+// The same without a record: a JPEG's segment that the packet does not fit gets it without its padding, or the source type alone.
+void fit_xmp(ResultMetadata& meta) {
+    if (meta.xmp_least.empty() || meta.xmp.size() <= kJpegMaxXmpBytes) return;
+    meta.xmp = xmp_without_padding(meta.xmp);
+    if (meta.xmp.size() > kJpegMaxXmpBytes) meta.xmp = meta.xmp_least;
 }
 
 struct FileHandle {
@@ -710,6 +720,7 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
                  q(b.upscale_adapter_sha256) + "}";
         if (const ColorHold* h = J.held())
             j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) + "}";
+        if (J.evens_tones()) j += ", \"even_tones\": {\"sigma\": " + num(kToneSigma) + "}";
         j += "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +
@@ -790,9 +801,12 @@ srup_status srup_image_write(const srup_image_write_options* oin) {
         if (o.stride < static_cast<size_t>(o.width) * bytes_per_pixel)
             throw ApiError(SRUP_E_INVALID_ARGUMENT, "stride too small");
         const bool overwrite = (o.flags & SRUP_WRITE_OVERWRITE) != 0;
+        if (o.ai_use < SRUP_AI_USE_UNSAID || o.ai_use > SRUP_AI_USE_COMPOSITE) throw ApiError(SRUP_E_INVALID_ARGUMENT, "ai_use is out of range");
+        const srup_image* const photo = o.ai_use_source ? o.ai_use_source : o.metadata_source;
+        const std::string source_type = o.ai_use == SRUP_AI_USE_UNSAID ? std::string() : source_type_of(o.ai_use, !photo ? std::string() : photo->meta.xmp.empty() ? photo->meta.xmp_said : photo->meta.xmp);
         switch (o.file_type) {
             case SRUP_FILE_TYPE_PNG: {
-                // the same writer as srup_png_write, byte for byte
+                // the same writer as srup_png_write, byte for byte but for the source type
                 srup_png_write_options p;
                 srup_png_write_options_init(&p);
                 p.path = o.path;
@@ -804,7 +818,7 @@ srup_status srup_image_write(const srup_image_write_options* oin) {
                 p.record = o.record;
                 p.flags = o.flags;
                 p.metadata_source = o.metadata_source;
-                write_png_file(p, p.record);
+                write_png_file(p, p.record, source_type);
                 return SRUP_OK;
             }
             case SRUP_FILE_TYPE_JPEG:
@@ -821,8 +835,10 @@ srup_status srup_image_write(const srup_image_write_options* oin) {
                 if (o.record) check_record_size(*o.record);
                 ResultMetadata meta;
                 if (o.metadata_source) meta = result_metadata(o.metadata_source->meta, o.width, o.height);
+                add_source_type(meta, source_type);
                 if (o.record) add_record_xmp(meta, *o.record, o.file_type == SRUP_FILE_TYPE_JPEG);
-                const ResultMetadata* m = o.metadata_source || o.record ? &meta : nullptr;
+                else if (o.file_type == SRUP_FILE_TYPE_JPEG) fit_xmp(meta);
+                const ResultMetadata* m = o.metadata_source || o.record || !source_type.empty() ? &meta : nullptr;
                 const std::vector<uint8_t> bytes = o.file_type == SRUP_FILE_TYPE_JPEG ? encode_jpeg(px, quality, m)
                                                                                       : encode_webp_lossless(px, m);
                 write_file_via_temp(target, overwrite, bytes);

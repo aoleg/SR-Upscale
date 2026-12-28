@@ -22,11 +22,12 @@ models/
 *.sft
 *.gguf
 # except the built-in colour-restoration models (about 1 MiB each, ours), signals (1.8 MB each, ours) and the networks that find skin
-# (7 MB, MediaPipe's) and faces (0.2 MB, YuNet: THIRD_PARTY_NOTICES.md)
+# (7 MB, MediaPipe's), faces (0.2 MB, YuNet) and the sky (2 MB: THIRD_PARTY_NOTICES.md). Not the selection model (62 MB): cmake/fetch-selection.ps1
 !assets/color/*.safetensors
 !assets/signals/*.safetensors
 !assets/skin/*.safetensors
 !assets/faces/*.safetensors
+!assets/selection/sky-1.safetensors
 
 # Python reference environment and caches
 .venv/

@@ -20,6 +20,7 @@
 #include "PhotoEdits.h"
 #include "Report.h"
 #include "TwoPasses.h"
+#include "AiUse.h"
 
 #include "Pickers.h"
 #include "Progress.h"
@@ -223,6 +224,8 @@ namespace winrt::SRUpscale::implementation
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode)) + L"|v" + std::to_wstring(int(s.vaePrecision));
+        auto const& items = m_queue.Items();
+        if (video && std::any_of(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id && q.video.jobOwnTones; })) k += L"|own";
         if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) k += L"|taef1"; // Fast VAE: other pixels than the VAE's
         if (automatic)
         {
@@ -324,6 +327,7 @@ namespace winrt::SRUpscale::implementation
         js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
         js.overlap = s.overlap;
         js.tiling = item->kind == ItemKind::Video ? SRUP_TILING_AREA : JobTiling(s.tiling);
+        js.own_tones = item->kind == ItemKind::Video && item->video.jobOwnTones;
         std::shared_ptr<TileChooser const> const chooser = s.tiling == Tiling::Fitted && item->kind == ItemKind::Picture ? m_engine->Chooser() : nullptr;
         js.attention = JobAttention();
         int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
@@ -2090,6 +2094,15 @@ namespace winrt::SRUpscale::implementation
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
                                                 SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0));
+        // Its other metadata says what AI did to it. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
+        // black-and-white when it has no color of its own.
+        AiParts ai;
+        ai.faces = lies ? lies->FacesRebuilt() : 0;
+        ai.places = lies ? lies->PlacesDrawn() : 0;
+        ai.drawnAnew = redrawn;
+        ai.strokes = w.touchPicture && w.touchPicture->hints && !w.touchPicture->hints->Blocks().empty(); // (those that a look colored are not hints)
+        ai.onGrey = ai.strokes && (Painted(w) ? ColoredFromGrey(w, w.painted->info) : PaintedFromGrey(w)); // (which may have to measure the photo)
+        srup_ai_use const aiUse = AiUseOf(ai);
         std::string const name = ToUtf8(FileNameOf(item->path));
         int32_t const jpegQuality = Ctx().settings.jpegQuality;
         bool const greyAsGrey = Ctx().settings.saveGreyAsGreyscale && !(colorized && o.keepTint < 1) && (!Painted(w) || neutral) && // colours asked for are kept
@@ -2108,7 +2121,7 @@ namespace winrt::SRUpscale::implementation
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, int8_t knownBw, SkinWork skin) -> fire_and_forget {
+           PixelSize bucket, int8_t knownBw, SkinWork skin, srup_ai_use aiUse) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             // Out of memory here (a large result while other files are prepared) fails this file only: the window
@@ -2190,6 +2203,7 @@ namespace winrt::SRUpscale::implementation
                     pw.record = record;
                     pw.flags = saveAs ? SRUP_WRITE_OVERWRITE : 0;
                     pw.metadata_source = source.get(); // the source's metadata goes with the result (UI design 6)
+                    pw.ai_use = aiUse;
                     e = CaptureError(api, api.srup_image_write(&pw));
                 }
                 rgb.clear();
@@ -2224,7 +2238,7 @@ namespace winrt::SRUpscale::implementation
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw, SkinFor(id));
+          greyAsGrey, std::move(sidecars), saveAs, bucket, knownBw, SkinFor(id), aiUse);
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,

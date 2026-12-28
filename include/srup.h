@@ -57,6 +57,7 @@ extern "C" {
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
                                  a change that stays inside a mask (srup_job_keep_outside, srup_engine_draw_touched_photo);
+                                 what a result says of the part that AI had in it (srup_image_write_options.ai_use);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -365,6 +366,11 @@ typedef struct srup_job_settings {
     /* 1: creativity goes over a gentler range (API version 12), for a picture that srup_engine_draw_photo said it of: its
        detail was drawn already, and the presets would sharpen that. No effect at scale 1, or with a timestep. Default 0. */
     int32_t gentle;
+    /* The model gives every tile a broad brightness of its own, a few levels off the picture's, which shows in an even sky as steps
+       from tile to tile. 0: each tile gets the picture's before the tiles are joined (SRUP_TILING_AREA with two tiles or more, not Flash,
+       whose results have it already). 1: it keeps its own, as before API version 13, and as for a caller with an older, shorter struct;
+       to go on with a video that was begun so. The other tilings always keep them. Default 0. */
+    int32_t own_tones;
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
@@ -377,7 +383,8 @@ SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_setting
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
 /* One computed tile's pixels: the full tile (srup_tile_info.output), row 0 = tile top. SRUP_E_TILES_MISSING if the
-   tile is not computed. Any thread, also inside the tile callback. */
+   tile is not computed. As the model made it, without what srup_job_settings.own_tones 0 adds. Any thread, also inside the tile
+   callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);
 
@@ -1497,6 +1504,14 @@ typedef enum srup_file_type {
 
 #define SRUP_JPEG_QUALITY_DEFAULT 95
 
+/* What AI did to a picture, for other programs (API version 13): the IPTC's property DigitalSourceType in the result's XMP, namespace
+   "http://iptc.org/std/Iptc4xmpExt/2008-02-29/", with an address below http://cv.iptc.org/newscodes/digitalsourcetype/ as its value. */
+typedef enum srup_ai_use {
+    SRUP_AI_USE_UNSAID = 0,   /* nothing is written; what the source says is copied with its XMP, as before */
+    SRUP_AI_USE_ENHANCED = 1, /* algorithmicallyEnhanced: upscaled, repaired, colored; what it shows is what the source shows */
+    SRUP_AI_USE_COMPOSITE = 2 /* compositeWithTrainedAlgorithmicMedia: a part of it is a model's own drawing, as a rebuilt face */
+} srup_ai_use;
+
 typedef struct srup_image_write_options {
     uint32_t size;
     const wchar_t* path;      /* written as given; the extension is not checked against file_type */
@@ -1527,6 +1542,12 @@ typedef struct srup_image_write_options {
        not copied. */
     const srup_image* metadata_source;
     int32_t jpeg_quality; /* JPEG only: 1..100, Windows' encoder quality; 0 = SRUP_JPEG_QUALITY_DEFAULT */
+    /* With `ai_use` other than UNSAID the file has the property exactly once, in all three types, also without a metadata source or a record; a
+       JPEG has it in its first XMP packet. It takes the place of what the source's XMP says, but never makes less of it: a source that says
+       trainedAlgorithmicMedia or compositeSynthetic keeps that, and one that says compositeWithTrainedAlgorithmicMedia keeps it with ENHANCED. A
+       source's packet that is no whole XML is then left out. `ai_use_source`: the photo whose XMP is asked for that; NULL = metadata_source. */
+    const srup_image* ai_use_source;
+    srup_ai_use ai_use; /* default SRUP_AI_USE_UNSAID */
 } srup_image_write_options;
 SRUP_API void srup_image_write_options_init(srup_image_write_options* o);
 /* 8-bit sRGB pixels in the chosen file type. No colour profile is written: PNG is tagged sRGB as srup_png_write

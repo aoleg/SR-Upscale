@@ -192,6 +192,7 @@
     <ClInclude Include="ResultNames.h" />
     <ClInclude Include="Grey.h" />
     <ClInclude Include="TreatAs.h" />
+    <ClInclude Include="AiUse.h" />
     <ClInclude Include="TreeCopy.h" />
     <ClInclude Include="SendTo.h" />
     <ClInclude Include="SingleInstance.h" />
@@ -527,7 +528,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(SrupAdapter)" DestinationFolder="$(OutDir)adapters\" SkipUnchangedFiles="true" />
   </Target>
-  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each). Styles and the selection model are never shipped: they are downloads. -->
+  <!-- The signals (MainWindow.Paint.cpp, under 2 MB each). Styles are never shipped: they are downloads. -->
   <Target Name="SrupCopySignals" AfterTargets="Build">
     <ItemGroup>
       <SrupSignal Include="$(MSBuildThisFileDirectory)..\..\assets\signals\*.safetensors" />
@@ -541,6 +542,15 @@
   <!-- The network that finds faces (FaceFinder.h), 0.2 MB. -->
   <Target Name="SrupCopyFaceFinder" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\assets\faces\faces-1.safetensors" DestinationFolder="$(OutDir)faces\" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The networks that find the sky (2 MB, in the repository) and the object under a click or a stroke (SelectionModel.h, 62 MB: there only when
+       cmake\fetch-selection.ps1 has put it into build\selection). -->
+  <Target Name="SrupCopySelection" AfterTargets="Build">
+    <ItemGroup>
+      <SrupSelection Include="$(MSBuildThisFileDirectory)..\..\assets\selection\sky-1.safetensors" />
+      <SrupSelection Include="$(MSBuildThisFileDirectory)..\..\build\selection\selection-1.safetensors" Condition="Exists('$(MSBuildThisFileDirectory)..\..\build\selection\selection-1.safetensors')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SrupSelection)" DestinationFolder="$(OutDir)selection\" SkipUnchangedFiles="true" />
   </Target>
   <!-- Licence and notice files of the redistributed Windows App SDK and WebView2 files, named as THIRD_PARTY_NOTICES.md refers to them. -->
   <Target Name="SrupCopyLicences" AfterTargets="Build">

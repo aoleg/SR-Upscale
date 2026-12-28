@@ -64,7 +64,7 @@ void Job::keep_outside(std::shared_ptr<Job> before, std::vector<float> mask, int
     if (done() > 0 || outside_) throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_job_keep_outside: the job has tiles or was given another already");
     const Grid &a = grid_, &b = before->grid_;
     bool same = !before->outside_ && a.tiling == b.tiling && a.W == b.W && a.H == b.H && a.scale == b.scale && a.count() == b.count() && timestep() == before->timestep() &&
-                set_.attention == before->set_.attention && set_.exact_input == before->set_.exact_input && set_.seed == before->set_.seed &&
+                set_.own_tones == before->set_.own_tones && set_.attention == before->set_.attention && set_.exact_input == before->set_.exact_input && set_.seed == before->set_.seed &&
                 std::string(set_.upscale_adapter) == before->set_.upscale_adapter && signal_share == before->signal_share && signal_light == before->signal_light;
     for (int i = 0; same && i < a.count(); ++i) same = same_tile(a.tiles[i], b.tiles[i]);
     if (!same) throw ApiError(SRUP_E_MISMATCH, "srup_job_keep_outside: the other job has another plan or other settings");

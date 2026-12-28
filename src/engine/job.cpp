@@ -221,6 +221,7 @@ Job::Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s) : set_(s)
     padded_ = area ? pad_mirror(std::move(planar), H, W, grid_.padY, grid_.padX, grid_.Hp, grid_.Wp, kAreaOver / grid_.scale)
                    : pad_replicate(std::move(planar), H, W, grid_.Hp, grid_.Wp);
     tiles_.resize(grid_.count());
+    tones_.resize(grid_.count());
 }
 
 Rect Job::support(int i) const {
@@ -254,6 +255,60 @@ TilePixels Job::pixels(int i) const {
 bool Job::tiles_f16() const {
     std::lock_guard lk(binding_mutex);
     return binding.bound && binding.vae_precision == SRUP_VAE_FP16;
+}
+
+bool Job::evens_tones() const {
+    if (grid_.tiling != Tiling::Area || grid_.count() < 2 || set_.own_tones) return false;
+    std::lock_guard lk(binding_mutex);
+    return binding.bound && binding.transformer.variant != SRUP_VARIANT_FLASH;
+}
+
+std::vector<std::shared_ptr<const TileTones>> Job::tones(const std::vector<int>& which) const {
+    std::vector<std::shared_ptr<const TileTones>> out(grid_.count());
+    std::vector<int> fresh, mixed;
+    {
+        std::lock_guard lk(tones_m_);
+        for (const int i : which)
+            if (!(out[i] = tones_[i])) fresh.push_back(i);
+    }
+    if (fresh.empty()) return out;
+    // (Two threads may make the same one: it is the same.)
+    const bool f16 = tiles_f16();
+    std::vector<std::shared_ptr<ToneField>> made;
+    std::vector<TilePixels> px;
+    std::vector<std::pair<int, int>> rows;  // which of them, and the row of cells
+    for (const int i : fresh) {
+        px.push_back(pixels(i));
+        if (!px.back()) throw ApiError(SRUP_E_TILES_MISSING, "tile " + std::to_string(i) + " is not computed");
+        made.push_back(std::make_shared<ToneField>(grid_.output_rect(i)));
+        for (int y = 0; y < made.back()->h; ++y) rows.emplace_back(static_cast<int>(made.size()) - 1, y);
+        if (outside_ && touched(i)) mixed.push_back(i);
+    }
+    parallel_for(static_cast<int>(rows.size()), [&](int k) {
+        const auto [n, y] = rows[k];
+        const int i = fresh[n];
+        // (a tile that the mask leaves alone is the other job's, made of its picture)
+        const std::vector<float>& picture = touched(i) ? padded_ : outside_->before->padded_;
+        tone_difference(px[n].get(), f16, grid_.output_rect(i), picture.data(), static_cast<size_t>(grid_.Hp) * grid_.Wp, grid_.Wp, grid_.input_rect(i), grid_.scale, y,
+                        *made[n]);
+    });
+    parallel_for(static_cast<int>(fresh.size()), [&](int n) { tone_blur(*made[n]); });
+    std::vector<std::shared_ptr<const TileTones>> before;
+    if (!mixed.empty()) before = outside_->before->tones(mixed);
+    for (size_t n = 0; n < fresh.size(); ++n) {
+        const int i = fresh[n];
+        auto t = std::make_shared<TileTones>();
+        t->now = made[n];
+        if (outside_ && touched(i)) {
+            t->was = before[i]->now;
+            t->part = mask_part(grid_, grid_.output_rect(i), outside_->w, outside_->h);
+            t->mask = cut_mask(outside_->mask, t->part);
+        }
+        out[i] = std::move(t);
+    }
+    std::lock_guard lk(tones_m_);
+    for (const int i : fresh) tones_[i] = out[i];
+    return out;
 }
 
 void Job::tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const {
@@ -411,10 +466,11 @@ void Job::blend_wavelet(const Rect& r, bool partial, CancelFlag cancel, const Ro
     }
 }
 
-void Job::blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16, float* rgb) const {
+void Job::blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16,
+                     const std::vector<std::shared_ptr<const TileTones>>& tones, float* rgb) const {
     const Rect all{0, 0, grid_.outW, grid_.outH}, near_by = common(grown(r, kTextureReach), all);
     Planes sum(near_by);
-    std::vector<float> wanted(static_cast<size_t>(r.w) * r.h), energy;
+    std::vector<float> wanted(static_cast<size_t>(r.w) * r.h), energy, light;
     for (const int idx : tiles) {
         const Rect part = common(support(idx), near_by);
         if (!stored[idx] || part.w == 0 || part.h == 0) continue;
@@ -429,6 +485,16 @@ void Job::blend_seam(const Rect& r, const std::vector<int>& tiles, const std::ve
                 float* d = p.row(c, y);
                 for (int x = 0; x < p.at.w; ++x) d[x] = tile_value(s[x], f16);
             }
+        if (!tones.empty()) {
+            light.resize(p.at.w);
+            for (int y = p.at.y; y < p.at.y + p.at.h; ++y) {
+                tones[idx]->row(y - t.y, p.at.x - t.x, p.at.w, light.data());
+                for (int c = 0; c < 3; ++c) {
+                    float* d = p.row(c, y);
+                    for (int x = 0; x < p.at.w; ++x) d[x] = std::clamp(d[x] + light[x], 0.0f, 1.0f);
+                }
+            }
+        }
         for (int c = 0; c < 3; ++c)
             for (int y = part.y; y < part.y + part.h; ++y) {
                 const float hy = py.w[y - t.y];
@@ -480,6 +546,13 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
         for (const int i : covering) stored[i] = tiles_[i].get();
     }
     const bool f16 = tiles_f16();  // after the tiles: the job is bound before its first one is stored
+    std::vector<std::shared_ptr<const TileTones>> even;  // empty: the tiles as they are
+    if (!bicubic && evens_tones()) {
+        std::vector<int> there;
+        for (const int i : covering)
+            if (stored[i]) there.push_back(i);
+        even = tones(there);
+    }
     auto present = [&](int idx) { return bicubic ? (!partial || stored[idx] != nullptr) : stored[idx] != nullptr; };
     if (!partial) {
         const auto missing = std::count_if(covering.begin(), covering.end(), [&](int i) { return !present(i); });
@@ -511,6 +584,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
         const int w = r.w;
         std::vector<float> acc(3 * static_cast<size_t>(w), 0.0f), ws(w, 0.0f), first(3 * static_cast<size_t>(w));
         std::vector<uint8_t> any(w, 0), complete(w, 1);
+        std::vector<float> light;
         for (const int idx : here) {
             const Rect& t = g.output_rect(idx);
             const Profile &px = profiles_[weights_[idx].x], &py = profiles_[weights_[idx].y];
@@ -526,9 +600,11 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                 for (int x = xa; x < xb; ++x) complete[x - r.x] = 0;
                 continue;
             }
+            if (xb <= xa) continue;
             const size_t n = g.pixels(idx), row_off = static_cast<size_t>(ty) * t.w;
             const uint16_t* st = bicubic ? nullptr : stored[idx];
             const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
+            if (!even.empty()) light.resize(std::max(0, xb - xa)), even[idx]->row(ty, xa - t.x, xb - xa, light.data());
             for (int x = xa; x < xb; ++x) {
                 const int tx = x - t.x;
                 const float hx = px.w[tx];
@@ -536,6 +612,8 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                 const size_t e = row_off + tx;
                 float v[3];
                 for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
+                if (!even.empty())
+                    for (float& u : v) u = std::clamp(u + light[x - xa], 0.0f, 1.0f);
                 const int j = x - r.x;
                 if (!any[j]) {
                     any[j] = 1;
@@ -622,7 +700,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
         parallel_team(nt, [&](int k, auto& sync) {
             for (size_t i; (i = next.fetch_add(1)) < raised.size() && !cancel_requested(cancel);) {
                 raised[i].rgb.resize(static_cast<size_t>(3) * raised[i].at.w * raised[i].at.h);
-                blend_seam(raised[i].at, covering, stored, f16, raised[i].rgb.data());
+                blend_seam(raised[i].at, covering, stored, f16, even, raised[i].rgb.data());
             }
             if (!sync()) return;
             size_t b = 0;

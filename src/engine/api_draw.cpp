@@ -105,6 +105,7 @@ srup_status draw_once(srup_engine* e, const srup_adapter_info& i, const std::vec
     srup_job_settings_init(&s);
     s.scale = 1;
     s.timestep = timestep;
+    s.own_tones = 1;  // the light is held below
     std::memcpy(s.upscale_adapter, i.id, sizeof s.upscale_adapter);
     std::unique_ptr<srup_image, Close> image;
     std::unique_ptr<srup_job, Close> job;

@@ -289,6 +289,7 @@ namespace srup_app
             r.overlap = ov->number;
         }
         r.tilingName = StringOr(root.Path({"upscale", "tiling"}));
+        r.evenTones = root.Path({"upscale", "even_tones"}) != nullptr;
         if (JsonValue const* first = root.Path({"options", "first_pass", "tiling"}); first && first->type == JsonValue::Type::String)
             r.tilingName = StringOr(first);
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
@@ -414,6 +415,12 @@ namespace srup_app
         if (begins("whole")) return Tiling::Fitted;
         if (begins("fitted-area")) return (r.modelVariant == "Flash" && !oneTile) || now == Tiling::FittedTiles ? Tiling::FittedTiles : Tiling::Fitted;
         return begins("fitted") ? Tiling::Fitted896 : Tiling::Grid1024;
+    }
+
+    bool UnevenTiles(RecordSettings const& r, bool oneTile)
+    {
+        // (of 16x the second pass has many, whatever the first one had)
+        return !r.evenTones && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
     }
 
     std::string Sha256OfFile(std::wstring const& path)

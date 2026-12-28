@@ -69,15 +69,15 @@ echo Laying out RELEASE%OLD%...
 rem res\ mirrors the build output, without debug symbols, link by-products, settings files, logs, the licence files
 rem (the root ones are copied by build.cmd, the Windows App SDK ones go to licenses\) and empty folders. srupengine.dll
 rem is copied by the engine build as well and is left in place when this build has none.
-rem The folders of signals, styles, the selection model and color models also hold what the user downloaded: nothing is deleted
+rem The folders of signals, styles, selection models and color models also hold what the user downloaded: nothing is deleted
 rem there. What ships goes in by itself, below. (A signal that is retired one day has to be deleted here by its name.)
 robocopy "%OUT%" "%REL%\res" /S /PURGE /XF *.pdb *.lib *.exp *.ilk *.ini *.settings.txt *-log.txt LICENSE THIRD_PARTY_NOTICES.md srupengine.dll /XD licenses signals styles selection color skin adapters colorize /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 exit /b 1
 set "ASSETS=%APPDIR%..\..\assets"
 set "COLORS=faded-prints-1.safetensors"
-set "FOLDERS=color signals skin"
+set "FOLDERS=color signals skin selection"
 if defined OLD set "COLORS=*.safetensors"
-if defined OLD set "FOLDERS=color signals skin adapters colorize"
+if defined OLD set "FOLDERS=color signals skin selection adapters colorize"
 for %%f in (signal-modern-1 signal-vintage-2) do if exist "%REL%\res\signals\%%f.safetensors" del "%REL%\res\signals\%%f.safetensors"
 for %%d in (%FOLDERS%) do if exist "%ASSETS%\%%d\" (
     if "%%d"=="color" (
@@ -86,6 +86,13 @@ for %%d in (%FOLDERS%) do if exist "%ASSETS%\%%d\" (
         robocopy "%ASSETS%\%%d" "%REL%\res\%%d" *.safetensors /NFL /NDL /NJH /NJS /NP
     )
     if errorlevel 8 exit /b 1
+)
+rem The selection model is too large for the repository: build.cmd package fetches it into build\selection (cmake\fetch-selection.ps1).
+set "SELECTION=%APPDIR%..\..\build\selection\selection-1.safetensors"
+if exist "%SELECTION%" (
+    copy /y "%SELECTION%" "%REL%\res\selection\" >nul || exit /b 1
+) else if not exist "%REL%\res\selection\selection-1.safetensors" (
+    echo The selection model is not in build\selection, so RELEASE%OLD% has none: Fill offers to download it. build.cmd package adds it.
 )
 if exist "%OUT%\srupengine.dll" copy /y "%OUT%\srupengine.dll" "%REL%\res\" >nul || exit /b 1
 robocopy "%OUT%\licenses" "%REL%\licenses" /MIR /NFL /NDL /NJH /NJS /NP

@@ -340,6 +340,7 @@ namespace srup_video
             wo.copyStreams = copyStreams_;
             wo.append = append;
             wo.finalizeStandard = !append;
+            wo.note = desc_.spec.note;
             wo.encoderNameOverride = !desc_.encoderName.empty() ? desc_.encoderName : desc_.spec.encoderNameOverride;
             return wo;
         }
@@ -375,6 +376,7 @@ namespace srup_video
             put("copy_streams", copies);
             put("list_folder", Utf8(s.unfinishedListFolder));
             put("overwrite", s.overwrite ? "1" : "0");
+            put("note", s.note);
             put("output_size", std::to_string(p.width) + "x" + std::to_string(p.height));
             put("encoder_name", desc_.encoderName);
             put("identity", desc_.processorIdentity);
@@ -492,6 +494,7 @@ namespace srup_video
             d.spec.copyAudio = Get(r, "copy_audio") != "0";
             d.spec.unfinishedListFolder = Wide(Get(r, "list_folder"));
             d.spec.overwrite = Get(r, "overwrite") == "1";
+            d.spec.note = Get(r, "note");
             d.encoderName = Get(r, "encoder_name");
             d.spec.encoderNameOverride = d.encoderName;
             d.processorIdentity = Get(r, "identity");
@@ -600,6 +603,7 @@ namespace srup_video
             }
             if (pos.scan.pieceStarts.empty()) // nothing whole was written: start again
             {
+                if (!r.count("note") && desc_.processorIdentity.starts_with("F0 with ")) desc_.spec.note = kAiNote; // a job of an earlier version
                 s = StartFresh();
                 return s ? WriteRecord() : s; // the streams copied can be fewer than an older version wrote down
             }

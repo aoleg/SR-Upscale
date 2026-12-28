@@ -37,6 +37,7 @@ add_library(srup_engine STATIC
     flash_pipeline_kernels.cu
     image_io.cpp
     image_write.cpp
+    ai_mark.cpp
     upscaler.cpp
     upscale_kernels.cu
     w8a8.cpp
@@ -46,6 +47,7 @@ add_library(srup_engine STATIC
     tiling.cpp
     area_plan.cpp
     seam_texture.cpp
+    tile_tones.cpp
     wavelet.cpp
     api_memory.cpp
     api_query.cpp
