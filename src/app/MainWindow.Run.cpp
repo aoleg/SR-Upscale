@@ -2400,9 +2400,10 @@ namespace winrt::SRUpscale::implementation
         return post;
     }
 
-    PostOptions MainWindow::PostBeforeSkin(uint64_t id, bool wait)
+    PostOptions MainWindow::PostBeforeSkin(uint64_t id, bool wait, double const* contrast)
     {
         UpscaleOptions o = OptionsFor(id);
+        if (contrast) o.contrast = *contrast;
         if (auto made = m_work.find(id); made != m_work.end() && made->second.job) o.resize = made->second.options.resize; // Auto leaves Sharpen off
         PostOptions post = PostOptionsFrom(o);
         auto it = m_work.find(id);
@@ -2630,6 +2631,7 @@ namespace winrt::SRUpscale::implementation
         ShowRedrawn();
         AfterSettles();
         ShowLaid();
+        AdjustSettles();
     }
 
     // Whether the photo's saved file is its upscale as the settings are now, but perhaps for the touch-up: the viewer lays that over it. `saved`: the
@@ -2651,6 +2653,7 @@ namespace winrt::SRUpscale::implementation
         UpdateSkinNote();
         SyncAfterSource();
         UpscaleOptions const o = OptionsFor(m_current); // a video's still: none of the Stills group's operations
+        AdjustMadeWith(o);
         std::wstring signature, place, base, colors, operationsNow;
         bool whole = false, fromFile = false; // fromFile: what is on screen is the saved file, the same picture but for the touch-up
         ItemWork* work = nullptr;
@@ -3370,6 +3373,7 @@ namespace winrt::SRUpscale::implementation
         }
         GiveBack(std::move(part.patch));
         LayParts();
+        AdjustSettles();
     }
 
     // Operations changed (Fidelity, Color fix, Sharpen, Restore colors): reapplied at once to the tiles held, with no GPU pass;

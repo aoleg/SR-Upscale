@@ -624,7 +624,11 @@ namespace winrt::SRUpscale::implementation
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
         else if (slider == ToneHighlightsSlider() || slider == ToneShadowsSlider()) OnToneStrengthChanged();
-        else OnPostOptionsChanged();
+        else
+        {
+            OnPostOptionsChanged();
+            if (slider != KeepTintSlider()) AdjustMoves(slider == ContrastSlider() ? Adjusted::Contrast : slider == SharpenSlider() ? Adjusted::Sharpen : slider == GrainSlider() ? Adjusted::Grain : Adjusted::Fidelity);
+        }
     }
 
     // A value typed into the box beside a slider. The box itself clamps to its range; the value is then snapped to the
@@ -652,7 +656,11 @@ namespace winrt::SRUpscale::implementation
         });
         if (box == CreativityValueBox()) OnJobOptionsChanged();
         else if (box == ToneHighlightsValueBox() || box == ToneShadowsValueBox()) OnToneStrengthChanged();
-        else OnPostOptionsChanged();
+        else
+        {
+            OnPostOptionsChanged();
+            if (box != KeepTintValueBox()) AdjustMoves(box == ContrastValueBox() ? Adjusted::Contrast : box == SharpenValueBox() ? Adjusted::Sharpen : box == GrainValueBox() ? Adjusted::Grain : Adjusted::Fidelity);
+        }
     }
 
     // ---- the dividers beside the viewer: of the options pane and of the Touch-up panel ------------------------------

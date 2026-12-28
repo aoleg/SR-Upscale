@@ -765,7 +765,7 @@ namespace winrt::SRUpscale::implementation
         winrt::hstring ColoringErrorText(srup_app::EngineError const& e) const;
         bool ColorReady(uint64_t id, ItemWork const& w);
         srup_app::PostOptions PostFor(uint64_t id, bool wait = false); // wait: an estimate still missing is made now, but for Skin tones (SkinFor)
-        srup_app::PostOptions PostBeforeSkin(uint64_t id, bool wait);
+        srup_app::PostOptions PostBeforeSkin(uint64_t id, bool wait, double const* contrast = nullptr); // `contrast`: in place of the one that is set
         // The options for one file: the settings', or for a video only what its job applies (VideoFrameOptions). A file whose job
         // is greyed keeps its colorizer (AdapterFor).
         srup_app::UpscaleOptions OptionsFor(uint64_t id);
@@ -1148,6 +1148,34 @@ namespace winrt::SRUpscale::implementation
 
         // Touch-up in the viewer (MainWindow.TouchLive.cpp).
         void SetupTouchView();
+        // Sliders of the options pane by the graphics card (MainWindow.Adjust.cpp).
+        void SetupAdjust();
+        std::wstring AdjustKey(srup_app::Adjusted slider);
+        std::vector<srup_app::PostOptions> AdjustPosts(srup_app::Adjusted slider);
+        void PrepareAdjust(srup_app::Adjusted slider);
+        void ForgetAdjust();
+        void OrderAdjust();
+        void AdjustMade(srup_app::ViewRenderer::AdjustPlace const& of, std::vector<std::vector<uint32_t>> const& made);
+        void AdjustMoves(srup_app::Adjusted slider);
+        void ShowAdjust();
+        void AdjustMadeWith(srup_app::UpscaleOptions const& o);
+        void AdjustSettles();
+        struct
+        {
+            srup_app::Adjusted slider = srup_app::Adjusted::None;
+            std::wstring key;
+            uint64_t number = 0; // of its pictures
+            std::vector<srup_app::PostOptions> posts;
+            std::shared_ptr<srup_app::EngineJob const> job;
+            std::set<uint64_t> asked;
+            double pixels = 0;
+            bool refused = false, moved = false;
+        } m_adjust;
+        std::array<double, 5> m_adjustShown{}; // where they were when the "after" side was made
+        std::shared_ptr<std::atomic<uint64_t>> m_adjustNewest = std::make_shared<std::atomic<uint64_t>>(0);
+        std::unique_ptr<srup_app::SerialWorker> m_adjustWorker;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_adjustTimer{nullptr}, m_adjustHover{nullptr};
+        srup_app::Adjusted m_adjustOver = srup_app::Adjusted::None;
         bool PaintTouch(srup_app::ViewLayer layer, srup_app::ImagePyramid const& picture, srup_app::SourceRect const& fills, int level, srup_app::PixelRect const& at,
                         uint8_t* to, size_t stride, bool masks = true, bool quick = false) const;
         srup_app::TouchShow::UnderAt UnderTouch() const;
