@@ -61,11 +61,13 @@ namespace srup_app
         SliderPositionPtr was, now;
         bool laid = false;
         bool never = false; // the sliders are not for these pixels (Original)
+        bool bare = false;  // there are no strokes at these pixels, and one position is good for all of them
     };
     struct CardPart
     {
         PixelRect at;
         CardMove move;
+        bool strokes = false; // there are some: for the processor
     };
 
     // The pictures in the viewer, the lowest first (ViewRenderer): the photo, what the "after" side shows where no tile is there, and the tiles.

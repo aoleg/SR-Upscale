@@ -234,6 +234,8 @@ namespace srup_app
             CardMove move;
             std::vector<CardPart> parts;
             bool done = false; // it is there, by the card
+            bool rest = false; // a part of one that is, with strokes: by the processor
+            bool Strokes() const { return std::any_of(parts.begin(), parts.end(), [](CardPart const& c) { return c.strokes; }); }
             size_t Count() const { return size_t(at.w) * size_t(at.h); }
         };
         // Of the tiles [tx0, tx1] x [ty0, ty1] of a level what is not there as it is to be shown; `seen`: what of the level is in view.

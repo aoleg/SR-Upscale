@@ -481,7 +481,7 @@ namespace srup_app
                 if (!SamePosition(c.made->sliders, made.sliders) || c.made->laid != made.laid || Touches(c.made->drawn, at, r)) return {};
             auto const ready = [](SliderPositionPtr const& p) { return !p || p->ready; };
             if (!ready(made.sliders) || !ready(here.sliders)) return {};
-            return {here.moved, made.sliders, here.sliders, made.laid};
+            return {here.moved, made.sliders, here.sliders, made.laid, false, true};
         }
         catch (std::bad_alloc const&)
         {
@@ -495,14 +495,34 @@ namespace srup_app
         try
         {
             Here const here = At(layer, at, r);
-            if (!m_move || !here.strokes.empty() || Touches(*here.below, at, r)) return {};
+            if (!m_move) return {};
             std::vector<CardPart> parts;
             std::vector<SliderPosition const*> positions; // the card has room for a few
             for (Cell const& c : here.cells)
             {
                 TouchMade const& made = *c.made;
-                if (Touches(made.drawn, at, r) || (made.sliders && !made.sliders->ready) || (here.sliders && !here.sliders->ready)) return {};
-                parts.push_back({c.Pixels(), {here.moved, made.sliders, here.sliders, made.laid}});
+                if ((made.sliders && !made.sliders->ready) || (here.sliders && !here.sliders->ready)) return {};
+                PixelRect const all = here.cells.size() == 1 ? r : c.Pixels();
+                auto const drawn = [&](PixelRect const& q) {
+                    return Touches(*here.below, at, q) || Touches(made.drawn, at, q) || std::any_of(here.strokes.begin(), here.strokes.end(), [&](auto const& s) { return Touches(*s.first, at, q); });
+                };
+                CardMove const move{here.moved, made.sliders, here.sliders, made.laid};
+                if (!drawn(all)) parts.push_back({all, move});
+                else
+                {
+                    // In squares, those side by side as one: strokes seldom lie on much of a tile.
+                    constexpr int32_t kSquare = 64;
+                    for (int32_t y = 0; y < all.h; y += kSquare)
+                        for (int32_t x = 0, from = 0; x < all.w; x += kSquare)
+                        {
+                            auto const square = [&](int32_t s) { return PixelRect{all.x + s, all.y + y, std::min(kSquare, all.w - s), std::min(kSquare, all.h - y)}; };
+                            bool const strokes = drawn(square(x));
+                            if (x + kSquare < all.w && drawn(square(x + kSquare)) == strokes) continue;
+                            PixelRect const run{all.x + from, all.y + y, std::min(x + kSquare, all.w) - from, std::min(kSquare, all.h - y)};
+                            parts.push_back({run, move, strokes});
+                            from = x + kSquare;
+                        }
+                }
                 if (std::find(positions.begin(), positions.end(), made.sliders.get()) == positions.end()) positions.push_back(made.sliders.get());
             }
             if (positions.size() > 4) return {};

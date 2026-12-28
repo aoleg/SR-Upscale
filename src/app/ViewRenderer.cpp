@@ -714,7 +714,7 @@ namespace srup_app
             Tile const& tile = *Awaits(l);
             Piece p;
             p.src = l.part->src.get(), p.region = l.part->region, p.key = l.key, p.tile = l.tile, p.at = l.part->at;
-            if (!Asked(p) || (p.move.was && !tile.plain)) return;
+            if (!Asked(p) || p.Strokes() || (p.move.was && !tile.plain)) return;
             pieces.push_back(std::move(p));
         }
         if (pieces.empty()) return;
@@ -773,7 +773,7 @@ namespace srup_app
             auto const waits = [&](Piece& p) {
                 if (!BeingLaid(p.key, p.at)) return false;
                 auto const tile = m_tiles.find(p.key);
-                bool const copy = m_onCard && m_moving && tile != m_tiles.end() && tile->second.own && Asked(p);
+                bool const copy = m_onCard && m_moving && tile != m_tiles.end() && tile->second.own && Asked(p) && !p.Strokes();
                 return !copy && (m_moving || !p.missing);
             };
             std::vector<Piece> rest;
@@ -837,6 +837,11 @@ namespace srup_app
             ++m_stats.uploads;
             D2D1_RECT_U const to = D2D1::RectU(UINT32(p.at.x - p.tile.x), UINT32(p.at.y - p.tile.y), UINT32(p.at.x - p.tile.x + p.at.w), UINT32(p.at.y - p.tile.y + p.at.h));
             auto const it = m_tiles.find(p.key);
+            if (p.rest)
+            {
+                if (it != m_tiles.end() && it->second.bitmap) it->second.bitmap->CopyFromMemory(&to, px, stride);
+                continue;
+            }
             if (it != m_tiles.end() && it->second.bitmap)
             {
                 Tile& tile = it->second;
@@ -1047,6 +1052,16 @@ namespace srup_app
         if (some.empty()) return;
         if (!plain.empty()) MakePlain(plain);
         DrawOnCard(some);
+        std::vector<Piece> rest; // under strokes
+        for (Piece const* const p : some)
+            for (CardPart const& part : p->parts)
+                if (PixelRect const at = Both(part.at, p->at); p->done && part.strokes && at.w > 0)
+                {
+                    Piece one;
+                    one.src = p->src, one.region = p->region, one.key = p->key, one.tile = p->tile, one.at = at, one.rest = true;
+                    rest.push_back(std::move(one));
+                }
+        pieces.insert(pieces.end(), std::make_move_iterator(rest.begin()), std::make_move_iterator(rest.end()));
         m_stats.paintMs += Now() - t0;
     }
 
@@ -1058,8 +1073,13 @@ namespace srup_app
         p.parts.clear();
         if (p.move.can || p.move.never || !m_way.parts) return p.move.can;
         p.parts = m_way.parts(layer, *p.src, p.region, LevelOf(p.key), p.at);
+        bool any = false;
         for (CardPart const& part : p.parts)
-            if (!p.move.can || part.move.was) p.move = part.move; // (`can` is the same in all)
+        {
+            if (part.strokes) continue;
+            if (!any || part.move.was) p.move = part.move; // (`can` is the same in all)
+            any = true;
+        }
         return p.move.can;
     }
 
@@ -1075,7 +1095,7 @@ namespace srup_app
                 return at.w <= 0 || m_pass->Draw(move, on, uint32_t(p->tile.w), uint32_t(p->tile.h), tile.own, tile.plain && move.was ? &tile.plain : nullptr, tile.shown, part);
             };
             bool const drawn = p->parts.empty() ? draw(p->move, p->at)
-                                                : std::all_of(p->parts.begin(), p->parts.end(), [&](CardPart const& c) { return draw(c.move, Both(c.at, p->at)); });
+                                                : std::all_of(p->parts.begin(), p->parts.end(), [&](CardPart const& c) { return c.strokes || draw(c.move, Both(c.at, p->at)); });
             if (!drawn)
             {
                 m_passFailed = true;
@@ -1083,8 +1103,10 @@ namespace srup_app
             }
             p->done = tile.byCard = true;
             if (m_moving) Done(tile, p->at);
-            m_stats.painted += p->Count();
-            m_stats.onCard += p->Count();
+            size_t pixels = p->Count();
+            for (CardPart const& c : p->parts)
+                if (PixelRect const at = Both(c.at, p->at); c.strokes && at.w > 0) pixels -= size_t(at.w) * size_t(at.h);
+            m_stats.painted += pixels, m_stats.onCard += pixels;
         }
         m_pass->Done();
         return !m_passFailed;
