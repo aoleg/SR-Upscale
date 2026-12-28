@@ -1,5 +1,6 @@
 #include "Redraw.h"
 #include "SmallFaces.h"
+#include "Team.h"
 
 #include "Buckets.h" // PillowResize
 
@@ -63,6 +64,258 @@ namespace srup_app
         if (grid(w, h, settings.scale, settings.overlap, settings.tiling, &g) != SRUP_OK || g.tile_count <= 1) return; // what is wrong, the job says
         settings.tiling = SRUP_TILING_FITTED;
         settings.overlap = std::max(settings.overlap, kRedrawOverlap);
+    }
+
+    // ---- from several tiles to one picture -------------------------------------------------------------------------
+
+    namespace
+    {
+        using Plane = std::vector<float>; // w * h
+
+        // A Gauss filter; beyond the edge the last pixel goes on.
+        Plane Blurred(Plane const& from, int32_t w, int32_t h, double sigma)
+        {
+            int32_t const reach = int32_t(std::ceil(3 * sigma));
+            std::vector<float> k;
+            double sum = 0;
+            for (int32_t i = 0; i <= reach; ++i) sum += (i ? 2 : 1) * std::exp(-0.5 * i * i / (sigma * sigma));
+            for (int32_t i = 0; i <= reach; ++i) k.push_back(float(std::exp(-0.5 * i * i / (sigma * sigma)) / sum));
+            Plane across(from.size()), out(from.size());
+            // Several threads take longer to begin than a small plane does.
+            auto const rows = [&](auto const& fn) { from.size() < size_t(1) << 20 ? fn(0, h) : ParallelFor(h, fn); };
+            rows([&](int32_t y0, int32_t y1) {
+                std::vector<float> line(size_t(w) + 2 * reach);
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float const* const s = from.data() + size_t(y) * w;
+                    std::fill_n(line.begin(), reach, s[0]);
+                    std::copy_n(s, w, line.begin() + reach);
+                    std::fill_n(line.begin() + reach + w, reach, s[w - 1]);
+                    float const* const m = line.data() + reach;
+                    float* const d = across.data() + size_t(y) * w;
+                    for (int32_t x = 0; x < w; ++x) d[x] = k[0] * m[x];
+                    for (int32_t i = 1; i <= reach; ++i)
+                        for (int32_t x = 0; x < w; ++x) d[x] += k[size_t(i)] * (m[x - i] + m[x + i]);
+                }
+            });
+            rows([&](int32_t y0, int32_t y1) {
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    float* const d = out.data() + size_t(y) * w;
+                    for (int32_t i = 0; i <= reach; ++i)
+                    {
+                        float const *const a = across.data() + size_t(std::max(y - i, 0)) * w, *const b = across.data() + size_t(std::min(y + i, h - 1)) * w;
+                        float const v = i ? k[size_t(i)] : k[0] / 2;
+                        for (int32_t x = 0; x < w; ++x) d[x] += v * (a[x] + b[x]);
+                    }
+                }
+            });
+            return out;
+        }
+
+        struct Part // columns x0..x1 of a picture: its channels, and its light last
+        {
+            int32_t w, h;
+            Plane c[4];
+            Part(FloatImage const& image, int32_t x0, int32_t x1) : w(x1 - x0), h(image.h)
+            {
+                for (Plane& p : c) p.resize(size_t(w) * h);
+                for (int32_t y = 0; y < h; ++y)
+                {
+                    float const* s = image.Row(y) + size_t(x0) * 3;
+                    size_t const at = size_t(y) * w;
+                    for (int32_t x = 0; x < w; ++x, s += 3)
+                    {
+                        for (int i = 0; i < 3; ++i) c[i][at + x] = s[i];
+                        c[3][at + x] = 0.299f * s[0] + 0.587f * s[1] + 0.114f * s[2];
+                    }
+                }
+            }
+        };
+
+        // Two kinds of fine detail, between a blur and a wider one, in units
+        constexpr double kFineBands[][2] = {{0, 1.5}, {1.5, 4}};
+        constexpr double kStrengthAround = 6;      // the strength is told from so far around a pixel (sigma), in units
+        constexpr double kJoinWidth = 3;           // of the way from one to the other, in units, where they are alike; ...
+        constexpr double kAlike = 0.15, kNotAlike = 0.45; // ... it grows between these (the logarithm of how much stronger the detail of one is)
+        constexpr float kLeastGain = 0.6f, kMostGain = 1.7f;
+        constexpr float kLeastStrength = 0.3f / (255 * 255); // squared: an empty wall is not to become grain
+
+        Plane Band(Plane const& p, int32_t w, int32_t h, double from, double to)
+        {
+            Plane out = Blurred(p, w, h, to);
+            if (from > 0)
+            {
+                Plane const fine = Blurred(p, w, h, from);
+                for (size_t i = 0; i < out.size(); ++i) out[i] = fine[i] - out[i];
+            }
+            else
+                for (size_t i = 0; i < out.size(); ++i) out[i] = p[i] - out[i];
+            return out;
+        }
+        // How strong the detail of a band is around each pixel
+        Plane Strength(Plane const& light, int32_t w, int32_t h, double const (&band)[2], double unit)
+        {
+            Plane d = Band(light, w, h, band[0] * unit, band[1] * unit);
+            for (float& v : d) v *= v;
+            d = Blurred(d, w, h, kStrengthAround * unit);
+            for (float& v : d) v = std::sqrt(v + kLeastStrength);
+            return d;
+        }
+
+        // Where to go from one to the other, for each row of the overlap: the way down it that costs least. `cost`: n * h.
+        std::vector<int32_t> LeastWay(Plane cost, int32_t n, int32_t h)
+        {
+            int32_t const border = std::max(2, n / 8); // the pixels at the edge of a tile are the worst it has
+            for (int32_t y = 0; y < h; ++y)
+                for (int32_t x = 0; x < n; ++x)
+                    if (x < border || x >= n - border) cost[size_t(y) * n + x] = 1e6f;
+            std::vector<int8_t> from(cost.size());
+            Plane sum = cost;
+            for (int32_t y = 1; y < h; ++y)
+                for (int32_t x = 0; x < n; ++x)
+                {
+                    float const* const above = sum.data() + size_t(y - 1) * n;
+                    float const own = cost[size_t(y) * n + x], aside = 0.4f * own; // a slanting step is longer
+                    float best = above[x];
+                    int8_t by = 0;
+                    if (x > 0 && above[x - 1] + aside < best) best = above[x - 1] + aside, by = -1;
+                    if (x + 1 < n && above[x + 1] + aside < best) best = above[x + 1] + aside, by = 1;
+                    sum[size_t(y) * n + x] += best;
+                    from[size_t(y) * n + x] = by;
+                }
+            std::vector<int32_t> way(static_cast<size_t>(h));
+            auto const last = sum.end() - n;
+            way.back() = int32_t(std::min_element(last, sum.end()) - last);
+            for (int32_t y = h - 1; y > 0; --y) way[size_t(y - 1)] = way[size_t(y)] + from[size_t(y) * n + way[size_t(y)]];
+            return way;
+        }
+    }
+
+    FloatImage Turned(FloatImage const& image)
+    {
+        FloatImage out;
+        out.w = image.h, out.h = image.w;
+        out.px.resize(image.px.size());
+        for (int32_t y = 0; y < out.h; ++y)
+        {
+            float* d = out.Row(y);
+            for (int32_t x = 0; x < out.w; ++x, d += 3) std::copy_n(image.Row(x) + size_t(y) * 3, 3, d);
+        }
+        return out;
+    }
+
+    void TakeTones(FloatImage& image, FloatImage const& from, double sigma)
+    {
+        Part const a(image, 0, image.w), b(from, 0, image.w);
+        Team(3).Run(3, [&](size_t i) {
+            Plane d = b.c[i];
+            for (size_t k = 0; k < d.size(); ++k) d[k] -= a.c[i][k];
+            d = Blurred(d, image.w, image.h, sigma);
+            for (size_t k = 0; k < d.size(); ++k) image.px[k * 3 + i] = std::clamp(image.px[k * 3 + i] + d[k], 0.0f, 1.0f);
+        });
+    }
+
+    FloatImage JoinTiles(FloatImage const& left, FloatImage const& right, int32_t overlap, double unit)
+    {
+        int32_t const h = left.h, n = overlap, before = left.w - n;
+        // What changes, and what the filters read around it
+        int32_t const reach = int32_t(std::ceil(3 * (kStrengthAround + kFineBands[1][0] + kFineBands[1][1]) * unit)) + 3;
+        int32_t const l = std::min(before, reach), r = std::min(right.w - n, reach), w = l + n + r;
+        Part const a(left, before - l, left.w), b(right, 0, n + r); // a: columns 0..l+n of the part, b: from l on
+        Plane strength[2][2];
+        Team team(4); // each plane is done by one thread; to begin new ones for its rows takes longer than the rows
+        team.Run(4, [&](size_t i) {
+            strength[i / 2][i % 2] = Strength((i % 2 ? b : a).c[3], (i % 2 ? b : a).w, h, kFineBands[i / 2], unit);
+        });
+
+        // The difference without the broad tones, and that of the finest detail's strength
+        Plane cost(size_t(n) * h), change[3];
+        team.Run(3, [&](size_t i) {
+            Plane d(cost.size());
+            for (int32_t y = 0; y < h; ++y)
+                for (int32_t x = 0; x < n; ++x) d[size_t(y) * n + x] = a.c[i][size_t(y) * a.w + l + x] - b.c[i][size_t(y) * b.w + x];
+            change[i] = Band(d, n, h, 0, kJoinTones * unit);
+        });
+        for (size_t i = 0; i < cost.size(); ++i) cost[i] = (std::fabs(change[0][i]) + std::fabs(change[1][i]) + std::fabs(change[2][i])) * (255.0f / 3);
+        cost = Blurred(cost, n, h, unit);
+        Plane unlike(cost.size());
+        for (int32_t y = 0; y < h; ++y)
+            for (int32_t x = 0; x < n; ++x)
+            {
+                auto const times = [&](int k) { return std::fabs(std::log(strength[k][0][size_t(y) * a.w + l + x] / strength[k][1][size_t(y) * b.w + x])); };
+                float const fine = times(0);
+                cost[size_t(y) * n + x] += 0.15f + 8 * fine;
+                unlike[size_t(y) * n + x] = (fine + times(1)) / 2;
+            }
+        std::vector<int32_t> const way = LeastWay(std::move(cost), n, h);
+
+        // How wide the change is in each row: by how unlike they are around the line
+        double const around = 8 * unit;
+        Plane wide(static_cast<size_t>(h));
+        for (int32_t y = 0; y < h; ++y)
+        {
+            double sum = 0, all = 0;
+            for (int32_t x = 0; x < n; ++x)
+            {
+                double const d = (x - way[size_t(y)]) / around, k = std::exp(-0.5 * d * d);
+                sum += k * unlike[size_t(y) * n + x], all += k;
+            }
+            wide[size_t(y)] = float(sum / all);
+        }
+        wide = Blurred(wide, 1, h, around);
+        for (float& v : wide)
+        {
+            double const t = std::clamp((v - kAlike) / (kNotAlike - kAlike), 0.0, 1.0);
+            v = float(t * t * (3 - 2 * t));
+        }
+
+        FloatImage out;
+        out.w = before + right.w, out.h = h;
+        out.px.resize(size_t(out.w) * h * 3);
+        for (int32_t y = 0; y < h; ++y)
+        {
+            std::copy_n(left.Row(y), size_t(left.w) * 3, out.Row(y));
+            std::copy_n(right.Row(y) + size_t(n) * 3, size_t(right.w - n) * 3, out.Row(y) + size_t(left.w) * 3);
+            double const all = wide[size_t(y)], middle = way[size_t(y)] + all * (n / 2.0 - way[size_t(y)]);
+            double const width = kJoinWidth * unit + all * std::max(0.0, n - (4 + kJoinWidth) * unit); // not the last pixels of a tile
+            for (int32_t x = 0; x < n; ++x)
+            {
+                float const t = std::clamp(float((x - middle) / width + 0.5), 0.0f, 1.0f), v = t * t * (3 - 2 * t);
+                float const* const s = right.Row(y) + size_t(x) * 3;
+                float* const d = out.Row(y) + size_t(before + x) * 3;
+                for (int i = 0; i < 3; ++i) d[i] += v * (s[i] - d[i]);
+            }
+        }
+
+        // The strength that the detail is to have: from the one's to the other's along all of the overlap
+        std::vector<float> share(static_cast<size_t>(n));
+        for (int32_t x = 0; x < n; ++x)
+        {
+            double const t = (x + 0.5) / n;
+            share[size_t(x)] = float(t * t * (3 - 2 * t));
+        }
+        for (int k = 0; k < 2; ++k)
+        {
+            Part const now(out, before - l, before + n + r);
+            Plane has, band[3];
+            team.Run(4, [&](size_t i) {
+                if (i < 3) band[i] = Band(now.c[i], w, h, kFineBands[k][0] * unit, kFineBands[k][1] * unit);
+                else has = Strength(now.c[3], w, h, kFineBands[k], unit);
+            });
+            for (int32_t y = 0; y < h; ++y)
+            {
+                float* d = out.Row(y) + size_t(before - l) * 3;
+                for (int32_t x = 0; x < w; ++x, d += 3)
+                {
+                    float const s = x < l ? 0.0f : x < l + n ? share[size_t(x - l)] : 1.0f;
+                    float const wanted = (s < 1 ? (1 - s) * strength[k][0][size_t(y) * a.w + x] : 0) + (s > 0 ? s * strength[k][1][size_t(y) * b.w + x - l] : 0);
+                    float const more = std::clamp(wanted / has[size_t(y) * w + x], kLeastGain, kMostGain) - 1;
+                    for (int i = 0; i < 3; ++i) d[i] = std::clamp(d[i] + more * band[i][size_t(y) * w + x], 0.0f, 1.0f);
+                }
+            }
+        }
+        return out;
     }
 
     // ---- which parts of the photo ----------------------------------------------------------------------------------
