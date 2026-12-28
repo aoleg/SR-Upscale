@@ -365,6 +365,11 @@ typedef struct srup_job_settings {
     /* 1: creativity goes over a gentler range (API version 12), for a picture that srup_engine_draw_photo said it of: its
        detail was drawn already, and the presets would sharpen that. No effect at scale 1, or with a timestep. Default 0. */
     int32_t gentle;
+    /* The model gives every tile a broad brightness of its own, a few levels off the picture's, which shows in an even sky as steps
+       from tile to tile. 0: each tile gets the picture's before the tiles are joined (SRUP_TILING_AREA with two tiles or more, not Flash,
+       whose results have it already). 1: it keeps its own, as before API version 13, and as for a caller with an older, shorter struct;
+       to go on with a video that was begun so. The other tilings always keep them. Default 0. */
+    int32_t own_tones;
 } srup_job_settings;
 SRUP_API void srup_job_settings_init(srup_job_settings* s);
 
@@ -377,7 +382,8 @@ SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_setting
 SRUP_API int32_t srup_job_tile_done(const srup_job* job, int32_t index);
 SRUP_API int32_t srup_job_tiles_done(const srup_job* job);
 /* One computed tile's pixels: the full tile (srup_tile_info.output), row 0 = tile top. SRUP_E_TILES_MISSING if the
-   tile is not computed. Any thread, also inside the tile callback. */
+   tile is not computed. As the model made it, without what srup_job_settings.own_tones 0 adds. Any thread, also inside the tile
+   callback. */
 SRUP_API srup_status srup_job_tile_pixels(const srup_job* job, int32_t index, srup_pixel_format format,
                                           void* pixels, size_t stride);
 

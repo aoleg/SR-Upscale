@@ -40,7 +40,8 @@ constexpr const char* kSoftwareName = "SR Upscale";
 // 1.1: "upscale.tiling" (a record without it is from the 1024 grid) and "model.variant"
 // 1.2: "vae.precision" ("fp16", "bf16"; a record without it is from the BF16 VAE)
 // 1.3: "upscale.adapter" (the tiles ran with it) and "upscale.hold_colors"; only where there is one
-constexpr int kMajor = 1, kMinor = 3;
+// 1.4: "upscale.even_tones" (tile_tones.h; without it every tile kept its own broad brightness)
+constexpr int kMajor = 1, kMinor = 4;
 // A longer record is not written, and not read from a file (a touch-up can have some megabytes); nor an XMP packet, or a JPEG's extension, that is
 // longer than the second one.
 constexpr uint64_t kMaxRecordBytes = 16u << 20, kMaxXmpBytes = 32u << 20;
@@ -710,6 +711,7 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
                  q(b.upscale_adapter_sha256) + "}";
         if (const ColorHold* h = J.held())
             j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) + "}";
+        if (J.evens_tones()) j += ", \"even_tones\": {\"sigma\": " + num(kToneSigma) + "}";
         j += "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +

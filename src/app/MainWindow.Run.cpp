@@ -223,6 +223,8 @@ namespace winrt::SRUpscale::implementation
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode)) + L"|v" + std::to_wstring(int(s.vaePrecision));
+        auto const& items = m_queue.Items();
+        if (video && std::any_of(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id && q.video.jobOwnTones; })) k += L"|own";
         if (ActiveVae().info.vae_layout == SRUP_VAE_TAEF1) k += L"|taef1"; // Fast VAE: other pixels than the VAE's
         if (automatic)
         {
@@ -324,6 +326,7 @@ namespace winrt::SRUpscale::implementation
         js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
         js.overlap = s.overlap;
         js.tiling = item->kind == ItemKind::Video ? SRUP_TILING_AREA : JobTiling(s.tiling);
+        js.own_tones = item->kind == ItemKind::Video && item->video.jobOwnTones;
         std::shared_ptr<TileChooser const> const chooser = s.tiling == Tiling::Fitted && item->kind == ItemKind::Picture ? m_engine->Chooser() : nullptr;
         js.attention = JobAttention();
         int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels

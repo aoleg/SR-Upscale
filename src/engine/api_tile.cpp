@@ -87,6 +87,7 @@ SharedTile Job::share(int i) const {
         t.made_with = binding;
     }
     t.key = tile_key(i);
+    if (outside_ && touched(i) && evens_tones()) t.tones = tones({i})[i];
     return t;
 }
 
@@ -96,11 +97,18 @@ void Job::take(int i, const SharedTile& t) {
         throw ApiError(SRUP_E_MISMATCH, "the tile was made of other pixels, for another place or with other settings than tile " + std::to_string(i));
     if (hold_ && t.made_with.transformer.variant == SRUP_VARIANT_FLASH)  // as a run says
         throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the colours of an upscale with Flash are not held (srup_job_hold_colors)");
+    const bool with_tones = outside_ && touched(i) && grid_.tiling == Tiling::Area && grid_.count() > 1 && !set_.own_tones &&
+                            t.made_with.transformer.variant != SRUP_VARIANT_FLASH;
+    if (with_tones && !t.tones) throw ApiError(SRUP_E_MISMATCH, "the tile comes without its tones");
     {
         ModelBinding theirs = t.made_with;  // (copied first: bound to all of it or not at all when memory runs out)
         std::lock_guard lk(binding_mutex);
         if (!binding.bound) binding = std::move(theirs);
         else if (!same_model(binding, t.made_with)) throw ApiError(SRUP_E_MISMATCH, "the tile was computed with another model than the job's tiles");
+    }
+    if (with_tones) {
+        std::lock_guard lk(tones_m_);
+        if (!has(i)) tones_[i] = t.tones;
     }
     store(i, t.pixels);
 }

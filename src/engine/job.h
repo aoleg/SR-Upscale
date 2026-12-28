@@ -16,6 +16,7 @@
 #include "hint_hold.h"
 #include "merge_tile.h"
 #include "srup.h"
+#include "tile_tones.h"
 #include "tiling.h"
 
 namespace srup {
@@ -43,6 +44,7 @@ struct SharedTile {
     std::string key;         // Job::tile_key
     ModelBinding made_with;  // the rest of what makes a tile: the model and what goes with it
     TilePixels pixels;
+    std::shared_ptr<const TileTones> tones;  // of a tile that a mask reaches into: they take the job before it
 };
 
 // What a tile of the picture needs of a mask of the whole (srup_job_keep_outside); its values; and whether there is anything in it.
@@ -97,6 +99,9 @@ public:
         hold_ = std::move(h);
         if (hints_) hints_->forget();  // with Flash the blend that they are measured in depends on it
     }
+    // Whether the tiles are given the broad brightness of the picture before they are joined (tile_tones.h): those of the default plan, two or
+    // more, not Flash's. Not before the job is bound.
+    bool evens_tones() const;
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
     // After that, or alone: holds the colors laid on by hand (hint_hold.h); nullptr: no longer. Not during a blend.
@@ -122,8 +127,11 @@ private:
                     bool texture = true) const;
     void need_tiles(const Rect& r) const;  // SRUP_E_TILES_MISSING unless every tile that covers r is there
     // The seams' part of it: the pixels of r, interleaved, of the tiles in `tiles` that are stored.
-    void blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16, float* rgb) const;
+    void blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16,
+                    const std::vector<std::shared_ptr<const TileTones>>& tones, float* rgb) const;
     Rect support(int i) const;  // where the tile weighs something, of the result
+    // What is added to the tiles of `which` then, by index; they are there.
+    std::vector<std::shared_ptr<const TileTones>> tones(const std::vector<int>& which) const;
     bool tiles_f16() const;  // the stored tiles hold FP16 values (the job is bound to an FP16 VAE)
     // The final blend of a Flash job's model layer (also a partial one with every tile present): the blend, then the
     // wavelet step (wavelet.h).
@@ -151,6 +159,8 @@ private:
     std::unique_ptr<const Outside> outside_;
     mutable std::shared_mutex m_;
     std::vector<TilePixels> tiles_;
+    mutable std::mutex tones_m_;
+    mutable std::vector<std::shared_ptr<const TileTones>> tones_;  // per tile; made when it is first joined
     mutable std::once_flag keys_made_;
     mutable std::vector<std::string> keys_;  // tile_key
     std::atomic<int> done_{0};

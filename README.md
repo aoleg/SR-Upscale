@@ -209,7 +209,7 @@ Every result stores the settings it was made with, whatever the format, so openi
 
 ### Advanced
 
-- **Tiles:** how a picture is cut. A restored picture uses the tiles it was made with, those of earlier versions too.
+- **Tiles:** how a picture is cut. A restored picture uses the tiles it was made with, those of earlier versions too. One made in several tiles with the 4B model in 0.4.1 or 0.4.2 comes out slightly different now: each tile gets the photo's brightness, so no edges show between tiles in an even sky.
   - **Fitted to the picture** (the default): tiles follow the shape of each picture, so fewer are needed. With Flash, a picture that needs two or more tiles goes through in one pass instead, when the graphics card has enough free memory.
   - **Fitted tiles only:** the same, but always in tiles. With Flash, that's faster.
   - **Fitted, 0.4.0 and earlier** and **1024 grid:** the tiles of earlier versions, to repeat an old result. Set Tile overlap back to 0.25 as well.
