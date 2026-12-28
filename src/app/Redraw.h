@@ -41,6 +41,16 @@ namespace srup_app
     inline constexpr double kRedrawOverlap = 0.35;
     void SetRedrawTiles(srup_job_settings& settings, int32_t w, int32_t h, decltype(&srup_grid_compute_ex) grid);
 
+    // Two neighbors joined, `right` on the last `overlap` columns of `left`. The engine's blend takes the mean of the two over all of the overlap: a
+    // face is there twice, a little beside itself, and grain is softer than in either. Here the picture goes from one to the other in a few pixels,
+    // along the line on which they differ least. Where one has gravel and the other a smooth road, such a line shows whatever its way: there the change
+    // takes all of the overlap after all. Then the strength of the fine detail is made to go over evenly from that of the one to that of the other.
+    // `unit`: how many of these pixels are one at twice the photo's size.
+    FloatImage JoinTiles(FloatImage const& left, FloatImage const& right, int32_t overlap, double unit);
+    inline constexpr double kJoinTones = 8; // in units: what is broader (sigma) is no detail
+    void TakeTones(FloatImage& image, FloatImage const& from, double sigma); // what is broader than that from another one of the same size
+    FloatImage Turned(FloatImage const& image); // rows and columns changed over, for two that lie one above the other
+
     // ---- which parts of the photo ----------------------------------------------------------------------------------
 
     inline constexpr int32_t kRedrawCut = 128;    // the least side of a cut-out: at 8x one tile of the model

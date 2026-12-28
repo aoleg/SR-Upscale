@@ -55,6 +55,58 @@ namespace srup_app
             return {};
         }
 
+        // The same of the tiles that SetRedrawTiles asked for: each is reduced, and then they are joined (JoinTiles).
+        EngineError JoinedResult(EngineJob const& job, int32_t by, std::atomic<bool> const& stopped, FloatImage& out)
+        {
+            EngineApi const& api = job.Api();
+            srup_grid const& g = job.Grid();
+            if (g.tile_count <= 1 || g.tiling != SRUP_TILING_FITTED) return ReducedResult(job, by, stopped, out);
+            int32_t const step = std::min(by, g.scale); // a tile begins on a whole pixel of the job's picture
+            double const unit = 4.0 / step;             // the job is of 8x: a quarter of its result is twice the photo
+            FloatImage whole;
+            int32_t down = 0; // the rows that are there
+            for (int32_t row = 0; row < g.rows; ++row)
+            {
+                FloatImage strip;
+                int32_t top = 0;
+                for (int32_t col = 0; col < g.cols; ++col)
+                {
+                    if (stopped) return {};
+                    srup_tile_info t{};
+                    t.size = sizeof(t);
+                    FloatImage tile;
+                    srup_status s = api.srup_grid_tile(&g, row * g.cols + col, 0, &t);
+                    if (s == SRUP_OK)
+                    {
+                        tile.w = t.output.width, tile.h = t.output.height;
+                        tile.px.resize(size_t(tile.w) * tile.h * 3);
+                        s = api.srup_job_tile_pixels(job.Get(), t.index, SRUP_FORMAT_RGB_F32, tile.px.data(), size_t(tile.w) * 12);
+                    }
+                    if (s != SRUP_OK) return CaptureError(api, s);
+                    if (t.visible.width < tile.w || t.visible.height < tile.h) // less what was put on to the photo
+                    {
+                        for (int32_t y = 0; y < t.visible.height; ++y)
+                            std::copy_n(tile.Row(y), size_t(t.visible.width) * 3, tile.px.data() + size_t(y) * t.visible.width * 3);
+                        tile.w = t.visible.width, tile.h = t.visible.height;
+                        tile.px.resize(size_t(tile.w) * tile.h * 3);
+                    }
+                    tile = Reduced(tile, step);
+                    top = t.visible.y / step;
+                    strip = col ? JoinTiles(strip, tile, strip.w - t.visible.x / step, unit) : std::move(tile);
+                }
+                strip = Turned(strip);
+                whole = row ? JoinTiles(whole, strip, down - top, unit) : std::move(strip);
+                down = whole.w;
+            }
+            out = Turned(whole);
+            // The broad tones are those of the engine's blend, which go over along all of the overlap, and have Flash's colors corrected.
+            FloatImage even;
+            if (EngineError const error = ReducedResult(job, step, stopped, even); !error.Ok() || stopped) return error;
+            TakeTones(out, even, kJoinTones * unit);
+            if (by > step) out = Reduced(out, by / step);
+            return {};
+        }
+
         // Whether the upscale is out of focus in `cut`, a window with small faces. Nothing: one of its tiles there is not done.
         EngineError UpscaleOutOfFocus(EngineJob const& job, PixelRect const& cut, std::optional<bool>& out)
         {
@@ -299,7 +351,7 @@ namespace srup_app
                     if (++task->pass < task->steps.passes) // halved, for another one
                     {
                         FloatImage half;
-                        if (EngineError const error = ReducedResult(*job, 2, work->stopped, half); !error.Ok() || work->stopped) return error;
+                        if (EngineError const error = JoinedResult(*job, 2, work->stopped, half); !error.Ok() || work->stopped) return error;
                         std::vector<uint8_t> bytes;
                         bytes.reserve(half.px.size());
                         for (float const v : half.px) bytes.push_back(uint8_t(v * 255 + 0.5f));
@@ -310,12 +362,12 @@ namespace srup_app
                     Place const& place = work->request.places[task->place];
                     FloatImage& picture = task->made->picture;
                     int32_t const canvas = task->steps.canvas();
-                    if (EngineError const error = ReducedResult(*job, canvas / work->scale, work->stopped, picture); !error.Ok() || work->stopped) return error;
+                    if (EngineError const error = JoinedResult(*job, canvas / work->scale, work->stopped, picture); !error.Ok() || work->stopped) return error;
                     if (!task->again && CanBeHaze(place.method))
                     {
                         FloatImage twice;
                         if (work->scale != 2)
-                            if (EngineError const error = ReducedResult(*job, canvas / 2, work->stopped, twice); !error.Ok() || work->stopped) return error;
+                            if (EngineError const error = JoinedResult(*job, canvas / 2, work->stopped, twice); !error.Ok() || work->stopped) return error;
                         task->made->haze = FineShare(work->scale == 2 ? picture : twice) < kHazeShare;
                         if (task->made->haze && !place.found) return {};
                     }
