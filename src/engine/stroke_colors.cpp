@@ -647,6 +647,21 @@ StrokeColors::StrokeColors(const StrokeRule& rule, const float* light, int w, in
             const double paint = f.sum([&](size_t i) { return unit(wish.painted[i]); });
             shown = paint >= all || f.sum([&](size_t i) { return s.painted[i]; }) >= 0.5 * paint;
         }
+        // One of its own color but another strength takes nothing back: what can still be seen of this one keeps its strength. (Not a rim that was left.)
+        const auto shade = [&](int j) {
+            const StrokeWish& q = wishes_[j];
+            return !q.filled && q.strength > 0 && std::hypot(wish.a - q.a, wish.b - q.b) < 3 && std::fabs(wish.strength - q.strength) >= 0.02f;
+        };
+        bool has_shade = false;
+        for (int j = k + 1; j < count && !shown && !wish.filled; ++j) has_shade = has_shade || shade(j);
+        if (has_shade) {
+            Plane others(f.size(), 1.0f);
+            for (int j = k + 1; j < count; ++j)
+                if (wishes_[j].strength > 0 && !shade(j)) f.each([&](size_t i) { others[i] *= 1 - unit(all_of(wishes_[j])[i]); });
+            const float* const mine = all_of(wish);
+            const double whole = f.sum([&](size_t i) { return unit(mine[i]); }), seen = f.sum([&](size_t i) { return unit(mine[i]) * free[i]; });
+            shown = left >= std::max(4.0, 0.15 * all) && seen >= 0.15 * whole && f.sum([&](size_t i) { return unit(mine[i]) * others[i]; }) >= 0.5 * whole;
+        }
         if (wish.filled) {
             s.area = s.shape;
             if (const double seen = f.sum([&](size_t i) { return s.shape[i]; }); shown && seen >= 4) {
@@ -1103,7 +1118,10 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
             const StrokeWish &p = wishes_[shown_[j].wish], &q = wishes_[shown_[k].wish];
             if (shown_[j].area.empty() || std::hypot(p.a - q.a, p.b - q.b) >= 3 || std::fabs(p.strength - q.strength) < 0.02f) continue;
             const float* const paint = q.painted ? q.painted : q.shape;
-            f.each([&](size_t i) { weight[k][i] = std::min(weight[k][i], std::max(unit(paint[i]), 1 - weight[j][i])); });
+            Plane seen = weight[j];  // where an area of another color was laid on it since, the stroke does not lie in it
+            for (size_t m = j + 1; m < k; ++m)
+                if (!shown_[m].area.empty()) f.each([&](size_t i) { seen[i] *= 1 - unit(weight[m][i]); });
+            f.each([&](size_t i) { weight[k][i] = std::min(weight[k][i], std::max(unit(paint[i]), 1 - seen[i])); });
         }
 
     // Of an area the answer says nothing where a later stroke's thing lies in it: it has that one's color there.

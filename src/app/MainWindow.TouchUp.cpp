@@ -272,10 +272,12 @@ namespace winrt::SRUpscale::implementation
     // The same without a job, as for a photo that is shown from its file: by the look that is chosen, which the panel goes by as well.
     bool MainWindow::LinesOn(uint64_t id)
     {
-        if (LinesBy(id)) return true;
-        if (id != m_current || m_work.count(id)) return false;
+        if (auto const it = m_work.find(id); it != m_work.end() && it->second.job) return LinesBy(id) != nullptr;
+        if (id != m_current) return false;
         TouchStatePtr const touch = TouchOf(id);
-        return touch && touch->wishes && LinesShown().value_or(nullptr);
+        if (!touch || !touch->wishes) return false;
+        auto const lines = LinesShown();
+        return lines ? *lines != nullptr : m_layersAsked.item == id && m_layersAsked.grey; // (not measured yet: as they are on the screen)
     }
 
     // (Of a photo that is drawn anew the record does not say whether it was colored from black and white: either will do.)

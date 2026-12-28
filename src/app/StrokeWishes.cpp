@@ -101,9 +101,9 @@ namespace srup_app
         auto const first = std::mismatch(b.begin(), b.end(), a.begin(), a.end(), Same).first;
         if (first == b.end()) return {};
         std::vector<TouchActionPtr> const lie = Paint(StrokesOnGrey(now, place.photo, stop)); // those of b that stay, in their order
-        auto from = lie.begin();
-        for (auto i = b.begin(); i != first && from != lie.end(); ++i)
-            if (Same(*i, *from)) ++from;
+        auto from = lie.end(); // counted from the end: a new one may be the same as an earlier one that is gone
+        for (auto i = b.end(); i != first && from != lie.begin();)
+            if (Same(*--i, *std::prev(from))) --from;
         return from == lie.end() ? TouchDrawn() : DrawnOnly({from, lie.end()}, place, stop);
     }
 

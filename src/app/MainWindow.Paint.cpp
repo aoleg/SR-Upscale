@@ -162,6 +162,8 @@ namespace winrt::SRUpscale::implementation
         if (!painter || MakesBlackAndWhite(painter->info)) return nullptr;
         std::optional<BwMeasure> const photo = MeasuredShown();
         if (!photo) return std::nullopt;
+        // (One taught with black-and-white photos only leaves a color photo alone in Auto, as its job does: PrepareJob.)
+        if (painter->GreyOnly() && !RedrawsPhoto(painter->info) && PaintWeight(Ctx().settings.options.colorRestore, photo->residue, nullptr, true) <= 0) return nullptr;
         return TreatPhoto(Ctx().settings.options.colorInput, painter->info, *photo).blackAndWhite ? painter : nullptr;
     }
 
