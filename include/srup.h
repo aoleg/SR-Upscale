@@ -475,7 +475,7 @@ SRUP_API srup_status srup_tile_destroy(srup_tile* tile);
    `before`, to the last bit, where the mask is 0, its own where it is 1, and a mixture in between. mask: values 0..1, row by row, of the
    whole picture at a size of its own (bilinear in between); it should be more than 0 wherever the two photos differ. Copied. A tile that the
    mask does not touch is the one of `before` (srup_job_take_tile takes it from there; a run does, too). A tile of `before` that is not there is computed first, in the same run, and stays in
-   `before`, which may be destroyed at any time after this call. The two jobs must have the same plan and settings (SRUP_E_MISMATCH), and `before`
+   `before`, which may be destroyed after this call (SRUP_E_BUSY while a run of `job` goes on, which uses it, too). The two jobs must have the same plan and settings (SRUP_E_MISMATCH), and `before`
    no such other job itself. Once for each job, before its first tile, and before srup_job_take_tile and srup_job_share_tile. The colors that are held
    (srup_job_hold_colors, srup_job_hold_hints) come after it and reach a little beyond the mask. */
 SRUP_API srup_status srup_job_keep_outside(srup_job* job, srup_job* before, const float* mask, int32_t mask_width, int32_t mask_height);
@@ -1134,7 +1134,8 @@ SRUP_API srup_status srup_engine_draw_toned_photo(srup_engine* e, const srup_ada
    pixel drawn, for the next call; `mask` is not looked at. Else the photo is the one of that call but for where the mask (0..1, row by row, of
    the whole photo at a size of its own) is more than 0: only the tiles that it touches are drawn, the others are those of *kept, which stays as
    it is, and `plain` is not needed (NULL). Outside the mask the result may differ a little from the first one: the caller keeps that one there. Tiles
-   of another model, or of a photo drawn at other sizes, are not used: then all is drawn. */
+   of another model, or of a photo drawn at other sizes, are not used: then all is drawn, and *kept is a new one; the one before is still the
+   caller's to destroy. */
 typedef struct srup_drawing srup_drawing;
 SRUP_API srup_status srup_engine_draw_touched_photo(srup_engine* e, const srup_adapter_info* info, const float* plain, float* rgb, int32_t width,
                                                     int32_t height, int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user,

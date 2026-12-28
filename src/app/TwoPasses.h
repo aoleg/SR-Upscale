@@ -34,4 +34,7 @@ namespace srup_app
     std::shared_ptr<EngineJob> MakeSecondPass(std::shared_ptr<EngineJob> const& first, std::wstring const& transformer,
                                               std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like = nullptr,
                                               std::shared_ptr<RedrawLayer const> redrawn = nullptr);
+    // Where the first pass keeps the tiles of the photo without what is painted on it (EngineJob::KeepOutside), the second one does, too, when there is a second
+    // pass of that: `before`, the one before this change of the touch-up, or the one that `before` has for this. Else its tiles are its own.
+    void KeepSecondOutside(EngineJob& second, EngineJob const& first, std::shared_ptr<EngineJob> const& before);
 }

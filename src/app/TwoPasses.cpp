@@ -193,4 +193,15 @@ namespace srup_app
             return {};
         }
     }
+
+    void KeepSecondOutside(EngineJob& second, EngineJob const& first, std::shared_ptr<EngineJob> const& before)
+    {
+        if (!first.Before() || !before) return;
+        for (std::shared_ptr<EngineJob> const& plain : {before, before->Before()})
+            if (plain && !plain->IsPlanned() && !plain->Before() && plain->First() == first.Before().get())
+            {
+                second.KeepOutside(plain, first.Around().values, first.Around().w, first.Around().h); // (made with other settings: not)
+                return;
+            }
+    }
 }

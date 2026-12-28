@@ -1218,17 +1218,18 @@ namespace winrt::SRUpscale::implementation
         if (then) making->waiters.push_back(std::move(then));
         w.second = making;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> making,
-           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings) -> fire_and_forget {
+           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings, bool sameLayer) -> fire_and_forget {
             co_await resume_background();
             EngineError e;
             std::shared_ptr<ImagePyramid> view;
             std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn);
+            if (job && sameLayer) KeepSecondOutside(*job, *making->job, before);
             TileStore::Taken const taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
             dispatcher.TryEnqueue([weak, id, making, job, view, taken, e] {
                 if (auto self = weak.get()) self->OnSecondMade(id, making, job, view, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, making, Ctx().settings.model, id == m_current, w.before, id == m_current ? m_undoTiles : std::make_shared<TileStore>(),
-          SecondTiles(w.base));
+          SecondTiles(w.base), w.secondOf == w.redrawn);
     }
 
     void MainWindow::OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<EngineJob> const& job,
@@ -3597,10 +3598,12 @@ namespace winrt::SRUpscale::implementation
         TilesUnderView(&wanted);
         TilesForRedraw(id, wanted);
         TrimVersions(); // the earlier versions go before any of these is left out
-        if (size_t const room = RoomForPreview(it->second.job->Grid()); wanted.size() > room)
         {
-            m_previewLeftOut = int32_t(wanted.size() - room);
-            wanted.resize(room);
+            EngineJob const& job = *it->second.job;
+            size_t const room = RoomForPreview(job.Grid());
+            size_t fit = 0, taken = 0;
+            while (fit < wanted.size() && (taken += size_t(std::max(job.TilesFor(wanted[fit]), 1))) <= room) ++fit;
+            if (fit < wanted.size()) m_previewLeftOut = int32_t(wanted.size() - fit), wanted.resize(fit);
         }
         if (wanted.empty())
         {

@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include "TouchUp.h" // kFillSide, FillMap
 
@@ -130,6 +131,40 @@ namespace srup_app
             return count;
         }
 
+        // Takes the soft edges of the pieces out of `m`: what hangs together with one of them in it, as far from it as half its width. pieceOf(i): the number
+        // of the piece that a pixel is of, below `count`, or 0.
+        template <class PieceOf> void TakeEdges(Mask& m, Size s, PieceOf pieceOf, size_t count)
+        {
+            std::vector<uint32_t> area(count), border(count);
+            std::vector<std::pair<int32_t, int32_t>> now, next; // a pixel, and the piece that it was come to from
+            auto const around = [&](int32_t p, auto const& fn) {
+                int32_t const x = p % s.w, y = p / s.w;
+                if (x > 0) fn(p - 1);
+                if (x + 1 < s.w) fn(p + 1);
+                if (y > 0) fn(p - s.w);
+                if (y + 1 < s.h) fn(p + s.w);
+            };
+            for (size_t i = 0; i < m.size(); ++i)
+                if (int32_t const piece = pieceOf(i))
+                {
+                    bool edge = false;
+                    around(int32_t(i), [&](int32_t q) {
+                        edge |= pieceOf(size_t(q)) != piece;
+                        if (m[q]) m[q] = 0, next.emplace_back(q, piece);
+                    });
+                    ++area[piece], border[piece] += edge;
+                }
+            for (uint32_t steps = 1; !next.empty(); ++steps)
+            {
+                now.swap(next), next.clear();
+                for (auto const [p, piece] : now)
+                    if (steps < 2 + 2 * area[piece] / std::max(border[piece], 1u))
+                        around(p, [&, piece = piece](int32_t q) {
+                            if (m[q]) m[q] = 0, next.emplace_back(q, piece);
+                        });
+            }
+        }
+
         void Smooth(float* plane, Size s, double sigma)
         {
             int32_t const r = std::max(1, int32_t(std::lround(4 * sigma)));
@@ -211,8 +246,9 @@ namespace srup_app
             int32_t Px(double at1024) const { return std::max(1, int32_t(std::lround(at1024 * k))); }
         };
 
-        // Where the thing is that a piece lies on, by the network: more than a third of the points say so. The points that are beside that are on another
-        // thing (a stroke over a tie and a jacket): they are asked among themselves.
+        // Where the thing is that a piece lies on, by the network: more than a third of the points say so, or, when they are on many things alike (three
+        // windows), as many as say the same anywhere, two at least. The points that are beside that are on another thing (a stroke over a tie and a jacket):
+        // they are asked among themselves.
         Mask ThingOf(PieceArea const& area, PaintedPiece const& piece, Change const& c)
         {
             constexpr int32_t kSide = kFillSide;
@@ -220,15 +256,21 @@ namespace srup_app
             Mask thing(s.N());
             PiecePoints const points = PointsOn(piece, s.w, s.h);
             uint32_t asked = (1u << points.size()) - 1;
-            for (int32_t round = 0; round < 3 && asked; ++round)
+            for (int32_t round = 0; round < 5 && asked; ++round)
             {
                 float const share = 1.0f / std::popcount(asked);
                 std::vector<float> votes(area.size());
-                for (size_t i = 0; i < votes.size(); ++i) votes[i] = share * std::popcount(uint32_t(area[i]) & asked);
+                int32_t most = 0;
+                for (size_t i = 0; i < votes.size(); ++i)
+                {
+                    int32_t const said = std::popcount(uint32_t(area[i]) & asked);
+                    votes[i] = share * said, most = std::max(most, said);
+                }
+                float const least = most >= 2 ? std::min(0.34f, 0.9f * share * most) : 0.34f;
                 Mask one(s.N());
                 for (int32_t y = 0; y < s.h; ++y)
                     for (int32_t x = 0; x < s.w; ++x)
-                        one[size_t(y) * s.w + x] = At(votes.data(), kSide, kSide, (x + 0.5) * kSide / s.w - 0.5, (y + 0.5) * kSide / s.h - 0.5) > 0.34f;
+                        one[size_t(y) * s.w + x] = At(votes.data(), kSide, kSide, (x + 0.5) * kSide / s.w - 0.5, (y + 0.5) * kSide / s.h - 0.5) > least;
                 Grow(one, s, c.Px(4)), Shrink(one, s, c.Px(4));
                 Shrink(one, s, c.Px(2)), Grow(one, s, c.Px(2));
                 for (size_t i = 0; i < one.size(); ++i) thing[i] |= one[i];
@@ -368,7 +410,7 @@ namespace srup_app
 
     std::vector<PaintedPiece> PiecesOf(std::vector<float> const& painted, int32_t w, int32_t h, std::vector<PlaneColor> const& colors)
     {
-        constexpr size_t kMost = 32, kLeast = 4; // pieces; pixels of one
+        constexpr size_t kMost = 96, kLeast = 4; // pieces; pixels of one
         Size const s{w, h};
         size_t const n = s.N();
         std::vector<PaintedPiece> pieces;
@@ -412,13 +454,16 @@ namespace srup_app
             for (size_t i = 0; i < n; ++i) m[i] = of[i] == int32_t(c);
             find(c, m, kLeast);
         }
-        // What is painted so thin or so small that none of it is there yet: all that can be seen of it, each pixel for the color that it is nearest to in hue.
+        // What is painted so thin or so small that it is not there yet: all that can be seen of it, each pixel for the color that it is nearest to in hue. It
+        // may hang together with other paint, as a thin line does that begins on a fill; the soft edges of what is there are none of it.
+        size_t const whole = found.size(); // the pieces so far
         Mask seen(n), thin(n);
         for (size_t i = 0; i < n; ++i) seen[i] = std::hypot(painted[i], painted[n + i]) >= 0.5f;
         std::vector<uint8_t> has(size_t(Label(seen, s, label)));
         for (size_t i = 0; i < n; ++i) has[label[i]] |= which[i] && found[which[i]].size;
+        std::vector<uint8_t> touches(n); // other paint
         bool any = false;
-        for (size_t i = 0; i < n; ++i) any |= (thin[i] = label[i] && !has[label[i]]) != 0;
+        for (size_t i = 0; i < n; ++i) any |= (thin[i] = label[i] && !(which[i] && found[which[i]].size)) != 0, touches[i] = has[label[i]];
         if (any)
         {
             for (size_t i = 0; i < n; ++i)
@@ -434,13 +479,30 @@ namespace srup_app
             {
                 Mask m(n);
                 for (size_t i = 0; i < n; ++i) m[i] = thin[i] && of[i] == int32_t(c);
-                find(c, m, 1);
+                std::vector<uint8_t> like(whole); // the pieces whose edges have this hue
+                for (size_t k = 1; k < whole; ++k)
+                {
+                    PlaneColor const &p = colors[found[k].color], &q = colors[c];
+                    like[k] = found[k].size && p.a * q.a + p.b * q.b > 0.95f * std::hypot(p.a, p.b) * std::hypot(q.a, q.b);
+                }
+                TakeEdges(m, s, [&](size_t i) { return size_t(which[i]) < whole && like[which[i]] ? which[i] : 0; }, whole);
+                Mask alone = m;
+                for (size_t i = 0; i < n; ++i) (touches[i] ? alone : m)[i] = 0;
+                find(c, alone, 1);
+                find(c, m, kLeast);
             }
         }
         std::vector<size_t> order;
         for (size_t k = 1; k < found.size(); ++k)
             if (found[k].size) order.push_back(k);
-        if (order.size() > kMost) std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return found[p].size > found[q].size; });
+        if (order.size() > kMost)
+        {
+            // The largest stay, and of each color one in any case.
+            std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return found[p].size > found[q].size; });
+            std::vector<uint8_t> first(found.size()), had(colors.size());
+            for (size_t const k : order) first[k] = !std::exchange(had[found[k].color], uint8_t(1));
+            std::stable_partition(order.begin(), order.end(), [&](size_t k) { return first[k] != 0; });
+        }
         std::vector<size_t> to(found.size(), kMost); // the piece that each goes to
         for (size_t k = 0; k < order.size(); ++k)
         {

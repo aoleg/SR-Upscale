@@ -400,8 +400,10 @@ namespace winrt::SRUpscale::implementation
             if (wishes != (w.touch ? w.touch->wishes : 0) && !w.paintId.empty())
             {
                 w.passDeclined.erase(ColorKey(id, w.paintId, false)); // the photo without them is needed again
-                // Colors of strokes that the network could not be asked about are not kept for the time when it can.
-                std::erase_if(w.fields, [&](auto const& f) { return f.second && f.second->thingsMissed && f.second != w.painted && w.overlay.erase(f.first) + 1; });
+                // Colors of strokes that the network could not be asked about are not kept for the time when it can. (Those of the touch-up that this goes
+                // back to are: perhaps it never can.)
+                std::string const now = ColorKey(id, w.paintId);
+                std::erase_if(w.fields, [&](auto const& f) { return f.second && f.second->thingsMissed && f.second != w.painted && f.first != now && w.overlay.erase(f.first) + 1; });
             }
             w.healing = nullptr;
             w.healFailed = false;

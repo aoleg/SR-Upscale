@@ -57,9 +57,9 @@ namespace winrt::SRUpscale::implementation
     {
         srup_grid const& g = v.job->Grid();
         // (16x after a stroke: nearly all tiles come from the second pass before it, and are in memory)
-        int32_t const there = v.job->IsPlanned() && v.before && v.before->Grid().tile_count == g.tile_count ? v.before->TilesDone() : v.job->TilesDone();
-        return TileBytes(g, g.tile_count - there) + (v.job->IsPlanned() ? InputBytes(g) : 0) +
-               (v.first ? TileBytes(v.first->Grid(), v.first->Grid().tile_count - v.first->TilesDone()) : 0) +
+        int32_t const lacks = v.job->IsPlanned() && v.before && v.before->Grid().tile_count == g.tile_count ? g.tile_count - v.before->TilesDone() : v.job->TilesToCome();
+        return TileBytes(g, lacks) + (v.job->IsPlanned() ? InputBytes(g) : 0) +
+               (v.first ? TileBytes(v.first->Grid(), v.first->TilesToCome()) : 0) +
                SavedBytes(uint64_t(g.output_width) * uint64_t(g.output_height));
     }
 
@@ -309,7 +309,7 @@ namespace winrt::SRUpscale::implementation
             double const reduction = std::min(1.0, 16384.0 / std::max(g.output_width, g.output_height));
             return (made ? MemoryToCome(it->second) : TileBytes(g, g.tile_count) + InputBytes(g) + SavedBytes(pixels)) + uint64_t(double(pixels) * reduction * reduction * 10) + pixels / 2;
         }
-        return TileBytes(g, g.tile_count - (made ? it->second.job->TilesDone() : 0)) + (made ? 0 : InputBytes(g)) + pixels * kResultBytes;
+        return TileBytes(g, made ? it->second.job->TilesToCome() : g.tile_count) + (made ? 0 : InputBytes(g)) + pixels * kResultBytes;
     }
 
     // How many more tiles of the picture shown the preview may make. The earlier versions have made room by then (TrimVersions).

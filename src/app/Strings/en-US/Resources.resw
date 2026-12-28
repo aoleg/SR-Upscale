@@ -130,7 +130,7 @@
   <data name="TreatAutoColor" xml:space="preserve"><value>Auto (color)</value></data>
   <data name="ColorInputAuto.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Black-and-white for photos without real colors, sepia included; Color for all others, faded ones too. Signals for blurry prints and for black and white have rules of their own; the list shows what they get.</value></data>
   <data name="ColorInputGrey.Content" xml:space="preserve"><value>Black-and-white</value></data>
-  <data name="ColorInputGrey.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>The model gets the photo without its colors and toning. Your strokes are a hint on it, and the whole photo is colored with them.</value></data>
+  <data name="ColorInputGrey.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>The model gets the photo without its colors and toning. Your strokes are a hint on it, and only the things you painted change.</value></data>
   <data name="ColorInputAsIs.Content" xml:space="preserve"><value>Color</value></data>
   <data name="ColorInputAsIs.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>The model gets the photo with its colors or toning. Your strokes change only the things you paint. A photo without any color is treated as black-and-white.</value></data>
   <data name="ContrastLabel.Text" xml:space="preserve"><value>Auto contrast</value></data>

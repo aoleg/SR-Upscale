@@ -107,6 +107,15 @@ namespace srup_app
         // makes of them there (srup_job_keep_outside). Before it has any. Those that `before` lacks are computed with its own.
         EngineError KeepOutside(std::shared_ptr<EngineJob> before, std::vector<float> const& mask, int32_t w, int32_t h);
         std::shared_ptr<EngineJob> const& Before() const { return m_before; } // that one, or nullptr
+        struct Mask
+        {
+            std::vector<float> values;
+            int32_t w = 0, h = 0;
+        };
+        Mask const& Around() const { return m_around; } // the mask, or an empty one
+        // How many tiles a run puts into memory for one of this job, with that of `Before`; and for all that are not there.
+        int32_t TilesFor(int32_t index) const;
+        int32_t TilesToCome() const;
         uint64_t TileBytes(int32_t index) const;
         uint64_t Id() const { return m_id; } // a number of its own: an address may come again
         EngineError Blend(srup_blend_options const& options, srup_cancel* cancel = nullptr) const;
@@ -132,6 +141,8 @@ namespace srup_app
         srup_job* m_job = nullptr;
         srup_grid m_grid{};
         std::shared_ptr<EngineJob> m_first, m_before;
+        Mask m_around;
+        std::vector<uint8_t> m_touched; // each tile, by that
         std::shared_ptr<TileChooser const> m_chooser;
         mutable std::atomic<uint64_t> m_decided{0}; // the chooser's Decisions its tiles were found right at
         bool m_crowded = false;

@@ -50,7 +50,7 @@ namespace srup_app
         };
         // Has it look at the photo, unless it has: some tenths of a second, so that a click after it takes some milliseconds.
         EngineError Look(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
-        EngineError Keep(Where const& where); // on the card, until Release: Whole gives it back otherwise
+        EngineError Keep(Where const& where); // on the card, until Release, as Look does: Whole gives it back otherwise
         // x, y: 0..1 of the photo.
         EngineError Find(Where const& where, std::shared_ptr<ImagePyramid const> const& photo, float x, float y, FoundAreas& out);
         // For each group of points on a black-and-white picture: which of them have each cell in the largest area that the network gives, the whole
@@ -72,6 +72,7 @@ namespace srup_app
         std::mutex m_lock;
         srup_selection_model* m_model = nullptr;
         Where m_where;                         // of m_model
+        bool m_stays = false;                  // until Release; also when the cards were released meanwhile, and it has to be loaded again
         std::vector<int32_t> m_used;           // devices, since they were released
         std::weak_ptr<ImagePyramid const> m_photo; // that m_seen is of,
         std::wstring m_seenBy;                 // and by which network

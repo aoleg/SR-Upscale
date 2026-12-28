@@ -261,12 +261,14 @@ namespace srup_app
     EngineError ObjectFinder::Look(Where const& where, std::shared_ptr<ImagePyramid const> const& photo)
     {
         std::lock_guard<std::mutex> guard(m_lock);
+        m_stays = true;
         return Ready(where, photo);
     }
 
     EngineError ObjectFinder::Keep(Where const& where)
     {
         std::lock_guard<std::mutex> guard(m_lock);
+        m_stays = true;
         return Load(where);
     }
 
@@ -297,7 +299,7 @@ namespace srup_app
         EngineError cancelled;
         cancelled.status = SRUP_CANCELLED;
         if (Stopped(stop)) return cancelled;
-        bool const stays = m_model != nullptr;
+        bool const stays = m_stays || m_model;
         auto const look = [&]() -> EngineError {
             EngineError e = Load(where);
             if (!e.Ok()) return e;
@@ -350,6 +352,7 @@ namespace srup_app
     void ObjectFinder::Release()
     {
         std::lock_guard<std::mutex> guard(m_lock);
+        m_stays = false;
         Free();
     }
 

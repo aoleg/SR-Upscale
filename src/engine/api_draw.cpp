@@ -270,11 +270,10 @@ srup_status srup_engine_draw_touched_photo(srup_engine* e, const srup_adapter_in
             again.mask.assign(mask, mask + static_cast<size_t>(mask_width) * mask_height);
             const srup_status st = draw(e, i, (*kept)->blur, rgb, width, height, creativity, gentle, on_step, user, cancel, again);
             if (st != SRUP_E_MISMATCH) return st;
-            Again all;
-            return draw(e, i, (*kept)->blur, rgb, width, height, creativity, gentle, on_step, user, cancel, all);
         }
         auto made = std::make_unique<srup_drawing>();
-        made->blur = edge_blur(plain, width, height, kSeen);
+        made->blur = *kept ? (*kept)->blur : edge_blur(plain, width, height, kSeen);
+        again = {};
         again.now = &made->stages;
         const srup_status st = draw(e, i, made->blur, rgb, width, height, creativity, gentle, on_step, user, cancel, again);
         if (st == SRUP_OK) *kept = made.release();
