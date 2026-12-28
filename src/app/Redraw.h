@@ -189,11 +189,12 @@ namespace srup_app
         RedrawMethod method = RedrawMethod::Faithful;
         PixelRect cut;       // of the input; as it is redrawn
         RedrawMask mask;     // in pixels of the input
-        double sigma = 0;    // LaySigma
+        double sigma = 0;    // LaySigma; of a window with faces only where some were taken out (LeaveCovered): that of all its heads
         PixelSize input;               // of a window with faces: the photo's, ...
         std::vector<HeadBox> heads;    // ... and the heads, instead of the mask: only these are laid back, ...
         std::vector<RedrawMask> above; // ... less what strokes of the Restore brush have there
-        bool Found() const { return !heads.empty(); }
+        bool covered = false;          // all heads lie in soft parts and were taken out: nothing is laid back, and nothing needs to be drawn
+        bool Found() const { return covered || !heads.empty(); }
     };
     inline constexpr size_t kFoundPlace = SIZE_MAX;
     // In the order of the strokes, the ones first that are to be drawn first. A stroke on another gives way to nobody: the older one keeps what

@@ -63,6 +63,8 @@ namespace srup_app
     constexpr double kSoftHead = 0.84;
     inline bool CameOutSoft(double redrawn, double plain) { return redrawn < kSoftHead * plain; }
 
+    // The blur of a window (LayWindow::sigma) with heads of these heights, in pixels of the result
+    double HeadSigma(std::vector<double> heights);
     // A redrawn window with its heads, ready for LayBack. `redrawn` and `plain` (of a plain 4x tile; nullptr: none) are at the size of the result,
     // `scale` times the photo's. Adds one window to `out`, or two where some of the heads came out soft; returns how many those were.
     // A head whose ellipse does not lie in the window (LiesIn: at 1x one may be wider than it) would be laid back cut off: it stays as it is.

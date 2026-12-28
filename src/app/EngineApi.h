@@ -166,7 +166,14 @@
     X(srup_selection_click)                                                                                            \
     X(srup_sky_model_load)                                                                                             \
     X(srup_sky_model_destroy)                                                                                          \
-    X(srup_sky_find)
+    X(srup_sky_find)                                                                                                   \
+    X(srup_card_create)                                                                                                \
+    X(srup_card_destroy)                                                                                               \
+    X(srup_soft_blur)                                                                                                  \
+    X(srup_soft_seen_init)                                                                                             \
+    X(srup_soft_compare)                                                                                               \
+    X(srup_soft_layer_init)                                                                                            \
+    X(srup_soft_apply)
 
 namespace srup_app
 {

@@ -13,10 +13,45 @@ namespace srup_app
     {
         constexpr size_t kMostFaces = 100000; // of a record
         constexpr double kMostSide = 65535;   // of its photo
+        constexpr int kSoftRule = 1;          // how the soft parts follow from their heads: another number is another way
         double Quarter(double v) { return std::round(v * 4) / 4; }
         HeadBox Rounded(HeadBox const& h) { return {Quarter(h.x0), Quarter(h.y0), Quarter(h.x1), Quarter(h.y1)}; }
         auto PlaceOf(HeadBox const& h) { return std::tie(h.y0, h.x0, h.y1, h.x1); }
         bool Before(HeadBox const& a, HeadBox const& b) { return PlaceOf(a) < PlaceOf(b); }
+
+        std::string QuartersOf(std::vector<HeadBox> const& heads)
+        {
+            std::string s = "[";
+            for (HeadBox const& h : heads)
+                for (double const v : {h.x0, h.y0, h.x1, h.y1})
+                {
+                    if (s.back() != '[') s += ", ";
+                    s += std::to_string(std::llround(v * 4));
+                }
+            return s + "]";
+        }
+        bool Whole(JsonValue const* n, double least, double most, double& out)
+        {
+            if (!n || n->type != JsonValue::Type::Number || !(n->number >= least && n->number <= most) || n->number != std::floor(n->number)) return false;
+            out = n->number;
+            return true;
+        }
+        // The heads of a record; false: damaged. `fits`: whether it is one that the finder can have given.
+        template <typename Fits>
+        bool ReadQuarters(JsonValue const* places, std::vector<HeadBox>& heads, Fits const& fits)
+        {
+            if (!places || places->type != JsonValue::Type::Array || places->items.size() % 4 || places->items.size() > 4 * kMostFaces) return false;
+            for (size_t i = 0; i < places->items.size(); i += 4)
+            {
+                double q[4];
+                for (size_t k = 0; k < 4; ++k)
+                    if (!Whole(&places->items[i + k], -4 * kMostSide, 8 * kMostSide, q[k])) return false;
+                HeadBox const head{q[0] / 4, q[1] / 4, q[2] / 4, q[3] / 4};
+                if (!fits(head)) return false;
+                heads.push_back(head);
+            }
+            return true;
+        }
 
         // How far a head lies from the border of a window; where the photo ends there is none.
         double Depth(HeadBox const& h, PixelRect const& w, PixelSize photo)
@@ -55,8 +90,13 @@ namespace srup_app
         SmallFaces out;
         out.input = input;
         for (FaceBox const& f : found)
-            if (HeadBox const h = Rounded(HeadOf(f)); IsSmall(h, scale) && h.Width() > 0 && h.Height() > 0) out.heads.push_back(h);
+        {
+            HeadBox const h = Rounded(HeadOf(f));
+            if (IsSmall(h, scale) && h.Width() > 0 && h.Height() > 0) out.heads.push_back(h);
+            if (CanBeSoft(h, input)) out.soft.heads.push_back(h);
+        }
         std::sort(out.heads.begin(), out.heads.end(), Before);
+        std::sort(out.soft.heads.begin(), out.soft.heads.end(), Before);
         out.first = out.heads.size();
         out.windows = CoverHeads(out.heads, input);
         out.known = std::move(found);
@@ -125,6 +165,22 @@ namespace srup_app
         return out;
     }
 
+    size_t LeaveCovered(RedrawPlace& place, SoftMap const& soft, int32_t scale)
+    {
+        if (soft.cells.w <= 0 || place.heads.empty()) return 0;
+        PixelRect const grid = SoftGrid(place.input), &at = soft.cells;
+        auto const covered = [&](HeadBox const& h) {
+            int32_t const x = std::clamp(int32_t(std::floor((h.x0 + h.x1) / 4)), 0, grid.w - 1) - at.x;
+            int32_t const y = std::clamp(int32_t(std::floor((h.y0 + h.y1) / 4)), 0, grid.h - 1) - at.y;
+            return x >= 0 && y >= 0 && x < at.w && y < at.h && soft.mask[size_t(y) * at.w + x] > 0.5f;
+        };
+        std::vector<double> heights;
+        for (HeadBox const& h : place.heads) heights.push_back(h.Height() * scale);
+        size_t const gone = std::erase_if(place.heads, covered);
+        if (gone) place.sigma = HeadSigma(std::move(heights)), place.covered = place.heads.empty();
+        return gone;
+    }
+
     namespace
     {
         // `mask` with less weight where `above` has some: where that one is full, nothing is left. What it does not touch stays the ellipse.
@@ -163,6 +219,7 @@ namespace srup_app
         std::vector<LayWindow> out;
         LayHeads(window, place.heads, place.input, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, false, out);
         if (out.empty()) return std::nullopt;
+        if (place.sigma > 0) out[0].sigma = place.sigma; // as before some heads were taken out: the others keep their tones
         if (place.above.empty()) return std::move(out[0]);
         // All strokes together, for the parts of one go over into each other: a face that gave way to one after the other would show there.
         LayMask strokes;
@@ -184,23 +241,17 @@ namespace srup_app
         return std::move(out[0]);
     }
 
-    std::string SmallFacesJson(SmallFaces const& faces, size_t rebuilt)
+    std::string SmallFacesJson(SmallFaces const& faces, size_t rebuilt, std::vector<SoftHead> const* soft)
     {
-        std::string s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"rebuilt\": " + std::to_string(rebuilt) + ", \"first\": " + std::to_string(faces.first) + ", \"width\": " +
-                        std::to_string(faces.input.w) + ", \"height\": " + std::to_string(faces.input.h) + ", \"quarters\": [";
-        for (size_t i = 0; i < faces.heads.size(); ++i)
-        {
-            HeadBox const& h = faces.heads[i];
-            for (double const v : {h.x0, h.y0, h.x1, h.y1})
-            {
-                if (s.back() != '[') s += ", ";
-                s += std::to_string(std::llround(v * 4));
-            }
-        }
-        return s + "]}";
+        std::string const s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"rebuilt\": " + std::to_string(rebuilt) + ", \"first\": " + std::to_string(faces.first) +
+                              ", \"width\": " + std::to_string(faces.input.w) + ", \"height\": " + std::to_string(faces.input.h) + ", \"quarters\": " + QuartersOf(faces.heads);
+        return s + (soft && !soft->empty() ? ", \"soft\": {\"rule\": " + std::to_string(kSoftRule) + ", \"quarters\": " + QuartersOf(*soft) + "}}" : "}");
     }
 
-    std::string SmallFacesEntry(bool on, SmallFaces const* faces, size_t rebuilt) { return !on ? std::string() : faces ? SmallFacesJson(*faces, rebuilt) : "true"; }
+    std::string SmallFacesEntry(bool on, SmallFaces const* faces, size_t rebuilt, std::vector<SoftHead> const* soft)
+    {
+        return !on ? std::string() : faces ? SmallFacesJson(*faces, rebuilt, soft) : "true";
+    }
 
     bool SmallFacesOn(JsonValue const* options)
     {
@@ -212,29 +263,26 @@ namespace srup_app
     {
         JsonValue const* const v = options ? options->Find("small_faces") : nullptr;
         if (!v || v->type != JsonValue::Type::Object) return std::nullopt;
-        auto const whole = [](JsonValue const* n, double least, double most, double& out) {
-            if (!n || n->type != JsonValue::Type::Number || !(n->number >= least && n->number <= most) || n->number != std::floor(n->number)) return false;
-            out = n->number;
-            return true;
-        };
         double count = 0, first = 0, w = 0, h = 0;
-        if (!whole(v->Find("faces"), 0, kMostFaces, count) || !whole(v->Find("first"), 0, count, first) || !whole(v->Find("width"), 1, kMostSide, w) ||
-            !whole(v->Find("height"), 1, kMostSide, h))
+        if (!Whole(v->Find("faces"), 0, kMostFaces, count) || !Whole(v->Find("first"), 0, count, first) || !Whole(v->Find("width"), 1, kMostSide, w) ||
+            !Whole(v->Find("height"), 1, kMostSide, h))
             return std::nullopt;
-        JsonValue const* const places = v->Find("quarters");
-        if (!places || places->type != JsonValue::Type::Array || places->items.size() != size_t(count) * 4) return std::nullopt;
         SmallFaces out;
         out.input = {uint32_t(w), uint32_t(h)};
         std::vector<HeadBox> heads;
-        for (size_t i = 0; i < places->items.size(); i += 4)
+        // As the finder's are: something of it in the photo, and small at any scale. A giant one would take minutes to lay back.
+        auto const small = [&](HeadBox const& head) {
+            return head.Width() > 0 && head.Height() > 0 && IsSmall(head, 1) && head.x1 > 0 && head.y1 > 0 && head.x0 < w && head.y0 < h;
+        };
+        if (!ReadQuarters(v->Find("quarters"), heads, small) || heads.size() != size_t(count)) return std::nullopt;
+        out.soft.judged = true;
+        if (JsonValue const* const soft = v->Find("soft"); soft && soft->type == JsonValue::Type::Object)
         {
-            double q[4];
-            for (size_t k = 0; k < 4; ++k)
-                if (!whole(&places->items[i + k], -4 * kMostSide, 8 * kMostSide, q[k])) return std::nullopt;
-            HeadBox const head{q[0] / 4, q[1] / 4, q[2] / 4, q[3] / 4};
-            // As the finder's are: something of it in the photo, and small at any scale. A giant one would take minutes to lay back.
-            if (head.Width() <= 0 || head.Height() <= 0 || !IsSmall(head, 1) || head.x1 <= 0 || head.y1 <= 0 || head.x0 >= w || head.y0 >= h) return std::nullopt;
-            heads.push_back(head);
+            double rule = 0;
+            std::vector<SoftHead> flagged;
+            auto const fits = [&](HeadBox const& head) { return CanBeSoft(head, out.input); };
+            if (Whole(soft->Find("rule"), kSoftRule, kSoftRule, rule) && ReadQuarters(soft->Find("quarters"), flagged, fits))
+                out.soft.heads = std::move(flagged);
         }
         out.first = size_t(first);
         out.heads.assign(heads.begin(), heads.begin() + ptrdiff_t(out.first));

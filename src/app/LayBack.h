@@ -67,6 +67,9 @@ namespace srup_app
     // `size`. Any piece gives the same pixels as the whole. `fits`: all of the picture's, also those that do not touch the piece.
     void LayOn(float* rgb, size_t stride, PixelRect const& piece, PixelSize size, std::vector<LayFit> const& fits, LayOptions const& options = {});
 
+    // Step 1 for all windows of a whole picture in memory, one fit for each: for a caller that changes the picture before step 2 (soft parts). Past the edge
+    // of the picture the outermost difference goes on. Stopped: some are missing, and the caller asks `stop` again.
+    std::vector<LayFit> FitAll(FloatImage const& normal, std::vector<LayWindow> const& windows, LayOptions const& options = {});
     // Both steps for a whole result in memory. false: stopped, and the picture is as it was.
     bool LayBack(FloatImage& result, std::vector<LayWindow> const& windows, LayOptions const& options = {});
 

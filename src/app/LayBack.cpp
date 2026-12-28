@@ -444,7 +444,7 @@ namespace srup_app
         LayRows(team, rgb, stride, piece, size, fits, options.edge);
     }
 
-    bool LayBack(FloatImage& result, std::vector<LayWindow> const& windows, LayOptions const& options)
+    std::vector<LayFit> FitAll(FloatImage const& result, std::vector<LayWindow> const& windows, LayOptions const& options)
     {
         Team team(options.threads);
         std::vector<LayFit> fits(windows.size());
@@ -472,8 +472,14 @@ namespace srup_app
                 }
             fits[i] = FitWindow(w, under.data(), size_t(w.at.w) * 3);
         });
+        return fits;
+    }
+
+    bool LayBack(FloatImage& result, std::vector<LayWindow> const& windows, LayOptions const& options)
+    {
+        std::vector<LayFit> const fits = FitAll(result, windows, options);
         if (Stopped(options.stop)) return false;
-        LayRows(team, result.px.data(), size_t(result.w) * 3, all, {static_cast<uint32_t>(result.w), static_cast<uint32_t>(result.h)}, fits, options.edge);
+        LayOn(result.px.data(), size_t(result.w) * 3, {0, 0, result.w, result.h}, {static_cast<uint32_t>(result.w), static_cast<uint32_t>(result.h)}, fits, options);
         return true;
     }
 }

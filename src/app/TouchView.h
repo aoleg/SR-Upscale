@@ -62,7 +62,7 @@ namespace srup_app
     };
     // Whether the panel offers Restore. Not in this version: "Blurred" spoils faces, and the tool waits for a better way. All of it stays built and tested, and strokes
     // that a saved result has are still drawn.
-    inline constexpr bool kRestoreTool = false;
+    inline constexpr bool kRestoreTool = true;
     constexpr bool Offered(ViewTool t) { return t != ViewTool::Redraw || kRestoreTool; }
     constexpr bool Draws(ViewTool t) { return t == ViewTool::Brush || t == ViewTool::Eraser || t == ViewTool::Dodge || t == ViewTool::Burn || t == ViewTool::Redraw; }
     constexpr bool TakesColor(ViewTool t) { return t == ViewTool::Brush || t == ViewTool::Fill; }

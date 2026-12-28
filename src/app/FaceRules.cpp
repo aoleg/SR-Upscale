@@ -328,6 +328,13 @@ namespace srup_app
         return out;
     }
 
+    double HeadSigma(std::vector<double> heights)
+    {
+        std::sort(heights.begin(), heights.end());
+        size_t const n = heights.size();
+        return n ? (n % 2 ? heights[n / 2] : (heights[n / 2 - 1] + heights[n / 2]) / 2) / 5 : 0;
+    }
+
     size_t LayHeads(FaceWindow const& window, std::vector<HeadBox> const& heads, PixelSize photo, double scale, std::shared_ptr<FloatImage const> const& redrawn,
                     std::shared_ptr<FloatImage const> const& plain, bool whole, std::vector<LayWindow>& out)
     {
@@ -336,9 +343,7 @@ namespace srup_app
         sharp.at = {int32_t(std::lround(window.at.x * scale)), int32_t(std::lround(window.at.y * scale)), redrawn->w, redrawn->h};
         std::vector<double> heights;
         for (uint32_t i : window.heads) heights.push_back(heads[i].Height() * scale);
-        std::sort(heights.begin(), heights.end());
-        size_t const n = heights.size();
-        sharp.sigma = (n % 2 ? heights[n / 2] : (heights[n / 2 - 1] + heights[n / 2]) / 2) / 5;
+        sharp.sigma = HeadSigma(std::move(heights));
         LayWindow soft = sharp;
         sharp.redrawn = redrawn, soft.redrawn = plain;
         sharp.whole = whole;
