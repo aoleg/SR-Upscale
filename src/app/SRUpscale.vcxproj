@@ -172,6 +172,7 @@
     <ClInclude Include="SettingsDialog.xaml.h"><DependentUpon>SettingsDialog.xaml</DependentUpon></ClInclude>
     <ClInclude Include="TouchPane.xaml.h"><DependentUpon>TouchPane.xaml</DependentUpon></ClInclude>
     <ClInclude Include="ColorDialog.xaml.h"><DependentUpon>ColorDialog.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="Announce.h" />
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="CrashLog.h" />
     <ClInclude Include="Settings.h" />

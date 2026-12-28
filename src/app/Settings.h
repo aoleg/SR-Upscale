@@ -144,7 +144,7 @@ namespace srup_app
     struct Settings
     {
         // Main window
-        Theme theme = Theme::System;
+        Theme theme = Theme::Dark; // Light and System are offered
         std::wstring model; // the selected checkpoint's full path
         UpscaleOptions options;
         int32_t filesInParallel = 2; // 1..8

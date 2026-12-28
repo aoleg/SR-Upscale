@@ -85,7 +85,7 @@ namespace winrt::SRUpscale::implementation
             EndEdits();
             RememberPlacement();
             Ctx().Save();
-            if (!MayClose()) e.Cancel(true);
+            if (!AgreedToLoseUnsaved() || !MayClose()) e.Cancel(true);
         });
         EmptyHint().Text(Str(L"EmptyHintText"));
         m_extensions = DecodableExtensions();
@@ -1013,6 +1013,15 @@ namespace winrt::SRUpscale::implementation
             else if (video) impl->ShowVideo();
             dialog.XamlRoot(Content().XamlRoot());
             dialog.RequestedTheme(RootGrid().RequestedTheme());
+            // As high as fits beside its title and Close (190): a dialog cuts off what is too high for the window, down to 900 x 600.
+            auto const fit = [impl, body = dialog.Content().as<FrameworkElement>()](XamlRoot const& root, auto const&) {
+                double const height = std::clamp(static_cast<double>(root.Size().Height) - 190.0, 340.0, 520.0);
+                body.Height(height);
+                impl->DownloadsScroll().MaxHeight(height < 450 ? 36 : 104); // one row, or the list of models has no room
+            };
+            XamlRoot const root = dialog.XamlRoot();
+            fit(root, nullptr);
+            auto const resized = root.Changed(auto_revoke, fit);
             auto result = co_await dialog.ShowAsync();
             OutputDebugStringW((L"SRUpscale: settings dialog closed, result " + std::to_wstring(static_cast<int>(result)) + L"\n").c_str());
         }
@@ -1049,7 +1058,19 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnAcceleratorUpscale(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
         e.Handled(true);
-        if (UpscaleButton().IsEnabled()) OnUpscaleClick(nullptr, nullptr);
+        // It only starts: Esc and the button stop a run.
+        auto const starts = [](MainWindow& w) { return !w.m_running && !w.m_videoRunning && !w.ColoringWaited() && w.UpscaleButton().IsEnabled(); };
+        if (!starts(*this)) return;
+        if (!Input::FocusManager::GetFocusedElement(Content().XamlRoot()).try_as<TextBox>())
+        {
+            OnUpscaleClick(nullptr, nullptr);
+            return;
+        }
+        // A number box takes its text over when it loses the focus: first that, then the run with the number typed.
+        ViewerPanel().Focus(FocusState::Programmatic);
+        DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), starts] {
+            if (auto self = weak.get(); self && !self->m_closing && starts(*self)) self->OnUpscaleClick(nullptr, nullptr);
+        });
     }
     // Ctrl+V pastes files into the queue, except in a text field, which pastes text as usual.
     void MainWindow::OnAcceleratorPaste(Input::KeyboardAccelerator const&, Input::KeyboardAcceleratorInvokedEventArgs const& e)
