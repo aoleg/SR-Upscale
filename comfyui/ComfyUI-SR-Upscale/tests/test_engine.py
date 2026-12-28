@@ -361,6 +361,9 @@ class SessionTest(unittest.TestCase):
         # the colour adapter: the upscale before fidelity
         self.run_upscale(engine.Post(1.0, 0, "bilateral", "none"), colors=self.colors_of("colorize-adapter"))
         self.assertAlmostEqual(self.fake.fake_value(1), raw, 5)
+        self.rgb = np.full_like(self.rgb, 250)
+        self.run_upscale(tones=self.tones(0.5), colors=self.colors_of("restore-adapter"))
+        self.assertEqual(self.fake.fake_value(0), 1)  # cut to 0..1, which engine 13 leaves to its callers
 
     def test_order_of_the_steps(self):
         # Steps that do not commute, so another order gives another picture.
