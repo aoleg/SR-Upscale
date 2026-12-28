@@ -222,6 +222,7 @@ namespace winrt::SRUpscale::implementation
         bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
         bool const palette = m_state ? m_state->palette != state.palette : state.palette != nullptr;
         bool const strength = m_state ? m_state->strength != state.strength : !state.strength;
+        bool const gray = m_state ? m_state->gray != state.gray : !state.gray;
         m_state = state;
         if (strength)
         {
@@ -231,12 +232,12 @@ namespace winrt::SRUpscale::implementation
             Show(TouchStrengthRow(), state.strength);
         }
         if (palette) ShowPalette();
-        if (strength)
+        if (gray)
         {
             m_grayAsked = false;
-            if (m_host) m_host->TouchValues().OfferGray(state.strength, m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
+            if (m_host) m_host->TouchValues().OfferGray(state.gray, m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
         }
-        if (palette || strength) ShowColors();
+        if (palette || gray) ShowColors();
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
         if (fill || flat)
         {

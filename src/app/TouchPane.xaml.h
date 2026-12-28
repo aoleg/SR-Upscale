@@ -94,8 +94,8 @@ namespace winrt::SRUpscale::implementation
         void TakeColor(srup_app::PanelColor const& color, bool byPointer);
         void TakeTone(ToneRow const& row, int32_t n, bool atOnce);
         void RemoveOwn(int32_t index);
-        // On a photo that is colored from black and white the preset Gray is dimmed, and a click on it says why: a button that is disabled hears of none.
-        bool GrayOffered() const { return !m_state || m_state->strength; }
+        // Where the preset Gray does nothing it is dimmed, and a click on it says why: a button that is disabled hears of none.
+        bool GrayOffered() const { return !m_state || m_state->gray; }
         void OpenPicker(srup_app::PanelColor const& from);
         winrt::fire_and_forget ShowPicker();
         void LeaveEyedropper(); // of a picker that waits: it does not come back

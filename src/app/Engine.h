@@ -273,6 +273,12 @@ namespace srup_app
             std::shared_ptr<srup_selection_photo> seen;
             std::wstring seenBy;
             std::map<PiecePoints, PieceArea> things; // and what it said, for the pieces that were painted last
+            // With gray strokes (GrayStrokes.h) up to three passes more: what was shown last, and the colors it gave.
+            struct Answer
+            {
+                std::vector<float> shown, planes;
+            };
+            Answer inColor, toned, grayed; // the strokes in color, the photo in its tone, and with the gray strokes in it
         };
         struct FieldsRequest
         {

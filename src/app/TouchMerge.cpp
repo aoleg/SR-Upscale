@@ -298,6 +298,76 @@ namespace srup_app
                 if (beside[i]) counts[i] = near[i] && (edge[i] || beyond[label[i]] < 40 * c.k * c.k);
         }
 
+        // For each pixel the mean, or the largest, of the square of 2 r + 1 around it, as far as that is in the picture.
+        template <class Fold> std::vector<float> Square(std::vector<float> const& of, Size s, int32_t r, Fold fold)
+        {
+            std::vector<float> mid(s.N()), out(s.N());
+            for (int32_t y = 0; y < s.h; ++y)
+                for (int32_t x = 0; x < s.w; ++x) mid[size_t(y) * s.w + x] = fold(of.data() + size_t(y) * s.w, 1, std::max(x - r, 0), std::min(x + r, s.w - 1));
+            for (int32_t y = 0; y < s.h; ++y)
+                for (int32_t x = 0; x < s.w; ++x) out[size_t(y) * s.w + x] = fold(mid.data() + x, s.w, std::max(y - r, 0), std::min(y + r, s.h - 1));
+            return out;
+        }
+        float MeanOf(float const* v, int32_t step, int32_t from, int32_t to)
+        {
+            float sum = 0;
+            for (int32_t i = from; i <= to; ++i) sum += v[size_t(i) * step];
+            return sum / float(to - from + 1);
+        }
+        float MostOf(float const* v, int32_t step, int32_t from, int32_t to)
+        {
+            float most = v[size_t(from) * step];
+            for (int32_t i = from + 1; i <= to; ++i) most = std::max(most, v[size_t(i) * step]);
+            return most;
+        }
+        float Soft(float v, float lo, float hi)
+        {
+            float const x = std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f);
+            return x * x * (3 - 2 * x);
+        }
+
+        // How much of each pixel goes gray with one piece. `d`: how far its color moved.
+        std::vector<float> GrayFor(std::vector<float> const& d, PaintedPiece const& piece, PieceArea const& area, Size s)
+        {
+            size_t const n = s.N();
+            std::vector<float> under;
+            for (size_t i = 0; i < n; ++i)
+                if (piece[i]) under.push_back(d[i]);
+            if (under.empty()) return std::vector<float>(n);
+            float const M = std::max(8.0f, Median(under));
+            std::vector<float> in(n, 1.0f);
+            bool known = false;
+            if (area.size() == size_t(kFillSide) * kFillSide)
+            {
+                std::vector<float> votes(area.size());
+                for (size_t i = 0; i < votes.size(); ++i) votes[i] = float(std::popcount(uint32_t(area[i]))) / float(PiecePoints().size());
+                std::vector<float> thing(n);
+                size_t on = 0;
+                for (int32_t y = 0; y < s.h; ++y)
+                    for (int32_t x = 0; x < s.w; ++x)
+                    {
+                        size_t const i = size_t(y) * s.w + x;
+                        thing[i] = At(votes.data(), kFillSide, kFillSide, (x + 0.5) * kFillSide / s.w - 0.5, (y + 0.5) * kFillSide / s.h - 0.5) > 0.34f;
+                        on += piece[i] && thing[i] > 0;
+                    }
+                known = on > 0.3 * under.size(); // else it is about something else
+                if (known) in = Square(thing, s, 2, MeanOf);
+            }
+            // (Without it nothing ends at the edge of the thing but the change itself.)
+            float const lo = known ? 0.10f : 0.35f, hi = known ? 0.25f : 0.60f, least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
+            std::vector<float> out(n);
+            Mask seen(n);
+            for (size_t i = 0; i < n; ++i) out[i] = Soft(d[i] / M, lo, hi) * Soft(d[i], least, all) * in[i], seen[i] = out[i] > 0.3f;
+            std::vector<int32_t> label;
+            std::vector<uint8_t> touched(size_t(Label(seen, s, label)));
+            for (size_t i = 0; i < n; ++i) touched[label[i]] |= piece[i];
+            std::vector<float> own(n);
+            for (size_t i = 0; i < n; ++i) own[i] = label[i] && touched[label[i]] ? 1.0f : 0.0f;
+            own = Square(own, s, 2, MostOf);
+            for (size_t i = 0; i < n; ++i) out[i] *= own[i];
+            return out;
+        }
+
         // The part of the picture that is taken for one piece.
         Mask TakenFor(Change const& c, PaintedPiece const& piece, PieceArea const& area, StopAsked const& stop)
         {
@@ -615,6 +685,22 @@ namespace srup_app
         for (Mask const& m : taken)
             for (size_t i = 0; i < m.size(); ++i) all[i] |= m[i];
         return Faded(all, c.s);
+    }
+
+    std::vector<float> GrayMask(float const* without, float const* with, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
+                                StopAsked const& stop)
+    {
+        Size const s{w, h};
+        size_t const n = s.N();
+        std::vector<float> d(n), mask(n);
+        for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - without[i], with[n + i] - without[n + i]);
+        d = Square(d, s, 1, MeanOf);
+        std::vector<std::vector<float>> taken(pieces.size());
+        ForEach<None>(pieces.size(), [&](size_t i, None&) { taken[i] = GrayFor(d, pieces[i], i < areas.size() ? areas[i] : PieceArea(), s); }, stop);
+        if (Stopped(stop)) return {};
+        for (std::vector<float> const& of : taken)
+            for (size_t i = 0; i < n; ++i) mask[i] = std::max(mask[i], of[i]);
+        return mask;
     }
 
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h)

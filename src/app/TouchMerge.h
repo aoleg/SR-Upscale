@@ -39,6 +39,12 @@ namespace srup_app
     std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces,
                                  std::vector<PieceArea> const& areas, StopAsked const& stop = {});
 
+    // The same for gray strokes (GrayStrokes.h). `without`, `with`: what the model gave for the photo in a tone, without them and with them. Here not all
+    // that changes goes one way: a red part of the thing loses its red, a blue one its blue. How far a pixel changed, measured by what is under the
+    // stroke, says how much of it is taken; only inside the network's area, or without one if it changed much, and only what hangs together with the stroke.
+    std::vector<float> GrayMask(float const* without, float const* with, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces,
+                                std::vector<PieceArea> const& areas, StopAsked const& stop = {});
+
     // The mask for what is drawn with the merged planes: 1 wherever that mask is above 0, and fading outside of it.
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h);
 

@@ -170,7 +170,7 @@ namespace winrt::SRUpscale::implementation
     // Of the next stroke or fill. One on a photo that is colored from black and white has no Strength (StrokesOnGrey.h), and the panel shows none.
     int32_t MainWindow::HintStrength()
     {
-        if (auto const lines = LinesChosen()) m_hintHasStrength = *lines == nullptr;
+        if (auto const lines = LinesChosen()) m_hintHasStrength = *lines == nullptr, m_hintHasGray = m_hintHasStrength || TakesGray((*lines)->info.id);
         return m_hintHasStrength ? Ctx().settings.touch.strength : 100;
     }
 

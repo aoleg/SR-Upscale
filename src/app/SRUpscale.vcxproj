@@ -233,6 +233,7 @@
     <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />
+    <ClInclude Include="GrayStrokes.h" />
     <ClInclude Include="StrokesOnGrey.h" />
     <ClInclude Include="TouchMerge.h" />
     <ClInclude Include="TouchRecord.h" />
@@ -387,6 +388,7 @@
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="StrokeWishes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="GrayStrokes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="StrokesOnGrey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchMerge.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchRecord.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
