@@ -350,11 +350,12 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::TakeTouch(uint64_t id, ItemWork& w)
     {
         UpscaleOptions const& o = Ctx().settings.options;
+        uint64_t const wishes = w.touch ? w.touch->wishes : 0;
         w.touch = TouchOf(id);
         w.strength = StrengthInside(w.touch, o);
         Adapters::Entry const* const signal = StrokeSignal(w.touch);
         w.strokesId = signal ? signal->info.id : "";
-        w.things = SelectionModelFile();
+        if (!w.painted || wishes != (w.touch ? w.touch->wishes : 0)) w.things = SelectionModelFile(); // else the colors there are stay those of this photo (ColorKey)
         w.options.recolorStrength = o.recolorStrength; // not of the job's settings, but in its key
         w.key = w.base + TouchPart(id, o);
     }
@@ -390,11 +391,18 @@ namespace winrt::SRUpscale::implementation
             ItemWork& w = it->second;
             if (m_previewItem == id) StopPreview(); // its tiles stay
             if (RedrawWaited(id)) StopRedraw(id);   // a Save as was of the touch-up before
+            uint64_t const wishes = w.touch ? w.touch->wishes : 0;
             auto const sliders = [&] { return w.touch ? w.touch->whole : std::wstring(); };
             std::wstring const before = sliders();
             TakeTouch(id, w);
             if (sliders() != before) w.passDeclined.clear(); // a pass of a new choice
             else std::erase_if(w.passDeclined, [](std::string const& key) { return key.find(kStrokesKey) != std::string::npos || key.find("|lines ") != std::string::npos; });
+            if (wishes != (w.touch ? w.touch->wishes : 0) && !w.paintId.empty())
+            {
+                w.passDeclined.erase(ColorKey(id, w.paintId, false)); // the photo without them is needed again
+                // Colors of strokes that the network could not be asked about are not kept for the time when it can.
+                std::erase_if(w.fields, [&](auto const& f) { return f.second && f.second->thingsMissed && f.second != w.painted && w.overlay.erase(f.first) + 1; });
+            }
             w.healing = nullptr;
             w.healFailed = false;
             w.second = nullptr;
@@ -415,6 +423,7 @@ namespace winrt::SRUpscale::implementation
             it->second.waiters.clear(); // the preview
         }
         if (id != m_current) return; // made when its turn comes
+        SyncFill(); // the first stroke
         RequestRender(); // the sliders are laid on there (ShowSliders), also those of a step back
         SyncAfter();
         UpdateRunEstimate();

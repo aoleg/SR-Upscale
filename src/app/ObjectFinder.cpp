@@ -264,6 +264,12 @@ namespace srup_app
         return Ready(where, photo);
     }
 
+    EngineError ObjectFinder::Keep(Where const& where)
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        return Load(where);
+    }
+
     EngineError ObjectFinder::Find(Where const& where, std::shared_ptr<ImagePyramid const> const& photo, float x, float y, FoundAreas& out)
     {
         out = {};
@@ -307,17 +313,18 @@ namespace srup_app
             float const* const largest = maps.data() + (SRUP_SELECTION_AREAS - 1) * kArea;
             for (PiecePoints const& of : points)
             {
-                PieceArea votes(kArea);
-                for (auto const& at : of)
+                PieceArea said(kArea);
+                for (size_t k = 0; k < of.size(); ++k)
                 {
+                    auto const& at = of[k];
                     if (Stopped(stop)) return cancelled;
                     srup_selection found{};
                     m_api.srup_selection_init(&found);
                     e = CaptureError(m_api, m_api.srup_selection_click(m_model, seen.get(), at[0], at[1], &found, maps.data(), maps.size()));
                     if (!e.Ok()) return e;
-                    for (size_t i = 0; i < kArea; ++i) votes[i] += largest[i] > 0 ? 1.0f / of.size() : 0.0f;
+                    for (size_t i = 0; i < kArea; ++i) said[i] |= uint16_t((largest[i] > 0) << k);
                 }
-                areas.push_back(std::move(votes));
+                areas.push_back(std::move(said));
             }
             return e;
         };

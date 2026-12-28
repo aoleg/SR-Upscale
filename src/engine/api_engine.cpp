@@ -45,9 +45,10 @@ namespace srup {
 // One tile's device buffers (allocated for the largest tile, whatever the plan) and its bicubic input on the host.
 struct TileBuffers {
     DeviceBuffer d_tile, d_mode, d_lq, d_pred, d_corr, d_out;
+    DeviceBuffer d_mix;  // the tile before a change, and the mask after it (Job::keep_outside); only where there are such
     std::vector<float> h_tile;
     void free() {
-        d_tile.free(), d_mode.free(), d_lq.free(), d_pred.free(), d_corr.free(), d_out.free();
+        d_tile.free(), d_mode.free(), d_lq.free(), d_pred.free(), d_corr.free(), d_out.free(), d_mix.free();
         std::vector<float>().swap(h_tile);
     }
 };
@@ -69,6 +70,15 @@ struct EngineSlot {
     // by srup_engine_trim and by a run without the pipeline.
     TileBuffers buf2;
     uint16_t* h_out[2] = {nullptr, nullptr};
+    // On its way to d_mix of both, also pinned: a copy from other memory waits for all that its stream has to do.
+    void* h_mix[2] = {nullptr, nullptr};
+    size_t h_mix_bytes[2] = {0, 0};
+    void free_mix() {
+        for (int k = 0; k < 2; ++k) {
+            if (h_mix[k]) cudaFreeHost(h_mix[k]);
+            h_mix[k] = nullptr, h_mix_bytes[k] = 0;
+        }
+    }
     cudaStream_t s_dit = nullptr, s_vae = nullptr;
     cudaEvent_t ev[3][6] = {};  // per set: encode begins, ends; predict begins, ends; decode begins, ends
     // For the adapters' runs (srup_engine_set_adapter) when the engine's own VAE is TAEF1: the official one, and its
@@ -79,6 +89,7 @@ struct EngineSlot {
     ~EngineSlot() {
         for (uint16_t* h : h_out)
             if (h) cudaFreeHost(h);
+        free_mix();
         for (auto& set : ev)
             for (cudaEvent_t e : set)
                 if (e) cudaEventDestroy(e);
@@ -389,6 +400,7 @@ void release_pipeline(EngineSlot& sl) {
             cudaFreeHost(h);
             h = nullptr;
         }
+    sl.free_mix();
 }
 
 // The adapter that runs, off the device.
@@ -650,6 +662,29 @@ srup_tile_result tile_result(const Grid& g, int idx, int device) {
     return res;
 }
 
+// The tile just decoded into buffers `k` of the slot: outside the mask it is the one of the job before (Job::keep_outside), which has it by now.
+void mix_outside(EngineSlot& sl, int k, const Job& job, int idx, cudaStream_t s) {
+    if (!job.before()) return;
+    TileBuffers& b = k == 0 ? sl.buf : sl.buf2;
+    const MaskPart p = mask_part(job.grid(), job.grid().output_rect(idx), job.outside()->w, job.outside()->h);
+    const std::vector<float> mask = cut_mask(job.outside()->mask, p);
+    const TilePixels was = job.before()->pixels(idx);
+    if (!was) throw std::logic_error("the tile before the change is not there");
+    const size_t tile = 3 * job.grid().pixels(idx) * 2, all = tile + mask.size() * sizeof(float);
+    if (sl.h_mix_bytes[k] < all) {
+        if (sl.h_mix[k]) SRUP_CUDA(cudaFreeHost(sl.h_mix[k]));
+        sl.h_mix[k] = nullptr, sl.h_mix_bytes[k] = 0;
+        SRUP_CUDA(cudaMallocHost(&sl.h_mix[k], all));
+        sl.h_mix_bytes[k] = all;
+    }
+    std::memcpy(sl.h_mix[k], was.get(), tile);
+    std::memcpy(static_cast<char*>(sl.h_mix[k]) + tile, mask.data(), all - tile);
+    b.d_mix.ensure(all);
+    SRUP_CUDA(cudaMemcpyAsync(b.d_mix.get(), sl.h_mix[k], all, cudaMemcpyHostToDevice, s));
+    const uint16_t* d = b.d_mix.as<uint16_t>();
+    mix_tile(d, reinterpret_cast<const float*>(d + tile / 2), p, b.d_out.as<uint16_t>(), sl.up->vae()->precision() == VaePrecision::Fp16, s);
+}
+
 // A whole picture through Flash: the one tile, through flash_upscale (after speedyrulz's fork, v0.2.5).
 std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t, srup_tile_result& res) {
     const Grid& g = job.grid();
@@ -659,6 +694,7 @@ std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t
                   nullptr);
     res.bicubic_ms = 1e3 * ft.bicubic, res.encode_ms = 1e3 * ft.encode;
     res.predict_ms = 1e3 * ft.predict, res.decode_ms = 1e3 * ft.decode;
+    if (job.before()) job.mix(0, out.get(), e.up->vae()->precision() == VaePrecision::Fp16);
     return out;
 }
 
@@ -691,6 +727,7 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     check_cancel(cancel);
     sw.reset();
     e.up->vae()->decode(e.buf.d_corr.as<float>(), TH / 8, TW / 8, nullptr, s, e.buf.d_out.as<bf16>());
+    mix_outside(e, 0, job, idx, s);
     auto out = std::make_unique<uint16_t[]>(tile_elems);
     SRUP_CUDA(cudaMemcpyAsync(out.get(), e.buf.d_out.get(), tile_elems * 2, cudaMemcpyDeviceToHost, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
@@ -705,6 +742,7 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
 // while the device works on the next one. A tile still in progress here that next() gives again is skipped; when next()
 // gives nothing else for a while, the pipeline ends after the tiles in progress (the caller may start it again). Stage
 // times are each stage's GPU time (the stages overlap).
+// Of a job with a job before (Job::keep_outside), index + grid.count() is the same tile of that one; done() gets it as that too.
 void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std::function<int()>& next,
                   const std::function<void(srup_tile_result&, std::unique_ptr<uint16_t[]>)>& done) {
     const Grid& g = job.grid();
@@ -729,8 +767,10 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         int w, h;
         size_t elems, lat_elems;
     };
+    const int count = g.count();
+    auto of = [&](long long n) -> const Job& { return index[n % 3] < count ? job : *job.before(); };
     auto size = [&](long long n) {
-        const Rect& o = g.output_rect(index[n % 3]);
+        const Rect& o = g.output_rect(index[n % 3] % count);
         const size_t px = static_cast<size_t>(o.w) * o.h;
         return Size{o.w, o.h, 3 * px, 16 * (px / 64)};
     };
@@ -739,9 +779,9 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         cudaEvent_t* ev = sl.ev[n % 3];
         index[n % 3] = idx;
         const Size z = size(n);
-        const Rect in = g.input_rect(idx);
+        const Rect in = g.input_rect(idx % count);
         Stopwatch sw;
-        bicubic_tile(job.padded().data(), g.Hp, g.Wp, in.y, in.x, in.w, in.h, z.w, z.h, b.h_tile.data());
+        bicubic_tile(of(n).padded().data(), g.Hp, g.Wp, in.y, in.x, in.w, in.h, z.w, z.h, b.h_tile.data());
         bicubic_ms[n % 3] = 1e3 * sw.seconds();
         SRUP_CUDA(cudaEventRecord(ev[0], B));
         SRUP_CUDA(cudaMemcpyAsync(b.d_tile.get(), b.h_tile.data(), z.elems * 4, cudaMemcpyHostToDevice, B));
@@ -765,6 +805,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         SRUP_CUDA(cudaStreamWaitEvent(B, ev[3], 0));
         SRUP_CUDA(cudaEventRecord(ev[4], B));
         vae.decode(b.d_corr.as<float>(), z.h / 8, z.w / 8, nullptr, B, b.d_out.as<bf16>());
+        mix_outside(sl, static_cast<int>(n % 2), of(n), index[n % 3] % count, B);  // (the job before's own tile has been collected)
         SRUP_CUDA(cudaMemcpyAsync(sl.h_out[n % 2], b.d_out.get(), z.elems * 2, cudaMemcpyDeviceToHost, B));
         SRUP_CUDA(cudaEventRecord(ev[5], B));
     };
@@ -776,7 +817,8 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
             SRUP_CUDA(cudaEventElapsedTime(&v, a, b));
             return static_cast<double>(v);
         };
-        srup_tile_result res = tile_result(g, index[n % 3], sl.device);
+        srup_tile_result res = tile_result(g, index[n % 3] % count, sl.device);
+        res.index = index[n % 3];
         res.bicubic_ms = bicubic_ms[n % 3];
         res.encode_ms = ms(ev[0], ev[1]), res.predict_ms = ms(ev[2], ev[3]), res.decode_ms = ms(ev[4], ev[5]);
         const size_t elems = size(n).elems;
@@ -1017,7 +1059,7 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             select_device(sl.device);
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
-            pipelined[k] = prepare_memory(e, sl, J, s.attention, o.tile_pipeline != 0);
+            pipelined[k] = prepare_memory(e, sl, J, s.attention, o.tile_pipeline != 0 && !J.before());
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
         } catch (const CudaError& ce) {
@@ -1061,6 +1103,19 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
         EngineSlot& sl = *e.slots[w];
         srup_tile_result res = tile_result(g, idx, sl.device);
         try {
+            if (Job* const B = J.before()) {  // first that one's
+                if (!B->has(idx)) {
+                    std::unique_ptr<uint16_t[]> was = compute_tile(sl, *B, idx, t, res, current_cancel());
+                    bind_job(*B, e, t, att_name);
+                    B->store(idx, std::move(was));
+                }
+                if (!J.touched(idx)) {
+                    gates[static_cast<size_t>(w)]->release();
+                    bind_job(J, e, t, att_name);
+                    J.store(idx, B->pixels(idx));
+                    return res;
+                }
+            }
             std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, current_cancel());
             gates[static_cast<size_t>(w)]->release();
             bind_job(J, e, t, att_name);
@@ -1684,6 +1739,8 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         if (e->abort.load()) throw Cancelled();  // the engine is being destroyed
         Job& J = *job->job;
         BusyFlag jb(J.running, "the job");
+        std::optional<BusyFlag> before_busy;
+        if (J.before()) before_busy.emplace(J.before()->running, "the job before");
         if (e->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; destroy the engine and release the device");
         const CancelFlag cf(cancel ? &cancel->flag : nullptr, &e->abort);
         CancelScope cancel_scope(cf);
@@ -1716,14 +1773,16 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         check_upscale_adapter(J, *e);
         if (J.holds_colors() && e->tinfo.variant == SRUP_VARIANT_FLASH)
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the colours of an upscale with Flash are not held (srup_job_hold_colors)");
-        {
-            std::lock_guard lk(J.binding_mutex);
-            if (J.binding.bound && (J.binding.transformer_fp != e->tinfo.fingerprint ||
-                                    J.binding.vae_fp != e->vinfo.fingerprint || J.binding.int8_path != e->int8))
+        for (Job* const job_of : {&J, J.before()}) {
+            if (!job_of) continue;
+            if (job_of != &J) check_upscale_adapter(*job_of, *e);
+            std::lock_guard lk(job_of->binding_mutex);
+            if (job_of->binding.bound && (job_of->binding.transformer_fp != e->tinfo.fingerprint ||
+                                    job_of->binding.vae_fp != e->vinfo.fingerprint || job_of->binding.int8_path != e->int8))
                 throw ApiError(SRUP_E_MISMATCH, "the job's tiles were computed with another model or INT8 path");
-            if (J.binding.bound && J.binding.vae_precision != e->vae_precision)
+            if (job_of->binding.bound && job_of->binding.vae_precision != e->vae_precision)
                 throw ApiError(SRUP_E_MISMATCH, std::string("the job's tiles were computed with the VAE in ") +
-                                                    srup_vae_precision_name(J.binding.vae_precision) + ", not " +
+                                                    srup_vae_precision_name(job_of->binding.vae_precision) + ", not " +
                                                     srup_vae_precision_name(e->vae_precision));
         }
 
@@ -1765,27 +1824,61 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                     if (!J.has(idx)) return idx;
                 }
             };
+            // The same with a job before (Job::keep_outside): of a tile that it does not have yet, first that one's (its index + the count of tiles).
+            Job* const B = J.before();
+            const int count = g.count();
+            auto take_before = [&](int idx) {
+                bind_job(J, *e, t, att_name);
+                J.store(idx, B->pixels(idx));
+            };
+            int own = -1;
+            auto step = [&]() -> int {
+                if (!B) return next();
+                for (;;) {
+                    if (own >= 0) return std::exchange(own, -1);
+                    const int idx = next();
+                    if (idx < 0) return -1;
+                    if (!B->has(idx)) {
+                        if (J.touched(idx)) own = idx;
+                        return count + idx;
+                    }
+                    if (J.touched(idx)) return idx;
+                    take_before(idx);
+                    srup_tile_result res = tile_result(g, idx, sl.device);
+                    if (o.on_tile) o.on_tile(o.user, job, &res);
+                }
+            };
             auto store = [&](srup_tile_result& res, std::unique_ptr<uint16_t[]> px) {
                 gate.release();
-                bind_job(J, *e, t, att_name);
-                J.store(res.index, std::move(px));
                 sl.ran = true;
+                const int idx = res.index % count;
+                if (res.index >= count) {
+                    bind_job(*B, *e, t, att_name);
+                    B->store(idx, std::move(px));
+                    if (J.touched(idx)) return;  // its own comes next
+                    take_before(idx);
+                    res.index = idx;
+                } else {
+                    bind_job(J, *e, t, att_name);
+                    J.store(idx, std::move(px));
+                }
                 if (o.on_tile) o.on_tile(o.user, job, &res);
             };
             if (pipelined) {
                 for (;;) {  // again after a pipeline that ended on tiles still in progress (run_pipeline)
                     check_cancel(cf);
-                    const int first = next();
+                    const int first = step();
                     if (first < 0) break;
-                    run_pipeline(sl, J, t, first, next, store);
+                    run_pipeline(sl, J, t, first, step, store);
                 }
             } else {
                 for (;;) {
                     check_cancel(cf);
-                    const int idx = next();
+                    const int idx = step();
                     if (idx < 0) break;
-                    srup_tile_result res = tile_result(g, idx, sl.device);
-                    std::unique_ptr<uint16_t[]> px = compute_tile(sl, J, idx, t, res, cf);
+                    srup_tile_result res = tile_result(g, idx % count, sl.device);
+                    std::unique_ptr<uint16_t[]> px = compute_tile(sl, idx < count ? J : *B, idx % count, t, res, cf);
+                    res.index = idx;
                     store(res, std::move(px));
                 }
             }

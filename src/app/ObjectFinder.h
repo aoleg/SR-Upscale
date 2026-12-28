@@ -50,10 +50,11 @@ namespace srup_app
         };
         // Has it look at the photo, unless it has: some tenths of a second, so that a click after it takes some milliseconds.
         EngineError Look(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
+        EngineError Keep(Where const& where); // on the card, until Release: Whole gives it back otherwise
         // x, y: 0..1 of the photo.
         EngineError Find(Where const& where, std::shared_ptr<ImagePyramid const> const& photo, float x, float y, FoundAreas& out);
-        // For each group of points on a black-and-white picture: which part of them has each cell in the largest area that the network gives, the whole
-        // thing (TouchMerge.h). `seen`: what it has seen of that picture, empty at first; what it has seen of the photo of Look stays. When it was not on
+        // For each group of points on a black-and-white picture: which of them have each cell in the largest area that the network gives, the whole
+        // thing (TouchMerge.h); told to stop or failed, of the groups before that. `seen`: what it has seen of that picture, empty at first; what it has seen of the photo of Look stays. When it was not on
         // the card before, it goes again. Told to stop: SRUP_CANCELLED.
         EngineError Whole(Where const& where, srup_image const& picture, std::shared_ptr<srup_selection_photo>& seen, std::vector<PiecePoints> const& points, std::vector<PieceArea>& areas,
                           StopAsked const& stop);

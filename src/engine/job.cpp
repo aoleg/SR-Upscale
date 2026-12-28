@@ -246,6 +246,11 @@ void Job::store(int i, TilePixels t) {
     done_.fetch_add(1);
 }
 
+TilePixels Job::pixels(int i) const {
+    std::shared_lock lk(m_);
+    return tiles_[i];
+}
+
 bool Job::tiles_f16() const {
     std::lock_guard lk(binding_mutex);
     return binding.bound && binding.vae_precision == SRUP_VAE_FP16;

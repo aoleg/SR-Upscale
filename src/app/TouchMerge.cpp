@@ -1,10 +1,11 @@
 #include "TouchMerge.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
-#include "TouchUp.h" // kFillSide
+#include "TouchUp.h" // kFillSide, FillMap
 
 namespace srup_app
 {
@@ -47,16 +48,21 @@ namespace srup_app
         // The squared distance of each pixel to the nearest one that is 1; without any: infinity.
         std::vector<float> Distance2(Mask const& m, Size s)
         {
-            constexpr float kFar = 1e12f;
+            constexpr float kNone = 1e6f;
             std::vector<float> d(s.N());
-            for (size_t i = 0; i < d.size(); ++i) d[i] = m[i] ? 0.0f : kFar;
-            // Down the columns: distances along them.
-            for (int32_t x = 0; x < s.w; ++x)
+            // Distances along the columns, a row at a time (a column has each of its pixels in another part of the memory).
+            for (int32_t y = 0; y < s.h; ++y)
             {
-                float run = 1e6f;
-                for (int32_t y = 0; y < s.h; ++y) run = m[size_t(y) * s.w + x] ? 0 : run + 1, d[size_t(y) * s.w + x] = run;
-                run = 1e6f;
-                for (int32_t y = s.h; y-- > 0;) run = m[size_t(y) * s.w + x] ? 0 : run + 1, d[size_t(y) * s.w + x] = std::min(d[size_t(y) * s.w + x], run);
+                uint8_t const* const on = m.data() + size_t(y) * s.w;
+                float* const row = d.data() + size_t(y) * s.w;
+                float const* const up = y > 0 ? row - s.w : nullptr;
+                for (int32_t x = 0; x < s.w; ++x) row[x] = on[x] ? 0 : (up ? up[x] : kNone) + 1;
+            }
+            for (int32_t y = s.h - 1; y-- > 0;)
+            {
+                float* const row = d.data() + size_t(y) * s.w;
+                float const* const down = row + s.w;
+                for (int32_t x = 0; x < s.w; ++x) row[x] = std::min(row[x], down[x] + 1);
             }
             // Along the rows: the lower envelope of the parabolas over them.
             std::vector<int32_t> at(s.w);
@@ -205,6 +211,51 @@ namespace srup_app
             int32_t Px(double at1024) const { return std::max(1, int32_t(std::lround(at1024 * k))); }
         };
 
+        // Where the thing is that a piece lies on, by the network: more than a third of the points say so. The points that are beside that are on another
+        // thing (a stroke over a tie and a jacket): they are asked among themselves.
+        Mask ThingOf(PieceArea const& area, PaintedPiece const& piece, Change const& c)
+        {
+            constexpr int32_t kSide = kFillSide;
+            Size const s = c.s;
+            Mask thing(s.N());
+            PiecePoints const points = PointsOn(piece, s.w, s.h);
+            uint32_t asked = (1u << points.size()) - 1;
+            for (int32_t round = 0; round < 3 && asked; ++round)
+            {
+                float const share = 1.0f / std::popcount(asked);
+                std::vector<float> votes(area.size());
+                for (size_t i = 0; i < votes.size(); ++i) votes[i] = share * std::popcount(uint32_t(area[i]) & asked);
+                Mask one(s.N());
+                for (int32_t y = 0; y < s.h; ++y)
+                    for (int32_t x = 0; x < s.w; ++x)
+                        one[size_t(y) * s.w + x] = At(votes.data(), kSide, kSide, (x + 0.5) * kSide / s.w - 0.5, (y + 0.5) * kSide / s.h - 0.5) > 0.34f;
+                Grow(one, s, c.Px(4)), Shrink(one, s, c.Px(4));
+                Shrink(one, s, c.Px(2)), Grow(one, s, c.Px(2));
+                for (size_t i = 0; i < one.size(); ++i) thing[i] |= one[i];
+                uint32_t beside = 0;
+                for (size_t i = 0; i < points.size(); ++i)
+                    if (asked >> i & 1 && !thing[size_t(points[i][1] * s.h) * s.w + size_t(points[i][0] * s.w)]) beside |= 1u << i;
+                if (beside == asked) break;
+                asked = beside;
+            }
+            return thing;
+        }
+
+        // The network's outline is a little rough, so what lies just beside it counts too (`near`). But not where it goes on from there: that is another
+        // thing of the same color, behind this one or before it. Of that there is only a narrow edge.
+        void EndAtOutline(Mask& counts, Mask const& own, Mask const& thing, Mask const& near, Change const& c)
+        {
+            Size const s = c.s;
+            Mask beside(counts.size()), edge = thing;
+            for (size_t i = 0; i < beside.size(); ++i) beside[i] = counts[i] && !thing[i] && !own[i];
+            Grow(edge, s, c.Px(2));
+            std::vector<int32_t> label;
+            std::vector<size_t> beyond(size_t(Label(beside, s, label)));
+            for (size_t i = 0; i < beside.size(); ++i) beyond[label[i]] += beside[i] && !near[i];
+            for (size_t i = 0; i < beside.size(); ++i)
+                if (beside[i]) counts[i] = near[i] && (edge[i] || beyond[label[i]] < 40 * c.k * c.k);
+        }
+
         // The part of the picture that is taken for one piece.
         Mask TakenFor(Change const& c, PaintedPiece const& piece, PieceArea const& area, StopAsked const& stop)
         {
@@ -223,17 +274,17 @@ namespace srup_app
             ma /= a.size(), mb /= a.size();
             float const M = float(std::hypot(ma, mb)), a0 = Median(a), b0 = Median(b);
             if (M < 1) return own; // the thing had that color
+            std::vector<float> na, nb; // and its color now
+            for (size_t i = 0; i < n; ++i)
+                if (own[i]) na.push_back(c.oa[i] + c.da[i]), nb.push_back(c.ob[i] + c.db[i]);
+            float const a1 = Median(na), b1 = Median(nb);
 
             // The thing, as far as it is known.
             Mask thing(n), reach(n, 1);
             bool known = false;
             if (area.size() == size_t(kFillSide) * kFillSide)
             {
-                for (int32_t y = 0; y < s.h; ++y)
-                    for (int32_t x = 0; x < s.w; ++x)
-                        thing[size_t(y) * s.w + x] = At(area.data(), kFillSide, kFillSide, (x + 0.5) * kFillSide / s.w - 0.5, (y + 0.5) * kFillSide / s.h - 0.5) > 0.34f;
-                Grow(thing, s, c.Px(4)), Shrink(thing, s, c.Px(4));
-                Shrink(thing, s, c.Px(2)), Grow(thing, s, c.Px(2));
+                thing = ThingOf(area, piece, c);
                 size_t on = 0;
                 for (size_t i = 0; i < n; ++i) on += own[i] & thing[i];
                 known = on > 0.3 * under.size(); // else it is about something else
@@ -246,14 +297,17 @@ namespace srup_app
             }
             if (Stopped(stop)) return {};
 
-            // What went the same way there, and had no other color before.
+            // What went the same way there, and had no other color before; of the thing itself also what has the same color now, whatever it had.
             float const way = known ? 0.7f : 0.85f, far = known ? std::max(1.0f, 0.1f * M) : std::max(1.0f, 0.35f * M), other = known ? 6 + 0.7f * M : 4 + 0.6f * M;
             Mask same(n), counts(n);
             for (size_t i = 0; i < n; ++i)
             {
                 same[i] = c.da[i] * ma + c.db[i] * mb > way * c.d[i] * M;
-                counts[i] = reach[i] && same[i] && c.d[i] > far && std::hypot(c.oa[i] - a0, c.ob[i] - b0) < other;
+                counts[i] = same[i] && c.d[i] > far && std::hypot(c.oa[i] - a0, c.ob[i] - b0) < other;
+                if (known && thing[i] && c.d[i] > far && std::hypot(c.oa[i] + c.da[i] - a1, c.ob[i] + c.db[i] - b1) < 3 + 0.15f * M) same[i] = counts[i] = 1;
+                if (own[i]) counts[i] = 1; // what is painted is taken in any case
             }
+            if (known) EndAtOutline(counts, own, thing, reach, c);
             Mask joined = counts;
             Grow(joined, s, 1), Shrink(joined, s, 1);
             for (size_t i = 0; i < n; ++i) joined[i] |= counts[i];
@@ -291,7 +345,7 @@ namespace srup_app
             for (size_t i = 0; i < n; ++i) rest[i] = !whole[i];
             struct Hole
             {
-                size_t size = 0, otherWay = 0;
+                size_t size = 0, otherWay = 0, in = 0;
                 bool open = false; // to the edge of the picture
             };
             std::vector<Hole> holes(size_t(Label(rest, s, label)));
@@ -300,11 +354,14 @@ namespace srup_app
                     if (size_t const i = size_t(y) * s.w + x; label[i])
                     {
                         Hole& hole = holes[label[i]];
-                        ++hole.size, hole.otherWay += c.d[i] > 2 && !same[i];
+                        ++hole.size, hole.otherWay += c.d[i] > 2 && !same[i], hole.in += thing[i];
                         hole.open |= x == 0 || y == 0 || x + 1 == s.w || y + 1 == s.h;
                     }
+            // (Somebody before a painted wall is a hole in it, too, and no part of it.)
+            double const px = c.k * c.k;
             for (size_t i = 0; i < n; ++i)
-                if (Hole const& hole = holes[label[i]]; label[i] && !hole.open && hole.otherWay < 0.4 * hole.size) whole[i] = 1;
+                if (Hole const& hole = holes[label[i]]; label[i] && !hole.open && hole.otherWay < 0.4 * hole.size && (hole.size < 40 * px || (known ? 2 * hole.in > hole.size : hole.size < 2300 * px)))
+                    whole[i] = 1;
             return whole;
         }
     }
@@ -329,30 +386,81 @@ namespace srup_app
                 if (off < best && off <= 0.5f * std::hypot(colors[c].a, colors[c].b)) best = off, of[i] = int32_t(c);
             }
         }
-        std::vector<Mask> all(colors.size());
-        std::vector<int32_t> label;
+        struct Found
+        {
+            size_t color, size = 0;
+            double x = 0, y = 0; // the middle
+        };
+        std::vector<Found> found(1);
+        std::vector<int32_t> which(n), label; // of `found`, from 1 on
+        auto const find = [&](size_t c, Mask const& m, size_t least) {
+            int32_t const from = int32_t(found.size()) - 1;
+            int32_t const count = Label(m, s, label);
+            found.resize(found.size() + size_t(count) - 1, Found{c});
+            for (size_t i = 0; i < n; ++i)
+                if (label[i])
+                {
+                    Found& f = found[size_t(from + label[i])];
+                    which[i] = from + label[i], ++f.size, f.x += double(i % s.w), f.y += double(i / s.w);
+                }
+            for (size_t k = size_t(from) + 1; k < found.size(); ++k)
+                if (found[k].x /= found[k].size, found[k].y /= found[k].size; found[k].size < least) found[k].size = 0;
+        };
         for (size_t c = 0; c < colors.size(); ++c)
         {
             Mask m(n);
             for (size_t i = 0; i < n; ++i) m[i] = of[i] == int32_t(c);
-            std::vector<size_t> sizes(size_t(Label(m, s, label)));
-            for (int32_t const l : label) ++sizes[l];
-            for (size_t l = 1; l < sizes.size() && pieces.size() <= kMost; ++l)
-            {
-                if (sizes[l] < kLeast) continue;
-                PaintedPiece piece(n);
-                for (size_t i = 0; i < n; ++i) piece[i] = label[i] == int32_t(l);
-                pieces.push_back(std::move(piece));
-            }
-            all[c] = std::move(m);
+            find(c, m, kLeast);
         }
-        if (pieces.size() <= kMost) return pieces;
-        pieces.clear();
-        for (size_t c = 0; c < all.size(); ++c) // of more colors than that, too, the last ones are one
-            if (c < kMost) pieces.push_back(std::move(all[c]));
-            else
-                for (size_t i = 0; i < n; ++i) pieces.back()[i] |= all[c][i];
-        std::erase_if(pieces, [](PaintedPiece const& p) { return std::find(p.begin(), p.end(), uint8_t(1)) == p.end(); });
+        // What is painted so thin or so small that none of it is there yet: all that can be seen of it, each pixel for the color that it is nearest to in hue.
+        Mask seen(n), thin(n);
+        for (size_t i = 0; i < n; ++i) seen[i] = std::hypot(painted[i], painted[n + i]) >= 0.5f;
+        std::vector<uint8_t> has(size_t(Label(seen, s, label)));
+        for (size_t i = 0; i < n; ++i) has[label[i]] |= which[i] && found[which[i]].size;
+        bool any = false;
+        for (size_t i = 0; i < n; ++i) any |= (thin[i] = label[i] && !has[label[i]]) != 0;
+        if (any)
+        {
+            for (size_t i = 0; i < n; ++i)
+            {
+                if (!thin[i]) continue;
+                float const a = painted[i], b = painted[n + i];
+                float best = -2;
+                of[i] = -1, which[i] = 0;
+                for (size_t c = 0; c < colors.size(); ++c)
+                    if (float const near = (a * colors[c].a + b * colors[c].b) / (std::hypot(a, b) * std::hypot(colors[c].a, colors[c].b)); near > best) best = near, of[i] = int32_t(c);
+            }
+            for (size_t c = 0; c < colors.size(); ++c)
+            {
+                Mask m(n);
+                for (size_t i = 0; i < n; ++i) m[i] = thin[i] && of[i] == int32_t(c);
+                find(c, m, 1);
+            }
+        }
+        std::vector<size_t> order;
+        for (size_t k = 1; k < found.size(); ++k)
+            if (found[k].size) order.push_back(k);
+        if (order.size() > kMost) std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return found[p].size > found[q].size; });
+        std::vector<size_t> to(found.size(), kMost); // the piece that each goes to
+        for (size_t k = 0; k < order.size(); ++k)
+        {
+            if (k < kMost)
+            {
+                to[order[k]] = k;
+                continue;
+            }
+            Found const& f = found[order[k]];
+            double best = std::numeric_limits<double>::infinity();
+            for (size_t q = 0; q < kMost; ++q)
+            {
+                Found const& p = found[order[q]];
+                double const off = std::hypot(p.x - f.x, p.y - f.y) + (p.color == f.color ? 0 : 1e9);
+                if (off < best) best = off, to[order[k]] = q;
+            }
+        }
+        pieces.assign(std::min(order.size(), kMost), PaintedPiece(n));
+        for (size_t i = 0; i < n; ++i)
+            if (size_t const p = to[size_t(which[i])]; which[i] && p < pieces.size()) pieces[p][i] = 1;
         return pieces;
     }
 
@@ -400,15 +508,37 @@ namespace srup_app
         for (PaintedPiece const& p : pieces)
             for (size_t i = 0; i < n; ++i) strokes[i] |= p[i];
         {
-            std::vector<float> const away = Distance2(strokes, c.s);
-            float const from = float(100 * c.k * 100 * c.k);
-            for (std::vector<float>* const plane : {&c.da, &c.db})
+            // It is measured far from the strokes, and not on what they are on: that may be most of the picture, as a sky is.
+            Mask rest(n);
             {
-                std::vector<float> rest;
+                std::vector<float> const away = Distance2(strokes, c.s);
+                float const from = float(100 * c.k * 100 * c.k);
+                for (size_t i = 0; i < n; ++i) rest[i] = away[i] > from;
+            }
+            for (PieceArea const& area : areas)
+                if (area.size() == size_t(kFillSide) * kFillSide)
+                    for (int32_t y = 0; y < h; ++y)
+                        for (int32_t x = 0; x < w; ++x)
+                            if (area[size_t(int64_t(y) * kFillSide / h) * kFillSide + size_t(int64_t(x) * kFillSide / w)]) rest[size_t(y) * w + x] = 0;
+            for (PaintedPiece const& p : pieces)
+            {
+                double ma = 0, mb = 0;
+                size_t count = 0;
                 for (size_t i = 0; i < n; ++i)
-                    if (away[i] > from) rest.push_back((*plane)[i]);
-                float const shift = Median(rest);
-                for (float& v : *plane) v -= shift;
+                    if (p[i]) ma += c.da[i], mb += c.db[i], ++count;
+                if (!count) continue;
+                ma /= count, mb /= count;
+                double const M = std::hypot(ma, mb);
+                for (size_t i = 0; i < n && M > 3; ++i)
+                    if (double const along = c.da[i] * ma + c.db[i] * mb; along > 0.35 * M * M && along > 0.85 * M * std::hypot(c.da[i], c.db[i])) rest[i] = 0;
+            }
+            std::vector<float> a, b;
+            for (size_t i = 0; i < n; ++i)
+                if (rest[i]) a.push_back(c.da[i]), b.push_back(c.db[i]);
+            if (a.size() > n / 20) // else there is too little to know it by
+            {
+                float const sa = Median(a), sb = Median(b), most = std::min(1.0f, 6 / std::max(std::hypot(sa, sb), 1e-6f));
+                for (size_t i = 0; i < n; ++i) c.da[i] -= sa * most, c.db[i] -= sb * most;
             }
         }
         std::array<std::vector<float>*, 4> const planes{&c.da, &c.db, &c.oa, &c.ob};

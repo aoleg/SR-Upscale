@@ -87,6 +87,12 @@ namespace srup_app
         // is laid on the photo. Else nullptr. And whose pass it was; "": the adapter's own, for nothing of them can be seen.
         std::shared_ptr<PaintedStrokes const> strokes;
         std::string strokesBy;
+        // Then also: the same photo without what was painted (its colors; `strokes` as here), and where it differs from this one, `around`, 0..1 at the size
+        // of the planes: outside of that the upscale is to stay as it is without them, too (EngineJob::KeepOutside). `unpainted`: what `without` was
+        // made of, the same object from one stroke to the next. nullptr: nothing differs.
+        std::shared_ptr<AdapterFields const> without, unpainted;
+        std::vector<float> around;
+        bool thingsMissed = false; // the network was to say what things they are on and could not
         // How long that took, for the log: without the strokes, with them, finding the things, the mask, drawing, laying together. Milliseconds.
         std::array<float, 6> strokesTook{};
     };

@@ -22,16 +22,17 @@ namespace srup_app
         bool operator==(PlaneColor const&) const = default;
     };
     // `painted`: a*, then b*, planes of w x h, each the color times how far it covers (PaintedColors); `colors`: those that were painted with.
-    // Never more than 32: then those of one color are one.
+    // One that is thinner than the pixels here is there as well, with all that it touches. Never more than 32: then the smallest go with the nearest one
+    // of their color.
     std::vector<PaintedPiece> PiecesOf(std::vector<float> const& painted, int32_t w, int32_t h, std::vector<PlaneColor> const& colors);
 
     // Where the network is asked about a piece: 0..1 from the left and the top edge, all of them on it.
     using PiecePoints = std::array<std::array<float, 2>, 9>;
     PiecePoints PointsOn(PaintedPiece const& piece, int32_t w, int32_t h);
 
-    // What the network said about a piece: the part of its points whose largest area has each cell of kFillSide x kFillSide over the whole picture,
-    // 0..1. Empty: it was not asked.
-    using PieceArea = std::vector<float>;
+    // What the network said about a piece: for each cell of kFillSide x kFillSide over the whole picture a bit for each of its points whose largest area
+    // has it. Empty: it was not asked.
+    using PieceArea = std::vector<uint16_t>;
 
     // How much of each pixel is taken from `after`, 0..1, w x h. `before`, `after`: a*, then b*, without and with the strokes. `areas`: one for each
     // piece, or none at all. Told to stop: empty.

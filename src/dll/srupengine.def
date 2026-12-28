@@ -47,6 +47,7 @@ EXPORTS
     srup_job_hold_hints
     srup_job_share_tile
     srup_job_take_tile
+    srup_job_keep_outside
     srup_tile_destroy
     srup_engine_options_init
     srup_engine_load
@@ -110,6 +111,8 @@ EXPORTS
     srup_paint_tones
     srup_engine_draw_photo
     srup_engine_draw_toned_photo
+    srup_engine_draw_touched_photo
+    srup_drawing_destroy
     srup_make_grain
     srup_grain_options_init
     srup_grain_apply

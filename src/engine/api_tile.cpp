@@ -19,6 +19,7 @@ namespace srup {
 namespace {
 
 std::string make_key(const Job& job, int i) {
+    if (!job.touched(i)) return job.before()->tile_key(i);  // it is that one
     Sha256 h;
     auto put = [&](auto v) {
         static_assert(std::is_arithmetic_v<decltype(v)>);  // (no padding bytes)
@@ -40,6 +41,14 @@ std::string make_key(const Job& job, int i) {
     for (int c = 0; c < 3; ++c)
         for (int y = in.y; y < in.y + in.h; ++y)
             h.update(job.padded().data() + (static_cast<size_t>(c) * g.Hp + y) * g.Wp + in.x, static_cast<size_t>(in.w) * sizeof(float));
+    if (const Job::Outside* o = job.outside()) {
+        const std::string& other = o->before->tile_key(i);
+        h.update(other.data(), other.size());
+        const MaskPart p = mask_part(g, out, o->w, o->h);
+        for (const int v : {p.mask_w, p.mask_h, p.x, p.y, p.w, p.h}) put(v);
+        const std::vector<float> values = cut_mask(o->mask, p);
+        h.update(values.data(), values.size() * sizeof(float));
+    }
     return h.hex();
 }
 

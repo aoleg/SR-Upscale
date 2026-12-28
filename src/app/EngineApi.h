@@ -125,6 +125,8 @@
     X(srup_paint_tones_options_init)                                                                                   \
     X(srup_paint_tones)                                                                                                \
     X(srup_engine_draw_toned_photo)                                                                                    \
+    X(srup_engine_draw_touched_photo)                                                                                  \
+    X(srup_drawing_destroy)                                                                                            \
     X(srup_make_grain)                                                                                                 \
     X(srup_grain_options_init)                                                                                         \
     X(srup_grain_apply)                                                                                                \
@@ -133,6 +135,7 @@
     X(srup_lab_from_rgb)                                                                                               \
     X(srup_job_share_tile)                                                                                             \
     X(srup_job_take_tile)                                                                                              \
+    X(srup_job_keep_outside)                                                                                           \
     X(srup_tile_destroy)                                                                                               \
     X(srup_touch_measure_create)                                                                                       \
     X(srup_touch_measure_destroy)                                                                                      \

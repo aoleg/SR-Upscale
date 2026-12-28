@@ -27,9 +27,20 @@ namespace winrt::SRUpscale::implementation
         if (!m_objects || !m_fillWorker) return;
         if (m_fills.Any() && m_fills.Photo() != m_image) DropFills();
         std::shared_ptr<ImagePyramid const> photo = FillReady() ? m_image : nullptr;
-        if (photo == m_fillPhoto) return;
+        // The brush needs no more than the network itself, for each of its strokes on a photo that is colored from black and white.
+        ViewTool const tool = ActiveTool();
+        bool const lines = !photo && (tool == ViewTool::Brush || (tool == ViewTool::Pick && m_toolBefore == ViewTool::Brush)) && m_image && HasSelectionModel() && LinesOn(m_current);
+        if (photo == m_fillPhoto && lines == m_fillForLines) return;
         m_fillPhoto = photo;
+        m_fillForLines = lines;
         uint64_t const number = ++*m_fillNumber;
+        if (lines)
+        {
+            m_fillWorker->Post([finder = m_objects, where = FinderWhere(), newest = m_fillNumber, number] {
+                if (*newest == number) finder->Keep(where);
+            });
+            return;
+        }
         if (!photo)
         {
             m_fillWorker->Post([finder = m_objects, newest = m_fillNumber, number] {

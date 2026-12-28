@@ -234,6 +234,13 @@ namespace srup_app
 
     bool EngineJob::TakeTile(int32_t index, srup_tile const& tile) { return m_job && m_api.srup_job_take_tile(m_job, index, &tile) == SRUP_OK; }
 
+    EngineError EngineJob::KeepOutside(std::shared_ptr<EngineJob> before, std::vector<float> const& mask, int32_t w, int32_t h)
+    {
+        EngineError const e = CaptureError(m_api, m_api.srup_job_keep_outside(m_job, before->m_job, mask.data(), w, h));
+        if (e.Ok()) m_before = std::move(before);
+        return e;
+    }
+
     uint64_t EngineJob::TileBytes(int32_t index) const
     {
         srup_tile_info info{};
@@ -914,12 +921,18 @@ namespace srup_app
         if (!kept->fields)
         {
             if (draws) drawings = 2, step(plain);
-            auto made = std::make_shared<AdapterFields>();
-            std::vector<float> seen, out;
-            if (e = PassOnWorker(plain, token, seen, out, *made); !e.Ok()) return e;
-            if (e = FieldsFromPass(plain, seen, out, *made); !e.Ok()) return e;
+            if (!kept->colored)
+            {
+                auto made = std::make_shared<AdapterFields>();
+                std::vector<float> seen, out;
+                if (e = PassOnWorker(plain, token, seen, out, *made); !e.Ok()) return e;
+                if (e = FieldsFromPass(plain, seen, out, *made); !e.Ok()) return e;
+                kept->colored = made;
+            }
+            auto made = std::make_shared<AdapterFields>(*kept->colored);
             if (draws)
-                if (e = DrawOnWorker(plain, token, *made); !e.Ok()) return e;
+                if (e = DrawOnWorker(plain, token, *made, kept.get()); !e.Ok()) return e;
+            kept->colored = nullptr;
             kept->fields = made;
             drawn = drawings - 1;
         }
@@ -960,24 +973,35 @@ namespace srup_app
         lap(2);
         std::vector<float> const mask = MergeMask(before.planes.data(), colored.planes.data(), w, h, pieces, areas, stop);
         if (mask.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
-        MergePlanes(before.planes.data(), colored.planes.data(), mask);
-        std::copy_n(colored.planes.data(), size_t(w) * h * 2, fields.planes.data());
-        fields.strokesBy = request.info.id;
         lap(3);
         fields.strokesTook = took;
+        fields.strokesBy = request.info.id;
+        fields.thingsMissed = request.finder && !request.things.empty() && std::any_of(areas.begin(), areas.end(), [](PieceArea const& a) { return a.empty(); });
+        if (std::all_of(mask.begin(), mask.end(), [](float v) { return v <= 0; })) return e; // nothing came of them
+        // Over the whole edge of the colors the drawing is the one that was made with them, and over the whole edge of that the upscale.
+        std::vector<float> const around = AroundMask(mask, w, h);
+        fields.around = draws ? AroundMask(around, w, h) : around;
+        {
+            auto without = std::make_shared<AdapterFields>(before);
+            without->strokes = fields.strokes;
+            without->strokesBy = fields.strokesBy;
+            fields.without = std::move(without);
+            fields.unpainted = kept->fields;
+        }
+        MergePlanes(before.planes.data(), colored.planes.data(), mask);
+        std::copy_n(colored.planes.data(), size_t(w) * h * 2, fields.planes.data());
         if (!draws) return e;
 
         fields.drawn = nullptr;
         step(plain);
-        if (e = DrawOnWorker(plain, token, fields, &before); !e.Ok()) return e;
+        if (e = DrawOnWorker(plain, token, fields, kept.get(), &around); !e.Ok()) return e;
         fields.gentle = before.gentle;
         lap(4);
         int32_t const pw = m_api.srup_image_width(fields.drawn.get()), ph = m_api.srup_image_height(fields.drawn.get());
         if (pw != m_api.srup_image_width(before.drawn.get()) || ph != m_api.srup_image_height(before.drawn.get())) return CaptureError(m_api, SRUP_E_MISMATCH);
         uint8_t const* const px = m_api.srup_image_rgb8(fields.drawn.get());
         std::vector<uint8_t> bytes(px, px + size_t(pw) * ph * 3);
-        // Over the whole edge of the colors the drawing is the one that was made with them.
-        MergePictures(m_api.srup_image_rgb8(before.drawn.get()), bytes.data(), pw, ph, AroundMask(mask, w, h), w, h);
+        MergePictures(m_api.srup_image_rgb8(before.drawn.get()), bytes.data(), pw, ph, around, w, h);
         fields.drawn = EngineImageFromPixels(m_api, pw, ph, SRUP_FORMAT_RGB8, bytes.data(), size_t(pw) * 3, e);
         lap(5);
         fields.strokesTook = took;
@@ -989,19 +1013,39 @@ namespace srup_app
     {
         areas.clear();
         if (!request.finder || request.things.empty() || pieces.empty() || m_devices.empty()) return {};
-        std::vector<PiecePoints> points;
-        for (PaintedPiece const& piece : pieces) points.push_back(PointsOn(piece, w, h));
         std::shared_ptr<Unpainted> const kept = request.unpainted ? request.unpainted : std::make_shared<Unpainted>();
-        if (kept->seenBy != request.things) kept->seen = nullptr, kept->seenBy = request.things;
-        auto const ask = [&] { return request.finder->Whole({request.things, m_devices.front()}, *request.picture, kept->seen, points, areas, stop); };
+        if (kept->seenBy != request.things) kept->seen = nullptr, kept->things.clear(), kept->seenBy = request.things;
+        // Those of the strokes before are known.
+        std::vector<PiecePoints> points;
+        std::map<PiecePoints, PieceArea> known;
+        for (PaintedPiece const& piece : pieces)
+        {
+            points.push_back(PointsOn(piece, w, h));
+            if (auto const at = kept->things.find(points.back()); at != kept->things.end()) known.insert(kept->things.extract(at));
+        }
+        kept->things = std::move(known);
+        auto const ask = [&]() -> EngineError {
+            std::vector<PiecePoints> fresh;
+            for (PiecePoints const& of : points)
+                if (!kept->things.count(of)) fresh.push_back(of);
+            if (fresh.empty()) return {};
+            std::vector<PieceArea> said;
+            EngineError const e = request.finder->Whole({request.things, m_devices.front()}, *request.picture, kept->seen, fresh, said, stop);
+            for (size_t i = 0; i < said.size(); ++i) kept->things.insert_or_assign(fresh[i], std::move(said[i]));
+            return e;
+        };
         EngineError e = ask();
         if (e.status == SRUP_E_DEVICE_OUT_OF_MEMORY) // the upscaler may keep more for its next tiles than this needs
         {
             m_api.srup_engine_trim(m_engine);
             e = ask();
         }
-        if (e.Ok() || e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST) return e;
-        areas.clear();
+        if (e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST) return e;
+        for (PiecePoints const& of : points) // (none for one that it could not be asked about)
+        {
+            auto const at = kept->things.find(of);
+            areas.push_back(at != kept->things.end() ? at->second : PieceArea());
+        }
         return {};
     }
 
@@ -1036,20 +1080,21 @@ namespace srup_app
 
     // The photo with its paint on it, drawn anew in tiles: what the upscale is made of.
     // `before`: the colors it had without strokes. By these it is measured, so that both drawings are made in the same way.
-    EngineError Engine::DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, AdapterFields const* before)
+    EngineError Engine::DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, Unpainted* kept, std::vector<float> const* around)
     {
         int32_t const w = m_api.srup_image_width(request.picture.get()), h = m_api.srup_image_height(request.picture.get());
         std::vector<float> rgb = request.exact ? request.exact() : FloatPixels(m_api, request.picture.get());
         if (request.tone.valid())
             if (Fields const tone = request.tone.get()) ApplyToneStep({m_api.srup_tone_apply, tone, request.highlights, request.shadows}, rgb.data(), w, h, {});
         // Whether it is a blurred print is measured without the touch-up's sliders: at their ends they could change the answer.
-        std::vector<float> plain = before || (request.touch && request.touch->touch.tones.Before()) ? rgb : std::vector<float>();
+        // And once for a photo, whatever is painted on it (Unpainted::drawing).
+        bool const again = kept && kept->drawing && around;
+        std::vector<float> plain = !again && request.touch && request.touch->touch.tones.Before() ? rgb : std::vector<float>();
         EngineError e = TouchTones(m_api, request, rgb, w, h);
         for (std::vector<float>* photo : {&rgb, &plain})
         {
             if (!e.Ok() || photo->empty()) continue;
-            AdapterFields const& from = before && photo == &plain ? *before : fields;
-            e = CaptureError(m_api, m_api.srup_paint_apply(&from.info, from.planes.data(), from.width, from.height, &from.curve, photo->data(), w, h));
+            e = CaptureError(m_api, m_api.srup_paint_apply(&fields.info, fields.planes.data(), fields.width, fields.height, &fields.curve, photo->data(), w, h));
             Cut(*photo); // for srup_engine_draw_toned_photo
         }
         if (!e.Ok()) return e;
@@ -1066,13 +1111,26 @@ namespace srup_app
             std::function<void(int32_t, int32_t)> const& step;
         } context{this, request.step};
         std::vector<float> photo = MakesBlackAndWhite(fields.info) && !request.whole ? rgb : std::vector<float>();
-        e = CaptureError(m_api, m_api.srup_engine_draw_toned_photo(
-                                    m_engine, &fields.info, plain.empty() ? rgb.data() : plain.data(), rgb.data(), w, h, request.creativity, &fields.gentle,
-                                    [](void* user, int32_t done, int32_t total) {
-                                        auto const& c = *static_cast<Context*>(user);
-                                        if (c.step) c.self->PostToUi([step = c.step, done, total] { step(done, total); });
-                                    },
-                                    &context, token));
+        srup_step_fn const step = [](void* user, int32_t done, int32_t total) {
+            auto const& c = *static_cast<Context*>(user);
+            if (c.step) c.self->PostToUi([step = c.step, done, total] { step(done, total); });
+        };
+        float const* const measured = plain.empty() ? rgb.data() : plain.data();
+        if (kept)
+        {
+            // What may differ from the photo of that drawing: what was painted then, and what is now.
+            std::vector<float> differs = around ? *around : std::vector<float>();
+            for (size_t i = 0; again && i < kept->drawnAround.size() && i < differs.size(); ++i) differs[i] = std::max(differs[i], kept->drawnAround[i]);
+            srup_drawing* drawing = again ? kept->drawing.get() : nullptr;
+            e = CaptureError(m_api, m_api.srup_engine_draw_touched_photo(m_engine, &fields.info, measured, rgb.data(), w, h, request.creativity, &fields.gentle, step, &context, token,
+                                                                         &drawing, again ? differs.data() : nullptr, again ? fields.width : 0, again ? fields.height : 0));
+            if (e.Ok() && !again)
+            {
+                kept->drawing = {drawing, m_api.srup_drawing_destroy};
+                kept->drawnAround = std::move(differs);
+            }
+        }
+        else e = CaptureError(m_api, m_api.srup_engine_draw_toned_photo(m_engine, &fields.info, measured, rgb.data(), w, h, request.creativity, &fields.gentle, step, &context, token));
         if (!e.Ok()) return e;
         if (MakesBlackAndWhite(fields.info))
         {

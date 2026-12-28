@@ -672,7 +672,7 @@ namespace winrt::SRUpscale::implementation
                 TouchNote("passes kept: " + std::to_string(it->second.fields.size()));
                 if (auto const& t = fields->strokesTook; !fields->strokesBy.empty())
                     TouchNote("with strokes, ms: photo without them " + std::to_string(int(t[0])) + ", with them " + std::to_string(int(t[1])) + ", things " + std::to_string(int(t[2])) + ", mask " +
-                              std::to_string(int(t[3])) + ", drawing " + std::to_string(int(t[4])) + ", laid together " + std::to_string(int(t[5])));
+                              std::to_string(int(t[3])) + ", drawing " + std::to_string(int(t[4])) + ", laid together " + std::to_string(int(t[5])) + (fields->thingsMissed ? "; the network could not say what they are on" : ""));
                 if (fields->info.kind == SRUP_ADAPTER_GUIDED || fields->info.kind == SRUP_ADAPTER_PAINT) // for the viewer, until its tiles are there
                 {
                     auto colors = std::make_shared<ChromaPlanes>();
@@ -764,10 +764,25 @@ namespace winrt::SRUpscale::implementation
         // Another touch-up: the tiles it leaves as they are come from the job before, or from those kept for undo (TileStore.h).
         std::shared_ptr<TileStore> const undo = id == m_current ? m_undoTiles : std::make_shared<TileStore>();
         bool const keepTiling = !inputStands && (healing->job->TilesDone() > 0 || undo->Bytes() > 0);
+        // With something painted on it (AdapterFields::without), the tiles stay as they are without that wherever it is not. Those are of a job of their own: the
+        // one there is, when that was made without it, or the one that it has for this already. Not when anything else of the photo changed.
+        std::shared_ptr<EngineJob> unpainted;
+        if (paint && paint->without && !inputStands && w.painted && w.toned == tones && w.strength == w.strengthIn)
+        {
+            auto const colorsAlone = [](TouchStatePtr const& t) {
+                return !t || std::all_of(t->touch.actions.begin(), t->touch.actions.end(), [](TouchActionPtr const& a) { return a->tool != TouchTool::Dodge && a->tool != TouchTool::Burn; });
+            };
+            TouchKey const was = w.touched ? w.touched->key : TouchKey{}, is = w.touch ? w.touch->key : TouchKey{};
+            if (was.tones == is.tones && was.colors == is.colors && colorsAlone(w.touched) && colorsAlone(w.touch))
+            {
+                if (w.painted == paint->unpainted && !was.local) unpainted = healing->job;
+                else if (w.painted->unpainted == paint->unpainted) unpainted = healing->job->Before();
+            }
+        }
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
            EngineImage source, EngineImage input, UpscaleOptions options, PictureMeasures measures, std::shared_ptr<std::vector<uint8_t> const> alpha,
            InputEdits edits, std::shared_ptr<TouchedPicture const> touched, std::optional<srup_adapter_info> tiles, bool inputStands,
-           std::shared_ptr<TileStore> undo, bool keepTiling, std::wstring settings) -> fire_and_forget {
+           std::shared_ptr<TileStore> undo, bool keepTiling, std::wstring settings, std::shared_ptr<EngineJob> unpainted) -> fire_and_forget {
             co_await resume_background();
             EngineApi const& api = Ctx().engine;
             TileStore::Taken taken;
@@ -790,6 +805,26 @@ namespace winrt::SRUpscale::implementation
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
                 if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
                 if (e.Ok() && touched) e = job->HoldHints(touched->hints);
+                if (e.Ok() && edits.paint && edits.paint->without && !healing->dropped)
+                {
+                    srup_job_settings same{};
+                    api.srup_job_settings_init(&same);
+                    e = CaptureError(api, api.srup_job_get_settings(job->Get(), &same)); // the tiling, too
+                    if (unpainted && unpainted->Grid().tiling != same.tiling) unpainted = nullptr;
+                    if (e.Ok() && !unpainted)
+                    {
+                        EngineImage plain = inputStands && healing->job->Before() ? healing->job->Before()->Image() : nullptr;
+                        if (!plain)
+                        {
+                            InputEdits was = edits;
+                            was.paint = edits.paint->without;
+                            plain = EditedInput(api, SourceOf(api, source, input, options, measures, alpha), was, e, nullptr, [&] { return healing->dropped.load(); });
+                        }
+                        if (e.Ok() && plain) unpainted = EngineJob::Create(api, plain, same, e);
+                        if (unpainted && keepTiling) undo->Fill(*unpainted, healing->job.get(), settings);
+                    }
+                    if (e.Ok() && unpainted) e = job->KeepOutside(unpainted, edits.paint->around, edits.paint->width, edits.paint->height);
+                }
                 if (e.Ok() && keepTiling && !healing->dropped) taken = undo->Fill(*job, healing->job.get(), settings);
             }
             catch (std::bad_alloc const&)
@@ -803,7 +838,7 @@ namespace winrt::SRUpscale::implementation
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
           InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, strokes, std::move(layers.drawn)},
-          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base);
+          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base, unpainted);
     }
 
     void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job, InputEdits const& edits,

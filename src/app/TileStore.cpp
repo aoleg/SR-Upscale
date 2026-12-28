@@ -21,7 +21,18 @@ namespace srup_app
                 continue;
             }
             auto const found = std::find_if(kept.rbegin(), kept.rend(), [&](Kept const& k) { return k.index == i && k.settings == settings && job.TakeTile(i, *k.tile); });
-            if (found != kept.rend()) taken.kept.push_back(found->tile);
+            if (found != kept.rend())
+            {
+                taken.kept.push_back(found->tile);
+                continue;
+            }
+            // The photo without what is painted on it: this one's, to keep outside of that, or, when that was just taken back, the one's before it.
+            for (EngineJob const* const of : {job.Before().get(), before ? before->Before().get() : nullptr})
+                if (Tile tile = of && i < of->Grid().tile_count ? of->ShareTile(i) : nullptr; tile && job.TakeTile(i, *tile))
+                {
+                    taken.kept.push_back(std::move(tile));
+                    break;
+                }
         }
         return taken;
     }

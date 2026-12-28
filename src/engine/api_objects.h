@@ -23,7 +23,7 @@ struct srup_image {
 };
 
 struct srup_job {
-    std::unique_ptr<srup::Job> job;
+    std::shared_ptr<srup::Job> job;  // shared: another job may keep parts of this one (srup_job_keep_outside)
 };
 
 struct srup_tile {

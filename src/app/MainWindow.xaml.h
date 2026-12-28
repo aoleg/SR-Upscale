@@ -1320,6 +1320,7 @@ namespace winrt::SRUpscale::implementation
         bool DropFills();
         std::shared_ptr<srup_app::ObjectFinder> m_objects;         // set with the engine
         std::unique_ptr<srup_app::SerialWorker> m_fillWorker;
+        bool m_fillForLines = false; // it is there for the brush, which asks it what thing a stroke is on (Engine::ThingsOnWorker)
         std::shared_ptr<srup_app::ImagePyramid const> m_fillPhoto; // the one it was last asked to look at; nullptr: the network is not wanted
         std::shared_ptr<std::atomic<uint64_t>> m_fillNumber = std::make_shared<std::atomic<uint64_t>>(0); // of the last time it was asked that
         srup_app::FillsFound m_fillsFound;

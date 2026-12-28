@@ -56,6 +56,7 @@ extern "C" {
                                  the colors that an adapter's file proposes for them (srup_adapter_palette);
                                  the 16 bits of a file that has them (srup_image_deep, srup_image_rgb16);
                                  photos with other tones drawn anew (srup_engine_draw_toned_photo);
+                                 a change that stays inside a mask (srup_job_keep_outside, srup_engine_draw_touched_photo);
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -468,6 +469,16 @@ SRUP_API srup_status srup_job_share_tile(const srup_job* job, int32_t index, sru
 SRUP_API srup_status srup_job_take_tile(srup_job* job, int32_t index, const srup_tile* tile);
 /* Not while another call uses the tile. */
 SRUP_API srup_status srup_tile_destroy(srup_tile* tile);
+
+/* A change that stays inside a mask (API version 13): the photo of `job` is that of `before` but for a part of it, and so is its result
+   to be. The model draws a whole tile a little differently when a part of it changes; with this, a tile has the pixels of the same tile of
+   `before`, to the last bit, where the mask is 0, its own where it is 1, and a mixture in between. mask: values 0..1, row by row, of the
+   whole picture at a size of its own (bilinear in between); it should be more than 0 wherever the two photos differ. Copied. A tile that the
+   mask does not touch is the one of `before` (srup_job_take_tile takes it from there; a run does, too). A tile of `before` that is not there is computed first, in the same run, and stays in
+   `before`, which may be destroyed at any time after this call. The two jobs must have the same plan and settings (SRUP_E_MISMATCH), and `before`
+   no such other job itself. Once for each job, before its first tile, and before srup_job_take_tile and srup_job_share_tile. The colors that are held
+   (srup_job_hold_colors, srup_job_hold_hints) come after it and reach a little beyond the mask. */
+SRUP_API srup_status srup_job_keep_outside(srup_job* job, srup_job* before, const float* mask, int32_t mask_width, int32_t mask_height);
 
 /* ---- engine (GPU) ---------------------------------------------------------------------------------------------- */
 
@@ -1119,6 +1130,16 @@ SRUP_API srup_status srup_engine_draw_photo(srup_engine* e, const srup_adapter_i
    srup_paint_apply on it and cut to 0..1 too). (API version 13) */
 SRUP_API srup_status srup_engine_draw_toned_photo(srup_engine* e, const srup_adapter_info* info, const float* plain, float* rgb, int32_t width,
                                                   int32_t height, int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user, srup_cancel* cancel);
+/* The same, and again after a part of the photo changed (API version 13). *kept NULL: draws all of it and puts its tiles there, about 8 bytes for each
+   pixel drawn, for the next call; `mask` is not looked at. Else the photo is the one of that call but for where the mask (0..1, row by row, of
+   the whole photo at a size of its own) is more than 0: only the tiles that it touches are drawn, the others are those of *kept, which stays as
+   it is, and `plain` is not needed (NULL). Outside the mask the result may differ a little from the first one: the caller keeps that one there. Tiles
+   of another model, or of a photo drawn at other sizes, are not used: then all is drawn. */
+typedef struct srup_drawing srup_drawing;
+SRUP_API srup_status srup_engine_draw_touched_photo(srup_engine* e, const srup_adapter_info* info, const float* plain, float* rgb, int32_t width,
+                                                    int32_t height, int32_t creativity, int32_t* gentle, srup_step_fn on_step, void* user,
+                                                    srup_cancel* cancel, srup_drawing** kept, const float* mask, int32_t mask_width, int32_t mask_height);
+SRUP_API void srup_drawing_destroy(srup_drawing* d);
 
 /* The film grain that the drawing took away: photo and drawn, interleaved float RGB (sRGB, 0..1), are what
    srup_engine_draw_photo was given and what it gave. Of a photo that was made smaller for the drawing, `photo` is better the

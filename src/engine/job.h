@@ -14,6 +14,7 @@
 #include "color_hold.h"
 #include "common.h"
 #include "hint_hold.h"
+#include "merge_tile.h"
 #include "srup.h"
 #include "tiling.h"
 
@@ -44,6 +45,11 @@ struct SharedTile {
     TilePixels pixels;
 };
 
+// What a tile of the picture needs of a mask of the whole (srup_job_keep_outside); its values; and whether there is anything in it.
+MaskPart mask_part(const Grid& g, const Rect& out, int mask_w, int mask_h);
+std::vector<float> cut_mask(const std::vector<float>& mask, const MaskPart& p);
+bool mask_touches(const std::vector<float>& mask, const MaskPart& p);
+
 class Job {
 public:
     Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s);
@@ -58,6 +64,20 @@ public:
     // The tile's stored pixels (BF16 planar [3, h, w] of its own size, clamp(v, -1, 1)), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, TilePixels t);
+    TilePixels pixels(int i) const;  // tile(i), and it stays
+
+    // srup_job_keep_outside. before(): the job whose tiles stay outside the mask, or null; touched(i): the mask reaches into the tile.
+    struct Outside {
+        std::shared_ptr<Job> before;
+        std::vector<float> mask;
+        int w = 0, h = 0;
+        std::vector<char> touched;  // per tile
+    };
+    void keep_outside(std::shared_ptr<Job> before, std::vector<float> mask, int w, int h);
+    const Outside* outside() const { return outside_.get(); }
+    Job* before() const { return outside_ ? outside_->before.get() : nullptr; }
+    bool touched(int i) const { return !outside_ || outside_->touched[i]; }
+    void mix(int i, uint16_t* px, bool f16) const;  // mix_tile, on the processor
 
     // What the tile is made of, as far as the job knows it: a hash of its part of the padded input, its place in the plan and
     // the settings. Equal keys and equal models make equal tiles. The keys of all tiles are made at the first call.
@@ -128,6 +148,7 @@ private:
     std::vector<Rect> seams_;  // Area: where two tiles or more weigh something, and kTextureReach around that; clipped to the result
     std::unique_ptr<ColorHold> hold_;
     std::unique_ptr<HintHold> hints_;
+    std::unique_ptr<const Outside> outside_;
     mutable std::shared_mutex m_;
     std::vector<TilePixels> tiles_;
     mutable std::once_flag keys_made_;

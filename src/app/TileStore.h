@@ -26,7 +26,7 @@ namespace srup_app
             std::vector<Tile> kept;      // of those here: these
         };
         // Gives `job`, which has just been made and which nobody uses yet, each tile that would come out the same: of `before` (nullptr: none), else of
-        // those here. `settings`: all that the tiles were made with but for the photo (JobKeyBase); tiles of other settings are not offered, for
+        // those here, or of the one whose tiles it keeps outside a mask (EngineJob::Before). `settings`: all that the tiles were made with but for the photo (JobKeyBase); tiles of other settings are not offered, for
         // a job without tiles takes those of any model.
         Taken Fill(EngineJob& job, EngineJob const* before, std::wstring const& settings) const;
         // The job so filled has taken the place of `before`: that one's other tiles are kept, and those from here no longer.

@@ -103,6 +103,10 @@ namespace srup_app
         // uses yet: false when it is not the one that a run would make here.
         std::shared_ptr<srup_tile const> ShareTile(int32_t index) const;
         bool TakeTile(int32_t index, srup_tile const& tile);
+        // Its photo is that of `before` but for where `mask` (w x h, 0..1, of the whole picture) is above 0, and so are its tiles to be, whatever the model
+        // makes of them there (srup_job_keep_outside). Before it has any. Those that `before` lacks are computed with its own.
+        EngineError KeepOutside(std::shared_ptr<EngineJob> before, std::vector<float> const& mask, int32_t w, int32_t h);
+        std::shared_ptr<EngineJob> const& Before() const { return m_before; } // that one, or nullptr
         uint64_t TileBytes(int32_t index) const;
         uint64_t Id() const { return m_id; } // a number of its own: an address may come again
         EngineError Blend(srup_blend_options const& options, srup_cancel* cancel = nullptr) const;
@@ -127,7 +131,7 @@ namespace srup_app
         EngineImage m_image; // the job copied it; kept for the PNG's metadata and the record's hash
         srup_job* m_job = nullptr;
         srup_grid m_grid{};
-        std::shared_ptr<EngineJob> m_first;
+        std::shared_ptr<EngineJob> m_first, m_before;
         std::shared_ptr<TileChooser const> m_chooser;
         mutable std::atomic<uint64_t> m_decided{0}; // the chooser's Decisions its tiles were found right at
         bool m_crowded = false;
@@ -251,8 +255,13 @@ namespace srup_app
         struct Unpainted
         {
             Fields fields;
+            Fields colored; // its planes alone, when it was stopped before the drawing was there
+            // The tiles of the last whole drawing, and where that photo differs from the one without strokes: only the others are drawn for the next stroke.
+            std::shared_ptr<srup_drawing> drawing;
+            std::vector<float> drawnAround;
             std::shared_ptr<srup_selection_photo> seen;
             std::wstring seenBy;
+            std::map<PiecePoints, PieceArea> things; // and what it said, for the pieces that were painted last
         };
         struct FieldsRequest
         {
@@ -369,7 +378,7 @@ namespace srup_app
         EngineError StrokesOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float> const& rgb, int32_t w, int32_t h, AdapterFields& fields);
         EngineError LinesOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
         EngineError ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop);
-        EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, AdapterFields const* before = nullptr);
+        EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, Unpainted* kept = nullptr, std::vector<float> const* around = nullptr);
         EngineError FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made, AdapterFields& fields) const;
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
                                      std::shared_ptr<ChromaPlanes>& chroma);

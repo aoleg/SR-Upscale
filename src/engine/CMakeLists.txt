@@ -51,6 +51,8 @@ add_library(srup_engine STATIC
     api_query.cpp
     api_engine.cpp
     api_tile.cpp
+    api_merge.cpp
+    merge_kernels.cu
     api_color.cpp
     api_colorize.cpp
     colorize_apply.cpp
