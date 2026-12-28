@@ -153,7 +153,10 @@ It's called Small face fix, and it's on by default for photos, at 2x and 4x, wit
 
 A new face is a guess, of course. Under a dozen pixels, there's nothing left to go by, and the best it can do is a face that doesn't scare anybody.
 
-And if it has missed one, or you don't like what you got, do it by hand: that's what the **Restore** brush in [Touch-up](README.md#touch-up) is for. Paint over a face, and it goes the same way. There are three kinds. *Faithful* is what Small face fix does. *Clean* gives you clearer eyes and skin, and may lose the glasses. *Blurred* is for faces out of focus, and mostly fiction. Don't like it? Paint again, and you get another try.
+> [!NOTE]
+> The **Restore** brush is coming soon. It's not in the app yet.
+
+And if it has missed one, or you don't like what you got, you will be able to do it by hand. That's what the **Restore** brush is for, and it's still in the works. Once it's good enough, it goes into [Touch-up](README.md#touch-up). Paint over a face, and it goes the same way. There are three kinds. *Faithful* is what Small face fix does. *Clean* gives you clearer eyes and skin, and may lose the glasses. *Blurred* is for faces out of focus, and mostly fiction. Don't like it? Paint again, and you get another try.
 
 ## Where it gives up
 
