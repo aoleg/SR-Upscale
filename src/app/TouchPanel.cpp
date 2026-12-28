@@ -315,6 +315,7 @@ namespace srup_app
         else if (key == "tool")
         {
             if (auto const it = std::find(std::begin(kTools), std::end(kTools), v); it != std::end(kTools)) p.tool = static_cast<ViewTool>(it - std::begin(kTools));
+            if (!Offered(p.tool)) p.tool = ViewTool::Move; // from a build that had it
         }
         else if (key == "hold") yes(p.hold);
         else if (key == "pane_width")

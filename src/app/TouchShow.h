@@ -129,6 +129,9 @@ namespace srup_app
         void AfterIs(TouchMade made, PixelSize level0);
         // These parts of level 0, whatever they had before; after AfterIs, which gives its size:
         void AfterGot(std::vector<PixelRect> const& parts, TouchMade const& made);
+        // Its pixels are right for this state as they are, those too that came with another: the model gave the same with a stroke as without it. But not these
+        // parts of level 0, which keep the state that they have.
+        Changed AfterStays(TouchMade made, std::vector<PixelRect> const& but = {});
         void StandInIs(TouchMade made); // without strokes, but for the result of a first pass
         // Whether some part of "after" has not what is to be shown: false once all tiles that a stroke or a slider changes are there. True while anything
         // is on top of the exact layers, and for less than a byte would show; else false in any case after AfterIs with the state of now.

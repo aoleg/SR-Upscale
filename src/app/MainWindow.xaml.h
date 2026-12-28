@@ -1409,7 +1409,8 @@ namespace winrt::SRUpscale::implementation
         std::wstring m_afterPlace; // the picture and its size on screen
         std::wstring m_afterBase; // its part before the operations: same file, same job but for its strokes, same displayed size
         uint64_t m_afterJobId = 0; // and the job (EngineJob::Id)
-        uint64_t m_afterSettled = 0;  // the job whose strokes are in all of it (AfterSettles)
+        uint64_t m_afterSettled = 0;  // the job whose strokes are in all of it that has tiles (AfterSettles),
+        int32_t m_afterSettledTiles = 0; // and how many those were
         void SyncAfterTiles();
         bool SavedShows(srup_app::QueueItem const& item, srup_app::TouchStatePtr* saved = nullptr) const;
         // The step from one job to that of another touch-up: the tiles whose place on screen is not the same.
