@@ -521,7 +521,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-`res\faces\faces-1.safetensors` holds this model's weights for Rebuild small faces in the desktop application, changed by converting them to safetensors with other names, putting its three answers together and leaving out the one for eyes, nose and mouth. The code that runs it (`src/app/FaceFinder*`, `src/app/FaceLanes*`) is a new implementation in C++; no source code of YuNet or OpenCV is included. The weights contain no pictures.
+`res\faces\faces-1.safetensors` holds this model's weights for Small face fix in the desktop application and the command-line tool, changed by converting them to safetensors with other names, putting its three answers together and leaving out the one for eyes, nose and mouth. The code that runs it (`src/app/FaceFinder*`, `src/app/FaceLanes*`) is a new implementation in C++; no source code of YuNet or OpenCV is included. The weights contain no pictures.
 
 ## SAM 2.1 (the network that finds an object)
 
