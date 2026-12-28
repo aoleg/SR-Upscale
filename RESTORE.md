@@ -153,8 +153,6 @@ It's called Small face fix, and it's on by default for photos, at 2x and 4x, wit
 
 A new face is a guess, of course. Under a dozen pixels, there's nothing left to go by, and the best it can do is a face that doesn't scare anybody.
 
-And if it has missed one, or you don't like what you got, do it by hand: that's what the **Restore** brush in [Touch-up](README.md#touch-up) is for. Paint over a face, and it goes the same way. There are three kinds. *Faithful* is what Small face fix does. *Clean* gives you clearer eyes and skin, and may lose the glasses. *Blurred* is for faces out of focus, and mostly fiction. Don't like it? Paint again, and you get another try.
-
 ## Where it gives up
 
 Whatever appears in a fully clipped area is made up. It looks plausible, and it may never have been there. A burnt-out face gets darker but stays flat, and a sky that has gone completely white stays pale. White paper can turn slightly gray. Film grain gets stronger in lifted shadows.

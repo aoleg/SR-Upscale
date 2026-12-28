@@ -177,6 +177,7 @@ namespace winrt::SRUpscale::implementation
     void TouchPane::SetHost(TouchPaneHost* host)
     {
         m_host = host;
+        Show(TouchRedrawButton(), Offered(ViewTool::Redraw));
         // Before anything is shown: ShowGroups writes down what it finds.
         TouchPanel const& v = m_host->TouchValues();
         TouchColorGroup().IsExpanded(v.colorsOpen);
