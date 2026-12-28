@@ -354,7 +354,7 @@ namespace srup_app
                 if (known) in = Square(thing, s, 2, MeanOf);
             }
             // (Without it nothing ends at the edge of the thing but the change itself.)
-            float const lo = known ? 0.10f : 0.35f, hi = known ? 0.25f : 0.60f, least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
+            float const lo = known ? 0.20f : 0.35f, hi = known ? 0.40f : 0.60f, least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
             std::vector<float> out(n);
             Mask seen(n);
             for (size_t i = 0; i < n; ++i) out[i] = Soft(d[i] / M, lo, hi) * Soft(d[i], least, all) * in[i], seen[i] = out[i] > 0.3f;
@@ -624,14 +624,16 @@ namespace srup_app
         return out;
     }
 
-    std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
-                                 StopAsked const& stop)
+    namespace
+    {
+    // How the picture changed with these pieces. `aside`: what changed for another reason, 0 or 1; or empty.
+    Change ChangeOf(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas, Mask const& aside,
+                    StopAsked const& stop)
     {
         Change c;
         c.s = {w, h};
         c.k = std::max(w, h) / 1024.0;
         size_t const n = c.s.N();
-        if (pieces.empty()) return std::vector<float>(n);
         c.da.resize(n), c.db.resize(n), c.d.resize(n);
         c.oa.assign(before, before + n), c.ob.assign(before + n, before + 2 * n);
         for (size_t i = 0; i < n; ++i) c.da[i] = after[i] - before[i], c.db[i] = after[n + i] - before[n + i];
@@ -645,7 +647,7 @@ namespace srup_app
             {
                 std::vector<float> const away = Distance2(strokes, c.s);
                 float const from = float(100 * c.k * 100 * c.k);
-                for (size_t i = 0; i < n; ++i) rest[i] = away[i] > from;
+                for (size_t i = 0; i < n; ++i) rest[i] = away[i] > from && (aside.empty() || !aside[i]);
             }
             for (PieceArea const& area : areas)
                 if (area.size() == size_t(kFillSide) * kFillSide)
@@ -676,6 +678,16 @@ namespace srup_app
         std::array<std::vector<float>*, 4> const planes{&c.da, &c.db, &c.oa, &c.ob};
         ForEach<None>(planes.size(), [&](size_t i, None&) { Smooth(planes[i]->data(), c.s, 2 * c.k); }, stop);
         for (size_t i = 0; i < n; ++i) c.d[i] = std::hypot(c.da[i], c.db[i]);
+        return c;
+    }
+    }
+
+    std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
+                                 StopAsked const& stop)
+    {
+        size_t const n = Size{w, h}.N();
+        if (pieces.empty()) return std::vector<float>(n);
+        Change const c = ChangeOf(before, after, w, h, pieces, areas, {}, stop);
         if (Stopped(stop)) return {};
 
         std::vector<Mask> taken(pieces.size());
@@ -687,20 +699,75 @@ namespace srup_app
         return Faded(all, c.s);
     }
 
-    std::vector<float> GrayMask(float const* without, float const* with, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
-                                StopAsked const& stop)
+    LaidInOrder LayInOrder(float const* plain, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces, std::vector<PieceArea> const& areas,
+                    StopAsked const& stop)
     {
         Size const s{w, h};
         size_t const n = s.N();
-        std::vector<float> d(n), mask(n);
-        for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - without[i], with[n + i] - without[n + i]);
-        d = Square(d, s, 1, MeanOf);
-        std::vector<std::vector<float>> taken(pieces.size());
-        ForEach<None>(pieces.size(), [&](size_t i, None&) { taken[i] = GrayFor(d, pieces[i], i < areas.size() ? areas[i] : PieceArea(), s); }, stop);
-        if (Stopped(stop)) return {};
-        for (std::vector<float> const& of : taken)
-            for (size_t i = 0; i < n; ++i) mask[i] = std::max(mask[i], of[i]);
-        return mask;
+        auto const area = [&](size_t i) { return i < areas.size() ? areas[i] : PieceArea(); };
+        std::vector<size_t> grays, colors;
+        for (size_t i = 0; i < pieces.size(); ++i) (pieces[i].gray ? grays : colors).push_back(i);
+
+        std::vector<std::vector<float>> taken(pieces.size()); // for each piece; of those in color of one turn together, at the first of them
+        if (!grays.empty())
+        {
+            std::vector<float> d(n);
+            for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - without[i], with[n + i] - without[n + i]);
+            d = Square(d, s, 1, MeanOf);
+            ForEach<None>(grays.size(), [&](size_t i, None&) { taken[grays[i]] = GrayFor(d, pieces[grays[i]].covers, area(grays[i]), s); }, stop);
+            if (Stopped(stop)) return {};
+        }
+        if (!colors.empty())
+        {
+            std::vector<PaintedPiece> covers;
+            std::vector<PieceArea> things;
+            for (size_t const i : colors) covers.push_back(pieces[i].covers), things.push_back(area(i));
+            Mask aside(grays.empty() ? 0 : n);
+            for (size_t const g : grays)
+                for (size_t i = 0; i < n; ++i) aside[i] |= taken[g][i] > 0 || pieces[g].covers[i];
+            Change const c = ChangeOf(without, with, w, h, covers, things, aside, stop);
+            if (Stopped(stop)) return {};
+            std::vector<Mask> masks(colors.size());
+            ForEach<None>(colors.size(), [&](size_t i, None&) { masks[i] = TakenFor(c, covers[i], things[i], stop); }, stop);
+            if (Stopped(stop)) return {};
+            for (size_t k = 0; k < colors.size(); ++k)
+            {
+                if (masks[k].empty()) continue; // it is with an earlier one
+                for (size_t j = k + 1; j < colors.size(); ++j)
+                {
+                    if (pieces[colors[j]].turn != pieces[colors[k]].turn) continue;
+                    for (size_t i = 0; i < n; ++i) masks[k][i] |= masks[j][i];
+                    masks[j].clear();
+                }
+                taken[colors[k]] = Faded(masks[k], s);
+            }
+        }
+
+        std::vector<size_t> order;
+        for (size_t i = 0; i < pieces.size(); ++i)
+            if (!taken[i].empty()) order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return pieces[p].turn < pieces[q].turn; });
+        LaidInOrder out{std::vector<float>(plain, plain + 2 * n), std::vector<float>(n)};
+        std::vector<float> most(n); // of the gray ones of one turn
+        for (size_t k = 0; k < order.size(); ++k)
+        {
+            LaidPiece const& p = pieces[order[k]];
+            std::vector<float> const& m = taken[order[k]];
+            for (size_t i = 0; i < n; ++i) out.mask[i] = std::max(out.mask[i], m[i]);
+            if (!p.gray)
+            {
+                std::vector<float> to(with, with + 2 * n);
+                MergePlanes(out.planes.data(), to.data(), m);
+                out.planes = std::move(to);
+                continue;
+            }
+            for (size_t i = 0; i < n; ++i) most[i] = std::max(most[i], m[i]);
+            if (k + 1 < order.size() && pieces[order[k + 1]].gray && pieces[order[k + 1]].turn == p.turn) continue;
+            for (size_t i = 0; i < n; ++i)
+                if (most[i] > 0) out.planes[i] *= 1 - most[i], out.planes[n + i] *= 1 - most[i];
+            std::fill(most.begin(), most.end(), 0.0f);
+        }
+        return out;
     }
 
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h)

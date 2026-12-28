@@ -34,7 +34,6 @@
 #include "SmallFaces.h"
 #include "SkinTones.h"
 #include "StrokeWishes.h"
-#include "GrayStrokes.h"
 #include "StrokesOnGrey.h"
 #include "TestSources.h"
 #include "TileStore.h"
@@ -586,7 +585,6 @@ namespace winrt::SRUpscale::implementation
         std::shared_ptr<srup_app::LookPalette const> m_palette; // of the look chosen, as the Touch-up panel shows it
         int32_t HintStrength();
         bool m_hintHasStrength = true; // as was known last
-        bool m_hintHasGray = true;     // the same of Gray
         // The photo shown, measured from its picture on screen: for what is said of it before there is a job (MeasuredShown).
         std::weak_ptr<srup_app::ImagePyramid const> m_measuredOf;
         std::optional<srup_app::BwMeasure> m_measuredShown;

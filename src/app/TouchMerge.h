@@ -39,11 +39,26 @@ namespace srup_app
     std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces,
                                  std::vector<PieceArea> const& areas, StopAsked const& stop = {});
 
-    // The same for gray strokes (GrayStrokes.h). `without`, `with`: what the model gave for the photo in a tone, without them and with them. Here not all
-    // that changes goes one way: a red part of the thing loses its red, a blue one its blue. How far a pixel changed, measured by what is under the
-    // stroke, says how much of it is taken; only inside the network's area, or without one if it changed much, and only what hangs together with the stroke.
-    std::vector<float> GrayMask(float const* without, float const* with, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces,
-                                std::vector<PieceArea> const& areas, StopAsked const& stop = {});
+    // The same for a photo that the model was shown in a tone (GrayStrokes.h), with strokes of colors and gray ones. `plain`: its colors as they are without
+    // any of that; `without`, `with`: what the model gave for the toned photo, without the strokes and with all of them. Of a color it is as above, from
+    // those two, and laid on `plain`. For a gray one they only show which pixels are meant, and these lose the color they have. A later stroke wins wherever
+    // it takes anything.
+    //   What is meant with a gray one: there not all goes one way, a red part of the thing loses its red, a blue one its blue. How far a pixel changed,
+    // measured by what is under the stroke, says how much of it is taken; only inside the network's area, or without one if it changed much, and only what
+    // hangs together with the stroke.
+    struct LaidPiece
+    {
+        PaintedPiece covers;
+        bool gray = false;
+        int32_t turn = 0; // the later, the higher
+    };
+    struct LaidInOrder
+    {
+        std::vector<float> planes; // a*, then b*. Told to stop: empty
+        std::vector<float> mask;   // where they are not `plain`, 0..1
+    };
+    LaidInOrder LayInOrder(float const* plain, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
+                    std::vector<PieceArea> const& areas, StopAsked const& stop = {});
 
     // The mask for what is drawn with the merged planes: 1 wherever that mask is above 0, and fading outside of it.
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h);

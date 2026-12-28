@@ -63,7 +63,6 @@ namespace winrt::SRUpscale::implementation
         state.palette = m_palette;
         HintStrength();
         state.strength = m_hintHasStrength;
-        state.gray = m_hintHasGray;
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         // Undo takes back a click that waits too, which is a new step: there is nothing to redo then.

@@ -10,6 +10,7 @@
 #include "GrayStrokes.h"
 #include "StrokesOnGrey.h"
 #include "StrokeWishes.h"
+#include "TouchPanel.h" // IsGray
 
 namespace srup_app
 {
@@ -973,79 +974,51 @@ namespace srup_app
         if (e = CaptureError(m_api, m_api.srup_adapter_first_size(&request.info, m_api.srup_image_width(request.picture.get()), m_api.srup_image_height(request.picture.get()), &w, &h)); !e.Ok())
             return e;
         place.input = {uint32_t(w), uint32_t(h)};
-        std::vector<TouchActionPtr> paint = request.touch->touch.actions;
-        std::vector<float> gray; // gray strokes, for a signal that knows them
-        if (TakesGray(request.info.id) && HasGray(paint))
-        {
-            GrayApart apart = ApartGray(paint, place.photo, stop);
-            gray = PaintedColors(apart.gray, place, stop);
-            paint = std::move(apart.colors);
-        }
-        std::vector<float> const strokes = PaintedColors(paint, place, stop);
+        TonedStrokes const strokes = TonedStrokesOf(request.touch->touch.actions, place, stop);
         if (stop()) return CaptureError(m_api, SRUP_CANCELLED);
-        if (strokes.empty() && gray.empty()) return e; // nothing of them can be seen
+        if (strokes.covered.empty()) return e; // nothing of them can be seen
         FieldsRequest only = plain;
         if (draws) std::fill(std::begin(only.info.numbers) + 1, std::end(only.info.numbers), 0.0f); // one that only paints
         only.sha256 = nullptr;
         only.grey = true;
+        // The colors that the model gives for the photo in the tone with these on it: twice, without any, which is kept, and with all of them.
         size_t const n = size_t(w) * h;
-        // The colors that the model gives for the photo with these on it. `last`: the answer before; the same is not asked twice.
-        auto const answer = [&](std::vector<float> const& shown, std::vector<float>& planes, Unpainted::Answer* last) -> EngineError {
-            if (last && last->shown == shown)
-            {
-                planes = last->planes;
-                return {};
-            }
+        auto const answer = [&](TonedStrokes const& on, std::vector<float>& planes) -> EngineError {
             AdapterFields colored;
+            std::vector<float> const shown = TonedPlanes(on, n, request.info.strokes_shown);
             std::vector<float> seen, out;
             if (EngineError const f = PassOnWorker(only, token, seen, out, colored, &shown); !f.Ok()) return f;
             if (EngineError const f = FieldsFromPass(only, seen, out, colored); !f.Ok()) return f;
             if (colored.width != before.width || colored.height != before.height || colored.width != w || colored.height != h) return CaptureError(m_api, SRUP_E_MISMATCH);
             planes = std::move(colored.planes);
-            if (last) last->shown = shown, last->planes = planes;
             return {};
         };
-        std::vector<float> colored, toned, grayed;
-        if (!strokes.empty())
-            if (e = answer(strokes, colored, gray.empty() ? nullptr : &kept->inColor); !e.Ok()) return e;
-        if (!gray.empty())
-        {
-            if (e = answer(TonedForGray({}, n, request.info.strokes_shown), toned, &kept->toned); !e.Ok()) return e;
-            if (e = answer(TonedForGray(gray, n, request.info.strokes_shown), grayed, &kept->grayed); !e.Ok()) return e;
-        }
+        std::vector<float> with;
+        if (kept->toned.empty())
+            if (e = answer({}, kept->toned); !e.Ok()) return e;
+        if (e = answer(strokes, with); !e.Ok()) return e;
+        if (kept->toned.size() < 2 * n || with.size() < 2 * n) return CaptureError(m_api, SRUP_E_MISMATCH);
         lap(1);
 
         std::vector<PlaneColor> colors;
-        for (TouchActionPtr const& a : StrokesOnGrey(paint, place.photo, stop))
-            if (PlaneColor const c{a->a / 100.0f, a->b / 100.0f}; HasColor(a->tool) && (a->a || a->b) && std::find(colors.begin(), colors.end(), c) == colors.end()) colors.push_back(c);
-        std::vector<PaintedPiece> pieces = PiecesOf(strokes, w, h, colors), grays;
-        size_t const inColor = pieces.size();
-        if (!gray.empty()) grays = PiecesOf(gray, w, h, {{kGrayMark, 0}});
-        pieces.insert(pieces.end(), grays.begin(), grays.end()); // the network is asked about all of them at once
+        for (TouchActionPtr const& a : strokes.list)
+            if (PlaneColor const c{a->a / 100.0f, a->b / 100.0f}; HasColor(a->tool) && !IsGray({a->a, a->b}) && std::find(colors.begin(), colors.end(), c) == colors.end()) colors.push_back(c);
+        std::vector<PaintedPiece> pieces = PiecesOf(strokes.colors, w, h, colors);
+        std::vector<bool> grays(pieces.size(), false);
+        for (PaintedPiece& p : PiecesOf(strokes.gray, w, h, {{kGrayMark, 0}})) pieces.push_back(std::move(p)), grays.push_back(true);
         std::vector<PieceArea> areas;
         if (e = ThingsOnWorker(request, pieces, w, h, areas, stop); !e.Ok()) return e;
         lap(2);
-        std::vector<PieceArea> graysOn;
-        if (!areas.empty()) graysOn.assign(areas.begin() + ptrdiff_t(inColor), areas.end());
-        pieces.resize(inColor);
-        if (!areas.empty()) areas.resize(inColor);
-        std::vector<float> mask = strokes.empty() ? std::vector<float>(n) : MergeMask(before.planes.data(), colored.data(), w, h, pieces, areas, stop);
-        if (mask.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
-        if (strokes.empty()) colored.assign(before.planes.begin(), before.planes.begin() + ptrdiff_t(2 * n));
-        MergePlanes(before.planes.data(), colored.data(), mask);
-        if (!gray.empty())
-        {
-            std::vector<float> const taken = GrayMask(toned.data(), grayed.data(), w, h, grays, graysOn, stop);
-            if (taken.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
-            MergePlanes(colored.data(), grayed.data(), taken);
-            colored = std::move(grayed);
-            for (size_t i = 0; i < n; ++i) mask[i] = std::max(mask[i], taken[i]);
-        }
+        std::vector<int32_t> const turns = TurnsOf(strokes, pieces, grays);
+        std::vector<LaidPiece> lie;
+        for (size_t i = 0; i < pieces.size(); ++i) lie.push_back({std::move(pieces[i]), grays[i], turns[i]});
+        LaidInOrder const laid = LayInOrder(before.planes.data(), kept->toned.data(), with.data(), w, h, lie, areas, stop);
+        if (laid.planes.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
+        std::vector<float> const& mask = laid.mask;
         lap(3);
         fields.strokesTook = took;
         fields.strokesBy = request.info.id;
-        auto const missed = [](std::vector<PieceArea> const& of) { return std::any_of(of.begin(), of.end(), [](PieceArea const& a) { return a.empty(); }); };
-        fields.thingsMissed = request.finder && !request.things.empty() && (missed(areas) || missed(graysOn));
+        fields.thingsMissed = request.finder && !request.things.empty() && std::any_of(areas.begin(), areas.end(), [](PieceArea const& a) { return a.empty(); });
         if (std::all_of(mask.begin(), mask.end(), [](float v) { return v <= 0; })) return e; // nothing came of them
         // Over the whole edge of the colors the drawing is the one that was made with them, and over the whole edge of that the upscale.
         std::vector<float> const around = AroundMask(mask, w, h);
@@ -1057,7 +1030,7 @@ namespace srup_app
             fields.without = std::move(without);
             fields.unpainted = kept->fields;
         }
-        std::copy_n(colored.data(), 2 * n, fields.planes.data());
+        std::copy_n(laid.planes.data(), 2 * n, fields.planes.data());
         if (!draws) return e;
 
         fields.drawn = nullptr;

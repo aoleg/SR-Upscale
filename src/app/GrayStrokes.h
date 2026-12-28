@@ -1,33 +1,32 @@
-// Gray strokes on a photo that is colored from black and white. The model is shown a stroke as a thin color on a gray photo, and of gray there is nothing
-// to see. A signal that has learned it (TakesGray) is shown the whole photo in one tone instead, and the gray strokes as what has lost the tone: once
-// without them, which is kept, and once with them. Where the two answers differ, on the thing that was painted, the second one is taken (GrayMask, in
-// TouchMerge.h). The strokes in color are not in these pictures: they are asked for in their own way, and what the model gives for gray is laid over that.
-// Plain C++. Memory that is not there: std::bad_alloc.
+// The strokes and fills of a photo that is colored from black and white, on the photo in a tone. The model is shown a stroke as a thin color, and of gray on
+// a gray photo there is nothing to see. So the whole photo gets one tone, a violet, and a stroke takes the tone away and puts its own color there: gray is
+// a place without any. The model colors it twice, without strokes, which is kept, and with all of them. Where the two answers differ, on the thing that a
+// stroke is on, is what the stroke is for (LayInOrder in TouchMerge.h).
+//   For a trial, with every look alike. Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
-#include <string_view>
 #include <vector>
 
 #include "TouchUp.h"
 
 namespace srup_app
 {
-    // Whether the signal with this id knows gray strokes.
-    bool TakesGray(std::string_view signal);
-    // Whether a stroke or a fill among them asks for no color (IsGray).
-    bool HasGray(std::vector<TouchActionPtr> const& actions);
-
-    // The strokes and fills that are seen on a photo colored from black and white (StrokesOnGrey), in two lists for PaintedColors. Each stroke still covers
-    // what lies below it, whichever list tells its color.
-    struct GrayApart
+    // The strokes that are seen on such a photo (StrokesOnGrey), as they lie on it. Planes of place.input.
+    struct TonedStrokes
     {
-        std::vector<TouchActionPtr> colors; // the gray ones without any color
-        std::vector<TouchActionPtr> gray;   // the gray ones in kGrayMark, all others without any color
+        std::vector<float> covered; // how far each pixel is covered, 0..1; empty: nothing can be seen of them, and the rest is empty too
+        std::vector<float> colors;  // a*, then b*: the color there times how far it covers; of gray strokes 0
+        std::vector<float> gray;    // the same, with kGrayMark in a* where a gray stroke is, and nothing of the others; empty: there is none
+        std::vector<float> turn;    // which stroke is seen, times how far it covers: a later one has a higher number. Strokes one after another count as one
+                                    // as long as all are gray or none is. Empty unless there are both
+        std::vector<TouchActionPtr> list; // the strokes themselves
     };
-    inline constexpr float kGrayMark = 100; // a*
-    GrayApart ApartGray(std::vector<TouchActionPtr> const& actions, PixelSize photo, StopAsked const& stop = {});
+    inline constexpr float kGrayMark = 100;
+    TonedStrokes TonedStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
-    // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone. `marked`: PaintedColors of GrayApart::gray, or empty: no stroke.
-    // `shown`: the share of a color that the engine lays on (srup_adapter_info::strokes_shown); the tone is there whole.
-    std::vector<float> TonedForGray(std::vector<float> const& marked, size_t n, float shown);
+    // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone, with these on it. `shown`: the share of a color that the engine
+    // lays on (srup_adapter_info::strokes_shown); the tone is there whole, and of a color of a stroke 30 %.
+    std::vector<float> TonedPlanes(TonedStrokes const& strokes, size_t n, float shown);
+    // The turn of each piece (TonedStrokes::turn): of the strokes in it the last one of which a tenth of it is seen. `grays`: whether it is a gray one.
+    std::vector<int32_t> TurnsOf(TonedStrokes const& strokes, std::vector<std::vector<uint8_t>> const& pieces, std::vector<bool> const& grays);
 }
