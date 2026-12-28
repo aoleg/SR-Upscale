@@ -167,6 +167,11 @@ namespace srup_app
         return n;
     }
 
+    size_t RedrawLayer::PlacesDrawn() const
+    {
+        return size_t(std::count_if(m_pieces.begin(), m_pieces.end(), [](Piece const& p) { return !p.place->Found() && p.drawn; }));
+    }
+
     size_t RedrawLayer::PlacesOutOfFocus() const
     {
         return size_t(std::count_if(m_pieces.begin(), m_pieces.end(), [](Piece const& p) { return !p.place->Found() && p.drawn && p.drawn->haze; }));

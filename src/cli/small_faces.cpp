@@ -68,7 +68,8 @@ void load_face_finder() {
     if (!g_net) throw std::runtime_error("--small-faces: " + error + " (res\\faces\\faces-1.safetensors beside the program)");
 }
 
-srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb, int W, int H, std::string& json) {
+srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb, int W, int H, std::string& json, size_t& rebuilt) {
+    rebuilt = 0;
     load_face_finder();
     srup_job_settings settings{};
     settings.size = sizeof settings;
@@ -139,7 +140,6 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     sw = srup::Stopwatch();
     const std::vector<srup_app::RedrawPlace> places = srup_app::PlacesOf(faces, {});  // one for each window, in their order
     std::vector<srup_app::LayWindow> windows;
-    size_t rebuilt = 0;
     for (size_t i = 0; i < places.size(); ++i)
         if (auto w = srup_app::FaceWindowOf(places[i], drawn.at(i), scale)) {
             rebuilt += places[i].heads.size();

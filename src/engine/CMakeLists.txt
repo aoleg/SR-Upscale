@@ -37,6 +37,7 @@ add_library(srup_engine STATIC
     flash_pipeline_kernels.cu
     image_io.cpp
     image_write.cpp
+    ai_mark.cpp
     upscaler.cpp
     upscale_kernels.cu
     w8a8.cpp

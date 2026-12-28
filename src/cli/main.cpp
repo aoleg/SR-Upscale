@@ -53,6 +53,7 @@
 #include "../app/Grey.h"
 #include "../app/ResultNames.h"
 #include "small_faces.h"
+#include "../app/AiUse.h"
 
 namespace fs = std::filesystem;
 using namespace srup;
@@ -1503,6 +1504,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     const bool colors = o.has("colorize") || restore.changes();  // with 0 asked for: the plain upscale, byte for byte
     const bool in_float = colors || o.has("small-faces");
     std::string small_faces;  // for the record
+    size_t faces_rebuilt = 0;
     if (in_float) {
         fres.resize(static_cast<size_t>(3) * H * W);
         bo.format = SRUP_FORMAT_RGB_F32;
@@ -1514,7 +1516,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             SmallFacesJob f;
             f.engine = eng, f.job = job, f.photo = img, f.input = p.healed ? p.healed.get() : img;
             f.tile_pipeline = ro.tile_pipeline, f.whole = o.get("small-faces-test") == "whole", f.cancel = g_ctrl_c;
-            api_check(rebuild_small_faces(f, fres, W, H, small_faces), "small faces");
+            api_check(rebuild_small_faces(f, fres, W, H, small_faces, faces_rebuilt), "small faces");
             r.t_small_faces = sf.seconds();
         }
         if (chroma.adapter && !chroma.painted) predict_adapter_chroma(chroma, eng, o.get("colorize"), adapter_vae_option(o), g.tiling, fres, W, H);
@@ -1564,7 +1566,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     }
     r.t_blend = sw.seconds() - r.t_small_faces;  // (they have a line of their own)
     sw = Stopwatch();
-    {  // the file, with the parameter record unless --no-record (then a PNG is byte-identical to earlier builds' output)
+    {  // the file, with the parameter record unless --no-record
         srup_record* rec = nullptr;
         if (!o.has("no-record")) {
             srup_record_extra x;
@@ -1622,6 +1624,13 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         po.record = rec;
         po.flags = SRUP_WRITE_OVERWRITE;
         if (o.has("metadata")) po.metadata_source = img;  // the source's EXIF and XMP (and a PNG's text)
+        // What AI did to it, as the application says it: in every file, also in one that is to have no record and no metadata. The photo's own word is
+        // asked for even when nothing of it is copied.
+        srup_app::AiParts ai;
+        ai.faces = faces_rebuilt;
+        ai.drawnAnew = chroma.painted && chroma.draws();
+        po.ai_use = srup_app::AiUseOf(ai);
+        po.ai_use_source = img;
         api_check(srup_image_write(&po), "write");
     }
     if (o.has("out-tensor")) {
@@ -2386,12 +2395,13 @@ int cmd_convrot_check(const std::vector<std::string>& args) {
     return below == 0 ? 0 : 1;
 }
 
-// Writes an 8-bit PNG of interleaved float RGB (rounded to nearest).
-void write_rgb_png(const std::string& path, const std::vector<float>& f, int W, int H) {
+// Writes an 8-bit PNG of interleaved float RGB (rounded to nearest). `photo`: what an adapter changed, for a result that says so (ai_use).
+void write_rgb_png(const std::string& path, const std::vector<float>& f, int W, int H, const srup_image* photo = nullptr) {
     const std::vector<uint8_t> rgb = to_bytes(f);
     const std::wstring out_path = upath(path).wstring();
-    srup_png_write_options po;
-    srup_png_write_options_init(&po);
+    srup_image_write_options po;
+    srup_image_write_options_init(&po);
+    if (photo) po.ai_use = SRUP_AI_USE_ENHANCED, po.ai_use_source = photo;
     po.path = out_path.c_str();
     po.width = W;
     po.height = H;
@@ -2399,7 +2409,7 @@ void write_rgb_png(const std::string& path, const std::vector<float>& f, int W, 
     po.pixels = rgb.data();
     po.stride = static_cast<size_t>(W) * 3;
     po.flags = SRUP_WRITE_OVERWRITE;
-    api_check(srup_png_write(&po), "write");
+    api_check(srup_image_write(&po), "write");
 }
 
 // The strengths of either adapter, as the commands for one picture name them.
@@ -2435,7 +2445,7 @@ int heal_picture(const Opts& o, PhotoAdapter& a) {
     lay_photo_adapter(a, f, W, H);
     cut_colors(f);
     std::printf("laid on %d x %d in %.1f ms\n", W, H, sw.seconds() * 1e3);
-    write_rgb_png(o.positional[1], f, W, H);
+    write_rgb_png(o.positional[1], f, W, H, img);
     if (o.has("dump")) {
         add_photo_adapter(dump, a, f, W, H);
         dump.write(upath(o.get("dump")));
@@ -2510,8 +2520,9 @@ int cmd_color(const std::vector<std::string>& args) {
         rgb[i] = static_cast<uint8_t>(std::min(std::max(f[i] * 255.0f + 0.5f, 0.0f), 255.0f));
 
     const std::wstring out_path = upath(o.positional[1]).wstring();
-    srup_png_write_options po;
-    srup_png_write_options_init(&po);
+    srup_image_write_options po;
+    srup_image_write_options_init(&po);
+    po.ai_use = SRUP_AI_USE_ENHANCED, po.ai_use_source = img;
     po.path = out_path.c_str();
     po.width = W;
     po.height = H;
@@ -2519,7 +2530,7 @@ int cmd_color(const std::vector<std::string>& args) {
     po.pixels = rgb.data();
     po.stride = static_cast<size_t>(W) * 3;
     po.flags = SRUP_WRITE_OVERWRITE;
-    api_check(srup_png_write(&po), "write");
+    api_check(srup_image_write(&po), "write");
 
     std::printf("model %s (%s) on %s; change %.2f, residual %.2f, chroma out %.2f, white %.2f, tone shift %.2f; "
                 "auto score %.3f, weight %.3f; applied weight %.3f, keep tint %.2f\n",
@@ -2567,7 +2578,7 @@ int colorize_with_saved_chroma(const Opts& o, const srup_image* img) {
     api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
     cut_colors(f);
-    write_rgb_png(o.positional[1], f, W, H);
+    write_rgb_png(o.positional[1], f, W, H, img);
     if (o.has("dump")) {
         SafeTensorsWriter w;
         w.add_f32("ab", {2, ah, aw}, ab);
@@ -2611,7 +2622,7 @@ int colorize_with_adapter(const Opts& o, SourceChroma& c, const srup_image* img)
     ao.strength = static_cast<float>(real_opt(o, "strength", 1.0, 0.0, 2.0));
     if (c.guided()) ao.curve = &c.curve, ao.contrast = c.contrast;
     api_check(srup_colorize_apply(c.ab.data(), W, H, &ao, f.data(), W, H), "apply");
-    write_rgb_png(o.positional[1], f, W, H);
+    write_rgb_png(o.positional[1], f, W, H, img);
     if (o.has("dump")) {
         SafeTensorsWriter w;
         w.add_f32("ab", {2, H, W}, c.ab);
@@ -2684,7 +2695,7 @@ int cmd_colorize(const std::vector<std::string>& args) {
     api_check(srup_colorize_apply(ab.data(), aw, ah, &ao, f.data(), W, H), "apply");
     const double t_apply = sw.seconds();
     cut_colors(f);
-    write_rgb_png(o.positional[1], f, W, H);
+    write_rgb_png(o.positional[1], f, W, H, img);
     if (o.has("dump")) {
         SafeTensorsWriter w;
         w.add_f32("ab", {2, ah, aw}, ab);
@@ -3049,7 +3060,8 @@ void usage() {
         "                    supported device); with several, each holds a copy of the models and takes tiles in turn\n"
         "      The output's extension sets the file type: PNG, JPEG (4:4:4, --quality 1-100, default 95) or lossless WebP\n"
         "      (at most 16383 x 16383 pixels). Each carries the parameter record (PNG in a text chunk, JPEG and WebP in\n"
-        "      the XMP packet) unless --no-record.\n"
+        "      the XMP packet) unless --no-record. Each also says in its XMP that AI was used on it (IPTC Digital Source Type):\n"
+        "      this one field stays with --no-record, and without --metadata, too.\n"
         "      --tile-pipeline: on (the default) runs the transformer on one tile while the VAE decodes the tile before\n"
         "      and encodes the tile after it: the same result, faster, for about 0.3 GiB more GPU memory (one stage at a\n"
         "      time where that memory is not free); off runs one stage at a time.\n"

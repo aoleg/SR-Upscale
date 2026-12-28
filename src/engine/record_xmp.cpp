@@ -370,15 +370,19 @@ std::string xmp_minimal_record(const std::string& json, const std::string& softw
     return minimal_packet(description("rdf", json, software, "  "), true);
 }
 
-std::string xmp_with_record(const std::string& source_xmp, const std::string& json, const std::string& software) {
+std::string xmp_packet_of(const std::string& description) { return minimal_packet(description, true); }
+
+std::string xmp_with_record(const std::string& source_xmp, const std::string& json, const std::string& software, const std::string& least) {
     std::string x = with_description(source_xmp, json, software, {});
+    if (x.empty()) x = with_description(least, json, software, {});
     return x.empty() ? xmp_minimal_record(json, software) : x;
 }
 
 std::string xmp_extension_record(const std::string& json) { return minimal_packet(description("rdf", json, {}, "  "), false); }
 
-std::string xmp_with_extension(const std::string& source_xmp, const std::string& software, const std::string& name) {
-    const std::string x = with_description(xmp_without_extension(source_xmp), {}, software, name);
+std::string xmp_with_extension(const std::string& source_xmp, const std::string& software, const std::string& name, const std::string& least) {
+    std::string x = with_description(xmp_without_extension(source_xmp), {}, software, name);
+    if (x.empty()) x = with_description(least, {}, software, name);
     return x.empty() ? minimal_packet(description("rdf", {}, software, "  ", name), true) : x;
 }
 

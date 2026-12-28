@@ -21,5 +21,5 @@ struct SmallFacesJob {
 void load_face_finder();
 
 // Rebuilds the small faces in `rgb`, the job's result as W * H * 3 values, and prints one line about it. `json`: for "small_faces" in the record's
-// options. The status is that of the engine call that failed, or SRUP_CANCELLED.
-srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb, int W, int H, std::string& json);
+// options; `rebuilt`: how many are laid back. The status is that of the engine call that failed, or SRUP_CANCELLED.
+srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb, int W, int H, std::string& json, size_t& rebuilt);
