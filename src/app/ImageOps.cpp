@@ -1,4 +1,5 @@
 #include "ImageOps.h"
+#include "Shares.h"
 #include "TouchUp.h"
 
 #include <algorithm>
@@ -361,35 +362,8 @@ namespace srup_app
             return;
         }
         int32_t const per = (n + int32_t(threads) - 1) / int32_t(threads);
-        std::mutex lock;
-        std::exception_ptr thrown;
-        auto const work = [&](int32_t a, int32_t b) {
-            try
-            {
-                fn(a, b);
-            }
-            catch (...) // for the caller: leaving a thread it would end the program
-            {
-                std::lock_guard<std::mutex> guard(lock);
-                if (!thrown) thrown = std::current_exception();
-            }
-        };
-        std::vector<std::thread> workers;
-        workers.reserve(threads);
-        for (int32_t a = 0; a < n; a += per)
-        {
-            int32_t const b = std::min(n, a + per);
-            try
-            {
-                workers.emplace_back([&work, a, b] { work(a, b); });
-            }
-            catch (...) // no more threads: this part here
-            {
-                work(a, b);
-            }
-        }
-        for (auto& w : workers) w.join();
-        if (thrown) std::rethrow_exception(thrown);
+        static Shares& all = *new Shares(std::max(1u, std::thread::hardware_concurrency())); // (it stays until the program has ended)
+        all.Run(size_t((n + per - 1) / per), [&](size_t i) { fn(int32_t(i) * per, std::min(n, (int32_t(i) + 1) * per)); });
     }
 
     int32_t OperationsMargin(PostOptions const& post)

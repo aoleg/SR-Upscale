@@ -404,7 +404,8 @@ namespace srup_app
         };
         std::shared_ptr<Waker> m_waker = std::make_shared<Waker>();
         std::optional<D2D1_RECT_F> m_coveredPart; // of the target: nothing of the source is seen there
-        Beside m_latePainters{LatePainters(), [] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }};
+        Beside m_latePainters{LatePainters(), [] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); },
+                              [](std::thread& t, bool late) { SetThreadPriority(t.native_handle(), late ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL); }};
         HostImage* m_shot = nullptr;
         bool m_asItIs = false;
         std::optional<LaterPaint> m_framePaint; // CanWait
