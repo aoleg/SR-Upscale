@@ -2661,6 +2661,7 @@ namespace winrt::SRUpscale::implementation
         ItemWork* work = nullptr;
         uint64_t jobId = 0;
         double sharpen = o.sharpen;
+        std::wstring looks;
         QueueItem const* item = m_queue.Find(m_current);
         if (m_image && item && HasImage(m_view))
         {
@@ -2698,14 +2699,20 @@ namespace winrt::SRUpscale::implementation
                             std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," +
                             std::to_wstring(o.contrast) + L"," + std::to_wstring(o.recolorStrength) + L"," + std::to_wstring(o.filmGrain);
             signature += operationsNow;
+            looks = std::to_wstring(int(o.colorRestore)) + L"," + FromUtf8(o.colorModel) + L"," + std::to_wstring(o.keepTint) + L"," + std::to_wstring(o.recolorStrength);
+            size_t const own = signature.size();
             if (work) signature += colors = ColorState(m_current, *work);
+            size_t const skinAt = signature.size();
             if (work && skin.Active()) signature += L"|k" + skin.Key();
+            size_t const skinEnds = signature.size();
             for (Pass const& pass : work ? PassesFor(m_current) : std::vector<Pass>{})
             {
                 if (int32_t const kind = pass.adapter->info.kind; kind == SRUP_ADAPTER_TONE || kind == SRUP_ADAPTER_PAINT || kind == SRUP_ADAPTER_STROKES) continue; // the job's
                 auto const made = work->fields.find(pass.key);
                 signature += L"|p" + std::to_wstring(reinterpret_cast<uintptr_t>(made == work->fields.end() ? nullptr : made->second.get()));
             }
+            // (Of the skin what was chosen: what is measured for it changes a little with each slider, and comes with the tiles.)
+            looks += signature.substr(own, skinAt - own) + (skin.Active() ? L"|k" + std::to_wstring(skin.mapId) + L"," + std::to_wstring(skin.correction.level) : std::wstring()) + signature.substr(skinEnds);
         }
         // All tiles, and no colours to come but an adapter's, which are brought up to date when their step goes on.
         bool const all = work && work->job->TilesDone() == work->job->Grid().tile_count && !work->overlayPending && !work->skinMaking && !PassOf(m_current) &&
@@ -2758,6 +2765,7 @@ namespace winrt::SRUpscale::implementation
             m_sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
             m_afterPart = 0;
             m_afterSignature = signature;
+            m_afterLooks = looks;
             m_afterPlace = place;
             m_afterBase = base;
             m_afterJobId = jobId;
@@ -2775,7 +2783,11 @@ namespace winrt::SRUpscale::implementation
         ColorPart const* const shownPart = colors.starts_with(L",l") ? ShownPart(m_current, *work) : nullptr;
         uint64_t const part = shownPart ? shownPart->id : 0;
         KeepSide();
-        if (work && TakeSide(signature, place, base, *work)) return;
+        if (work && TakeSide(signature, place, base, *work))
+        {
+            m_afterLooks = looks;
+            return;
+        }
         m_afterWhole = false; // until it is made
         // Only Restore colors, Skin tones or Sharpen changed: the side before them is still good, and recoloured at once.
         bool const recolor = keep && m_afterPlain && !m_plainKey.empty() && plainKey == m_plainKey;
@@ -2786,6 +2798,9 @@ namespace winrt::SRUpscale::implementation
         std::wstring const sharpKey = std::to_wstring(sharpen) + L"," + std::to_wstring(int(o.sharpenMethod));
         bool const colorsOnly = recolor && sharpKey == m_sharpKey;
         m_sharpKey = sharpKey;
+        // (It is not sharpened. For another look or other colors that will do until the tiles follow; for a slider that leaves these alone the picture would go soft for a moment.)
+        bool const soft = recolor && sharpen > 0 && looks == m_afterLooks && !work->job->IsPlanned();
+        m_afterLooks = looks;
         m_afterPart = part;
         m_afterSignature = signature;
         m_afterPlace = place;
@@ -2800,7 +2815,7 @@ namespace winrt::SRUpscale::implementation
             if (m_afterWhole) m_afterJob = work->job;
             return;
         }
-        ResyncAfter(keep || whole, recolor);
+        ResyncAfter(keep || whole, recolor && !soft);
     }
 
     void MainWindow::ResyncAfter(bool keepShown, bool recolor)

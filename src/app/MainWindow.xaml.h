@@ -1446,6 +1446,7 @@ namespace winrt::SRUpscale::implementation
         void MakeStandIn(StandInWork work);
         uint64_t m_standInAsked = 0, m_standInShown = 0; // numbers of these
         std::wstring m_plainKey; // what m_afterPlain holds: m_afterBase with Fidelity and Color fix; empty = nothing usable
+        std::wstring m_afterLooks; // what colors it has, whatever the sliders of the options do to them
         std::wstring m_sharpKey; // the Sharpen the "after" side shows
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_afterTimer{nullptr};
         bool m_tonesMoved = false; // its next tick is for other tiles too
