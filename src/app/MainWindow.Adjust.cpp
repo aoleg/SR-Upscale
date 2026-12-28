@@ -130,7 +130,13 @@ namespace winrt::SRUpscale::implementation
                 auto const self = weak.get();
                 if (!self || self->m_closing) return;
                 if (self->m_renderer && self->m_renderer->Adjusts()) self->m_adjustTimer.Start();
-                else self->ForgetAdjust(); // the memory: the slider is left
+                else
+                {
+                    size_t const had = self->m_renderer ? self->m_renderer->CardBytes() : 0;
+                    self->ForgetAdjust(); // the memory: the slider is left
+                    self->RequestRender(); // Direct3D gives back what is let go of with the next frame, and in a window at rest none would come
+                    if (self->m_renderer) TouchNote("a slider of the options has given back " + std::to_string((had - self->m_renderer->CardBytes()) >> 20) + " MB of " + std::to_string(had >> 20));
+                }
             });
         }
         m_adjustTimer.Stop();
