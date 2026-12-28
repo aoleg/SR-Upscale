@@ -184,6 +184,12 @@ namespace srup_app
         return all;
     }
 
+    bool IsGray(HintColor hint)
+    {
+        constexpr double kNone = 500; // hundredths
+        return std::hypot(double(hint.a), double(hint.b)) < kNone;
+    }
+
     std::wstring HexOf(Rgb8 c)
     {
         std::wstring s = L"#";
@@ -233,6 +239,16 @@ namespace srup_app
     {
         color = c;
         base.reset();
+        forGray = false;
+    }
+
+    bool TouchPanel::OfferGray(bool offered, PanelColor const& instead)
+    {
+        PanelColor const& gray = HintPresets()[0].color;
+        if (offered ? !forGray : !(color == gray) || instead == gray) return false;
+        Choose(offered ? gray : instead);
+        forGray = !offered;
+        return true;
     }
 
     void TouchPanel::Adjust(int32_t saturation, int32_t value)
@@ -241,6 +257,7 @@ namespace srup_app
         if (saturation == from.saturation && value == from.value) return Choose(from);
         color = PanelColorOf(Hsv{from.hue / 100.0, saturation / 10000.0, value / 10000.0});
         base = from;
+        forGray = false;
     }
 
     bool TouchPanel::SetSaturation(int32_t percent)
@@ -282,7 +299,7 @@ namespace srup_app
         line("tool", std::string(kTools[std::min(size_t(p.tool), std::size(kTools) - 1)]));
         line("hold", yes(p.hold));
         line("pane_width", std::string(width, end.ptr));
-        line("color", ColorText(p.color));
+        line("color", ColorText(p.forGray ? HintPresets()[0].color : p.color));
         line("color_base", p.base ? ColorText(*p.base) : "");
         line("colors", colors);
         line("size", std::to_string(p.size));

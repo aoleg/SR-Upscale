@@ -58,6 +58,10 @@ namespace srup_app
     };
     std::array<HintPreset, 12> const& HintPresets(); // Gray is the first
 
+    // Whether a hint says nothing on a photo that is colored from black and white: the model is shown a thin layer of it on a gray photo, and of so little
+    // color nothing is left to see.
+    bool IsGray(HintColor hint);
+
     // The colors that a look brings for its strokes (srup_adapter_palette): they are shown after Gray, in place of the other presets.
     struct LookColor
     {
@@ -79,6 +83,7 @@ namespace srup_app
         double paneWidth = 0; // in effective pixels; 0: the default
         PanelColor color = HintPresets()[3].color; // Olive
         std::optional<PanelColor> base;            // the color that Adjust has made `color` of; none: it is as it was chosen
+        bool forGray = false;                      // `color` only stands in for Gray (OfferGray): the settings file gets Gray
         std::vector<PanelColor> own;               // "Your colors", the newest first
         int32_t size = 60;           // on the screen, of all tools
         int32_t feather = 50, strength = 100;        // Brush; the Eraser has its feather
@@ -103,6 +108,9 @@ namespace srup_app
         bool SetBrightness(int32_t percent);
         void AddOwn(PanelColor c); // first; what looks the same is not there twice, and the sixth goes
         void RemoveOwn(size_t index);
+        // The preset Gray is not offered on a photo that is colored from black and white (IsGray). Where it is the chosen color, `instead` stands in for
+        // it until a photo comes that it is for, or the user takes a color. true: the chosen color is another one now.
+        bool OfferGray(bool offered, PanelColor const& instead);
     };
     // Lines of the settings file, "touch_up_...". Read: false when the key is not one of these; a value that is none changes nothing.
     std::string WriteTouchPanel(TouchPanel const& p);

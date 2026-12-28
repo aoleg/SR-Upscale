@@ -486,6 +486,9 @@
                                        SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Hidden" ValidationMode="InvalidInputOverwritten"
                                        ValueChanged="OnToolBox" />
                         </Grid>
+                        <!-- Below the sliders: they can bring it, and must not move under the pointer. -->
+                        <TextBlock x:Name="TouchGrayNote" x:Uid="TouchGrayNote" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     </ContentControl>
                 </Expander>

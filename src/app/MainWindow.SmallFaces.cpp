@@ -33,6 +33,7 @@ namespace winrt::SRUpscale::implementation
         Ctx().settings.options.smallFaces = SmallFacesSwitch().IsOn();
         m_previewHeld.clear(); // it is no part of PreviewView
         OnPostOptionsChanged();
+        UpdateRunEstimate(); // of a photo without small faces only this line changes
     }
 
     // The network that finds them, read when it is wanted first; any thread but this one. nullptr: its file is not there, or damaged.

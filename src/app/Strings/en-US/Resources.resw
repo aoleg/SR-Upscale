@@ -611,6 +611,7 @@
   <data name="RowDiscardName" xml:space="preserve"><value>Cancel the job: {0}</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
+  <data name="SmallFacesNone" xml:space="preserve"><value>No small faces found.</value></data>
   <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
   <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
@@ -1032,6 +1033,7 @@
   <data name="HintBlue" xml:space="preserve"><value>Blue</value></data>
   <data name="HintPurple" xml:space="preserve"><value>Purple</value></data>
   <data name="TouchOwnLabel.Text" xml:space="preserve"><value>Your colors</value></data>
+  <data name="TouchGrayNote.Text" xml:space="preserve"><value>Gray, black and white have no effect on black-and-white photos. To remove a color you added, use the Eraser.</value></data>
   <data name="TouchOwnNamed" xml:space="preserve"><value>Your color {0}: {1}</value></data>
   <data name="TouchChosen" xml:space="preserve"><value>{0}, chosen</value></data>
   <data name="TouchAddColorButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose another color</value></data>

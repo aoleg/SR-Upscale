@@ -689,7 +689,7 @@ namespace winrt::SRUpscale::implementation
         return RedrawWorks() || std::any_of(models.begin(), models.end(), [&](ModelFile const& of) { return of.info.variant == SRUP_VARIANT_4B && w.base.starts_with(of.path + L"|"); });
     }
 
-    // What is to be said of a finished picture: how many small faces were rebuilt, and what could not be drawn. "": nothing.
+    // What is to be said of a finished picture: how many small faces were rebuilt, or that there are none, and what could not be drawn. "": nothing.
     std::wstring MainWindow::RedrawNote(uint64_t id, ItemWork const& w)
     {
         if (StrokesLeftOut(w)) return RedrawOff().first;
@@ -697,6 +697,8 @@ namespace winrt::SRUpscale::implementation
         std::wstring out;
         auto const add = [&](hstring const& text) { out += (out.empty() ? L"" : L" ") + std::wstring(text); };
         if (w.faces.failed && WantsSmallFaces(id)) add(Str(L"SmallFacesFailed"));
+        // (Or the switch would seem to do nothing.)
+        else if (auto const faces = SmallFacesOf(id, false); faces && faces->searched && faces->heads.empty()) add(Str(L"SmallFacesNone"));
         if (!layer || !layer->Whole())
         {
             if (std::wstring const wish = RedrawWishOf(id, false); !wish.empty() && w.redrawFailed == wish) add(Str(L"RedrawStopped"));

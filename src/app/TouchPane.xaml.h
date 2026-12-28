@@ -94,6 +94,8 @@ namespace winrt::SRUpscale::implementation
         void TakeColor(srup_app::PanelColor const& color, bool byPointer);
         void TakeTone(ToneRow const& row, int32_t n, bool atOnce);
         void RemoveOwn(int32_t index);
+        // On a photo that is colored from black and white the preset Gray is dimmed, and a click on it says why: a button that is disabled hears of none.
+        bool GrayOffered() const { return !m_state || m_state->strength; }
         void OpenPicker(srup_app::PanelColor const& from);
         winrt::fire_and_forget ShowPicker();
         void LeaveEyedropper(); // of a picker that waits: it does not come back
@@ -102,6 +104,7 @@ namespace winrt::SRUpscale::implementation
         void ShowNumbers();
         void ShowPalette();
         void ShowColors();
+        void ShowGray();
         void ShowShade();
         void TakeShade(bool brightness, int32_t n, bool moving);
         void ShowTones();
@@ -119,6 +122,8 @@ namespace winrt::SRUpscale::implementation
         std::optional<srup_app::TouchPaneState> m_state; // as shown last
         srup_app::ToneSliders m_tones;                   // in the controls; ahead of m_state while a slider moves
         srup_app::LookPalette m_swatches;                // what the preset swatches show now, Gray first; those left over are hidden
+        std::optional<srup_app::PanelColor> m_beforeGray; // the color that was chosen before Gray
+        bool m_grayAsked = false;                         // Gray was clicked where it is not offered, and no color since
         bool m_fillWaits = false; // the tool of the settings is Fill, and its model is not there: Move until it is, or until another tool is chosen
         SRUpscale::ColorDialog m_picker{nullptr}; // while it is open, and while it waits for the eyedropper
         bool m_pickerWaits = false;

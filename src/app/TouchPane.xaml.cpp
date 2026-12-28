@@ -230,11 +230,13 @@ namespace winrt::SRUpscale::implementation
                 if (!state.strength && gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
             Show(TouchStrengthRow(), state.strength);
         }
-        if (palette)
+        if (palette) ShowPalette();
+        if (strength)
         {
-            ShowPalette();
-            ShowColors();
+            m_grayAsked = false;
+            if (m_host) m_host->TouchValues().OfferGray(state.strength, m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
         }
+        if (palette || strength) ShowColors();
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
         if (fill || flat)
         {
@@ -267,6 +269,7 @@ namespace winrt::SRUpscale::implementation
             row.label.Opacity(all);
             row.fill.Opacity(all);
         }
+        ShowGray();
     }
 
     void TouchPane::PickedColor(std::optional<Rgb8> color)
@@ -519,7 +522,8 @@ namespace winrt::SRUpscale::implementation
         auto const presets = Presets();
         for (size_t i = 0; i < m_swatches.size(); ++i)
         {
-            show(presets[i], m_swatches[i].color, hstring(m_swatches[i].name));
+            if (i > 0 || GrayOffered()) show(presets[i], m_swatches[i].color, hstring(m_swatches[i].name));
+            else presets[i].IsChecked(false), SetName(presets[i], hstring(m_swatches[i].name));
             if (m_swatches[i].color == v.color) current = m_swatches[i].name;
         }
         auto const owns = Owns();
@@ -535,7 +539,27 @@ namespace winrt::SRUpscale::implementation
         TouchColorFill().Background(SwatchBrush(v.color));
         TouchColorName().Text(current);
         SetName(TouchColorBar(), StrF(L"TouchColorNamed", {current}));
+        ShowGray();
         ShowShade();
+    }
+
+    // The swatch of Gray, and the note on it: after a click on it where it is not offered, and with any other color that is as good as gray.
+    void TouchPane::ShowGray()
+    {
+        if (!m_host || m_swatches.empty()) return;
+        bool const offered = GrayOffered(), noted = !offered && m_colorFits && (m_grayAsked || IsGray(m_host->TouchValues().color.hint));
+        ToggleButton const swatch = TouchGraySwatch();
+        hstring const why = TouchGrayNote().Text();
+        // (Disabled with all the others, it is dim by itself.)
+        swatch.Opacity(offered || !m_contents || !m_colorFits ? 1 : kDimmed);
+        ToolTipService::SetToolTip(swatch, box_value(offered ? hstring(m_swatches[0].name) : why));
+        AutomationProperties::SetHelpText(swatch, offered ? hstring() : why);
+        TouchGrayNote().Opacity(m_contents ? 1 : kDimmed);
+        bool const before = TouchGrayNote().Visibility() == Visibility::Visible;
+        Show(TouchGrayNote(), noted);
+        if (noted && !before)
+            if (auto const peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(TouchGrayNote()))
+                peer.RaiseAutomationEvent(Automation::Peers::AutomationEvents::LiveRegionChanged);
     }
 
     // The sliders for brightness and saturation, with the colors that they give.
@@ -561,6 +585,7 @@ namespace winrt::SRUpscale::implementation
     {
         TouchPanel& v = m_host->TouchValues();
         if (!(brightness ? v.SetBrightness(n) : v.SetSaturation(n))) return;
+        m_grayAsked = false;
         ShowColors();
         bool const other = std::exchange(m_shadeSlider, int32_t(brightness)) != int32_t(brightness);
         m_host->TouchColorChosen(moving, other);
@@ -595,7 +620,9 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_host) return;
         TouchPanel& v = m_host->TouchValues();
-        bool const another = !(v.color == color) || v.base;
+        bool const another = !(v.color == color) || v.base || v.forGray;
+        if (!IsGray(v.color.hint)) m_beforeGray = v.color;
+        m_grayAsked = false;
         v.Choose(color);
         ShowColors();                                                 // also for the same one: the click has taken the mark off
         if (m_tool == ViewTool::Pick) ChooseTool(m_before, byPointer); // there is a color now, wherever it came from
@@ -614,6 +641,14 @@ namespace winrt::SRUpscale::implementation
     {
         size_t const i = size_t(TagOf(sender));
         if (i >= m_swatches.size()) return;
+        if (i == 0 && !GrayOffered())
+        {
+            m_grayAsked = true;
+            ShowColors(); // the click has marked it
+            TouchGrayNote().UpdateLayout(); // it has no place yet
+            TouchGrayNote().StartBringIntoView();
+            return;
+        }
         PanelColor const color = m_swatches[i].color;
         TakeColor(color, sender.as<Control>().FocusState() == FocusState::Pointer);
     }
