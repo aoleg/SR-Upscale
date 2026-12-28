@@ -205,12 +205,12 @@ namespace srup_app
         return out;
     }
 
-    void TakeTones(FloatImage& image, FloatImage const& from, double sigma)
+    void TakeTones(FloatImage& image, FloatImage const& from, double sigma, int32_t x, int32_t y)
     {
-        Part const a(image, 0, image.w), b(from, 0, image.w);
         Team(3).Run(3, [&](size_t i) {
-            Plane d = b.c[i];
-            for (size_t k = 0; k < d.size(); ++k) d[k] -= a.c[i][k];
+            Plane d(size_t(image.w) * image.h);
+            for (int32_t v = 0; v < image.h; ++v)
+                for (int32_t u = 0; u < image.w; ++u) d[size_t(v) * image.w + u] = from.Row(y + v)[size_t(x + u) * 3 + i] - image.Row(v)[size_t(u) * 3 + i];
             d = Blurred(d, image.w, image.h, sigma);
             for (size_t k = 0; k < d.size(); ++k) image.px[k * 3 + i] = std::clamp(image.px[k * 3 + i] + d[k], 0.0f, 1.0f);
         });

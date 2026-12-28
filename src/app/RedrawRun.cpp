@@ -63,6 +63,10 @@ namespace srup_app
             if (g.tile_count <= 1 || g.tiling != SRUP_TILING_FITTED) return ReducedResult(job, by, stopped, out);
             int32_t const step = std::min(by, g.scale); // a tile begins on a whole pixel of the job's picture
             double const unit = 4.0 / step;             // the job is of 8x: a quarter of its result is twice the photo
+            // The broad tones are those of the engine's blend, which go over along all of the overlap, and have Flash's colors corrected. Each tile gets them
+            // before it is joined: one that is a little lighter than the next would leave a step along the line, which nothing takes away afterwards.
+            FloatImage even;
+            if (EngineError const error = ReducedResult(job, step, stopped, even); !error.Ok() || stopped) return error;
             FloatImage whole;
             int32_t down = 0; // the rows that are there
             for (int32_t row = 0; row < g.rows; ++row)
@@ -91,6 +95,7 @@ namespace srup_app
                         tile.px.resize(size_t(tile.w) * tile.h * 3);
                     }
                     tile = Reduced(tile, step);
+                    TakeTones(tile, even, kJoinTones * unit, t.visible.x / step, t.visible.y / step);
                     top = t.visible.y / step;
                     strip = col ? JoinTiles(strip, tile, strip.w - t.visible.x / step, unit) : std::move(tile);
                 }
@@ -99,10 +104,7 @@ namespace srup_app
                 down = whole.w;
             }
             out = Turned(whole);
-            // The broad tones are those of the engine's blend, which go over along all of the overlap, and have Flash's colors corrected.
-            FloatImage even;
-            if (EngineError const error = ReducedResult(job, step, stopped, even); !error.Ok() || stopped) return error;
-            TakeTones(out, even, kJoinTones * unit);
+            TakeTones(out, even, kJoinTones * unit); // what the join itself has changed of them
             if (by > step) out = Reduced(out, by / step);
             return {};
         }
