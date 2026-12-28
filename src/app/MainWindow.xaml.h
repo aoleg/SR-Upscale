@@ -245,6 +245,9 @@ namespace winrt::SRUpscale::implementation
         void RestorePlacement();
         void RememberPlacement();
         void ApplyTheme(srup_app::Theme theme);
+        bool LookChanged() override; // ModelsHost
+        void ColorTitleBar();
+        bool m_titleBarColored = false;
         void LoadOptionsToUi();
         void SyncValueControls();
         void ComputePaneMinimum();
@@ -291,6 +294,7 @@ namespace winrt::SRUpscale::implementation
         std::wstring LoadedStatusText() const;
         void UpdateModelUi();
         void UpdateModelStatus();
+        void UpdateEjectUi();
         // The drop-down's commands, the banner's actions, downloads (MainWindow.Models.cpp).
         bool RebuildModelCombo(); // false when the list is unchanged
         void RunModelCommand(std::wstring const& tag);
@@ -898,6 +902,11 @@ namespace winrt::SRUpscale::implementation
         uint64_t SelectedItemId();
         void RemoveItem(uint64_t id); // asks before an unsaved touch-up is lost
         void RemoveNow(uint64_t id);
+        void ClearAll(bool asked = false); // asked: the touch-ups that are lost by it were named too
+        size_t UnsavedHere() const; // results that are only in memory
+        winrt::fire_and_forget AskToClear();
+        bool AgreedToLoseUnsaved(); // asks at the close of the window; true: nothing is lost, or it may be
+        void FocusQueue();
         void ClearQueue(std::vector<uint64_t> const& ids);
         winrt::hstring StateText(srup_app::QueueItem const& item) const;
 

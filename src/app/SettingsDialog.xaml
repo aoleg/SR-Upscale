@@ -21,6 +21,7 @@
             <SelectorBarItem x:Name="OutputSectionItem" x:Uid="OutputSection" Tag="output" />
             <SelectorBarItem x:Name="VideoSectionItem" x:Uid="VideoSection" Tag="video" />
             <SelectorBarItem x:Name="EngineSectionItem" x:Uid="EngineSection" Tag="engine" />
+            <SelectorBarItem x:Name="ThemeSectionItem" x:Uid="ThemeSection" Tag="theme" />
             <SelectorBarItem x:Name="AdvancedSectionItem" x:Uid="AdvancedSection" Tag="advanced" />
             <SelectorBarItem x:Name="AboutSectionItem" x:Uid="AboutSection" Tag="about" />
         </SelectorBar>
@@ -118,7 +119,10 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel x:Name="DownloadRows" Spacing="4" />
+                <!-- About three rows, then it scrolls: "Select all" can start many downloads. -->
+                <ScrollViewer x:Name="DownloadsScroll" MaxHeight="104" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="DownloadRows" Spacing="4" Margin="0,0,16,0" />
+                </ScrollViewer>
                 <Button x:Name="RescanButton" x:Uid="RescanButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnRescan" />
             </Grid>
         </Grid>
@@ -237,6 +241,26 @@
                     <TextBlock x:Uid="GpuNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Theme: at once, in the window behind too (Looks.h). Dark or light is chosen at the top of the window. -->
+        <ScrollViewer x:Name="ThemePanel" Grid.Row="1" Visibility="Collapsed">
+            <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Left">
+                <ComboBox x:Name="LookCombo" x:Uid="LookCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnLookChanged"
+                          DropDownClosed="OnLookListClosed">
+                    <ComboBoxItem x:Uid="LookStandard" />
+                    <ComboBoxItem x:Uid="LookInk" />
+                </ComboBox>
+                <TextBlock x:Uid="LookNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- Its items, each with a sample, are made in code (SettingsDialog::ListColors) -->
+                <ComboBox x:Name="AccentCombo" x:Uid="AccentCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="OnLookChanged"
+                          DropDownClosed="OnLookListClosed" />
+                <TextBlock x:Uid="AccentNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Margin="0,-8,0,0"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Uid="ThemeNote" TextWrapping="Wrap" />
+                <TextBlock x:Name="LookLaterText" x:Uid="LookLaterText" TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
         </ScrollViewer>
 

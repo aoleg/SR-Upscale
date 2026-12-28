@@ -14,6 +14,7 @@ namespace srup_app
     std::wstring DownloadName(DownloadFile const& f);       // "INT8 model"
     std::wstring DownloadChoiceText(DownloadFile const& f); // "INT8 model, 4.0 GB, about 6.6 GB of graphics memory"
     std::wstring DownloadNoteText(DownloadFile const& f);   // what it is for: "Suggested for cards with less than 16 GB."
+    std::wstring DownloadFailureText(Downloader::Status const& s); // of one that failed: why, and what helps
     std::wstring DownloadStatusText(Downloader::Status const& s); // "INT8 model: 1.4 of 4.0 GB, 48 MB/s, about 1 min left"
 
     // The project's page of files for colors, tones and Fill, as last read (ModelPage.h).
@@ -46,6 +47,7 @@ namespace srup_app
         virtual void ChangeModelsFolder(std::wstring const& folder) = 0; // empty: the application's own models folder
         virtual void ChangeVaeFolder(std::wstring const& folder) = 0;    // empty: found automatically again
         virtual void RescanModelsNow() = 0;
+        virtual bool LookChanged() = 0; // another look or color is in the settings: the window behind the dialog takes it over; false: at the next start
         // One listener (the open dialog): called with true when the list changed, false for download progress only.
         virtual void SetModelsListener(std::function<void(bool catalogChanged)> listener) = 0;
 

@@ -25,6 +25,13 @@
   <data name="StyleNoteGrey" xml:space="preserve"><value>For black-and-white photos.</value></data>
   <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
   <data name="RestorerTip" xml:space="preserve"><value>{0} Can neutralize sunsets and warm lighting; raise Keep tone to preserve them.</value></data>
+  <data name="AccentBlue" xml:space="preserve"><value>Blue</value></data>
+  <data name="AccentCombo.Header" xml:space="preserve"><value>Color</value></data>
+  <data name="AccentGray" xml:space="preserve"><value>Gray</value></data>
+  <data name="AccentNote.Text" xml:space="preserve"><value>The color of the main button, the sliders and the switches. Windows: the accent color chosen in Windows, under Personalization &gt; Colors. Gray: best for judging the colors of a photo.</value></data>
+  <data name="AccentRed" xml:space="preserve"><value>Red</value></data>
+  <data name="AccentTeal" xml:space="preserve"><value>Teal</value></data>
+  <data name="AccentWindows" xml:space="preserve"><value>Windows</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
   <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>
@@ -32,19 +39,20 @@
   <data name="AfterInterruptedRadios.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>After an interrupted video</value></data>
   <data name="AfterInterruptedRadios.Header" xml:space="preserve"><value>After an interrupted video</value></data>
   <data name="AfterButton.Content" xml:space="preserve"><value>After</value></data>
-  <data name="AfterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides</value></data>
+  <data name="AfterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides. Hold B to see only the original. Right-click the picture to see only the upscale.</value></data>
   <data name="AfterButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Swaps the sides.</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
   <data name="AutoDetail" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="AutoDetailTier" xml:space="preserve"><value>{0} at tier {1}, {2}</value></data>
   <data name="BeforeButton.Content" xml:space="preserve"><value>Before</value></data>
-  <data name="BeforeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides</value></data>
+  <data name="BeforeButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides. Hold B to see only the original. Right-click the picture to see only the upscale.</value></data>
   <data name="BeforeButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Swaps the sides.</value></data>
   <data name="BucketsHeader.Text" xml:space="preserve"><value>Training buckets</value></data>
   <data name="BucketsIntro.Text" xml:space="preserve"><value>Used when Resize before is Auto (training buckets).</value></data>
   <data name="CancelButtonText" xml:space="preserve"><value>Cancel</value></data>
-  <data name="CancelJobAsk" xml:space="preserve"><value>This cancels the upscale job and deletes its config. The part made so far is kept.</value></data>
+  <data name="CancelTip" xml:space="preserve"><value>Cancel (Esc)</value></data>
+  <data name="CancelJobAsk" xml:space="preserve"><value>The video can then not be continued: upscaling it again starts from the first frame. The part made so far is kept as a video file.</value></data>
   <data name="CancelJobButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Cancel the video job</value></data>
   <data name="CancelJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the unfinished job and start over</value></data>
   <data name="CancelJobButtonText.Text" xml:space="preserve"><value>Cancel</value></data>
@@ -272,9 +280,14 @@
   <data name="GpuList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Graphics cards</value></data>
   <data name="GpuMemory" xml:space="preserve"><value>{0} GB</value></data>
   <data name="GpuNone.Text" xml:space="preserve"><value>No NVIDIA graphics card was found.</value></data>
-  <data name="GpuNote.Text" xml:space="preserve"><value>Several cards share the tiles. Each card loads its own copy of the model.</value></data>
+  <data name="GpuNote.Text" xml:space="preserve"><value>At least one card is always used. Several cards share the tiles; each loads its own copy of the model.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>Black-and-white and toned sources (such as sepia) are saved as greyscale: no tint, smaller files. Colorized ones stay in color.</value></data>
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="LookCombo.Header" xml:space="preserve"><value>Look</value></data>
+  <data name="LookInk.Content" xml:space="preserve"><value>Ink</value></data>
+  <data name="LookLaterText.Text" xml:space="preserve"><value>The new colors will be there at the next start of SR Upscale.</value></data>
+  <data name="LookNote.Text" xml:space="preserve"><value>Ink: black panels in the dark theme, white ones in the light theme, and a strong contrast for what is chosen.</value></data>
+  <data name="LookStandard.Content" xml:space="preserve"><value>Standard</value></data>
   <data name="MsgCrashLogOff" xml:space="preserve"><value>The crash log is off: SR Upscale cannot write to {0} ({1}). Move SR Upscale to a folder you can write to, such as Documents.</value></data>
   <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
   <data name="SendToNote.Text" xml:space="preserve"><value>In Explorer, right-click pictures or folders, then Send to &gt; SR Upscale to add them to the queue.</value></data>
@@ -408,12 +421,13 @@
   <data name="MsgModelNoMemory" xml:space="preserve"><value>Not enough graphics memory to load the model: needs about {0}, {1} free. Close programs that use the graphics card{2}, then press Upscale.</value></data>
   <data name="MsgModelNotInstalled" xml:space="preserve"><value> Made with {0}, which is not installed; using {1}.</value></data>
   <data name="MsgNoEngineYet" xml:space="preserve"><value>The engine is still starting.</value></data>
-  <data name="MsgNoImagesInFolder" xml:space="preserve"><value>No images were found in “{0}”.</value></data>
+  <data name="MsgNoImagesInFolder" xml:space="preserve"><value>No images or videos were found in “{0}”.</value></data>
   <data name="MsgNoModelToRun" xml:space="preserve"><value>No model. Choose the models folder or download models from the model list.</value></data>
   <data name="MsgNotImageOne" xml:space="preserve"><value>Windows cannot open “{0}” as an image.</value></data>
   <data name="MsgNotImagesMany" xml:space="preserve"><value>{0} files left out: not images Windows can open.</value></data>
   <data name="MsgNothingToCopy" xml:space="preserve"><value>Nothing to copy yet. Upscale the picture first.</value></data>
-  <data name="MsgNothingToOpen" xml:space="preserve"><value>Nothing here can be opened as an image.</value></data>
+  <data name="MsgNothingToOpen" xml:space="preserve"><value>Nothing here can be opened as an image or a video.</value></data>
+  <data name="MsgNothingToUpscale" xml:space="preserve"><value>Nothing is waiting to be upscaled. Select a picture to upscale it again.</value></data>
   <data name="MsgOnlyResultsInFolder" xml:space="preserve"><value>“{0}” has only earlier results. Use “Include them” to upscale them again.</value></data>
   <data name="MsgPasteFailed" xml:space="preserve"><value>The picture could not be pasted: {0}</value></data>
   <data name="MsgDropFailed" xml:space="preserve"><value>The dropped files could not be added: {0}</value></data>
@@ -436,23 +450,25 @@
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgRecolorStrength" xml:space="preserve"><value> Recolor strength set to {0} (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgSmallFacesOff" xml:space="preserve"><value> Small face fix is now off to match it.</value></data>
-  <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>All {0} files are already done. Delete a result to upscale it again.</value></data>
-  <data name="MsgTreeCopyResumed" xml:space="preserve"><value>{0} files already done; upscaling the rest.</value></data>
-  <data name="MsgTreeCopyTaken" xml:space="preserve"><value>{0} files skipped: another file in their folder has the same result name (see the queue).</value></data>
+  <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>Already done: {0}. Nothing is left to upscale. Delete a result to upscale it again.</value></data>
+  <data name="MsgTreeCopyResumed" xml:space="preserve"><value>Already done: {0}. Upscaling the rest.</value></data>
+  <data name="MsgTreeCopyTaken" xml:space="preserve"><value>Skipped: {0}. Another file has the same result name (see the queue).</value></data>
+  <data name="MsgVideoJobStays" xml:space="preserve"><value>A paused video stays in the queue. Continue it, or use Cancel on its row to end the job.</value></data>
   <data name="MsgTryInt8" xml:space="preserve"><value>, or choose the INT8 model</value></data>
   <data name="NoModelMessage" xml:space="preserve"><value>Choose the models folder or download models. INT8 weights recommended.</value></data>
   <data name="NoModelTitle" xml:space="preserve"><value>No model found</value></data>
   <data name="NoVaeMessage" xml:space="preserve"><value>The model needs its VAE file. Choose its folder or download it.</value></data>
   <data name="NoticesHeader.Text" xml:space="preserve"><value>Third-party notices</value></data>
   <data name="NoticesMissing" xml:space="preserve"><value>THIRD_PARTY_NOTICES.md is missing from the program folder.</value></data>
-  <data name="OpenButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open images</value></data>
+  <data name="OpenButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open images or videos</value></data>
   <data name="OpenButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Open images or videos (Ctrl+O)</value></data>
   <data name="OpenButtonText.Text" xml:space="preserve"><value>Open</value></data>
   <data name="OpenDialogTitle" xml:space="preserve"><value>Open images or videos</value></data>
   <data name="OpenFolderButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Open folder</value></data>
-  <data name="OpenFolderButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Open a folder of images (Ctrl+Shift+O)</value></data>
+  <data name="OpenFolderButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Open a folder of images or videos (Ctrl+Shift+O)</value></data>
   <data name="OpenFolderButtonText.Text" xml:space="preserve"><value>Open folder</value></data>
-  <data name="OpenFolderDialogTitle" xml:space="preserve"><value>Open a folder of images</value></data>
+  <data name="OpenFolderDialogTitle" xml:space="preserve"><value>Open a folder of images or videos</value></data>
+  <data name="OutputFolderNone" xml:space="preserve"><value>No folder chosen: results go beside the image</value></data>
   <data name="OutputBesideImage.Content" xml:space="preserve"><value>Beside the image</value></data>
   <data name="OutputFolderBox.Header" xml:space="preserve"><value>Output folder</value></data>
   <data name="OutputFolderBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Output folder</value></data>
@@ -466,9 +482,9 @@
   <data name="OverlapLabel.Text" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap</value></data>
   <data name="OverlapValueBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Tile overlap value</value></data>
-  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Drag to resize. Double-click to reset.</value></data>
+  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Drag, or press the Left or Right arrow key, to resize. Double-click or press Home to reset.</value></data>
   <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Options pane width</value></data>
-  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Drag to resize. Double-click to reset.</value></data>
+  <data name="PaneSplitter.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Drag, or press the Left or Right arrow key, to resize. Double-click or press Home to reset.</value></data>
   <data name="ParallelBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Files read ahead and saved in the background while one is upscaled.</value></data>
   <data name="ParallelBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Files in parallel</value></data>
   <data name="PastedName" xml:space="preserve"><value>Pasted image {0}</value></data>
@@ -498,7 +514,7 @@
   <data name="QueueFilesOne" xml:space="preserve"><value>1 file</value></data>
   <data name="QueueList.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Queue</value></data>
   <data name="QueueRemoveItem.Text" xml:space="preserve"><value>Remove from queue</value></data>
-  <data name="QueueScanning" xml:space="preserve"><value>Looking for images...</value></data>
+  <data name="QueueScanning" xml:space="preserve"><value>Looking for images and videos…</value></data>
   <data name="QueueShowInFolderItem.Text" xml:space="preserve"><value>Show in folder</value></data>
   <data name="QueueSkippedMany" xml:space="preserve"><value>, {0} earlier results skipped</value></data>
   <data name="QueueSkippedOne" xml:space="preserve"><value>, 1 earlier result skipped</value></data>
@@ -540,7 +556,7 @@
   <data name="QueueStateVideoEstimate" xml:space="preserve"><value>{0}, {1} x {2}, about {3} at {4} frames/s</value></data>
   <data name="QueueStateVideoPaused" xml:space="preserve"><value>Paused at frame {0} of {1}</value></data>
   <data name="QueueStateVideoPausedModel" xml:space="preserve"><value>Paused at frame {0} of {1}, model {2}</value></data>
-  <data name="QueueStateVideoReading" xml:space="preserve"><value>Reading the video...</value></data>
+  <data name="QueueStateVideoReading" xml:space="preserve"><value>Reading the video…</value></data>
   <data name="QueueStateVideoRunning" xml:space="preserve"><value>Frame {0} of {1}, {2} left</value></data>
   <data name="QueueStateVideoRunningNoEta" xml:space="preserve"><value>Frame {0} of {1}</value></data>
   <data name="QueueStateWaiting" xml:space="preserve"><value>Waiting</value></data>
@@ -548,7 +564,7 @@
   <data name="QueueTooSmall" xml:space="preserve"><value>, {0} too small</value></data>
   <data name="RecipeCheap" xml:space="preserve"><value>cheap</value></data>
   <data name="RecipeFaithful" xml:space="preserve"><value>faithful</value></data>
-  <data name="RecipeX4" xml:space="preserve"><value>x4</value></data>
+  <data name="RecipeX4" xml:space="preserve"><value>4x</value></data>
   <data name="RescanButton.Content" xml:space="preserve"><value>Scan again</value></data>
   <data name="ResizeAuto.Content" xml:space="preserve"><value>Auto (training buckets)</value></data>
   <data name="ResizeAutoSummary" xml:space="preserve"><value>{0}, {1} px; change in Settings &gt; Advanced</value></data>
@@ -588,8 +604,10 @@
   <data name="ResolutionNote.Text" xml:space="preserve"><value>Target tier. Smaller sources go to a lower tier.</value></data>
   <data name="RowContinueButton.Content" xml:space="preserve"><value>Continue</value></data>
   <data name="RowContinueButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Continue this video from where it stopped</value></data>
+  <data name="RowContinueName" xml:space="preserve"><value>Continue: {0}</value></data>
   <data name="RowDiscardButton.Content" xml:space="preserve"><value>Cancel</value></data>
   <data name="RowDiscardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Cancel the job; the part made so far is kept</value></data>
+  <data name="RowDiscardName" xml:space="preserve"><value>Cancel the job: {0}</value></data>
   <data name="RunEstimate" xml:space="preserve"><value>{0}, about {1}</value></data>
   <data name="RunEstimateDone" xml:space="preserve"><value>{0}, all computed</value></data>
   <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
@@ -713,6 +731,8 @@
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Light theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Light theme</value></data>
+  <data name="ThemeNote.Text" xml:space="preserve"><value>Choose dark or light with the three buttons at the top right of the window.</value></data>
+  <data name="ThemeSection.Text" xml:space="preserve"><value>Theme</value></data>
   <data name="ThemeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>System theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Follow the Windows theme</value></data>
@@ -742,8 +762,8 @@
   <data name="TimelineSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Position in the video</value></data>
   <data name="TooSmallCombo.Header" xml:space="preserve"><value>When a source is too small</value></data>
   <data name="TooSmallLower.Content" xml:space="preserve"><value>Lower tier</value></data>
-  <data name="TooSmallNote.Text" xml:space="preserve"><value>x4 keeps small sources at the set resolution, with more invented detail. Lower tier uses x2.</value></data>
-  <data name="TooSmallX4.Content" xml:space="preserve"><value>x4, then lower tier</value></data>
+  <data name="TooSmallNote.Text" xml:space="preserve"><value>4x keeps small sources at the set resolution, with more invented detail. Lower tier uses 2x.</value></data>
+  <data name="TooSmallX4.Content" xml:space="preserve"><value>4x, then lower tier</value></data>
   <data name="TrainerAiToolkit.Content" xml:space="preserve"><value>AI Toolkit</value></data>
   <data name="TrainerCombo.Header" xml:space="preserve"><value>Trainer</value></data>
   <data name="TrainerMusubi.Content" xml:space="preserve"><value>Musubi Tuner</value></data>
@@ -763,8 +783,14 @@
   <data name="TreeCopyRefusedSame" xml:space="preserve"><value>Not started: the copy of {0} ({1}) is itself being upscaled. Choose another place in Settings &gt; Output.</value></data>
   <data name="UndoButton" xml:space="preserve"><value>Undo</value></data>
   <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Upscale</value></data>
-  <data name="UpscaleButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>
   <data name="UpscaleButtonText.Text" xml:space="preserve"><value>Upscale</value></data>
+  <data name="UpscaleTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>
+  <data name="UnsavedTitle" xml:space="preserve"><value>Results are not saved</value></data>
+  <data name="UnsavedClearText" xml:space="preserve"><value>Only in memory: {0}. They are lost if you clear the queue now. To keep them, use Save as first.</value></data>
+  <data name="UnsavedClearTouchText" xml:space="preserve"><value>Only in memory: {0}. Photos with touch-ups that are in no saved picture: {1}. All of this is lost if you clear the queue now. To keep it, use Save as first.</value></data>
+  <data name="UnsavedClearYes" xml:space="preserve"><value>Clear all</value></data>
+  <data name="UnsavedCloseText" xml:space="preserve"><value>Only in memory: {0}. They are lost if you close SR Upscale now. To keep them, use Save as first. Close SR Upscale anyway?</value></data>
+  <data name="UnsavedCloseTouchText" xml:space="preserve"><value>Only in memory: {0}. Photos with touch-ups that are in no saved picture: {1}. All of this is lost if you close SR Upscale now. To keep it, use Save as first. Close SR Upscale anyway?</value></data>
   <data name="UseAppModelsFolder" xml:space="preserve"><value>Use the program's models folder</value></data>
   <data name="UseAsSourceButton" xml:space="preserve"><value>Use as source</value></data>
   <data name="VaeFolderAuto.Content" xml:space="preserve"><value>Find automatically</value></data>
@@ -854,17 +880,18 @@
   <data name="VideoRewriteFailed" xml:space="preserve"><value>{0} could not be rewritten: {1}</value></data>
   <data name="VideoRewriteNo" xml:space="preserve"><value>Leave as is</value></data>
   <data name="VideoRewriteYes" xml:space="preserve"><value>Rewrite as standard MP4</value></data>
-  <data name="VideoRewriting" xml:space="preserve"><value>Rewriting {0} as a standard MP4...</value></data>
+  <data name="VideoRewriting" xml:space="preserve"><value>Rewriting {0} as a standard MP4…</value></data>
   <data name="VideoRewritten" xml:space="preserve"><value>{0} is now a standard MP4.</value></data>
   <data name="VideoSection.Text" xml:space="preserve"><value>Video</value></data>
   <data name="VideoStillFailed" xml:space="preserve"><value>This frame could not be upscaled at the video's size.</value></data>
   <data name="VideoStopButtonText" xml:space="preserve"><value>Stop</value></data>
+  <data name="VideoStopTip" xml:space="preserve"><value>Stop (Esc). The video can be continued later.</value></data>
   <data name="VideoUnreadableJob" xml:space="preserve"><value>An unfinished video job could not be read ({0}): {1}</value></data>
   <data name="VideoWrittenAs" xml:space="preserve"><value>Videos are written as {0} by the {1} encoder.</value></data>
   <data name="VideosGroup.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Videos</value></data>
   <data name="VideosGroupLabel.Text" xml:space="preserve"><value>Videos</value></data>
   <data name="VideosSummary" xml:space="preserve"><value>{0}, {1}</value></data>
-  <data name="ViewerLoading" xml:space="preserve"><value>Reading {0}...</value></data>
+  <data name="ViewerLoading" xml:space="preserve"><value>Reading {0}…</value></data>
   <data name="ViewerPanel.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Image viewer</value></data>
   <data name="ViewerReduced" xml:space="preserve"><value>{0}; shown reduced, {1} %</value></data>
   <data name="ViewerSizeResult" xml:space="preserve"><value>{0}: {1} x {2}, upscaled result</value></data>

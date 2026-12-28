@@ -4,6 +4,7 @@
 #include "SettingsDialog.g.cpp"
 #endif
 
+#include "Announce.h"
 #include "AppContext.h"
 #include "Buckets.h"
 #include "MemoryCheck.h"
@@ -11,6 +12,7 @@
 #include "Pickers.h"
 #include "SendTo.h"
 #include "CrashLog.h"
+#include "Looks.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -47,6 +49,7 @@ namespace winrt::SRUpscale::implementation
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
         VideoPanel().Visibility(tag == L"video" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
+        ThemePanel().Visibility(tag == L"theme" ? Visibility::Visible : Visibility::Collapsed);
         AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
     }
@@ -79,6 +82,8 @@ namespace winrt::SRUpscale::implementation
             if (name == to_hstring(TilingName(s.tiling))) TilingCombo().SelectedIndex(int32_t(i));
             else if (name == to_hstring(TilingName(Tiling::Fitted896))) TilingCombo().Items().RemoveAt(i);
         }
+        LookCombo().SelectedIndex(static_cast<int32_t>(s.look));
+        ListColors();
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
         VersionsBox().Value(s.earlierVersions);
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
@@ -117,6 +122,7 @@ namespace winrt::SRUpscale::implementation
             auto self = weak.get();
             if (!self || !self->m_host) return;
             self->m_host->SetModelsListener(nullptr);
+            if (std::exchange(self->m_lookWaits, false)) self->m_host->LookChanged(); // chosen just before
             self->m_host = nullptr;
         });
         RefreshModels();
@@ -149,9 +155,8 @@ namespace winrt::SRUpscale::implementation
             {
                 TextBlock where;
                 where.Text(caption);
-                where.Style(NamedStyle(L"CaptionTextBlockStyle"));
+                where.Style(NamedStyle(L"SecondaryCaptionStyle"));
                 where.TextTrimming(TextTrimming::CharacterEllipsis);
-                where.Foreground(Application::Current().Resources().Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Media::Brush>());
                 if (!tooltip.empty()) ToolTipService::SetToolTip(where, box_value(tooltip));
                 left.Children().Append(where);
             }
@@ -363,7 +368,7 @@ namespace winrt::SRUpscale::implementation
                 left.Text(name);
                 left.TextTrimming(TextTrimming::CharacterEllipsis);
                 size.Text(right);
-                size.Foreground(Application::Current().Resources().Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Media::Brush>());
+                size.Style(NamedStyle(L"SecondaryTextStyle"));
                 Grid::SetColumn(size, 1);
                 row.Children().Append(left);
                 row.Children().Append(size);
@@ -406,8 +411,10 @@ namespace winrt::SRUpscale::implementation
                              : page.newer > 0                  ? Str(L"PageNewer")
                              : page.files.empty()              ? Str(L"PageEmpty")
                                                                : hstring();
+        bool const said = PageNote().Text() == note;
         PageNote().Text(note);
         PageStatus().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        if (!said) Announce(PageNote(), note);
         PageReload().IsEnabled(!reading);
         PageReload().Content(box_value(Str(page.state == PageState::Failed ? L"PageRetry" : L"PageRefresh")));
         UpdatePageChoice();
@@ -442,17 +449,17 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_host) return;
         uint64_t bytes = 0;
-        DownloadFile const* need = nullptr;
+        std::vector<DownloadFile const*> needs; // a model, and what that model needs in turn
         for (int key : m_pageMarks)
         {
             for (DownloadFile const* f : RowFiles(DownloadAt(key)))
             {
                 bytes += f->bytes;
-                if (!need) need = m_host->Needed(*f);
+                for (auto n = m_host->Needed(*f); n && std::find(needs.begin(), needs.end(), n) == needs.end(); n = m_host->Needed(*n)) needs.push_back(n);
             }
         }
         std::wstring text = m_pageMarks.empty() ? std::wstring() : std::wstring(StrF(L"PageMarked", {std::to_wstring(m_pageMarks.size()), FormatBytes(bytes)}));
-        if (need) text += L" " + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
+        for (DownloadFile const* need : needs) text += L" " + std::wstring(StrF(L"DownloadNoteNeeds", {DownloadName(*need), FormatBytes(need->bytes)}));
         PageChoice().Text(text);
         PageAll().IsEnabled(std::any_of(m_pageBoxes.begin(), m_pageBoxes.end(), [this](auto const& b) { return !m_pageMarks.count(b.first) && !m_pageEarlier.count(b.first); }));
         PageDownload().IsEnabled(!m_pageMarks.empty());
@@ -590,19 +597,27 @@ namespace winrt::SRUpscale::implementation
                 r.panel.Children().Append(r.pause);
                 r.panel.Children().Append(r.cancel);
                 Automation::AutomationProperties::SetName(r.panel, hstring(DownloadName(f)));
+                Automation::AutomationProperties::SetName(r.bar, hstring(DownloadName(f)));
+                Automation::AutomationProperties::SetName(r.cancel, hstring(std::wstring(Str(L"DownloadCancel")) + L": " + DownloadName(f)));
                 DownloadRows().Children().Append(r.panel);
                 found = m_progressRows.emplace(key, r).first;
             }
             ProgressRow& r = found->second;
             bool const active = st.state != Downloader::State::Paused && st.state != Downloader::State::Failed;
-            hstring const text(DownloadStatusText(st));
+            // A failure says why here: the window's own message is behind this dialog.
+            bool const failed = st.state == Downloader::State::Failed;
+            hstring const text(failed ? DownloadFailureText(st) : DownloadStatusText(st));
+            r.status.TextWrapping(failed ? TextWrapping::Wrap : TextWrapping::NoWrap);
             r.status.Text(text);
             ToolTipService::SetToolTip(r.status, box_value(text));
             r.bar.IsIndeterminate(st.state == Downloader::State::Queued || st.state == Downloader::State::Connecting);
             r.bar.Value(st.total ? double(st.done) / double(st.total) : 0.0);
             r.bar.ShowPaused(st.state == Downloader::State::Paused);
             r.bar.ShowError(st.state == Downloader::State::Failed);
-            r.pause.Content(box_value(Str(active ? L"DownloadPause" : st.state == Downloader::State::Failed ? L"DownloadRetry" : L"DownloadResume")));
+            // A lost connection is resumed, as its text says.
+            hstring const pause = Str(active ? L"DownloadPause" : failed && st.failure != Downloader::Failure::Network ? L"DownloadRetry" : L"DownloadResume");
+            r.pause.Content(box_value(pause));
+            Automation::AutomationProperties::SetName(r.pause, hstring(std::wstring(pause) + L": " + DownloadName(DownloadAt(st.key))));
         }
         DownloadRows().Visibility(m_progressRows.empty() ? Visibility::Collapsed : Visibility::Visible);
         RefreshDownloadChoice();
@@ -652,6 +667,7 @@ namespace winrt::SRUpscale::implementation
         bool const tree = s.outputLocation == OutputLocation::TreeCopy;
         OutputFolderBox().IsEnabled(folder);
         OutputFolderBrowse().IsEnabled(folder);
+        OutputFolderBox().PlaceholderText(folder ? Str(L"OutputFolderNone") : hstring()); // OutputStemFor
         // Where the copy of a folder tree goes: only with that choice. Empty means beside the source folder.
         TreeCopyFolderGrid().Visibility(tree ? Visibility::Visible : Visibility::Collapsed);
         TreeCopyFolderBeside().IsEnabled(!s.treeCopyFolder.empty());
@@ -705,6 +721,7 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         Ctx().settings.jpegQuality = std::clamp(static_cast<int32_t>(std::lround(v)), 1, 100);
+        if (v != Ctx().settings.jpegQuality) box.Value(Ctx().settings.jpegQuality); // a typed fraction: what counts is shown
     }
 
     Windows::Foundation::IAsyncAction SettingsDialog::OnBrowseOutputFolder(IInspectable const&, RoutedEventArgs const&)
@@ -1006,6 +1023,60 @@ namespace winrt::SRUpscale::implementation
         AskAgainButton().IsEnabled(false);
     }
 
+    void SettingsDialog::ListColors()
+    {
+        constexpr wchar_t const* kNames[] = {L"AccentWindows", L"AccentRed", L"AccentBlue", L"AccentTeal", L"AccentGray"}; // in the order of Accent
+        for (size_t i = 0; i < std::size(kNames); ++i)
+        {
+            hstring const name = Str(kNames[i]);
+            Shapes::Rectangle sample;
+            sample.Width(16);
+            sample.Height(16);
+            sample.RadiusX(3);
+            sample.RadiusY(3);
+            sample.Fill(Media::SolidColorBrush(SampleOf(static_cast<Accent>(i))));
+            TextBlock text;
+            text.Text(name);
+            StackPanel line;
+            line.Orientation(Orientation::Horizontal);
+            line.Spacing(8);
+            line.Children().Append(sample);
+            line.Children().Append(text);
+            ComboBoxItem item;
+            item.Content(line);
+            Automation::AutomationProperties::SetName(item, name);
+            AccentCombo().Items().Append(item);
+        }
+        AccentCombo().SelectedIndex(static_cast<int32_t>(Ctx().settings.accent));
+    }
+
+    void SettingsDialog::OnLookChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading || LookCombo().SelectedIndex() < 0 || AccentCombo().SelectedIndex() < 0) return;
+        auto& s = Ctx().settings;
+        s.look = static_cast<Look>(LookCombo().SelectedIndex());
+        s.accent = static_cast<Accent>(AccentCombo().SelectedIndex());
+        m_lookWaits = true;
+        ShowLook();
+    }
+
+    void SettingsDialog::OnLookListClosed(IInspectable const&, IInspectable const&)
+    {
+        ShowLook();
+    }
+
+    // Not while a list is open, nor from within its events: the list itself would change its colors while it is closing.
+    void SettingsDialog::ShowLook()
+    {
+        DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [self = get_strong()] {
+            if (!self->m_lookWaits || !self->m_host || self->LookCombo().IsDropDownOpen() || self->AccentCombo().IsDropDownOpen()) return;
+            self->m_lookWaits = false;
+            bool const shown = self->m_host->LookChanged();
+            self->LookLaterText().Visibility(shown ? Visibility::Collapsed : Visibility::Visible);
+            if (shown) srup_app::Refresh(*self); // a dialog is not inside the window's own tree
+        });
+    }
+
     // The options pane follows when the dialog closes (OpenSettings).
     void SettingsDialog::OnShowFidelityToggled(IInspectable const&, RoutedEventArgs const&)
     {
@@ -1069,6 +1140,7 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         Ctx().settings.options.recolorStrength = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 100);
+        if (v != Ctx().settings.options.recolorStrength) box.Value(Ctx().settings.options.recolorStrength);
     }
 
     void SettingsDialog::OnVersionsChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
@@ -1081,6 +1153,7 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         Ctx().settings.earlierVersions = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 20);
+        if (v != Ctx().settings.earlierVersions) box.Value(Ctx().settings.earlierVersions);
     }
 
     // ---- graphics cards ----------------------------------------------------------------------------------------
