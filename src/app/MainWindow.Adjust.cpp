@@ -204,6 +204,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_renderer) return;
         if (!m_renderer->Adjusts()) PrepareAdjust(slider);
         m_adjust.moved = m_adjust.slider == slider;
+        if (m_renderer->Adjusts()) TimeMove(MoveTime::Moved);
         ShowAdjust();
     }
 
