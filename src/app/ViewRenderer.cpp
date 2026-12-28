@@ -211,6 +211,7 @@ namespace srup_app
 
     void ViewRenderer::SetAfter(std::shared_ptr<ImagePyramid const> after)
     {
+        if (after != m_after) AdjustEnds();
         ReplaceLayer(kAfterLayer, m_after.get(), after.get());
         if (after != m_after) m_beingLaid = {};
         if (m_after && after != m_after) DropShown();
@@ -436,6 +437,11 @@ namespace srup_app
                 {
                     bool const stayed = it->second.lastFrame + 1 >= m_frame;
                     it->second.lastFrame = m_frame;
+                    if (it->second.adjusted) // (DrawAdjusted has been there)
+                    {
+                        if (!stayed) it->second.mixed = 0, m_more = true;
+                        continue;
+                    }
                     if (it->second.dirty.w <= 0) continue;
                     if (!stayed && !m_moving) // one that comes into view has an earlier picture yet
                     {
@@ -912,6 +918,7 @@ namespace srup_app
         if (m_passFailed || m_cacheBytes > m_budget) FreeCard();
         for (auto& [key, tile] : m_tiles)
         {
+            if (tile.adjusted) continue;
             // (What is in view looks as it will. What was not has pixels of the slider as it was before.)
             tile.gone = tile.gone || (tile.old && tile.dirty.w > 0);
             tile.later = tile.byCard || tile.dirty.w > 0;
@@ -943,17 +950,229 @@ namespace srup_app
     // the upscale. (Else it stays: the next press would wait for it.) The tiles stay as they are shown.
     void ViewRenderer::FreeCard()
     {
-        for (auto& [key, tile] : m_tiles) Free(tile, true, true);
+        for (auto& [key, tile] : m_tiles)
+        {
+            Free(tile, true, true);
+            if (!tile.adjusted) FreeAdjust(tile, true);
+        }
         if (m_pass) m_pass->Forget();
     }
 
+    // ---- the sliders of the options pane -------------------------------------------------------------------------
+
+    ViewRenderer::Piece ViewRenderer::PieceOf(uint64_t key) const
+    {
+        ViewLayer const layer = ViewLayer(key >> 62);
+        bool const after = layer == ViewLayer::After, below = layer == ViewLayer::StandIn;
+        ImagePyramid const* const src = (after ? m_after : below ? m_afterSource : m_source).get();
+        Piece p;
+        if (!src || size_t(LevelOf(key)) >= src->levels.size()) return p;
+        HostImage const& lv = src->levels[size_t(LevelOf(key))];
+        p.src = src;
+        p.region = after ? SourceRect{0, 0, double(src->levels[0].w), double(src->levels[0].h)} : below ? m_afterSourceRegion : m_region;
+        p.key = key;
+        p.tile = p.at = TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF));
+        return p;
+    }
+
+    void ViewRenderer::FreeAdjust(Tile& tile, bool knots)
+    {
+        size_t const each = size_t(tile.bordered.right - tile.bordered.left) * size_t(tile.bordered.bottom - tile.bordered.top) * 4;
+        size_t bytes = tile.under ? each : 0;
+        tile.under = {};
+        if (knots)
+        {
+            for (SliderPass::Picture& k : tile.knots) bytes += k ? each : 0, k = {};
+            tile.knotsId = 0;
+        }
+        tile.bytes -= bytes;
+        m_cacheBytes -= bytes;
+    }
+
+    std::vector<ViewRenderer::AdjustPlace> ViewRenderer::AdjustLacks(uint64_t id) const
+    {
+        std::vector<AdjustPlace> lacks;
+        for (auto const& [key, tile] : m_tiles)
+            if (key >> 62 == kAfterLayer && tile.lastFrame == m_frame && LevelOf(key) == m_complete[kAfterLayer] && tile.knotsId != id)
+                if (Piece const p = PieceOf(key); p.src) lacks.push_back({key, LevelOf(key), p.tile});
+        return lacks;
+    }
+
+    bool ViewRenderer::AdjustGet(uint64_t id, AdjustPlace const& of, std::vector<std::vector<uint32_t>> const& knots, std::optional<KnotWeights> const& shown)
+    {
+        auto const it = m_tiles.find(of.key);
+        Piece const p = PieceOf(of.key);
+        size_t const pixels = size_t(of.at.w) * size_t(of.at.h);
+        if (it == m_tiles.end() || !p.src || p.tile.w != of.at.w || p.tile.h != of.at.h || p.tile.x != of.at.x || p.tile.y != of.at.y) return true; // it has gone meanwhile
+        if (!CanAdjust() || knots.empty() || knots.size() > 3) return false;
+        for (auto const& k : knots)
+            if (k.size() != pixels) return false;
+        if (shown) // else the first move would be a jump: colors that are not there yet, tiles of another job
+        {
+            HostImage const& lv = p.src->levels[size_t(of.level)];
+            size_t looked = 0, others = 0;
+            for (int32_t y = 0; y < of.at.h; y += 5)
+                for (int32_t x = y % 7; x < of.at.w; x += 7)
+                {
+                    uint8_t const* const px = lv.Row(uint32_t(of.at.y + y)) + size_t(of.at.x + x) * 4;
+                    size_t const i = size_t(y) * size_t(of.at.w) + size_t(x);
+                    bool other = (px[3] == 0) != (knots[0][i] >> 30 == 0);
+                    for (int c = 0; c < 3 && !other && px[3] == 255; ++c)
+                    {
+                        float v = 0;
+                        for (size_t k = 0; k < knots.size(); ++k) v += (*shown)[k] * UnpackKnot(knots[k][i], c);
+                        other = std::abs(std::clamp(v, 0.0f, 1.0f) * 255 - px[2 - c]) > 8;
+                    }
+                    ++looked, others += other;
+                }
+            if (others * 50 > looked) return false;
+        }
+        Tile& tile = it->second;
+        FreeAdjust(tile, true);
+        size_t const bytes = pixels * 4 * knots.size();
+        // (Three more of the size will come: what is shown, what lies under strokes, and the photo for the sliders of Touch-up.)
+        if (m_cacheBytes + bytes + pixels * 4 * 3 > m_budget || !RoomOnCard(bytes)) return false;
+        for (size_t k = 0; k < knots.size(); ++k)
+        {
+            tile.knots[k] = m_pass->Knot(uint32_t(of.at.w), uint32_t(of.at.h), knots[k].data());
+            if (!tile.knots[k])
+            {
+                for (SliderPass::Picture& made : tile.knots) made = {};
+                return false;
+            }
+        }
+        tile.knotsId = id;
+        tile.mixed = 0;
+        tile.bytes += bytes, m_cacheBytes += bytes;
+        return true;
+    }
+
+    // Of the card's memory that Windows gives this program: an eighth, and room for this, stay free.
+    bool ViewRenderer::RoomOnCard(size_t bytes) const
+    {
+        winrt::com_ptr<IDXGIDevice> device = m_d3d.try_as<IDXGIDevice>();
+        winrt::com_ptr<IDXGIAdapter> adapter;
+        if (!device || FAILED(device->GetAdapter(adapter.put()))) return true;
+        auto const known = adapter.try_as<IDXGIAdapter3>();
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        if (!known || FAILED(known->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget) return true;
+        return info.CurrentUsage + bytes + info.Budget / 8 < info.Budget;
+    }
+
+    bool ViewRenderer::Adjust(uint64_t id, KnotWeights const& now, KnotWeights const& shown)
+    {
+        if (!CanAdjust()) return false;
+        if (!m_adjust.on || m_adjust.id != id)
+        {
+            size_t seen = 0;
+            for (auto const& [key, tile] : m_tiles)
+            {
+                if (key >> 62 != kAfterLayer || tile.lastFrame != m_frame || LevelOf(key) != m_complete[kAfterLayer]) continue;
+                bool const fine = tile.dirty.w <= 0 || (tile.later && tile.same);
+                if (tile.knotsId != id || !tile.bitmap || tile.gone || !fine) return false;
+                ++seen;
+            }
+            if (!seen) return false;
+            AdjustEnds();
+            m_adjust = {true, id, now, shown};
+        }
+        m_adjust.now = now;
+        for (auto& [key, tile] : m_tiles) tile.mixed = 0;
+        return true;
+    }
+
+    void ViewRenderer::AdjustEnds()
+    {
+        m_adjust.on = false;
+        for (auto& [key, tile] : m_tiles)
+        {
+            FreeAdjust(tile, false);
+            if (!std::exchange(tile.adjusted, false)) continue;
+            tile.later = tile.same = true;
+            tile.stamp = ++m_stamp;
+            m_repaint = true;
+        }
+    }
+
+    void ViewRenderer::AdjustForget()
+    {
+        if (m_adjust.on) return;
+        for (auto& [key, tile] : m_tiles) FreeAdjust(tile, true);
+    }
+
+    // Before a frame: the tiles that were in the last one.
+    void ViewRenderer::DrawAdjusted()
+    {
+        if (!m_adjust.on) return;
+        if (!m_onCard) return AdjustEnds();
+        double const t0 = Now();
+        bool drew = false;
+        m_ctx->Flush();
+        for (auto& [key, tile] : m_tiles)
+        {
+            if (key >> 62 != kAfterLayer || tile.lastFrame + 1 < m_frame || tile.knotsId != m_adjust.id || !tile.bitmap || (tile.adjusted && tile.mixed == tile.stamp)) continue;
+            Piece p = PieceOf(key);
+            if (!p.src) continue;
+            if (m_way.ask) Asked(p);
+            else p.move.bare = true;
+            bool const moves = p.move.can && !p.Strokes(), onTop = !moves && !p.move.bare && !p.move.never;
+            if (onTop && (tile.adjusted ? !tile.under || m_moving : m_moving || tile.gone || (tile.dirty.w > 0 && !(tile.later && tile.same))))
+            {
+                // Strokes, and a slider of Touch-up as well: the processor, from the "after" picture as it is.
+                if (std::exchange(tile.adjusted, false)) FreeAdjust(tile, false);
+                continue;
+            }
+            bool const fresh = !tile.shown;
+            if (!Ready(p, tile, false, false))
+            {
+                m_passFailed = true;
+                break;
+            }
+            if (fresh) m_ctx->Flush(); // (its pixels were copied)
+            size_t const pixels = p.Count();
+            if (onTop && !tile.under)
+            {
+                tile.under = m_pass->Copy(tile.shown);
+                if (!tile.under)
+                {
+                    m_passFailed = true;
+                    break;
+                }
+                tile.bytes += pixels * 4, m_cacheBytes += pixels * 4;
+            }
+            if (moves && p.move.was && !tile.plain) MakePlain({&p});
+            if (!moves) p.parts.clear();
+            SliderPass::Mix const mix{tile.knots, m_adjust.now, m_adjust.shown, onTop};
+            SourceRect const on = moves ? m_way.on(*p.src, p.region, LevelOf(key), p.tile) : SourceRect{0, 0, 1, 1};
+            auto const draw = [&](CardMove const& move, PixelRect const& at) {
+                return at.w <= 0 || m_pass->Draw(move, on, uint32_t(p.tile.w), uint32_t(p.tile.h), tile.under, tile.plain && move.was ? &tile.plain : nullptr, tile.shown,
+                                                 {at.x - p.tile.x, at.y - p.tile.y, at.w, at.h}, &mix);
+            };
+            drew = true;
+            if (!(p.parts.empty() ? draw(p.move, p.tile) : std::all_of(p.parts.begin(), p.parts.end(), [&](CardPart const& c) { return draw(c.move, Both(c.at, p.tile)); })))
+            {
+                m_passFailed = true;
+                break;
+            }
+            tile.adjusted = true, tile.byCard = false;
+            tile.gone = tile.old = tile.halfLaid = false;
+            tile.dirty = p.tile, tile.fresh = tile.valid = {}; // the exact pixels are still to come
+            tile.later = tile.same = true;
+            tile.mixed = tile.stamp = ++m_stamp;
+            m_stats.painted += pixels, m_stats.onCard += pixels, m_stats.adjusted += pixels;
+        }
+        if (drew) m_pass->Done();
+        m_stats.paintMs += Now() - t0;
+        if (m_passFailed) m_onCard = false, AdjustEnds();
+    }
+
     // `whole`: all of its pixels will be drawn now; else those that are shown stay.
-    bool ViewRenderer::Ready(Piece const& p, Tile& tile, bool whole)
+    bool ViewRenderer::Ready(Piece const& p, Tile& tile, bool whole, bool own)
     {
         uint32_t const w = uint32_t(p.tile.w), h = uint32_t(p.tile.h);
         size_t const bytes = size_t(w) * h * 4;
         auto const grown = [&] { tile.bytes += bytes, m_cacheBytes += bytes; };
-        if (!tile.own)
+        if (own && !tile.own)
         {
             HostImage const& lv = p.src->levels[size_t(LevelOf(p.key))];
             double const t0 = Now();
@@ -1119,17 +1338,9 @@ namespace srup_app
         for (auto const& [key, tile] : m_tiles)
         {
             if (tile.lastFrame != m_frame || !tile.bitmap || (tile.own && tile.plain)) continue;
-            ViewLayer const layer = ViewLayer(key >> 62);
-            bool const after = layer == ViewLayer::After, below = layer == ViewLayer::StandIn;
-            ImagePyramid const* const src = (after ? m_after : below ? m_afterSource : m_source).get();
-            if (!src || size_t(LevelOf(key)) >= src->levels.size()) continue;
-            HostImage const& lv = src->levels[size_t(LevelOf(key))];
-            Piece p;
-            p.src = src;
-            p.region = after ? SourceRect{0, 0, double(src->levels[0].w), double(src->levels[0].h)} : below ? m_afterSourceRegion : m_region;
-            p.key = key;
-            p.tile = p.at = TileRect({lv.w, lv.h}, uint32_t(key & 0xFFFFFF), uint32_t((key >> 24) & 0xFFFFFF));
-            if (!Hidden(key >> 62, *src, p.region, lv, p.at) && !BeingLaid(key, p.at)) pieces.push_back(std::move(p));
+            Piece p = PieceOf(key);
+            if (!p.src || tile.adjusted) continue;
+            if (!Hidden(key >> 62, *p.src, p.region, p.src->levels[size_t(LevelOf(key))], p.at) && !BeingLaid(key, p.at)) pieces.push_back(std::move(p));
         }
         for (Piece& p : pieces)
         {
@@ -1403,6 +1614,7 @@ namespace srup_app
         m_ctx->BeginDraw();
         m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
         m_ctx->Clear(m_background);
+        DrawAdjusted();
 
         ViewState v = view;
         bool const content = m_streamBefore ? true : m_source && !m_source->levels.empty() && m_region.w > 0 && m_region.h > 0;

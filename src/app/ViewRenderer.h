@@ -91,6 +91,25 @@ namespace srup_app
             m_choice = choice;
             m_cardPace.Choose(m_choice, m_software);
         }
+        // A slider of the options pane moves (Knots.h): each tile of the "after" picture in view is given its pictures once, and from then on every frame is mixed of them by the
+        // card, in one pass with the sliders of Touch-up; under strokes the difference is laid on what is there. The tiles stay like that, whatever comes into the "after" picture
+        // meanwhile, until AdjustEnds: then the exact pixels take their place, as after a move.
+        struct AdjustPlace
+        {
+            uint64_t key = 0;
+            int level = 0;
+            PixelRect at;
+        };
+        // The tiles in view that do not have the pictures `id` (what they are made of: another one for each slider and state of the others). Empty also when there are none.
+        std::vector<AdjustPlace> AdjustLacks(uint64_t id) const;
+        // As ComposeKnots gives them. `shown`: how what is on screen is mixed, if it is exact now; false: that is not so, or there is no room, and the slider is left to the processor.
+        bool AdjustGet(uint64_t id, AdjustPlace const& of, std::vector<std::vector<uint32_t>> const& knots, std::optional<KnotWeights> const& shown);
+        // false: not by the card (now): some tile in view lacks its pictures, or is not finished itself. `shown`: as it was made; it counts for the first call.
+        bool Adjust(uint64_t id, KnotWeights const& now, KnotWeights const& shown);
+        bool Adjusts() const { return m_adjust.on; }
+        void AdjustEnds();
+        void AdjustForget(); // the pictures: the slider is left
+        bool CanAdjust() const { return m_pass && !m_streamBefore && MovesOnCard(); }
         // Whether it is taken now, and whether in the last frame of this drag the processor had the larger part all the same (strokes).
         bool MovesOnCard() const { return m_way.ask && !m_passFailed && m_cardPace.Card(); }
         bool MostByProcessor() const { return m_beside; }
@@ -171,6 +190,7 @@ namespace srup_app
             size_t painted = 0;    // pixels that something was laid over: by Paint, or by the card
             double paintMs = 0;
             size_t onCard = 0;     // of `painted`: by the card, without Paint
+            size_t adjusted = 0;   // of `onCard`: with a slider of the options pane
             size_t beside = 0;     // of `painted`: by other threads, before this frame
             double snapMs = 0, endMs = 0, presentMs = 0; // the state for other threads; the drawing sent off; shown
             double stateMs = 0;    // how long what was to change as one took until it is there, in this frame
@@ -203,7 +223,20 @@ namespace srup_app
             // On the card's way: its own pixels, the same without sliders if it was made with some, and those that are shown: `bitmap` is these then.
             SliderPass::Picture own, plain, shown;
             bool byCard = false; // some of them were made by it
+            // Adjust: its pictures, and what is shown is mixed of them. `under`: what was shown before that, where strokes are.
+            SliderPass::Picture knots[3], under;
+            uint64_t knotsId = 0, mixed = 0; // `stamp` as it was drawn with
+            bool adjusted = false;
         };
+        struct Adjusting
+        {
+            bool on = false;
+            uint64_t id = 0;
+            KnotWeights now{}, shown{};
+        };
+        void FreeAdjust(Tile& tile, bool knots);
+        void DrawAdjusted();
+        bool RoomOnCard(size_t bytes) const;
 
         bool CreateDevice();
         void CreateSwapChain();
@@ -238,6 +271,7 @@ namespace srup_app
             bool Strokes() const { return std::any_of(parts.begin(), parts.end(), [](CardPart const& c) { return c.strokes; }); }
             size_t Count() const { return size_t(at.w) * size_t(at.h); }
         };
+        Piece PieceOf(uint64_t key) const; // all of a tile; src is nullptr when it has no picture
         // Of the tiles [tx0, tx1] x [ty0, ty1] of a level what is not there as it is to be shown; `seen`: what of the level is in view.
         // (`toTarget`: of the level)
         bool Covered(uint64_t layer, ImagePyramid const& src, SourceRect const& region, HostImage const& lv, PixelRect const& at, D2D1_MATRIX_3X2_F const& toTarget) const;
@@ -283,7 +317,7 @@ namespace srup_app
         void MovePieces(std::vector<Piece>& pieces);            // what of them the card can do
         bool Asked(Piece& piece) const;
         bool DrawOnCard(std::vector<Piece*> const& pieces);
-        bool Ready(Piece const& piece, Tile& tile, bool whole); // its textures for that
+        bool Ready(Piece const& piece, Tile& tile, bool whole, bool own = true); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
         bool PrepareTiles(); // false: some are left
         void Changed(Tile& tile, PixelRect const& here, bool later, bool same); // these pixels of it are to be made anew
@@ -331,6 +365,7 @@ namespace srup_app
         bool m_looked = false; // this frame has seen what is painted beside
         bool m_moving = false, m_down = false;
         std::vector<Piece> m_pieces;
+        Adjusting m_adjust;
         double m_patience = 100;
         double m_stateFrom = 0; // since then something waits to change as one
         bool m_finding = false; // DrawLayer draws nothing, it only finds the pieces

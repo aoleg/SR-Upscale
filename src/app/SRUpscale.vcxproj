@@ -400,6 +400,7 @@
   <ItemGroup>
     <FxCompile Include="shaders\TileVs.hlsl"><ShaderType>Vertex</ShaderType></FxCompile>
     <FxCompile Include="shaders\TilePs.hlsl" />
+    <FxCompile Include="shaders\AdjustPs.hlsl" />
     <FxCompile Include="shaders\AroundStart.hlsl" />
     <FxCompile Include="shaders\AroundAcross.hlsl" />
     <FxCompile Include="shaders\AroundDown.hlsl" />

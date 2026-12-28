@@ -9,7 +9,8 @@
 
 #include "srup.h"
 
-#include "shaders/AroundAcross.h" // made of the .hlsl files by the build
+#include "shaders/AdjustPs.h" // made of the .hlsl files by the build
+#include "shaders/AroundAcross.h"
 #include "shaders/AroundDown.h"
 #include "shaders/AroundLine.h"
 #include "shaders/AroundStart.h"
@@ -26,11 +27,13 @@ namespace srup_app
         float placeWas[4], placeNow[4];
         float last[4];
         float ends[4];
+        float mixNow[4], mixWas[4];
     };
 
     namespace
     {
         constexpr size_t kPlanes = 4, kPositions = 6; // kept: a drag has two positions, of one plane or two
+        constexpr UINT kSlots = 9;                    // pictures that a shader reads
 
         D3D11_RECT All(uint32_t w, uint32_t h) { return {0, 0, LONG(w), LONG(h)}; }
     }
@@ -52,7 +55,7 @@ namespace srup_app
     {
         auto const pixels = [&](auto const& code, winrt::com_ptr<ID3D11PixelShader>& to) { return SUCCEEDED(m_device->CreatePixelShader(code, sizeof(code), nullptr, to.put())); };
         if (FAILED(m_device->CreateVertexShader(kTileVs, sizeof(kTileVs), nullptr, m_all.put()))) return false;
-        if (!pixels(kTilePs, m_tile) || !pixels(kAroundStart, m_start) || !pixels(kAroundAcross, m_across) || !pixels(kAroundDown, m_down) || !pixels(kAroundLine, m_line)) return false;
+        if (!pixels(kTilePs, m_tile) || !pixels(kAdjustPs, m_adjust) || !pixels(kAroundStart, m_start) || !pixels(kAroundAcross, m_across) || !pixels(kAroundDown, m_down) || !pixels(kAroundLine, m_line)) return false;
         D3D11_BUFFER_DESC b{sizeof(Constants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
         if (FAILED(m_device->CreateBuffer(&b, nullptr, m_move.put()))) return false;
         b.ByteWidth = 16;
@@ -94,6 +97,17 @@ namespace srup_app
     SliderPass::Picture SliderPass::Plain(uint32_t w, uint32_t h, uint16_t const* halves) const
     {
         return Texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, false, halves, size_t(w) * kPlainBytes);
+    }
+
+    SliderPass::Picture SliderPass::Knot(uint32_t w, uint32_t h, uint32_t const* packed) const { return Texture(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, false, packed, size_t(w) * 4); }
+
+    SliderPass::Picture SliderPass::Copy(Picture const& of) const
+    {
+        D3D11_TEXTURE2D_DESC d{};
+        of.texture->GetDesc(&d);
+        Picture p = Pixels(d.Width, d.Height, nullptr, 0);
+        if (p) m_context->CopyResource(p.texture.get(), of.texture.get());
+        return p;
     }
 
     void SliderPass::Halves(float const* rgb, size_t pixels, uint16_t* to)
@@ -144,8 +158,8 @@ namespace srup_app
     void SliderPass::Done()
     {
         if (!std::exchange(m_begun, false)) return;
-        ID3D11ShaderResourceView* const none[6] = {};
-        m_context->PSSetShaderResources(0, 6, none);
+        ID3D11ShaderResourceView* const none[kSlots] = {};
+        m_context->PSSetShaderResources(0, kSlots, none);
         m_context->OMSetRenderTargets(0, nullptr, nullptr);
         for (Clock& c : m_clocks)
         {
@@ -174,11 +188,11 @@ namespace srup_app
 
     void SliderPass::Pass(ID3D11PixelShader* shader, ID3D11RenderTargetView* to, uint32_t w, uint32_t h, std::initializer_list<ID3D11ShaderResourceView*> from, D3D11_RECT const& part)
     {
-        ID3D11ShaderResourceView* pictures[6] = {};
-        m_context->PSSetShaderResources(0, 6, pictures); // (what was drawn into is read next)
+        ID3D11ShaderResourceView* pictures[kSlots] = {};
+        m_context->PSSetShaderResources(0, kSlots, pictures); // (what was drawn into is read next)
         m_context->OMSetRenderTargets(1, &to, nullptr);
         std::copy(from.begin(), from.end(), pictures);
-        m_context->PSSetShaderResources(0, 6, pictures);
+        m_context->PSSetShaderResources(0, kSlots, pictures);
         m_context->PSSetShader(shader, nullptr, 0);
         D3D11_VIEWPORT const view{0, 0, float(w), float(h), 0, 1};
         m_context->RSSetViewports(1, &view);
@@ -241,11 +255,13 @@ namespace srup_app
         return true;
     }
 
-    bool SliderPass::Draw(CardMove const& move, SourceRect const& on, uint32_t w, uint32_t h, Picture const& own, Picture const* plain, Picture const& to, PixelRect const& part)
+    bool SliderPass::Draw(CardMove const& move, SourceRect const& on, uint32_t w, uint32_t h, Picture const& own, Picture const* plain, Picture const& to, PixelRect const& part,
+                          Mix const* mix)
     {
         srup_touch_numbers n{};
+        bool const moves = !mix || (move.can && !mix->onTop);
         auto const position = [](SliderPositionPtr const& p) { return p ? p->ready.get() : nullptr; };
-        if (!m_numbers(position(move.was), position(move.now), move.laid, n)) return false;
+        if (moves && !m_numbers(position(move.was), position(move.now), move.laid, n)) return false;
         Begin();
         if (n.gamut && !m_gamut)
         {
@@ -254,7 +270,7 @@ namespace srup_app
         }
         // (Both stay where they are: there is room for more than two.)
         m_ready.reserve(kPositions);
-        Ready* ends[2] = {move.was ? Of(move.was) : nullptr, move.now ? Of(move.now) : nullptr};
+        Ready* ends[2] = {moves && move.was ? Of(move.was) : nullptr, moves && move.now ? Of(move.now) : nullptr};
         for (int i = 0; i < 2; ++i)
         {
             srup_touch_plane const& plane = i ? n.now_plane : n.was_plane;
@@ -285,10 +301,17 @@ namespace srup_app
         if (n.was_plane.light) place(n.was_plane, c.placeWas, c.last);
         if (n.now_plane.light) place(n.now_plane, c.placeNow, c.last + 2);
         c.ends[0] = float(n.back_count - 1);
+        if (mix)
+        {
+            std::copy(mix->now.begin(), mix->now.end(), c.mixNow);
+            std::copy(mix->was.begin(), mix->was.end(), c.mixWas);
+            c.mixNow[3] = moves ? 1.0f : 0.0f, c.mixWas[3] = mix->onTop ? 1.0f : 0.0f;
+        }
         if (!Write(m_move.get(), &c, sizeof(c))) return false;
         auto const around = [](Ready const* r) { return r && r->made ? r->around.from.get() : nullptr; };
-        Pass(m_tile.get(), to.to.get(), w, h,
-             {own.from.get(), plain ? plain->from.get() : nullptr, ends[0] ? ends[0]->back.from.get() : nullptr, m_gamut.from.get(), around(ends[0]), around(ends[1])},
+        auto const knot = [&](int i) { return mix ? mix->knots[i].from.get() : nullptr; };
+        Pass(mix ? m_adjust.get() : m_tile.get(), to.to.get(), w, h,
+             {own.from.get(), plain ? plain->from.get() : nullptr, ends[0] ? ends[0]->back.from.get() : nullptr, m_gamut.from.get(), around(ends[0]), around(ends[1]), knot(0), knot(1), knot(2)},
              {part.x, part.y, part.x + part.w, part.y + part.h});
         return true;
     }

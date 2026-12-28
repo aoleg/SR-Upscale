@@ -18,6 +18,8 @@ cbuffer Move : register(b0) {
     float4 place_now;
     float4 last;        // the last column and row of the one, of the other
     float4 ends;        // the last step of the way back
+    float4 mix_now;     // AdjustPs.hlsl: how much of each picture, and whether a slider of Touch-up is moved as well
+    float4 mix_was;     // and as the tile's own pixels have it: they are to be changed by the difference then
 };
 Texture2D<float4> t_back : register(t2);    // srup_touch_numbers.back
 Texture2D<float> t_gamut : register(t3);

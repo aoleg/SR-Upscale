@@ -9,6 +9,7 @@
 #include <memory>
 #include <vector>
 
+#include "Knots.h"
 #include "Sizes.h"
 #include "TouchShow.h"
 
@@ -33,12 +34,23 @@ namespace srup_app
         Picture Pixels(uint32_t w, uint32_t h, void const* bgra, size_t stride) const; // empty: it has failed
         Picture Target(uint32_t w, uint32_t h) const;
         Picture Plain(uint32_t w, uint32_t h, uint16_t const* halves) const; // linear light, as Halves gives it, w * h * 4
+        Picture Knot(uint32_t w, uint32_t h, uint32_t const* packed) const;  // ComposeKnots
+        Picture Copy(Picture const& of) const;                               // of a Target
         static void Halves(float const* rgb, size_t pixels, uint16_t* to);   // on any thread
         static constexpr size_t kPlainBytes = 8;                             // of a pixel
 
+        // A slider of the options pane: the tile is a mixture of pictures that were made with it at two or three places (Knots.h).
+        struct Mix
+        {
+            Picture const* knots = nullptr; // 3, the last may be empty
+            KnotWeights now{}, was{};
+            bool onTop = false; // strokes lie over it: `own`, which was made with `was`, is changed by the difference, and `move` does not count
+        };
         // The pixels `part` of `to`: those of `own`, which has them as `move` says, `on`: all of it. `plain`: the same without any sliders, or nullptr. false: nothing
         // is drawn, and nothing will be. In any order with Direct2D's calls on the same device, but it must have been flushed. Done after the last one of a frame.
-        bool Draw(CardMove const& move, SourceRect const& on, uint32_t w, uint32_t h, Picture const& own, Picture const* plain, Picture const& to, PixelRect const& part);
+        // `mix`: that in place of `own`.
+        bool Draw(CardMove const& move, SourceRect const& on, uint32_t w, uint32_t h, Picture const& own, Picture const* plain, Picture const& to, PixelRect const& part,
+                  Mix const* mix = nullptr);
         void Done();
         // How long the card has worked from the first Draw to a Done, for one of the last frames, once: it is asked without waiting. false: not known yet.
         bool Took(double& ms);
@@ -84,7 +96,7 @@ namespace srup_app
         winrt::com_ptr<ID3D11DeviceContext> m_context;
         MoveNumbers m_numbers;
         winrt::com_ptr<ID3D11VertexShader> m_all;
-        winrt::com_ptr<ID3D11PixelShader> m_tile, m_start, m_across, m_down, m_line;
+        winrt::com_ptr<ID3D11PixelShader> m_tile, m_adjust, m_start, m_across, m_down, m_line;
         winrt::com_ptr<ID3D11Buffer> m_move, m_box;
         winrt::com_ptr<ID3D11RasterizerState> m_raster;
         Picture m_gamut, m_between[2];
