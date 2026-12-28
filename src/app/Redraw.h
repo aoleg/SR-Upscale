@@ -48,7 +48,7 @@ namespace srup_app
     // `unit`: how many of these pixels are one at twice the photo's size.
     FloatImage JoinTiles(FloatImage const& left, FloatImage const& right, int32_t overlap, double unit);
     inline constexpr double kJoinTones = 8; // in units: what is broader (sigma) is no detail
-    void TakeTones(FloatImage& image, FloatImage const& from, double sigma); // what is broader than that from another one of the same size
+    void TakeTones(FloatImage& image, FloatImage const& from, double sigma, int32_t x = 0, int32_t y = 0); // what is broader than that from another one, whose part at x, y it is
     FloatImage Turned(FloatImage const& image); // rows and columns changed over, for two that lie one above the other
 
     // ---- which parts of the photo ----------------------------------------------------------------------------------
