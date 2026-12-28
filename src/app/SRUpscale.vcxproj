@@ -175,6 +175,7 @@
     <ClInclude Include="Announce.h" />
     <ClInclude Include="AppContext.h" />
     <ClInclude Include="CrashLog.h" />
+    <ClInclude Include="Looks.h" />
     <ClInclude Include="Settings.h" />
     <ClInclude Include="FrameSource.h" />
     <ClInclude Include="TestSources.h" />
@@ -358,6 +359,7 @@
     <ClCompile Include="ResultNames.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Grey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TreeCopy.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Looks.cpp" />
     <ClCompile Include="SendTo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Buckets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Report.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

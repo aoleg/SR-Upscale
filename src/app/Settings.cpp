@@ -252,6 +252,8 @@ namespace srup_app
         }
 
         const char* kThemes[] = {"system", "dark", "light"};
+        const char* kLooks[] = {"standard", "ink"};
+        const char* kAccents[] = {"windows", "red", "blue", "teal", "gray"};
         const char* kColorFix[] = {"none", "wavelet", "adain"};
         const char* kColorRestore[] = {"never", "auto", "always"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
@@ -284,6 +286,8 @@ namespace srup_app
 
         o << "; SR Upscale settings. Plain text, UTF-8, one \"key = value\" per line. Delete this file to reset.\n";
         kv("theme", ThemeName(s.theme));
+        kv("look", kLooks[static_cast<size_t>(s.look)]);
+        kv("accent", kAccents[static_cast<size_t>(s.accent)]);
         kw("model", s.model);
         ki("scale", s.options.scale);
         ki("creativity", s.options.creativity);
@@ -402,6 +406,8 @@ namespace srup_app
             auto b = [&](bool& out) { if (v == "true") out = true; else if (v == "false") out = false; };
 
             if (key == "theme") ParseEnum(v, s.theme, kThemes);
+            else if (key == "look") ParseEnum(v, s.look, kLooks);
+            else if (key == "accent") ParseEnum(v, s.accent, kAccents);
             else if (key == "model") s.model = FromUtf8(v);
             else if (key == "scale" && ParseInt(v, i)) s.options.scale = static_cast<int32_t>(i);
             else if (key == "creativity" && ParseInt(v, i)) s.options.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));

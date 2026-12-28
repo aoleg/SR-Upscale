@@ -542,13 +542,14 @@ namespace winrt::SRUpscale::implementation
         else ClearAll();
     }
 
-    void MainWindow::ClearAll()
+    void MainWindow::ClearAll(bool asked)
     {
         // Those in progress now stay, also when they are done before the question is answered: it does not name them.
         std::vector<uint64_t> ids;
         for (QueueItem const& item : m_queue.Items())
             if (item.state != ItemState::Decoding && item.state != ItemState::Running && item.state != ItemState::Saving) ids.push_back(item.id);
-        BeforeTouchLoss({}, [this, ids = std::move(ids)] { ClearQueue(ids); });
+        if (asked) ClearQueue(ids);
+        else BeforeTouchLoss({}, [this, ids = std::move(ids)] { ClearQueue(ids); });
     }
 
     // ---- results that are only in memory ("Done, not saved") -------------------------------------------------------
@@ -576,14 +577,17 @@ namespace winrt::SRUpscale::implementation
             if (auto style = Application::Current().Resources().TryLookup(box_value(L"DefaultContentDialogStyle")))
                 dialog.Style(style.as<Microsoft::UI::Xaml::Style>());
             dialog.Title(box_value(Str(L"UnsavedTitle")));
+            // Touch-ups that would be lost with them are in the same question.
+            std::wstring const touched = Ctx().settings.Silenced(kTouchLossQuestion) ? L"" : TouchesAtRisk({});
             TextBlock text;
-            text.Text(StrF(L"UnsavedClearText", {std::to_wstring(UnsavedHere())}));
+            text.Text(touched.empty() ? StrF(L"UnsavedClearText", {std::to_wstring(UnsavedHere())})
+                                      : StrF(L"UnsavedClearTouchText", {std::to_wstring(UnsavedHere()), touched}));
             text.TextWrapping(TextWrapping::Wrap);
             dialog.Content(text);
             dialog.PrimaryButtonText(Str(L"UnsavedClearYes"));
             dialog.CloseButtonText(Str(L"CancelButtonText"));
             dialog.DefaultButton(ContentDialogButton::Close);
-            if (co_await dialog.ShowAsync() == ContentDialogResult::Primary && !m_closing) ClearAll();
+            if (co_await dialog.ShowAsync() == ContentDialogResult::Primary && !m_closing) ClearAll(true);
         }
         catch (...) // another dialog is open: as Cancel
         {
@@ -596,8 +600,13 @@ namespace winrt::SRUpscale::implementation
         if (m_closeAnyway || GetSystemMetrics(SM_SHUTTINGDOWN)) return true;
         size_t const count = UnsavedHere();
         if (!count) return true;
-        hstring const text = StrF(L"UnsavedCloseText", {std::to_wstring(count)}), title = Str(L"UnsavedTitle");
-        return MessageBoxW(m_hwnd, text.c_str(), title.c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+        std::wstring const touched = Ctx().settings.Silenced(kTouchLossQuestion) ? L"" : TouchesAtRisk({.closing = true});
+        hstring const text = touched.empty() ? StrF(L"UnsavedCloseText", {std::to_wstring(count)})
+                                             : StrF(L"UnsavedCloseTouchText", {std::to_wstring(count), touched});
+        hstring const title = Str(L"UnsavedTitle");
+        if (MessageBoxW(m_hwnd, text.c_str(), title.c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+        m_closeAnyway = true; // MayClose does not ask again
+        return true;
     }
 
     void MainWindow::ClearQueue(std::vector<uint64_t> const& ids)

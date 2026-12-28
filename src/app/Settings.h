@@ -14,6 +14,9 @@
 namespace srup_app
 {
     enum class Theme { System = 0, Dark = 1, Light = 2 };
+    // Settings > Theme (Looks.h). Ink: black or white panels, and what is chosen is inverted. The colors are in the order of the list there.
+    enum class Look { Standard = 0, Ink = 1 };
+    enum class Accent { Windows = 0, Red = 1, Blue = 2, Teal = 3, Gray = 4 };
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
     // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
@@ -144,7 +147,9 @@ namespace srup_app
     struct Settings
     {
         // Main window
-        Theme theme = Theme::Dark; // Light and System are offered
+        Theme theme = Theme::System;
+        Look look = Look::Standard;
+        Accent accent = Accent::Windows;
         std::wstring model; // the selected checkpoint's full path
         UpscaleOptions options;
         int32_t filesInParallel = 2; // 1..8

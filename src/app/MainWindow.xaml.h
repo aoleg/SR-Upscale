@@ -245,6 +245,9 @@ namespace winrt::SRUpscale::implementation
         void RestorePlacement();
         void RememberPlacement();
         void ApplyTheme(srup_app::Theme theme);
+        void LookChanged() override; // ModelsHost
+        void ColorTitleBar();
+        bool m_titleBarColored = false;
         void LoadOptionsToUi();
         void SyncValueControls();
         void ComputePaneMinimum();
@@ -899,7 +902,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t SelectedItemId();
         void RemoveItem(uint64_t id); // asks before an unsaved touch-up is lost
         void RemoveNow(uint64_t id);
-        void ClearAll();
+        void ClearAll(bool asked = false); // asked: the touch-ups that are lost by it were named too
         size_t UnsavedHere() const; // results that are only in memory
         winrt::fire_and_forget AskToClear();
         bool AgreedToLoseUnsaved(); // asks at the close of the window; true: nothing is lost, or it may be

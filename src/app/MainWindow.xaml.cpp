@@ -6,6 +6,7 @@
 
 #include "AppContext.h"
 #include "ImageInfo.h"
+#include "Looks.h"
 #include "SettingsDialog.xaml.h"
 
 #include <microsoft.ui.xaml.window.h>
@@ -87,6 +88,7 @@ namespace winrt::SRUpscale::implementation
             Ctx().Save();
             if (!AgreedToLoseUnsaved() || !MayClose()) e.Cancel(true);
         });
+        RootGrid().ActualThemeChanged([this](auto const&, auto const&) { ColorTitleBar(); }); // with "System", Windows changes it
         EmptyHint().Text(Str(L"EmptyHintText"));
         m_extensions = DecodableExtensions();
         m_rows = single_threaded_observable_vector<IInspectable>();
@@ -188,6 +190,7 @@ namespace winrt::SRUpscale::implementation
     {
         ElementTheme et = theme == Theme::Dark ? ElementTheme::Dark : theme == Theme::Light ? ElementTheme::Light : ElementTheme::Default;
         RootGrid().RequestedTheme(et);
+        ColorTitleBar(); // first: it may put the title bar back as it was
         using Microsoft::UI::Windowing::TitleBarTheme;
         m_appWindow.TitleBar().PreferredTheme(theme == Theme::Dark    ? TitleBarTheme::Dark
                                               : theme == Theme::Light ? TitleBarTheme::Light
@@ -195,6 +198,30 @@ namespace winrt::SRUpscale::implementation
         ThemeSystemButton().IsChecked(theme == Theme::System);
         ThemeDarkButton().IsChecked(theme == Theme::Dark);
         ThemeLightButton().IsChecked(theme == Theme::Light);
+    }
+
+    // Another look or color was chosen in Settings > Theme, over this window.
+    void MainWindow::LookChanged()
+    {
+        PutLook(Ctx().settings.look, Ctx().settings.accent, true);
+        srup_app::Refresh(RootGrid());
+        ApplyTheme(Ctx().settings.theme); // the title bar
+    }
+
+    void MainWindow::ColorTitleBar()
+    {
+        auto const bar = m_appWindow.TitleBar();
+        auto const color = TitleBarColor(Ctx().settings.look, RootGrid().ActualTheme() == ElementTheme::Dark);
+        if (!color) // Windows draws it as it likes. "No color" is not that: it would be black or white.
+        {
+            if (std::exchange(m_titleBarColored, false)) bar.ResetToDefault();
+            return;
+        }
+        m_titleBarColored = true;
+        bar.BackgroundColor(color);
+        bar.InactiveBackgroundColor(color);
+        bar.ButtonBackgroundColor(color);
+        bar.ButtonInactiveBackgroundColor(color);
     }
 
     void MainWindow::OnThemeClick(IInspectable const& sender, RoutedEventArgs const&)

@@ -25,6 +25,13 @@
   <data name="StyleNoteGrey" xml:space="preserve"><value>For black-and-white photos.</value></data>
   <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
   <data name="RestorerTip" xml:space="preserve"><value>{0} Can neutralize sunsets and warm lighting; raise Keep tone to preserve them.</value></data>
+  <data name="AccentBlue" xml:space="preserve"><value>Blue</value></data>
+  <data name="AccentCombo.Header" xml:space="preserve"><value>Color</value></data>
+  <data name="AccentGray" xml:space="preserve"><value>Gray</value></data>
+  <data name="AccentNote.Text" xml:space="preserve"><value>The color of the main button, the sliders and the switches. Windows: the accent color chosen in Windows, under Personalization &gt; Colors. Gray: best for judging the colors of a photo.</value></data>
+  <data name="AccentRed" xml:space="preserve"><value>Red</value></data>
+  <data name="AccentTeal" xml:space="preserve"><value>Teal</value></data>
+  <data name="AccentWindows" xml:space="preserve"><value>Windows</value></data>
   <data name="AdvancedSection.Text" xml:space="preserve"><value>Advanced</value></data>
   <data name="AfterInterruptedAsk.Content" xml:space="preserve"><value>Offer to rewrite it as a standard MP4</value></data>
   <data name="AfterInterruptedLeave.Content" xml:space="preserve"><value>Leave the file as written</value></data>
@@ -276,6 +283,10 @@
   <data name="GpuNote.Text" xml:space="preserve"><value>At least one card is always used. Several cards share the tiles; each loads its own copy of the model.</value></data>
   <data name="GreyNote.Text" xml:space="preserve"><value>Black-and-white and toned sources (such as sepia) are saved as greyscale: no tint, smaller files. Colorized ones stay in color.</value></data>
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
+  <data name="LookCombo.Header" xml:space="preserve"><value>Look</value></data>
+  <data name="LookInk.Content" xml:space="preserve"><value>Ink</value></data>
+  <data name="LookNote.Text" xml:space="preserve"><value>Ink: black panels in the dark theme, white ones in the light theme, and a strong contrast for what is chosen.</value></data>
+  <data name="LookStandard.Content" xml:space="preserve"><value>Standard</value></data>
   <data name="MsgCrashLogOff" xml:space="preserve"><value>The crash log is off: SR Upscale cannot write to {0} ({1}). Move SR Upscale to a folder you can write to, such as Documents.</value></data>
   <data name="SendToFailed" xml:space="preserve"><value>The Send to entry could not be changed: {0}.</value></data>
   <data name="SendToNote.Text" xml:space="preserve"><value>In Explorer, right-click pictures or folders, then Send to &gt; SR Upscale to add them to the queue.</value></data>
@@ -719,6 +730,8 @@
   <data name="ThemeDarkButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Dark theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Light theme</value></data>
   <data name="ThemeLightButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Light theme</value></data>
+  <data name="ThemeNote.Text" xml:space="preserve"><value>Choose dark or light with the three buttons at the top right of the window.</value></data>
+  <data name="ThemeSection.Text" xml:space="preserve"><value>Theme</value></data>
   <data name="ThemeSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>System theme</value></data>
   <data name="ThemeSystemButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Follow the Windows theme</value></data>
@@ -773,8 +786,10 @@
   <data name="UpscaleTip" xml:space="preserve"><value>Upscale every waiting file (Ctrl+Enter)</value></data>
   <data name="UnsavedTitle" xml:space="preserve"><value>Results are not saved</value></data>
   <data name="UnsavedClearText" xml:space="preserve"><value>Only in memory: {0}. They are lost if you clear the queue now. To keep them, use Save as first.</value></data>
+  <data name="UnsavedClearTouchText" xml:space="preserve"><value>Only in memory: {0}. Photos with touch-ups that are in no saved picture: {1}. All of this is lost if you clear the queue now. To keep it, use Save as first.</value></data>
   <data name="UnsavedClearYes" xml:space="preserve"><value>Clear all</value></data>
   <data name="UnsavedCloseText" xml:space="preserve"><value>Only in memory: {0}. They are lost if you close SR Upscale now. To keep them, use Save as first. Close SR Upscale anyway?</value></data>
+  <data name="UnsavedCloseTouchText" xml:space="preserve"><value>Only in memory: {0}. Photos with touch-ups that are in no saved picture: {1}. All of this is lost if you close SR Upscale now. To keep it, use Save as first. Close SR Upscale anyway?</value></data>
   <data name="UseAppModelsFolder" xml:space="preserve"><value>Use the program's models folder</value></data>
   <data name="UseAsSourceButton" xml:space="preserve"><value>Use as source</value></data>
   <data name="VaeFolderAuto.Content" xml:space="preserve"><value>Find automatically</value></data>

@@ -12,6 +12,7 @@
 #include "Pickers.h"
 #include "SendTo.h"
 #include "CrashLog.h"
+#include "Looks.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -48,6 +49,7 @@ namespace winrt::SRUpscale::implementation
         OutputPanel().Visibility(tag == L"output" ? Visibility::Visible : Visibility::Collapsed);
         VideoPanel().Visibility(tag == L"video" ? Visibility::Visible : Visibility::Collapsed);
         EnginePanel().Visibility(tag == L"engine" ? Visibility::Visible : Visibility::Collapsed);
+        ThemePanel().Visibility(tag == L"theme" ? Visibility::Visible : Visibility::Collapsed);
         AdvancedPanel().Visibility(tag == L"advanced" ? Visibility::Visible : Visibility::Collapsed);
         AboutPanel().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
     }
@@ -80,6 +82,8 @@ namespace winrt::SRUpscale::implementation
             if (name == to_hstring(TilingName(s.tiling))) TilingCombo().SelectedIndex(int32_t(i));
             else if (name == to_hstring(TilingName(Tiling::Fitted896))) TilingCombo().Items().RemoveAt(i);
         }
+        LookCombo().SelectedIndex(static_cast<int32_t>(s.look));
+        ListColors();
         VaePrecisionCombo().SelectedIndex(static_cast<int32_t>(s.vaePrecision)); // in the order of VaePrecision
         VersionsBox().Value(s.earlierVersions);
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
@@ -1016,6 +1020,43 @@ namespace winrt::SRUpscale::implementation
         Ctx().settings.silenced.clear();
         Ctx().Save();
         AskAgainButton().IsEnabled(false);
+    }
+
+    void SettingsDialog::ListColors()
+    {
+        constexpr wchar_t const* kNames[] = {L"AccentWindows", L"AccentRed", L"AccentBlue", L"AccentTeal", L"AccentGray"}; // in the order of Accent
+        for (size_t i = 0; i < std::size(kNames); ++i)
+        {
+            hstring const name = Str(kNames[i]);
+            Shapes::Rectangle sample;
+            sample.Width(16);
+            sample.Height(16);
+            sample.RadiusX(3);
+            sample.RadiusY(3);
+            sample.Fill(Media::SolidColorBrush(SampleOf(static_cast<Accent>(i))));
+            TextBlock text;
+            text.Text(name);
+            StackPanel line;
+            line.Orientation(Orientation::Horizontal);
+            line.Spacing(8);
+            line.Children().Append(sample);
+            line.Children().Append(text);
+            ComboBoxItem item;
+            item.Content(line);
+            Automation::AutomationProperties::SetName(item, name);
+            AccentCombo().Items().Append(item);
+        }
+        AccentCombo().SelectedIndex(static_cast<int32_t>(Ctx().settings.accent));
+    }
+
+    void SettingsDialog::OnLookChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_loading || LookCombo().SelectedIndex() < 0 || AccentCombo().SelectedIndex() < 0) return;
+        auto& s = Ctx().settings;
+        s.look = static_cast<Look>(LookCombo().SelectedIndex());
+        s.accent = static_cast<Accent>(AccentCombo().SelectedIndex());
+        if (m_host) m_host->LookChanged();
+        srup_app::Refresh(*this); // a dialog is not inside the window's own tree
     }
 
     // The options pane follows when the dialog closes (OpenSettings).
