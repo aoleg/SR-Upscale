@@ -939,7 +939,7 @@ namespace srup_app
     {
         size_t const pixels = size_t(tile.bordered.right - tile.bordered.left) * size_t(tile.bordered.bottom - tile.bordered.top);
         size_t const bytes = (plain && tile.plain ? pixels * SliderPass::kPlainBytes : 0) + (own && tile.own ? pixels * 4 : 0);
-        if (plain) tile.plain = {};
+        if (plain) tile.plain = {}, tile.ahead.reset();
         if (own) tile.own = {};
         tile.bytes -= bytes;
         m_cacheBytes -= bytes;
@@ -1206,7 +1206,7 @@ namespace srup_app
     }
 
     // The photo below tiles that were made with sliders, for the threads to share. It is made once, and good for all moves.
-    void ViewRenderer::MakePlain(std::vector<Piece*> const& pieces, bool alone)
+    void ViewRenderer::MakePlain(std::vector<Piece*> const& pieces)
     {
         // Some tiles at a time, in the same memory: all of a large window would be some hundred MB.
         constexpr size_t kTogether = 8;
@@ -1228,17 +1228,14 @@ namespace srup_app
                 if (!pixels[i]) continue;
                 for (int32_t y = 0; y < pieces[from + i]->tile.h; y += kRows) rows.push_back({i, y, std::min(kRows, pieces[from + i]->tile.h - y)});
             }
-            auto const some = [&](size_t i) {
+            m_painters.Run(rows.size(), [&](size_t i) {
                 Rows const& r = rows[i];
                 Piece const& p = *pieces[from + r.of];
                 thread_local std::vector<float> rgb;
                 size_t const row = size_t(p.tile.w), all = row * size_t(r.h);
                 if (!m_way.plain(*p.src, p.region, LevelOf(p.key), {p.tile.x, p.tile.y + r.y, p.tile.w, r.h}, rgb) || rgb.size() < all * 3) failed[r.of] = true;
                 else SliderPass::Halves(rgb.data(), all, pixels[r.of].get() + row * size_t(r.y) * 4);
-            };
-            if (!alone) m_painters.Run(rows.size(), some);
-            else
-                for (size_t i = 0; i < rows.size(); ++i) some(i);
+            });
             for (size_t i = 0; i < count; ++i)
             {
                 if (!pixels[i] || failed[i]) continue; // Paint does without it as well then
@@ -1246,10 +1243,45 @@ namespace srup_app
                 PixelRect const& r = pieces[from + i]->tile;
                 tile.plain = m_pass->Plain(uint32_t(r.w), uint32_t(r.h), pixels[i].get());
                 if (!tile.plain) continue;
+                tile.ahead.reset();
                 size_t const bytes = size_t(r.w) * size_t(r.h) * SliderPass::kPlainBytes;
                 tile.bytes += bytes, m_cacheBytes += bytes;
             }
         }
+    }
+
+    // Nobody waits for it, but a click may come at any time: on a full processor other threads may take long, and all of a tile is some 40 ms for this one.
+    bool ViewRenderer::MakePlainAhead(Piece const& p, Tile& tile)
+    {
+        constexpr int32_t kSome = 32;
+        size_t const row = size_t(p.tile.w);
+        if (!tile.ahead)
+        {
+            auto ahead = std::make_shared<Tile::Ahead>();
+            ahead->pixels.reset(new (std::nothrow) uint16_t[row * size_t(p.tile.h) * 4]);
+            if (!ahead->pixels) return true;
+            tile.ahead = std::move(ahead);
+        }
+        std::vector<float> rgb;
+        for (bool first = true; tile.ahead->rows < p.tile.h; first = false)
+        {
+            if (!first && (Now() - m_portionFrom >= 2 * m_portion || HIWORD(GetQueueStatus(QS_INPUT)) != 0)) return false;
+            int32_t const y = tile.ahead->rows, h = std::min(kSome, p.tile.h - y);
+            size_t const all = row * size_t(h);
+            if (!m_way.plain(*p.src, p.region, LevelOf(p.key), {p.tile.x, p.tile.y + y, p.tile.w, h}, rgb) || rgb.size() < all * 3)
+            {
+                tile.ahead.reset(); // Paint does without it as well then
+                return true;
+            }
+            SliderPass::Halves(rgb.data(), all, tile.ahead->pixels.get() + row * size_t(y) * 4);
+            tile.ahead->rows += h;
+        }
+        tile.plain = m_pass->Plain(uint32_t(p.tile.w), uint32_t(p.tile.h), tile.ahead->pixels.get());
+        tile.ahead.reset();
+        if (!tile.plain) return true;
+        size_t const bytes = p.Count() * SliderPass::kPlainBytes;
+        tile.bytes += bytes, m_cacheBytes += bytes;
+        return true;
     }
 
     // Where nothing but the sliders is to change the card does it: every pixel anew from the tile's own, whatever is shown. What it cannot do stays for Paint.
@@ -1374,7 +1406,9 @@ namespace srup_app
             if (ahead && (m_cacheBytes + bytes > m_budget || !RoomOnCard(bytes))) return true;
             if (Spent()) return false;
             if (!Ready(p, tile, false)) return true; // (the first move will find out)
-            if (p.move.was && !tile.plain) MakePlain({&p}, ahead);
+            if (!p.move.was || tile.plain) continue;
+            if (!ahead) MakePlain({&p});
+            else if (!MakePlainAhead(p, tile)) return false;
         }
         return true;
     }

@@ -234,6 +234,12 @@ namespace srup_app
             size_t bytes = 0;
             // On the card's way: its own pixels, the same without sliders if it was made with some, and those that are shown: `bitmap` is these then.
             SliderPass::Picture own, plain, shown;
+            struct Ahead
+            {
+                std::unique_ptr<uint16_t[]> pixels;
+                int32_t rows = 0;
+            };
+            std::shared_ptr<Ahead> ahead; // so much of `plain` is made
             bool byCard = false; // some of them were made by it
             // Adjust: its pictures, and what is shown is mixed of them. `under`: what was shown before that, where strokes are.
             SliderPass::Picture knots[3], under;
@@ -331,7 +337,8 @@ namespace srup_app
         bool Asked(Piece& piece) const;
         bool DrawOnCard(std::vector<Piece*> const& pieces);
         bool Ready(Piece const& piece, Tile& tile, bool whole, bool own = true); // its textures for that
-        void MakePlain(std::vector<Piece*> const& pieces, bool alone = false); // `alone`: by this thread; nobody waits for the picture, and on a full processor the others may take long
+        void MakePlain(std::vector<Piece*> const& pieces);
+        bool MakePlainAhead(Piece const& piece, Tile& tile); // the same by this thread alone, some rows in each frame. false: not all yet
         bool PrepareTiles(bool ahead = false); // false: some are left
         std::vector<Piece> Lacking() const;    // the tiles in view that the first move of a drag would have to make something for
         bool ShowsAll() const;                 // the last frame had a tile, with something in it, for all that the next one is to show
