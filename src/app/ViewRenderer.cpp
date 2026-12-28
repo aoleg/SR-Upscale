@@ -99,6 +99,7 @@ namespace srup_app
 
     void ViewRenderer::ReleaseDevice()
     {
+        m_other = true;
         m_tiles.clear();
         m_cacheBytes = 0;
         DropLate(false); // (their bitmaps are of this device)
@@ -203,6 +204,7 @@ namespace srup_app
     {
         DropShown();
         m_source = std::move(source);
+        m_other = true;
         m_tiles.clear();
         m_cacheBytes = 0;
         for (int& level : m_complete) level = -1;
@@ -247,6 +249,7 @@ namespace srup_app
     void ViewRenderer::DropLayer(uint64_t layer)
     {
         m_complete[layer] = -1;
+        m_other = true;
         for (auto it = m_tiles.begin(); it != m_tiles.end();)
         {
             if (it->first >> 62 == layer)
@@ -358,7 +361,7 @@ namespace srup_app
 
     void ViewRenderer::SetGeometry(SourceRect region, double displayW, double displayH)
     {
-        if (region.x != m_region.x || region.y != m_region.y || region.w != m_region.w || region.h != m_region.h) DropPlain();
+        if (region.x != m_region.x || region.y != m_region.y || region.w != m_region.w || region.h != m_region.h) DropPlain(), m_other = true;
         m_region = region;
         m_displayW = displayW;
         m_displayH = displayH;
@@ -1203,7 +1206,7 @@ namespace srup_app
     }
 
     // The photo below tiles that were made with sliders, for the threads to share. It is made once, and good for all moves.
-    void ViewRenderer::MakePlain(std::vector<Piece*> const& pieces)
+    void ViewRenderer::MakePlain(std::vector<Piece*> const& pieces, bool alone)
     {
         // Some tiles at a time, in the same memory: all of a large window would be some hundred MB.
         constexpr size_t kTogether = 8;
@@ -1225,14 +1228,17 @@ namespace srup_app
                 if (!pixels[i]) continue;
                 for (int32_t y = 0; y < pieces[from + i]->tile.h; y += kRows) rows.push_back({i, y, std::min(kRows, pieces[from + i]->tile.h - y)});
             }
-            m_painters.Run(rows.size(), [&](size_t i) {
+            auto const some = [&](size_t i) {
                 Rows const& r = rows[i];
                 Piece const& p = *pieces[from + r.of];
                 thread_local std::vector<float> rgb;
                 size_t const row = size_t(p.tile.w), all = row * size_t(r.h);
                 if (!m_way.plain(*p.src, p.region, LevelOf(p.key), {p.tile.x, p.tile.y + r.y, p.tile.w, r.h}, rgb) || rgb.size() < all * 3) failed[r.of] = true;
                 else SliderPass::Halves(rgb.data(), all, pixels[r.of].get() + row * size_t(r.y) * 4);
-            });
+            };
+            if (!alone) m_painters.Run(rows.size(), some);
+            else
+                for (size_t i = 0; i < rows.size(); ++i) some(i);
             for (size_t i = 0; i < count; ++i)
             {
                 if (!pixels[i] || failed[i]) continue; // Paint does without it as well then
@@ -1337,28 +1343,38 @@ namespace srup_app
         return !m_passFailed;
     }
 
-    // Before the first move of a drag: the textures of the tiles in view, or that move would wait for all of them.
-    bool ViewRenderer::PrepareTiles(bool ahead)
+    bool ViewRenderer::ShowsAll() const
     {
-        if (ahead && std::any_of(m_tiles.begin(), m_tiles.end(), [](auto const& t) { return t.second.knotsId != 0; })) return true; // their room is not to be taken
+        return !m_other && std::none_of(m_tiles.begin(), m_tiles.end(), [&](auto const& t) { return t.second.lastFrame == m_frame && !t.second.bitmap; });
+    }
+
+    std::vector<ViewRenderer::Piece> ViewRenderer::Lacking() const
+    {
         std::vector<Piece> pieces;
         for (auto const& [key, tile] : m_tiles)
         {
             if (tile.lastFrame != m_frame || !tile.bitmap || (tile.own && tile.plain)) continue;
             Piece p = PieceOf(key);
             if (!p.src || tile.adjusted) continue;
-            if (!Hidden(key >> 62, *p.src, p.region, p.src->levels[size_t(LevelOf(key))], p.at) && !BeingLaid(key, p.at)) pieces.push_back(std::move(p));
+            if (Hidden(key >> 62, *p.src, p.region, p.src->levels[size_t(LevelOf(key))], p.at) || BeingLaid(key, p.at)) continue;
+            Asked(p);
+            if (!p.move.never && (!tile.own || !tile.shown || p.move.was)) pieces.push_back(std::move(p));
         }
-        for (Piece& p : pieces)
+        return pieces;
+    }
+
+    // Before the first move of a drag: the textures of the tiles in view, or that move would wait for all of them.
+    bool ViewRenderer::PrepareTiles(bool ahead)
+    {
+        if (ahead && std::any_of(m_tiles.begin(), m_tiles.end(), [](auto const& t) { return t.second.knotsId != 0; })) return true; // their room is not to be taken
+        for (Piece& p : Lacking())
         {
             Tile& tile = m_tiles.at(p.key);
-            Asked(p);
-            if (p.move.never || (tile.own && tile.shown && !p.move.was)) continue;
             size_t const bytes = p.Count() * (4 + 4 + (p.move.was ? SliderPass::kPlainBytes : 0));
             if (ahead && (m_cacheBytes + bytes > m_budget || !RoomOnCard(bytes))) return true;
             if (Spent()) return false;
             if (!Ready(p, tile, false)) return true; // (the first move will find out)
-            if (p.move.was && !tile.plain) MakePlain({&p});
+            if (p.move.was && !tile.plain) MakePlain({&p}, ahead);
         }
         return true;
     }
@@ -1668,6 +1684,7 @@ namespace srup_app
             }
         }
 
+        m_other = false;
         if (m_prepare) // (a move makes the rest itself)
         {
             m_prepare = m_onCard && !m_streamBefore && !m_moving && !PrepareTiles();

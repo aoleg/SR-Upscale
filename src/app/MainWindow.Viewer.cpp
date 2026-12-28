@@ -190,7 +190,8 @@ namespace winrt::SRUpscale::implementation
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
         m_renderer->Rest(m_slider.held || waits);
-        m_renderer->Idle(m_touchLook && m_touchLook->panel && m_touchLook->contents && !m_running && !PreviewUnderWay());
+        // (Also while the tiles of a preview come: the first of them takes away what all had, and the next slider may move before the last is there.)
+        m_renderer->Idle(m_touchLook && m_touchLook->panel && m_touchLook->contents && !m_running);
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         else FrameAfter(m_renderer->Asks());
         if (m_renderer->Adjusts()) OrderAdjust(); // tiles that have come into view

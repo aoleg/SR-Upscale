@@ -110,6 +110,7 @@ namespace srup_app
         void AdjustEnds();
         void AdjustForget(); // the pictures: the slider is left
         bool CanAdjust() const { return m_pass && !m_streamBefore && MovesOnCard(); }
+        size_t CardBytes() const { return m_cacheBytes; } // of the tiles and all that is kept for them, now
         // Whether it is taken now, and whether in the last frame of this drag the processor had the larger part all the same (strokes).
         bool MovesOnCard() const { return m_way.ask && !m_passFailed && m_cardPace.Card(); }
         bool MostByProcessor() const { return m_beside; }
@@ -122,6 +123,7 @@ namespace srup_app
         bool ReadyToMove()
         {
             if (m_moving || !m_onCard || m_streamBefore) return m_hurry = false, true;
+            if (!m_hurry && ShowsAll() && Lacking().empty()) return true;
             if (!m_hurry) return m_hurry = m_prepare = true, false;
             return !m_prepare && (m_hurry = false, true);
         }
@@ -329,8 +331,10 @@ namespace srup_app
         bool Asked(Piece& piece) const;
         bool DrawOnCard(std::vector<Piece*> const& pieces);
         bool Ready(Piece const& piece, Tile& tile, bool whole, bool own = true); // its textures for that
-        void MakePlain(std::vector<Piece*> const& pieces);
+        void MakePlain(std::vector<Piece*> const& pieces, bool alone = false); // `alone`: by this thread; nobody waits for the picture, and on a full processor the others may take long
         bool PrepareTiles(bool ahead = false); // false: some are left
+        std::vector<Piece> Lacking() const;    // the tiles in view that the first move of a drag would have to make something for
+        bool ShowsAll() const;                 // the last frame had a tile, with something in it, for all that the next one is to show
         void Changed(Tile& tile, PixelRect const& here, bool later, bool same); // these pixels of it are to be made anew
         void DropPlain();
         void Free(Tile& tile, bool plain, bool own); // of what the card has for the next move
@@ -393,6 +397,7 @@ namespace srup_app
         double m_portion = 5, m_portionFrom = 0; // ms
         bool m_hurry = false;                    // a move waits for what is prepared
         bool m_idle = false;
+        bool m_other = true; // a picture or its place is another since the last frame, and has no tiles yet
         bool m_waits = false, m_noThreads = false;
         uint64_t m_stamp = 0;
         std::function<LaterPaint()> m_paintNow;
