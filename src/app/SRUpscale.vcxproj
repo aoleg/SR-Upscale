@@ -204,6 +204,7 @@
     <ClInclude Include="FillBorder.h" />
     <ClInclude Include="FillGrow.h" />
     <ClInclude Include="FillSky.h" />
+    <ClInclude Include="Knots.h" />
     <ClInclude Include="LayBack.h" />
     <ClInclude Include="Redraw.h" />
     <ClInclude Include="RedrawRun.h" />

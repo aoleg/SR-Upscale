@@ -1,5 +1,6 @@
 #include "Compose.h"
 
+#include "Knots.h"
 #include "RedrawLayer.h"
 
 #include <windows.h>
@@ -217,6 +218,97 @@ namespace srup_app
             }
             return {};
         }
+    }
+
+    EngineError ComposeKnots(EngineJob const& job, std::vector<PostOptions> const& given, PixelSize shown, int level, PixelRect const& at,
+                             std::vector<std::vector<uint32_t>>& out, StopAsked const& stop)
+    {
+        out.clear();
+        srup_grid const& g = job.Grid();
+        if (at.w <= 0 || at.h <= 0 || !shown.w || !shown.h) return {};
+        std::vector<PostOptions> posts;
+        int32_t margin = 0;
+        bool bicubics = false;
+        for (PostOptions const& p : given)
+        {
+            posts.push_back(PostOf(job, p));
+            margin = std::max(margin, OperationsMargin(posts.back()));
+            bicubics = bicubics || posts.back().NeedsBicubic();
+        }
+        // Where the pixels begin in the result, and the last one ends (as ComposePatch and the levels below it have them).
+        auto const edges = [&](int32_t from, int32_t count, uint32_t size, int32_t full) {
+            std::vector<int32_t> e(size_t(count) + 1);
+            for (int32_t i = 0; i <= count; ++i)
+                e[size_t(i)] = std::clamp(int32_t(std::floor(double(std::min(int64_t(from + i) << level, int64_t(size))) * full / size)), 0, full);
+            return e;
+        };
+        bool const several = level > 0 || int32_t(shown.w) < g.output_width; // the exact picture cuts each of the result's pixels before it takes their average
+        std::vector<int32_t> const xs = edges(at.x, at.w, shown.w, g.output_width), ys = edges(at.y, at.h, shown.h, g.output_height);
+        std::vector<std::vector<uint32_t>> made(posts.size(), std::vector<uint32_t>(size_t(at.w) * size_t(at.h)));
+        // In pieces: a tile of a much reduced level is a large part of the result.
+        auto const next = [](std::vector<int32_t> const& e, size_t from) {
+            constexpr int32_t kMost = 1200;
+            size_t to = from + 1;
+            while (to + 1 < e.size() && e[to + 1] - e[from] <= kMost) ++to;
+            return to;
+        };
+        for (size_t y0 = 0, y1; y0 < size_t(at.h); y0 = y1)
+        {
+            y1 = next(ys, y0);
+            for (size_t x0 = 0, x1; x0 < size_t(at.w); x0 = x1)
+            {
+                x1 = next(xs, x0);
+                if (Stopped(stop)) return {};
+                srup_rect const region{xs[x0], ys[y0], xs[x1] - xs[x0], ys[y1] - ys[y0]};
+                if (region.width <= 0 || region.height <= 0) continue;
+                srup_rect const area = Clip(Grow(region, margin), g.output_width, g.output_height);
+                size_t const n = size_t(area.width) * area.height;
+                FloatImage model, bicubic;
+                model.w = area.width, model.h = area.height;
+                model.px.assign(n * 3, 0.0f);
+                std::vector<uint8_t> coverage(n, 0);
+                // (What has been redrawn differs from one of `posts` to the other as little as the job.)
+                EngineError e = ModelInto(job, posts[0], area, SRUP_BLEND_PARTIAL, SRUP_FORMAT_RGB_F32, model.px.data(), size_t(area.width) * 12, coverage.data(), nullptr);
+                if (!e.Ok()) return e;
+                FillUncovered(model, coverage);
+                if (bicubics)
+                {
+                    if (e = OriginalInto(job, area, SRUP_BLEND_PARTIAL, bicubic, nullptr); !e.Ok()) return e;
+                    FillUncovered(bicubic, coverage);
+                }
+                for (size_t k = 0; k < posts.size(); ++k)
+                {
+                    if (Stopped(stop)) return {};
+                    FloatImage image = k + 1 < posts.size() ? model : std::move(model);
+                    ApplyOperations(posts[k], image, bicubic, nullptr, {area.x, area.y, g.output_width, g.output_height});
+                    ParallelFor(int32_t(y1 - y0), [&](int32_t from, int32_t to) {
+                        for (size_t y = y0 + size_t(from); y < y0 + size_t(to); ++y)
+                            for (size_t x = x0; x < x1; ++x)
+                            {
+                                float sum[3] = {};
+                                uint32_t count = 0, covered = 0;
+                                for (int32_t sy = ys[y]; sy < ys[y + 1]; ++sy)
+                                {
+                                    float const* s = image.Row(sy - area.y) + size_t(xs[x] - area.x) * 3;
+                                    uint8_t const* c = coverage.data() + size_t(sy - area.y) * area.width + (xs[x] - area.x);
+                                    for (int32_t sx = xs[x]; sx < xs[x + 1]; ++sx, s += 3, ++c)
+                                    {
+                                        ++count;
+                                        if (!*c) continue;
+                                        ++covered;
+                                        for (int32_t i = 0; i < 3; ++i) sum[i] += several ? std::clamp(s[i], 0.0f, 1.0f) : s[i];
+                                    }
+                                }
+                                if (!covered) continue; // nothing is seen there
+                                for (float& v : sum) v /= float(covered);
+                                made[k][y * size_t(at.w) + x] = PackKnot(sum, float(covered) / float(count));
+                            }
+                    });
+                }
+            }
+        }
+        out = std::move(made);
+        return {};
     }
 
     std::vector<srup_rect> Apart(std::vector<srup_rect> const& first, std::vector<srup_rect> const& then, int32_t most)

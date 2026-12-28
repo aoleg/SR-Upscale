@@ -47,6 +47,13 @@ namespace srup_app
     EngineError ComposePatch(EngineJob const& job, srup_rect changed, PostOptions const& post, double reduction, AfterPatch& out,
                              srup_cancel* cancel = nullptr, bool withPlain = false);
 
+    // What the graphics card mixes while a slider of the options pane moves (Knots.h): the pixels `at` of a level of the viewer's "after" picture, whose level 0 has the
+    // size `shown`, once with each of `posts`, w * h of PackKnot. Each is the average of the result's pixels that it stands for, each of these cut to 0..1 first; one
+    // that stands for a single pixel is not cut.
+    // `out` is empty when it was stopped.
+    EngineError ComposeKnots(EngineJob const& job, std::vector<PostOptions> const& posts, PixelSize shown, int level, PixelRect const& at,
+                             std::vector<std::vector<uint32_t>>& out, StopAsked const& stop = {});
+
     // The union of `first` and `then` in rectangles that do not overlap, none with a side above `most`: what lies in `first` before the rest,
     // each from the top down.
     std::vector<srup_rect> Apart(std::vector<srup_rect> const& first, std::vector<srup_rect> const& then, int32_t most);
