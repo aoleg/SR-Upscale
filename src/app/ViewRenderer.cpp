@@ -1032,7 +1032,10 @@ namespace srup_app
         FreeAdjust(tile, true);
         size_t const bytes = pixels * 4 * knots.size();
         // (Three more of the size will come: what is shown, what lies under strokes, and the photo for the sliders of Touch-up.)
-        if (m_cacheBytes + bytes + pixels * 4 * 3 > m_budget || !RoomOnCard(bytes)) return false;
+        auto const room = [&] { return m_cacheBytes + bytes + pixels * 4 * 3 <= m_budget && RoomOnCard(bytes); };
+        if (!room())
+            for (auto& [other, t] : m_tiles) Free(t, true, true); // made ahead for a slider that nobody moves now
+        if (!room()) return false;
         for (size_t k = 0; k < knots.size(); ++k)
         {
             tile.knots[k] = m_pass->Knot(uint32_t(of.at.w), uint32_t(of.at.h), knots[k].data());
@@ -1075,7 +1078,7 @@ namespace srup_app
             }
             if (!seen) return false;
             AdjustEnds();
-            m_adjust = {true, id, now, shown};
+            m_adjust = {true, id, now, shown, true};
         }
         m_adjust.now = now;
         for (auto& [key, tile] : m_tiles) tile.mixed = 0;
@@ -1117,9 +1120,10 @@ namespace srup_app
             if (m_way.ask) Asked(p);
             else p.move.bare = true;
             bool const moves = p.move.can && !p.Strokes(), onTop = !moves && !p.move.bare && !p.move.never;
-            if (onTop && (tile.adjusted ? !tile.under || m_moving : m_moving || tile.gone || (tile.dirty.w > 0 && !(tile.later && tile.same))))
+            if (onTop && (tile.adjusted ? !tile.under || m_moving || !tile.later : !m_adjust.begins || m_moving || tile.gone || (tile.dirty.w > 0 && !(tile.later && tile.same))))
             {
-                // Strokes, and a slider of Touch-up as well: the processor, from the "after" picture as it is.
+                // Strokes, and a slider of Touch-up as well, or a stroke is new or gone, or the tile has come since (parts of it may be of the new value already): the
+                // processor, from the "after" picture as it is.
                 if (std::exchange(tile.adjusted, false)) FreeAdjust(tile, false);
                 continue;
             }
@@ -1162,6 +1166,7 @@ namespace srup_app
             tile.mixed = tile.stamp = ++m_stamp;
             m_stats.painted += pixels, m_stats.onCard += pixels, m_stats.adjusted += pixels;
         }
+        m_adjust.begins = false;
         if (drew) m_pass->Done();
         m_stats.paintMs += Now() - t0;
         if (m_passFailed) m_onCard = false, AdjustEnds();
@@ -1335,6 +1340,7 @@ namespace srup_app
     // Before the first move of a drag: the textures of the tiles in view, or that move would wait for all of them.
     bool ViewRenderer::PrepareTiles(bool ahead)
     {
+        if (ahead && std::any_of(m_tiles.begin(), m_tiles.end(), [](auto const& t) { return t.second.knotsId != 0; })) return true; // their room is not to be taken
         std::vector<Piece> pieces;
         for (auto const& [key, tile] : m_tiles)
         {

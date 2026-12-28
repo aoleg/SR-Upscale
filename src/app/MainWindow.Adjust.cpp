@@ -108,7 +108,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (m_renderer && m_renderer->Adjusts()) return; // the exact picture is still to come
         std::wstring const key = AdjustKey(slider);
-        if (key.empty()) return;
+        if (key.empty()) return ForgetAdjust(); // (what there is of another kind of Sharpen, or of the job before)
         if (key != m_adjust.key || slider != m_adjust.slider)
         {
             ForgetAdjust();

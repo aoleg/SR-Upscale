@@ -243,6 +243,7 @@ namespace srup_app
             bool on = false;
             uint64_t id = 0;
             KnotWeights now{}, shown{};
+            bool begins = false; // no frame has shown it yet: all in view is as `shown` says
         };
         void FreeAdjust(Tile& tile, bool knots);
         void DrawAdjusted();
