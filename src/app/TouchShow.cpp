@@ -347,6 +347,37 @@ namespace srup_app
         }
     }
 
+    TouchShow::Changed TouchShow::AfterStays(TouchMade made, std::vector<PixelRect> const& but)
+    {
+        Changed changed;
+        if (!m_afterSize.w || !m_afterSize.h) return changed;
+        TouchPlace const at{m_shown, m_photo, m_afterSize};
+        for (Cell const& c : Cells(at, All(at)))
+        {
+            TouchMade const& was = *c.made;
+            SourceRect const all = PhotoRect(at, c.Pixels());
+            SourceRect other;
+            if (!SamePosition(was.sliders, made.sliders) || was.laid != made.laid) other = all;
+            else other = AreaBetween(was.drawn, made.drawn);
+            Join(other, AreaBetween(NewIn(m_new, was.inside), NewIn(m_new, made.inside)));
+            if (!was.inside != !made.inside) // what lay on it lies in it now, or the other way round (OnlyNew)
+            {
+                for (TouchMade const* m : {&was, &std::as_const(made)}) Join(other, AreaOf(m->inside ? NewIn(m_new, m->inside) : m->drawn));
+                Join(other, AreaOf(m_now));
+            }
+            double const x0 = std::max(all.x, other.x), x1 = std::min(all.x + all.w, other.x + other.w);
+            double const y0 = std::max(all.y, other.y), y1 = std::min(all.y + all.h, other.y + other.h);
+            if (x0 < x1 && y0 < y1) Join(changed, {x0, y0, x1 - x0, y1 - y0});
+        }
+        std::vector<Part> kept;
+        for (PixelRect const& r : but)
+            if (r.w > 0 && r.h > 0)
+                for (Cell const& c : Cells(at, r)) kept.push_back({c.Pixels(), *c.made});
+        m_after = std::move(made); // (nothing fails from here on)
+        m_parts = std::move(kept);
+        return changed;
+    }
+
     void TouchShow::StandInIs(TouchMade made) { m_standIn = std::move(made); }
 
     bool TouchShow::Nothing() const

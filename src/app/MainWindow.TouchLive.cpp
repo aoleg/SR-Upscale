@@ -187,16 +187,32 @@ namespace winrt::SRUpscale::implementation
         return made;
     }
 
-    // Once every tile is there and on screen, the upscaled side is of one state of the strokes: exactly that of its job.
+    // Once all the tiles there are on screen, the upscaled side is of one state of the strokes: exactly that of its job. A tile that the job took over from the one
+    // before has not been composed again, and a stroke that the model made nothing of still lies on it. Where a tile is missing the old picture stays, as it was.
     void MainWindow::AfterSettles()
     {
-        if (!m_after || m_patchesDue != 0 || !m_afterStale.empty()) return;
+        if (!m_after || m_patchesDue != 0) return;
         auto const it = m_work.find(m_current);
         if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || JobWaits(it->second)) return;
         EngineJob const& job = *it->second.job;
-        if (job.Id() != m_afterJobId || job.Id() == m_afterSettled || job.TilesDone() != job.Grid().tile_count) return;
+        srup_grid const& g = job.Grid();
+        int32_t const done = job.TilesDone();
+        if (job.Id() != m_afterJobId || done == 0 || (job.Id() == m_afterSettled && done == m_afterSettledTiles)) return;
+        if (std::any_of(m_afterStale.begin(), m_afterStale.end(), [&](int32_t i) { return job.TileDone(i); })) return; // it is still to be composed
+        std::vector<PixelRect> missing; // on the picture as it is shown, perhaps reduced, with the rounding of ComposePatch
+        double const fx = double(m_after->Width()) / g.output_width, fy = double(m_after->Height()) / g.output_height;
+        for (int32_t i = 0; done < g.tile_count && i < g.tile_count; ++i)
+        {
+            srup_tile_info info{};
+            info.size = sizeof(info);
+            if (job.TileDone(i) || Ctx().engine.srup_grid_tile(&g, i, 0, &info) != SRUP_OK) continue;
+            srup_rect const& t = info.visible;
+            int32_t const x0 = int32_t(std::lround(t.x * fx)), y0 = int32_t(std::lround(t.y * fy));
+            missing.push_back({x0, y0, int32_t(std::lround((t.x + t.width) * fx)) - x0, int32_t(std::lround((t.y + t.height) * fy)) - y0});
+        }
         m_afterSettled = job.Id();
-        m_touchShow.AfterIs(MadeOf(it->second), SizeOf(*m_after));
+        m_afterSettledTiles = done;
+        RepaintTouch(m_touchShow.AfterStays(MadeOf(it->second), missing));
     }
 
     // ---- the sliders for the whole photo -----------------------------------------------------------------------
