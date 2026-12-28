@@ -47,7 +47,7 @@ namespace srup_app
         virtual void ChangeModelsFolder(std::wstring const& folder) = 0; // empty: the application's own models folder
         virtual void ChangeVaeFolder(std::wstring const& folder) = 0;    // empty: found automatically again
         virtual void RescanModelsNow() = 0;
-        virtual void LookChanged() = 0; // another look or color is in the settings: the window behind the dialog takes it over
+        virtual bool LookChanged() = 0; // another look or color is in the settings: the window behind the dialog takes it over; false: at the next start
         // One listener (the open dialog): called with true when the list changed, false for download progress only.
         virtual void SetModelsListener(std::function<void(bool catalogChanged)> listener) = 0;
 

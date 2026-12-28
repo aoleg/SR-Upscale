@@ -122,6 +122,7 @@ namespace winrt::SRUpscale::implementation
             auto self = weak.get();
             if (!self || !self->m_host) return;
             self->m_host->SetModelsListener(nullptr);
+            if (std::exchange(self->m_lookWaits, false)) self->m_host->LookChanged(); // chosen just before
             self->m_host = nullptr;
         });
         RefreshModels();
@@ -1055,8 +1056,25 @@ namespace winrt::SRUpscale::implementation
         auto& s = Ctx().settings;
         s.look = static_cast<Look>(LookCombo().SelectedIndex());
         s.accent = static_cast<Accent>(AccentCombo().SelectedIndex());
-        if (m_host) m_host->LookChanged();
-        srup_app::Refresh(*this); // a dialog is not inside the window's own tree
+        m_lookWaits = true;
+        ShowLook();
+    }
+
+    void SettingsDialog::OnLookListClosed(IInspectable const&, IInspectable const&)
+    {
+        ShowLook();
+    }
+
+    // Not while a list is open, nor from within its events: the list itself would change its colors while it is closing.
+    void SettingsDialog::ShowLook()
+    {
+        DispatcherQueue().TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [self = get_strong()] {
+            if (!self->m_lookWaits || !self->m_host || self->LookCombo().IsDropDownOpen() || self->AccentCombo().IsDropDownOpen()) return;
+            self->m_lookWaits = false;
+            bool const shown = self->m_host->LookChanged();
+            self->LookLaterText().Visibility(shown ? Visibility::Collapsed : Visibility::Visible);
+            if (shown) srup_app::Refresh(*self); // a dialog is not inside the window's own tree
+        });
     }
 
     // The options pane follows when the dialog closes (OpenSettings).

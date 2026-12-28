@@ -1,7 +1,10 @@
 #include "pch.h"
 #include "Looks.h"
+#include "CrashLog.h"
 
 #include <winrt/Windows.UI.ViewManagement.h>
+
+#include <array>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -49,6 +52,58 @@ namespace srup_app
             for (int32_t i = 0, n = Media::VisualTreeHelper::GetChildrenCount(in); i < n; ++i) DisabledAgain(Media::VisualTreeHelper::GetChild(in, i));
         }
 
+        // The seven shades in force, light3 first, the accent color itself in the middle.
+        using Seven = std::array<Color, 7>;
+        Seven SevenOf(bool ink, Accent accent)
+        {
+            if (accent == Accent::Windows)
+            {
+                using Windows::UI::ViewManagement::UIColorType;
+                Windows::UI::ViewManagement::UISettings const now;
+                return {now.GetColorValue(UIColorType::AccentLight3), now.GetColorValue(UIColorType::AccentLight2), now.GetColorValue(UIColorType::AccentLight1),
+                        now.GetColorValue(UIColorType::Accent), now.GetColorValue(UIColorType::AccentDark1), now.GetColorValue(UIColorType::AccentDark2),
+                        now.GetColorValue(UIColorType::AccentDark3)};
+            }
+            Shades const& s = kShades[static_cast<size_t>(accent)];
+            if (uint32_t const strong = ink ? s.strong : 0)
+                return {ColorOf(s.light2), ColorOf(strong), ColorOf(strong), ColorOf(strong), ColorOf(strong), ColorOf(s.dark1), ColorOf(s.dark2)};
+            return {ColorOf(s.light3), ColorOf(s.light2), ColorOf(s.light1), ColorOf(s.base), ColorOf(s.dark1), ColorOf(s.dark2), ColorOf(s.dark3)};
+        }
+
+        // With a window open. WinUI's accent brushes keep the color that they were first used with, so they get the new one here; all that is painted
+        // with them follows at once. (To exchange WinUI's whole dictionary instead fails now and then, E_POINTER, and leaves the window half changed.)
+        // The shade of each in the dark and in the light theme is as in WinUI's generic.xaml.
+        void Recolor(Seven const& shades)
+        {
+            struct Use
+            {
+                wchar_t const* key;
+                uint8_t dark, light;
+            };
+            enum : uint8_t { Light3, Light2, Light1, Base, Dark1, Dark2, Dark3 };
+            constexpr Use kUses[] = {{L"AccentFillColorDefaultBrush", Light2, Dark1},       {L"AccentFillColorSecondaryBrush", Light2, Dark1},
+                                     {L"AccentFillColorTertiaryBrush", Light2, Dark1},      {L"AccentFillColorSelectedTextBackgroundBrush", Base, Base},
+                                     {L"AccentTextFillColorPrimaryBrush", Light3, Dark2},   {L"AccentTextFillColorSecondaryBrush", Light3, Dark3},
+                                     {L"AccentTextFillColorTertiaryBrush", Light2, Dark1},  {L"AccentAAFillColorDefaultBrush", Light2, Dark1},
+                                     {L"AccentAAFillColorSecondaryBrush", Light3, Dark2},   {L"AccentAAFillColorTertiaryBrush", Light1, Base},
+                                     {L"SystemFillColorAttentionBrush", Light2, Base},      {L"TextControlElevationBorderFocusedBrush", Light2, Dark1}};
+            for (auto const& d : Application::Current().Resources().MergedDictionaries())
+            {
+                if (!d.try_as<Controls::XamlControlsResources>()) continue;
+                for (bool const dark : {true, false})
+                {
+                    auto const theme = d.ThemeDictionaries().Lookup(box_value(dark ? L"Default" : L"Light")).as<ResourceDictionary>();
+                    for (Use const& use : kUses)
+                    {
+                        Color const color = shades[dark ? use.dark : use.light];
+                        auto const brush = theme.Lookup(box_value(use.key));
+                        if (auto const one = brush.try_as<Media::SolidColorBrush>()) one.Color(color);
+                        else if (auto const line = brush.try_as<Media::LinearGradientBrush>()) line.GradientStops().GetAt(0).Color(color); // under a text field
+                    }
+                }
+            }
+        }
+
         constexpr wchar_t kMark[] = L"SrupLook"; // finds the dictionary again
 
         ResourceDictionary Colors(bool ink, Accent accent)
@@ -59,14 +114,10 @@ namespace srup_app
             {
                 Shades const& s = kShades[static_cast<size_t>(accent)];
                 uint32_t const strong = ink ? s.strong : 0;
-                auto const color = [&all](wchar_t const* key, uint32_t rgb) { all.Insert(box_value(key), box_value(ColorOf(rgb))); };
-                color(L"SystemAccentColor", strong ? strong : s.base);
-                color(L"SystemAccentColorLight1", strong ? strong : s.light1);
-                color(L"SystemAccentColorLight2", strong ? strong : s.light2);
-                color(L"SystemAccentColorLight3", strong ? s.light2 : s.light3);
-                color(L"SystemAccentColorDark1", strong ? strong : s.dark1);
-                color(L"SystemAccentColorDark2", strong ? s.dark1 : s.dark2);
-                color(L"SystemAccentColorDark3", strong ? s.dark2 : s.dark3);
+                constexpr wchar_t const* kKeys[] = {L"SystemAccentColorLight3", L"SystemAccentColorLight2", L"SystemAccentColorLight1", L"SystemAccentColor",
+                                                    L"SystemAccentColorDark1", L"SystemAccentColorDark2", L"SystemAccentColorDark3"};
+                Seven const seven = SevenOf(ink, accent);
+                for (size_t i = 0; i < seven.size(); ++i) all.Insert(box_value(kKeys[i]), box_value(seven[i]));
                 if (strong)
                 {
                     Brushes(dark, 0xFFFFFF,
@@ -113,17 +164,25 @@ namespace srup_app
         }
     }
 
-    void PutLook(Look look, Accent accent, bool live)
+    bool PutLook(Look look, Accent accent, bool live)
     {
         auto const merged = Application::Current().Resources().MergedDictionaries();
         uint32_t const before = merged.Size();
         bool const ink = look == Look::Ink, ours = ink || accent != Accent::Windows;
         bool const had = before && merged.GetAt(before - 1).HasKey(box_value(kMark));
-        if (ours) merged.Append(Colors(ink, accent));
-        // In this order: WinUI's new brushes find the new accent color. The dictionary from before goes last.
-        for (uint32_t i = 0; live && i < before; ++i)
-            if (merged.GetAt(i).try_as<Controls::XamlControlsResources>()) merged.SetAt(i, Controls::XamlControlsResources());
-        if (had) merged.RemoveAt(before - 1);
+        try
+        {
+            if (ours) merged.Append(Colors(ink, accent));
+            if (had) merged.RemoveAt(before - 1);
+            if (live) Recolor(SevenOf(ink, accent));
+            return true;
+        }
+        catch (hresult_error const& e)
+        {
+            while (merged.Size() > before) merged.RemoveAtEnd();
+            LogCrashNote("the colors stay as they are until the next start: " + ToUtf8(e.message()));
+            return false;
+        }
     }
 
     void Refresh(FrameworkElement const& element)

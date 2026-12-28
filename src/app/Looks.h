@@ -12,9 +12,9 @@
 
 namespace srup_app
 {
-    // Puts them into the application's resources, in place of the ones before. With a window open (`live`) also WinUI's own ones are made anew, for
-    // they keep the accent color that they were first used with; the window then takes all over with Refresh.
-    void PutLook(Look look, Accent accent, bool live = false);
+    // Puts them into the application's resources, in place of the ones before. With a window open (`live`) WinUI's own accent brushes get their color
+    // too; the window then takes over the rest with Refresh. False: WinUI refused, and nothing was changed.
+    bool PutLook(Look look, Accent accent, bool live = false);
 
     // The element and all in it look their colors up again.
     void Refresh(winrt::Microsoft::UI::Xaml::FrameworkElement const& element);

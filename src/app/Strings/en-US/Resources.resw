@@ -285,6 +285,7 @@
   <data name="ExplorerHeader.Text" xml:space="preserve"><value>Explorer</value></data>
   <data name="LookCombo.Header" xml:space="preserve"><value>Look</value></data>
   <data name="LookInk.Content" xml:space="preserve"><value>Ink</value></data>
+  <data name="LookLaterText.Text" xml:space="preserve"><value>The new colors will be there at the next start of SR Upscale.</value></data>
   <data name="LookNote.Text" xml:space="preserve"><value>Ink: black panels in the dark theme, white ones in the light theme, and a strong contrast for what is chosen.</value></data>
   <data name="LookStandard.Content" xml:space="preserve"><value>Standard</value></data>
   <data name="MsgCrashLogOff" xml:space="preserve"><value>The crash log is off: SR Upscale cannot write to {0} ({1}). Move SR Upscale to a folder you can write to, such as Documents.</value></data>

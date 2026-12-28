@@ -201,11 +201,12 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Another look or color was chosen in Settings > Theme, over this window.
-    void MainWindow::LookChanged()
+    bool MainWindow::LookChanged()
     {
-        PutLook(Ctx().settings.look, Ctx().settings.accent, true);
+        if (!PutLook(Ctx().settings.look, Ctx().settings.accent, true)) return false;
         srup_app::Refresh(RootGrid());
         ApplyTheme(Ctx().settings.theme); // the title bar
+        return true;
     }
 
     void MainWindow::ColorTitleBar()

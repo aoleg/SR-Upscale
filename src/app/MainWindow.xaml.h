@@ -245,7 +245,7 @@ namespace winrt::SRUpscale::implementation
         void RestorePlacement();
         void RememberPlacement();
         void ApplyTheme(srup_app::Theme theme);
-        void LookChanged() override; // ModelsHost
+        bool LookChanged() override; // ModelsHost
         void ColorTitleBar();
         bool m_titleBarColored = false;
         void LoadOptionsToUi();
