@@ -1846,6 +1846,8 @@ namespace winrt::SRUpscale::implementation
     // Before a run, what it will cost for the file shown: "16 tiles, about 6 s" (UI design 3.4); while its preview is under way, that.
     void MainWindow::UpdateRunEstimate()
     {
+        // (A frame after the last tile: the viewer uses the time from now on.)
+        if (std::exchange(m_wasUnderWay, PreviewUnderWay()) && !m_wasUnderWay) AskFrame();
         if (m_closing || m_running || m_videoRunning || !m_colorings.empty()) return; // the line shows their progress
         if (RedrawProgress() || UpdatePreviewProgress()) return;
         ClearProgress();

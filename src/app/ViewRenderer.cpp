@@ -471,7 +471,8 @@ namespace srup_app
     bool ViewRenderer::Spent()
     {
         // (HIWORD: what waits in the queue now. A click must not wait for the rest of the portion.)
-        if (m_portionFrom) return Now() - m_portionFrom >= m_portion || HIWORD(GetQueueStatus(QS_INPUT)) != 0;
+        // (Before the first move of a drag the pointer always has something waiting, and that very move is what it wants to see.)
+        if (m_portionFrom) return Now() - m_portionFrom >= m_portion * (m_hurry ? 5 : 1) || (!m_hurry && HIWORD(GetQueueStatus(QS_INPUT)) != 0);
         m_portionFrom = Now(); // each frame does at least one thing
         return false;
     }
@@ -1332,7 +1333,7 @@ namespace srup_app
     }
 
     // Before the first move of a drag: the textures of the tiles in view, or that move would wait for all of them.
-    bool ViewRenderer::PrepareTiles()
+    bool ViewRenderer::PrepareTiles(bool ahead)
     {
         std::vector<Piece> pieces;
         for (auto const& [key, tile] : m_tiles)
@@ -1347,6 +1348,8 @@ namespace srup_app
             Tile& tile = m_tiles.at(p.key);
             Asked(p);
             if (p.move.never || (tile.own && tile.shown && !p.move.was)) continue;
+            size_t const bytes = p.Count() * (4 + 4 + (p.move.was ? SliderPass::kPlainBytes : 0));
+            if (ahead && (m_cacheBytes + bytes > m_budget || !RoomOnCard(bytes))) return true;
             if (Spent()) return false;
             if (!Ready(p, tile, false)) return true; // (the first move will find out)
             if (p.move.was && !tile.plain) MakePlain({&p});
@@ -1664,6 +1667,7 @@ namespace srup_app
             m_prepare = m_onCard && !m_streamBefore && !m_moving && !PrepareTiles();
             m_more = m_more || m_prepare;
         }
+        else if (m_idle && m_onCard && !m_streamBefore && !m_moving && !m_more && m_late.empty()) m_more = !PrepareTiles(true);
         if (m_moving && m_stats.painted)
         {
             m_beside = m_stats.painted > 2 * m_stats.onCard;

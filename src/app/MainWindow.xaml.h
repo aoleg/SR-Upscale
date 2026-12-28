@@ -1347,6 +1347,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::ToolGesture m_gesture;
         srup_app::ViewTool m_tool = srup_app::ViewTool::Move, m_toolBefore = srup_app::ViewTool::Move; // before: the last one that was no eyedropper
         std::optional<srup_app::TouchLook> m_touchLook; // the panel as it is
+        bool m_wasUnderWay = false;                     // the preview (UpdateRunEstimate)
         srup_app::TouchBlock m_touchWhy{};
         bool m_imageFailed = false; // the photo shown could not be decoded, or is too large
         srup_app::ViewPoint m_pointerAt;

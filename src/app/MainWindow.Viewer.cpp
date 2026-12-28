@@ -169,13 +169,16 @@ namespace winrt::SRUpscale::implementation
         auto const begun = std::chrono::steady_clock::now();
         Frames().Took(FrameTimes::Kind::Wait, std::chrono::duration<double, std::milli>(begun - m_frameAsked).count());
         FrameTimes::Scope const drawing(Frames(), FrameTimes::Kind::Draw);
-        bool const moves = PhotoMoves();
+        bool moves = PhotoMoves();
         if (!moves) m_fineTimer.Rests(); // undone, or another photo came, with the pointer still down
+        // The first move of a drag: shown once the card has all it needs, for that is made in portions. (Not for ever: what is left the move makes itself.)
+        bool const waits = moves && m_renderer && !m_renderer->ReadyToMove() && m_moveWaits && begun - *m_moveWaits < std::chrono::milliseconds(400);
+        if (waits) moves = false;
         m_dragPace.Frame(moves, m_view.zoom);
         if (m_renderer) m_renderer->Moving(moves, m_dragPace.Down()); // (first: what ends a move, and what changes after it, are two things)
         DrawStroke(); // (what these ask to be drawn is drawn now: this frame is still the one to come)
         TellNewPaint();
-        ShowSliders();
+        if (!waits) ShowSliders();
         double const placed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
         TimeMove(MoveTime::Placed);
         Media::CompositionTarget::Rendering(m_renderingToken);
@@ -186,11 +189,13 @@ namespace winrt::SRUpscale::implementation
                            : m_afterOnly                 ? ViewRenderer::Sides::After
                            : Ctx().settings.afterOnLeft ? ViewRenderer::Sides::AfterBefore
                                                         : ViewRenderer::Sides::BeforeAfter;
-        m_renderer->Rest(m_slider.held);
+        m_renderer->Rest(m_slider.held || waits);
+        m_renderer->Idle(m_touchLook && m_touchLook->panel && m_touchLook->contents && !m_running && !PreviewUnderWay());
         if (!m_renderer->Render(m_view, m_divider ? m_divider->Position() * m_view.viewW : 0, shows)) RequestRender();
         else FrameAfter(m_renderer->Asks());
         if (m_renderer->Adjusts()) OrderAdjust(); // tiles that have come into view
-        if (!moves) LayParts(); // those that waited for the end of a move
+        if (waits) AskFrame();
+        else if (!moves) LayParts(); // those that waited for the end of a move
         auto const since = [now = std::chrono::steady_clock::now()](auto from) { return std::chrono::duration<double, std::milli>(now - from).count(); };
         // (Where the graphics card has painted, a move that waited did not wait for that: only the frame itself says whether fewer pixels would help.)
         auto const& s = m_renderer->LastStats();
@@ -212,8 +217,8 @@ namespace winrt::SRUpscale::implementation
         }, &took);
         double const card = 2 * s.onCard > s.painted ? s.cardMs : 0, frame = since(begun) + card;
         if (moves) m_dragPace.Took(2 * s.onCard > s.painted ? frame : since(m_moveWaits.value_or(begun)), frame, s.paintMs + card, s.lighter ? 4 : 1);
-        m_moveWaits.reset();
-        TimeMove(MoveTime::Shown);
+        if (!waits) m_moveWaits.reset();
+        if (!waits) TimeMove(MoveTime::Shown);
         if (std::exchange(m_previewAfterFrame, false)) StartPreviewTimer(std::chrono::milliseconds(1));
     }
 

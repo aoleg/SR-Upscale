@@ -313,6 +313,7 @@
     <ClCompile Include="SizeSlider.cpp" />
     <ClCompile Include="ContextMenu.cpp" />
     <ClCompile Include="ViewRenderer.cpp" />
+    <ClCompile Include="LargeBlocks.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SliderPass.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ViewMath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ImageDecode.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

@@ -115,6 +115,16 @@ namespace srup_app
         bool MostByProcessor() const { return m_beside; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
+        // Nothing else is to be done: the same is made ready ahead, as far as there is room, so that the first move of a drag waits for nothing.
+        void Idle(bool may) { m_idle = may; }
+        // A slider has moved, and no frame shows it yet: false while the card lacks pixels for that. The frames until then get them, a portion each, and show the
+        // picture as it was; all at once would hold the window up. (Rest: held until then, too.) Where the card does not do it there is nothing to wait for.
+        bool ReadyToMove()
+        {
+            if (m_moving || !m_onCard || m_streamBefore) return m_hurry = false, true;
+            if (!m_hurry) return m_hurry = m_prepare = true, false;
+            return !m_prepare && (m_hurry = false, true);
+        }
         // But for a slider's own moves, and a stroke on its way, the thread that draws paints nothing: threads beside it do. Until it is there a tile shows what it
         // had: the card's picture after a move, or the pixels before those of a finished tile. What is to look different, as after a step back, changes in one frame:
         // by the card at once where it can, else once all of it is there, and after a tenth of a second whatever is there by then: where a tile has nothing yet, a
@@ -139,7 +149,7 @@ namespace srup_app
         {
             if (held && !m_rest) DropLate(true);
             m_rest = held;
-            if (!held) m_prepare = false;
+            if (!held) m_prepare = m_hurry = false;
         }
         void Portion(double ms) { m_portion = ms; } // for tests
         void WaitForLate(bool on) { m_waits = on; } // also
@@ -319,7 +329,7 @@ namespace srup_app
         bool DrawOnCard(std::vector<Piece*> const& pieces);
         bool Ready(Piece const& piece, Tile& tile, bool whole, bool own = true); // its textures for that
         void MakePlain(std::vector<Piece*> const& pieces);
-        bool PrepareTiles(); // false: some are left
+        bool PrepareTiles(bool ahead = false); // false: some are left
         void Changed(Tile& tile, PixelRect const& here, bool later, bool same); // these pixels of it are to be made anew
         void DropPlain();
         void Free(Tile& tile, bool plain, bool own); // of what the card has for the next move
@@ -380,6 +390,8 @@ namespace srup_app
         bool m_beside = false, m_prepare = false;
         bool m_rest = false, m_more = false, m_soon = false;
         double m_portion = 5, m_portionFrom = 0; // ms
+        bool m_hurry = false;                    // a move waits for what is prepared
+        bool m_idle = false;
         bool m_waits = false, m_noThreads = false;
         uint64_t m_stamp = 0;
         std::function<LaterPaint()> m_paintNow;
