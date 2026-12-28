@@ -360,6 +360,7 @@ namespace winrt::SRUpscale::implementation
             // The signal that colors what its strokes and fills ask for (StrokePass), the one the job is to have and the one its picture has; "": none, they
             // are laid on as they are.
             std::string strokesId, strokesIn;
+            std::wstring things; // the file of the network that says what thing a stroke is on (Engine::FieldsRequest), "": none
             std::shared_ptr<srup_app::TouchedPicture const> touchPicture; // what `touched` made of the picture
             std::shared_ptr<srup_app::PhotoLight> light;                  // of `input`, for the touch-up
             std::wstring key;                          // JobKey() the job was made for
@@ -433,6 +434,9 @@ namespace winrt::SRUpscale::implementation
             std::vector<Version> kept;    // earlier ones of the picture shown, the oldest first (MainWindow.Versions.cpp)
             std::string plainKey;         // what the photo is like without strokes (Engine::PlainColors), for this signal, input and tones
             std::shared_ptr<srup_app::Engine::PlainColors> plain;
+            std::string unpaintedKey;     // and of one that is colored from black and white, its whole coloring without them (Engine::Unpainted):
+            srup_app::EngineImage unpaintedOf; // for this input
+            std::shared_ptr<srup_app::Engine::Unpainted> unpainted;
             srup_app::EngineImage source; // the file as the engine read it (hash, metadata)
             std::shared_ptr<std::vector<uint8_t> const> alpha; // and, in Auto, its transparency, when it has any (PhotoSource)
             std::shared_ptr<Healing> healing;
@@ -717,7 +721,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<Pass> PassesFor(uint64_t id, bool now = false);
         bool NeedsPass(uint64_t id);
         int32_t PassSteps(uint64_t id);
-        std::string ColorKey(uint64_t id, std::string const& adapter); // of ItemWork::chroma, parts, overlay and fields
+        std::string ColorKey(uint64_t id, std::string const& adapter, bool lines = true); // of ItemWork::chroma, parts, overlay and fields
         static int32_t PassCreativity(srup_app::UpscaleOptions const& o); // the Creativity a picture is made with
         srup_app::Engine::PendingFields FieldsToCome(uint64_t id, std::string const& key);
         void EnsurePasses(uint64_t id); // the picture shown: by themselves, before its tiles

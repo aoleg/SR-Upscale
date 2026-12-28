@@ -160,15 +160,9 @@ namespace srup_app
 
     // ---- the network -------------------------------------------------------------------------------------------
 
-    EngineError ObjectFinder::Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo)
+    EngineError ObjectFinder::Load(Where const& where)
     {
         EngineError e;
-        if (!photo || photo->levels.empty())
-        {
-            e.status = SRUP_E_INVALID_ARGUMENT;
-            e.message = "no photo";
-            return e;
-        }
         if (where.device < 0)
         {
             e.status = SRUP_E_NO_DEVICE;
@@ -187,6 +181,19 @@ namespace srup_app
             }
             m_where = where;
         }
+        return e;
+    }
+
+    EngineError ObjectFinder::Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo)
+    {
+        EngineError e;
+        if (!photo || photo->levels.empty())
+        {
+            e.status = SRUP_E_INVALID_ARGUMENT;
+            e.message = "no photo";
+            return e;
+        }
+        if (e = Load(where); !e.Ok()) return e;
         if (m_seen && m_photo.lock() == photo && m_seenBy == where.file)
         {
             // The upscaler may have given its memory back since. While it has not, the network alone is good enough for a click.
@@ -274,6 +281,57 @@ namespace srup_app
         if (sky) GrowJoined(out.data(), out.size(), m_light, m_sky.data());
         else GrowAreas(out.data(), out.size(), m_light);
         return e;
+    }
+
+    EngineError ObjectFinder::Whole(Where const& where, srup_image const& picture, std::shared_ptr<srup_selection_photo>& seen, std::vector<PiecePoints> const& points,
+                                    std::vector<PieceArea>& areas, StopAsked const& stop)
+    {
+        areas.clear();
+        std::lock_guard<std::mutex> guard(m_lock);
+        EngineError cancelled;
+        cancelled.status = SRUP_CANCELLED;
+        if (Stopped(stop)) return cancelled;
+        bool const stays = m_model != nullptr;
+        auto const look = [&]() -> EngineError {
+            EngineError e = Load(where);
+            if (!e.Ok()) return e;
+            if (!seen)
+            {
+                srup_selection_photo* made = nullptr;
+                e = CaptureError(m_api, m_api.srup_selection_prepare(m_model, m_api.srup_image_rgb8(&picture), m_api.srup_image_width(&picture), m_api.srup_image_height(&picture), 0, 1, &made));
+                if (!e.Ok()) return e;
+                seen = {made, m_api.srup_selection_photo_destroy};
+            }
+            constexpr size_t kArea = size_t(kFillSide) * kFillSide;
+            std::vector<float> maps(SRUP_SELECTION_AREAS * kArea);
+            float const* const largest = maps.data() + (SRUP_SELECTION_AREAS - 1) * kArea;
+            for (PiecePoints const& of : points)
+            {
+                PieceArea votes(kArea);
+                for (auto const& at : of)
+                {
+                    if (Stopped(stop)) return cancelled;
+                    srup_selection found{};
+                    m_api.srup_selection_init(&found);
+                    e = CaptureError(m_api, m_api.srup_selection_click(m_model, seen.get(), at[0], at[1], &found, maps.data(), maps.size()));
+                    if (!e.Ok()) return e;
+                    for (size_t i = 0; i < kArea; ++i) votes[i] += largest[i] > 0 ? 1.0f / of.size() : 0.0f;
+                }
+                areas.push_back(std::move(votes));
+            }
+            return e;
+        };
+        try
+        {
+            EngineError const e = look();
+            if (!stays || e.status == SRUP_E_DEVICE_OUT_OF_MEMORY) Free();
+            return e;
+        }
+        catch (...)
+        {
+            if (!stays) Free();
+            throw;
+        }
     }
 
     void ObjectFinder::Free()

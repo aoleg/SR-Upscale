@@ -354,6 +354,7 @@ namespace winrt::SRUpscale::implementation
         w.strength = StrengthInside(w.touch, o);
         Adapters::Entry const* const signal = StrokeSignal(w.touch);
         w.strokesId = signal ? signal->info.id : "";
+        w.things = SelectionModelFile();
         w.options.recolorStrength = o.recolorStrength; // not of the job's settings, but in its key
         w.key = w.base + TouchPart(id, o);
     }
@@ -399,8 +400,10 @@ namespace winrt::SRUpscale::implementation
             w.second = nullptr;
             w.secondFailed = false;
             auto const passes = PassesFor(id); // a signal sees the photo after the sliders for the tones: those for other positions stop
+            Adapters::Entry const* const lines = LinesBy(id);
+            std::string const unpainted = lines ? ColorKey(id, lines->info.id, false) : std::string(); // the one with the strokes needs it
             StopColoring([&](ColorRun const& c) {
-                return c.item == id && (!c.pass || std::none_of(passes.begin(), passes.end(), [&](Pass const& p) { return p.key == c.key; }));
+                return c.item == id && !(c.pass && c.key == unpainted) && (!c.pass || std::none_of(passes.begin(), passes.end(), [&](Pass const& p) { return p.key == c.key; }));
             });
             heal = w.job && JobWaits(w) && InputsReady(id, w);
         }

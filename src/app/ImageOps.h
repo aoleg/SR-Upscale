@@ -8,6 +8,7 @@
 
 #include <srup.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -86,6 +87,8 @@ namespace srup_app
         // is laid on the photo. Else nullptr. And whose pass it was; "": the adapter's own, for nothing of them can be seen.
         std::shared_ptr<PaintedStrokes const> strokes;
         std::string strokesBy;
+        // How long that took, for the log: without the strokes, with them, finding the things, the mask, drawing, laying together. Milliseconds.
+        std::array<float, 6> strokesTook{};
     };
     // Recover tones: burnt-out highlights and blocked shadows, before the colours.
     struct ToneStep

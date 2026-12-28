@@ -608,6 +608,7 @@ namespace winrt::SRUpscale::implementation
                 w.overlayPending = false;
                 w.fields.clear();
                 w.plain = nullptr;
+                w.unpainted = nullptr, w.unpaintedOf = nullptr;
                 w.passDeclined.clear();
                 StopColoring([id](ColorRun const& c) { return c.pass && c.item == id; });
             }

@@ -247,7 +247,7 @@ namespace winrt::SRUpscale::implementation
 
     // With Recover tones on, a colorizer or a restoration adapter is shown the photo healed: what it gives is another then. And another
     // after the touch-up's sliders for the tones; what follows the pass it does not see.
-    std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter)
+    std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter, bool lines)
     {
         Adapters::Entry const* const tone = m_work.count(id) ? TonePass(id) : ToneAdapter(); // (without work it is shown from its saved file)
         std::string key = tone ? adapter + "@" + tone->info.id : adapter;
@@ -258,8 +258,12 @@ namespace winrt::SRUpscale::implementation
         if (!painter || !painter->Paints() || it == m_work.end()) return key;
         UpscaleOptions const& o = it->second.job ? it->second.options : Ctx().settings.options;
         if (o.colorInput != ColorInput::Auto) key += std::string("|") + ColorInputKey(o.colorInput);
-        if (LinesBy(id) == painter) // with the strokes on it, it is another photo
+        if (lines && LinesBy(id) == painter) // with the strokes on it, it is another photo; and whether there is a network that finds the things under them
+        {
+            std::wstring const things = it->second.job ? it->second.things : SelectionModelFile();
             key += "|lines " + std::to_string((it->second.job ? it->second.touch : TouchOf(id))->wishes);
+            if (!things.empty()) key += "|by " + ToUtf8(FileNameOf(things));
+        }
         if (RedrawsPhoto(painter->info)) // drawn as freely as Creativity says, of the photo healed as far as the sliders say
             key += "|" + std::to_string(PassCreativity(o)) + (tone ? "|" + std::to_string(o.toneHighlights) + "," + std::to_string(o.toneShadows) : std::string());
         return key;
@@ -611,6 +615,14 @@ namespace winrt::SRUpscale::implementation
                 request.light = w.light;
                 request.place = PlaceOf(Ctx().engine, SourceOf(Ctx().engine, w.source, w.input, w.options, w.measures, nullptr));
                 request.lines = true;
+                // The coloring without them: from the pass that the photo was shown with, or made with the first stroke, and kept for all.
+                std::string const before = ColorKey(id, pass.adapter->info.id, false);
+                if (!w.unpainted || w.unpaintedKey != before || w.unpaintedOf != w.input)
+                    w.unpainted = std::make_shared<Engine::Unpainted>(), w.unpaintedKey = before, w.unpaintedOf = w.input;
+                request.unpainted = w.unpainted;
+                request.before = FieldsToCome(id, before);
+                request.finder = m_objects;
+                request.things = w.job ? w.things : SelectionModelFile();
             }
             if (pass.adapter->info.kind == SRUP_ADAPTER_STROKES)
             {
@@ -658,6 +670,9 @@ namespace winrt::SRUpscale::implementation
                 it->second.fields.insert_or_assign(run->key, fields);
                 LimitPasses(it->second, fields);
                 TouchNote("passes kept: " + std::to_string(it->second.fields.size()));
+                if (auto const& t = fields->strokesTook; !fields->strokesBy.empty())
+                    TouchNote("with strokes, ms: photo without them " + std::to_string(int(t[0])) + ", with them " + std::to_string(int(t[1])) + ", things " + std::to_string(int(t[2])) + ", mask " +
+                              std::to_string(int(t[3])) + ", drawing " + std::to_string(int(t[4])) + ", laid together " + std::to_string(int(t[5])));
                 if (fields->info.kind == SRUP_ADAPTER_GUIDED || fields->info.kind == SRUP_ADAPTER_PAINT) // for the viewer, until its tiles are there
                 {
                     auto colors = std::make_shared<ChromaPlanes>();

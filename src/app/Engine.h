@@ -12,6 +12,7 @@
 #include "EngineApi.h"
 #include "ImageOps.h"
 #include "Sizes.h"
+#include "TouchMerge.h"
 #include "TouchPicture.h"
 
 #include <atomic>
@@ -30,6 +31,8 @@
 
 namespace srup_app
 {
+    class ObjectFinder;
+
     // A decoded source image (srup_image_load or srup_image_from_pixels); immutable, usable from any thread.
     using EngineImage = std::shared_ptr<srup_image const>;
     EngineImage LoadEngineImage(EngineApi const& api, std::wstring const& path, EngineError& error);
@@ -242,6 +245,15 @@ namespace srup_app
             int32_t known = 0;
         };
         using PendingFields = std::shared_future<Fields>;
+        // The same for a photo colored from black and white (FieldsRequest::lines): all that a pass without strokes gives, the drawing too. Of what is made
+        // with the strokes only the painted thing is taken over into it (TouchMerge.h). And what the selection network has seen of the photo, by which
+        // file. Of the engine thread.
+        struct Unpainted
+        {
+            Fields fields;
+            std::shared_ptr<srup_selection_photo> seen;
+            std::wstring seenBy;
+        };
         struct FieldsRequest
         {
             EngineImage picture;
@@ -267,6 +279,10 @@ namespace srup_app
             // For SRUP_ADAPTER_PAINT with a photo that it colors from black and white: the strokes and fills of `touch` lie on that photo, at `place`, when
             // the model colors it, and the answer is all of its colors (srup_engine_paint_strokes).
             bool lines = false;
+            PendingFields before;                  // then: the pass without them, when it has been made or is under way,
+            std::shared_ptr<Unpainted> unpainted;  // where it is kept,
+            std::shared_ptr<ObjectFinder> finder;  // and who says what thing a stroke is on, with the network
+            std::wstring things;                   // in this file; "": there is none
             std::function<void(int32_t done, int32_t total)> step;
             std::function<std::string()> sha256; // the adapter file's, on one of those threads
         };
@@ -349,10 +365,11 @@ namespace srup_app
                              std::function<void(EngineError const&, std::shared_ptr<ChromaPlanes const>)> done);
         EngineError UseAdapterOnWorker(std::wstring const& adapter, std::wstring const& officialVae, srup_cancel* token);
         EngineError PassOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float>& seen, std::vector<float>& made,
-                                 AdapterFields& fields);
+                                 AdapterFields& fields, std::vector<float> const* strokes = nullptr);
         EngineError StrokesOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float> const& rgb, int32_t w, int32_t h, AdapterFields& fields);
         EngineError LinesOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
-        EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
+        EngineError ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop);
+        EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, AdapterFields const* before = nullptr);
         EngineError FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made, AdapterFields& fields) const;
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,
                                      std::shared_ptr<ChromaPlanes>& chroma);

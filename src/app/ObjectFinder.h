@@ -14,6 +14,7 @@
 #include "EngineApi.h"
 #include "FillGrow.h"
 #include "ImageDecode.h" // ImagePyramid
+#include "TouchMerge.h"  // PieceArea
 #include "TouchUp.h"     // FillMap
 
 namespace srup_app
@@ -51,12 +52,18 @@ namespace srup_app
         EngineError Look(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
         // x, y: 0..1 of the photo.
         EngineError Find(Where const& where, std::shared_ptr<ImagePyramid const> const& photo, float x, float y, FoundAreas& out);
+        // For each group of points on a black-and-white picture: which part of them has each cell in the largest area that the network gives, the whole
+        // thing (TouchMerge.h). `seen`: what it has seen of that picture, empty at first; what it has seen of the photo of Look stays. When it was not on
+        // the card before, it goes again. Told to stop: SRUP_CANCELLED.
+        EngineError Whole(Where const& where, srup_image const& picture, std::shared_ptr<srup_selection_photo>& seen, std::vector<PiecePoints> const& points, std::vector<PieceArea>& areas,
+                          StopAsked const& stop);
         void Release();
         // Frees it and runs `fn` (the release of the devices), with no click able to load it again meanwhile. `used`: the devices on which it
         // was since the last time.
         void ReleaseAround(std::function<void(std::vector<int32_t> const& used)> const& fn);
 
     private:
+        EngineError Load(Where const& where);
         EngineError Ready(Where const& where, std::shared_ptr<ImagePyramid const> const& photo);
         void Free();
         std::vector<float> SkyOf(Where const& where, RgbPhoto photo); // empty: without the sky model
