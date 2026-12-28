@@ -91,9 +91,20 @@ namespace srup_app
 
     TouchDrawn NewPaint(std::vector<TouchActionPtr> const& had, std::vector<TouchActionPtr> const& now, TouchPlace const& place, StopAsked const& stop)
     {
-        std::vector<TouchActionPtr> const a = Paint(StrokesOnGrey(had, place.photo, stop)), b = Paint(StrokesOnGrey(now, place.photo, stop));
+        // By what was painted: that an earlier stroke goes with a new one, or comes back without it, makes none of the others new.
+        auto const all = [](std::vector<TouchActionPtr> const& of) {
+            std::vector<TouchActionPtr> paint = Paint(of);
+            for (TouchActionPtr& a : paint) a = WholeOnGrey(a);
+            return paint;
+        };
+        std::vector<TouchActionPtr> const a = all(had), b = all(now);
         auto const first = std::mismatch(b.begin(), b.end(), a.begin(), a.end(), Same).first;
-        return first == b.end() ? TouchDrawn() : DrawnOnly({first, b.end()}, place, stop);
+        if (first == b.end()) return {};
+        std::vector<TouchActionPtr> const lie = Paint(StrokesOnGrey(now, place.photo, stop)); // those of b that stay, in their order
+        auto from = lie.begin();
+        for (auto i = b.begin(); i != first && from != lie.end(); ++i)
+            if (Same(*i, *from)) ++from;
+        return from == lie.end() ? TouchDrawn() : DrawnOnly({from, lie.end()}, place, stop);
     }
 
     std::vector<float> PaintedColors(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)

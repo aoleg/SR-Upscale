@@ -136,6 +136,7 @@ namespace winrt::SRUpscale::implementation
                 if (!self || self->m_measuredOf.lock() != image) return;
                 self->m_measuredShown = measured;
                 self->UpdateTouchUi(); // and "Treat as"
+                self->DrawLayers();    // (LinesOn)
             });
         }(get_weak(), DispatcherQueue(), m_image);
         return std::nullopt;

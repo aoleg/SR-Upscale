@@ -492,6 +492,7 @@ namespace winrt::SRUpscale::implementation
         // Not for a photo that is colored from black and white: its strokes lie on the black-and-white photo when that is colored, and there is no other
         // coloring. By whose pass, or nullptr: the photo is another one, or has no strokes.
         srup_app::Adapters::Entry const* LinesBy(uint64_t id);
+        bool LinesOn(uint64_t id);
         bool ColoredFromGrey(ItemWork& w, srup_adapter_info const& painter);
         bool StrokesAs(srup_app::RecordSettings const& r) const; // whether the strokes of this record would be colored by the same signal now
         srup_app::Adapters::Entry const* StrokesBy(srup_app::RecordSettings const& r) const; // by which

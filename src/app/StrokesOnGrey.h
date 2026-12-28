@@ -15,4 +15,6 @@ namespace srup_app
     // `actions` without those that go, every color at Strength 100; all others stay as they are. For any thread. What has been measured is kept for the next call:
     // one more stroke is one more to be drawn. Told to stop: `actions`.
     std::vector<TouchActionPtr> StrokesOnGrey(std::vector<TouchActionPtr> const& actions, PixelSize photo, StopAsked const& stop = {});
+    // One as it is among them: a color at Strength 100.
+    TouchActionPtr WholeOnGrey(TouchActionPtr const& a);
 }

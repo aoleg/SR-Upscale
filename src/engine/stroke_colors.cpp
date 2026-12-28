@@ -1026,21 +1026,32 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
                     for (const size_t s : p.with)
                         if (same(s, j)) f.each([&](size_t i) { tone[j][i] += share[s][i]; });
                 }
-            std::vector<Plane> open(count);  // where a later one of them of another strength lies on it, that one's counts alone
-            for (size_t x = 0; p.uneven && x < p.with.size(); ++x)
-                for (size_t y = x + 1; y < p.with.size(); ++y) {
-                    const size_t j = p.with[x], s = p.with[y];
-                    const StrokeWish &low = wishes_[shown_[j].wish], &on_it = wishes_[shown_[s].wish];
-                    if (std::fabs(low.strength - on_it.strength) < 0.02f) continue;
-                    if (open[j].empty()) open[j] = Plane(n, 1.0f);
-                    const float* const laid = on_it.painted ? on_it.painted : on_it.shape;
-                    f.each([&](size_t i) { open[j][i] *= 1 - unit(laid[i]); });
-                }
-            const auto part_of = [&](size_t j, size_t i) {
-                if (!p.uneven) return area[j][i] * share[j][i];
-                const float t = (least[i] + 2) / (way[j][i] + 2), t2 = t * t, part = p.shades ? t2 * t2 * t2 * tone[j][i] : t2 * t2 * t2;
-                return open[j].empty() ? part : part * open[j][i];
+            const auto by_way = [&](size_t j, size_t i) {
+                const float t = (least[i] + 2) / (way[j][i] + 2), t2 = t * t;
+                return p.shades ? t2 * t2 * t2 * tone[j][i] : t2 * t2 * t2;
             };
+            // Where a later one of another strength lies on them, that one's counts, as far as it covers them and may lie there itself.
+            const auto differ = [&](size_t j, size_t s) { return std::fabs(wishes_[shown_[j].wish].strength - wishes_[shown_[s].wish].strength) >= 0.02f; };
+            std::vector<Plane> laid(count);
+            if (p.uneven && std::any_of(p.with.begin(), p.with.end(), [&](size_t s) { return differ(p.with[0], s); })) {
+                Plane sum(n, 0.0f);
+                for (const size_t j : p.with) {
+                    laid[j] = f.make([&](size_t i) { return by_way(j, i); });
+                    f.each([&](size_t i) { sum[i] += laid[j][i]; });
+                }
+                for (const size_t j : p.with) f.each([&](size_t i) { laid[j][i] = sum[i] > 1e-20f ? laid[j][i] / sum[i] : 0.0f; });
+                for (size_t y = 1; y < p.with.size(); ++y) {
+                    const size_t s = p.with[y];
+                    if (std::none_of(p.with.begin(), p.with.begin() + static_cast<std::ptrdiff_t>(y), [&](size_t j) { return differ(j, s); })) continue;
+                    const StrokeWish& on_it = wishes_[shown_[s].wish];
+                    const float* const paint = on_it.painted ? on_it.painted : on_it.shape;
+                    const auto covers = [&](size_t i) { return unit(paint[i]) * (cut[s].empty() ? 1.0f : cut[s][i]); };
+                    for (size_t x = 0; x < y; ++x)
+                        if (differ(p.with[x], s)) f.each([&](size_t i) { laid[p.with[x]][i] *= 1 - covers(i); });
+                    f.each([&](size_t i) { laid[s][i] += (1 - laid[s][i]) * covers(i); });
+                }
+            }
+            const auto part_of = [&](size_t j, size_t i) { return !p.uneven ? area[j][i] * share[j][i] : laid[j].empty() ? by_way(j, i) : laid[j][i]; };
             if (p.uneven) {
                 f.each([&](size_t i) {
                     all[i] = 0;
@@ -1085,6 +1096,15 @@ void StrokeColors::apply(const float* plain, const float* made, const float* oth
             }
         }
     }
+
+    // In an area of its own color a stroke of another strength covers its place only: the rest is as it was filled.
+    for (const size_t k : strokes)
+        for (size_t j = 0; j < k; ++j) {
+            const StrokeWish &p = wishes_[shown_[j].wish], &q = wishes_[shown_[k].wish];
+            if (shown_[j].area.empty() || std::hypot(p.a - q.a, p.b - q.b) >= 3 || std::fabs(p.strength - q.strength) < 0.02f) continue;
+            const float* const paint = q.painted ? q.painted : q.shape;
+            f.each([&](size_t i) { weight[k][i] = std::min(weight[k][i], std::max(unit(paint[i]), 1 - weight[j][i])); });
+        }
 
     // Of an area the answer says nothing where a later stroke's thing lies in it: it has that one's color there.
     std::vector<Plane> hidden(count);

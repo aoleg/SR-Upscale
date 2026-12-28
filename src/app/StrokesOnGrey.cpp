@@ -122,7 +122,9 @@ namespace srup_app
                 std::lock_guard<std::mutex> guard(m_lock);
                 m_covers.push_front(made);
                 m_bytes += made->Bytes();
-                while (m_bytes > kMostBytes && m_covers.size() > 1) m_bytes -= m_covers.back()->Bytes(), m_covers.pop_back();
+                // Not those that are in use: of very many strokes the one needed next would always be the one that has just gone.
+                for (auto i = m_covers.end(); m_bytes > kMostBytes && i != m_covers.begin();)
+                    if (--i; i->use_count() == 1) m_bytes -= (*i)->Bytes(), i = m_covers.erase(i);
                 return made;
             }
             bool Find(std::vector<TouchActionPtr> const& actions, PixelSize photo, std::vector<TouchActionPtr>& out)
@@ -179,6 +181,14 @@ namespace srup_app
         }
     }
 
+    TouchActionPtr WholeOnGrey(TouchActionPtr const& a)
+    {
+        if (!HasColor(a->tool) || a->strength == 100) return a;
+        TouchAction whole = *a;
+        whole.strength = 100;
+        return MakeAction(std::move(whole));
+    }
+
     std::vector<TouchActionPtr> StrokesOnGrey(std::vector<TouchActionPtr> const& actions, PixelSize photo, StopAsked const& stop)
     {
         static Kept kept;
@@ -201,14 +211,7 @@ namespace srup_app
         for (size_t k = 0; k < actions.size(); ++k)
         {
             if (goes[k] || (HasColor(actions[k]->tool) && !lies(actions[k]))) continue;
-            TouchActionPtr a = actions[k];
-            if (HasColor(a->tool) && a->strength != 100)
-            {
-                TouchAction whole = *a;
-                whole.strength = 100;
-                a = MakeAction(std::move(whole));
-            }
-            out.push_back(std::move(a));
+            out.push_back(WholeOnGrey(actions[k]));
         }
         kept.Add({photo, actions, out});
         return out;

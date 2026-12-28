@@ -334,7 +334,7 @@ namespace winrt::SRUpscale::implementation
         if (!m_image || m_imageId != m_current || !StepsHere() || !m_layersWorker) return; // TouchShow has nothing then
         TouchStatePtr const touch = ShownTouch();
         uint64_t const local = touch ? touch->key.local : 0, strokes = m_touchShow.LastStroke();
-        bool const grey = LinesBy(m_current) != nullptr;
+        bool const grey = LinesOn(m_current);
         bool const asked = StrokeSignal(touch) && !grey; // else they are shown as drawn, until the photo's colors have them
         Engine::Fields const answer = asked ? StrokeAnswer(m_current, touch) : nullptr;
         std::vector<TouchPaint> const inside = m_touchShow.Inside();
@@ -456,7 +456,7 @@ namespace winrt::SRUpscale::implementation
     MainWindow::LayersWish MainWindow::LayersFor(uint64_t id, TouchStatePtr const& touch, Engine::Fields const& answer)
     {
         if (!touch || !touch->key.local || m_layersAsked.item != id || m_layersAsked.local != touch->key.local || !m_layersAsked.wanted) return {};
-        if (m_layersAsked.answer != answer || m_layersAsked.asked != (answer != nullptr) || m_layersAsked.grey != (LinesBy(id) != nullptr)) return {};
+        if (m_layersAsked.answer != answer || m_layersAsked.asked != (answer != nullptr) || m_layersAsked.grey != LinesOn(id)) return {};
         auto const wanted = m_layersAsked.wanted;
         ++*wanted;
         return {m_layersAsked.drawn, std::shared_ptr<void const>(wanted.get(), [wanted](void const*) { --*wanted; })};

@@ -147,7 +147,7 @@ namespace srup_app
         if (made->tool == TouchTool::Fill && !now.actions.empty())
             if (TouchAction const& last = *now.actions.back(); last.tool == TouchTool::Fill && last.a == made->a && last.b == made->b)
             {
-                if (last.strength == 100 && made->strength == 100 && *last.map == *made->map) return {};
+                if (last.strength == made->strength && *last.map == *made->map) return {}; // (nothing adds up)
                 if (last.area != made->area && Covers(last, made->points->front(), photo)) next.actions.pop_back();
             }
         next.actions.push_back(made);

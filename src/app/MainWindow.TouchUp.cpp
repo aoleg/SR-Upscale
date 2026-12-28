@@ -269,6 +269,15 @@ namespace winrt::SRUpscale::implementation
         return touch && touch->wishes && ColoredFromGrey(w, painter->info) ? painter : nullptr;
     }
 
+    // The same without a job, as for a photo that is shown from its file: by the look that is chosen, which the panel goes by as well.
+    bool MainWindow::LinesOn(uint64_t id)
+    {
+        if (LinesBy(id)) return true;
+        if (id != m_current || m_work.count(id)) return false;
+        TouchStatePtr const touch = TouchOf(id);
+        return touch && touch->wishes && LinesShown().value_or(nullptr);
+    }
+
     // (Of a photo that is drawn anew the record does not say whether it was colored from black and white: either will do.)
     Adapters::Entry const* MainWindow::StrokesBy(RecordSettings const& r) const
     {
