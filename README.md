@@ -15,37 +15,13 @@ This is a native Windows, pure C++ AI upscale tool. No Python dependencies, no c
 
 ## What's new
 
-**Touch-up.** The model guesses, and sometimes it guesses wrong. Now you can argue. Draw a stroke on the coat, and the model makes the coat that color, sleeves and all; or click the coat with Fill. What you didn't paint stays as it was. Dodge and burn by hand, and there are sliders for the whole photo. It all goes on the photo before the upscale, so the upscale draws on what you meant. More [below](#touch-up).
+**The colorizer.** Black-and-white in, color out, minus the coloring book. The model looks at the whole photo once and decides on the colors; the upscale then draws the detail and puts the colors (mostly) inside the lines. Three looks so far: Modern colors, Vintage colors, and Slide film colors, learned from real Kodachrome slides. The colors are guesses. Good ones, but guesses. How it works, where the small colorizers fail, and a lot of pictures: [COLORIZE.md](COLORIZE.md).
 
-**New signals.** Modern colors, Vintage colors, Slide film colors and Blurry prints have all been trained again, because the old ones had never seen a stroke. Show them a red line on a brown coat, and you got a brown coat with a red line. Now it means: make this red. Without strokes, they work as before, except that Slide film colors no longer dresses everybody in orange and pink, and Blurry prints draws faces a little softer.
+![The colorizer, in the Ink look with red: three women and a table full of records, colorized on the left, the black-and-white photo from the Library of Congress on the right](img/colorizer.jpg)
 
-**Small face fix.** The back row of a group photo no longer turns into potatoes. Faces too small for the model are found, drawn again larger, and laid back. On by default, for photos. More in [RESTORE.md](RESTORE.md#small-faces).
+**The editor.** The model guesses, and sometimes it guesses wrong. Now you can argue. Draw a stroke on the car, and the model makes the car that color, fenders and all; or click the car with Fill. What you didn't paint stays as it was. Dodge and burn by hand, and there are sliders for the whole photo. It all goes on the photo before the upscale, so the upscale draws on what you meant. The button is called Touch-up, and what's in there is [below](#touch-up). Burnt-out whites, faded slides, blurred prints and faces the size of a pea are another story: [RESTORE.md](RESTORE.md).
 
-**A faster window.** Sliders move the picture while you move them. All that work went off the thread that draws, and most of it to the graphics card.
-
-**Themes.** Settings > Theme: a look with black or white panels, and a color of your choice. From an idea by [speedyrulz](https://github.com/speedyrulz).
-
-**Blurry prints.** For scans where the paper is sharp and the photo isn't: small, grainy, scratched prints. The model draws such a photo anew, in color, and leaves the grain, the dust and the scratches behind. Letters and badges mostly stay letters and badges. The faces look natural, but they are drawn from very little, so a likeness is a guess. Look before you keep the result.
-
-**Black and white.** Not every photo wants colors. This makes a clean black-and-white photo with full tones from anything: faded, too dark, too light, tinted, or in color. *Film grain* puts the photo's own grain back, minus the dust.
-
-**Slide film colors.** A third look, learned from real Kodachrome slides: deep blue skies, warm brick, strong reds.
-
-**Resize back to original size.** The model's detail and clean-up without a larger file. By [speedyrulz](https://github.com/speedyrulz), who also made the [ComfyUI nodes](#comfyui-nodes).
-
-**Colorizing, tone recovery and color restoration are out of preview.** In 0.4.0, they ran on LoRAs, about 300 MB each. Now they run on *signals*: 1.8 MB files that change the settings of the 4B model instead of running extra weights beside it. They come with the program, so there is nothing to download. It's faster, too: a 5200 × 3590 result takes 11 seconds instead of 19 on an RTX 5090, from loading the model to saving the file. They need the full 4B model (INT8 or BF16, not Flash), and they work on stills, not on videos. Some photos will still come out wrong, so look before you keep the result.
-
-**Colorizing.** Black-and-white in, color out, minus the coloring book. The model looks at the whole photo once and decides on the colors; the upscale then draws the detail and puts the colors (mostly) inside the lines. Three looks so far: Modern colors, Vintage colors and Slide film colors. The colors are guesses. Good ones, but guesses. How it works, where the small colorizers fail, and a lot of pictures: [COLORIZE.md](COLORIZE.md).
-
-**Recover tones.** For burnt-out whites, blocked shadows, and slides so dark you can barely tell what's on them. No slider can bring back what isn't in the file, so the model takes a guess at how light the lost parts should be, and the upscale draws texture there. It usually looks right. Whether it was ever there, nobody knows. More in [RESTORE.md](RESTORE.md#recovering-tones).
-
-**Restore colors.** For color prints gone red and slides gone yellow. The signals that color black-and-white photos do this, too: the model peeks at the colors that are left, then paints the photo anew. It fills the gaps, and it makes things up. Not a miracle: a slide that is yellow all through loses the yellow, but its snow stays beige. More in [RESTORE.md](RESTORE.md#restoring-colors).
-
-**Skin tones.** Colorized faces tend to come out too orange. A small neural network finds the skin, and only the skin is toned down.
-
-**Tiles that fit the picture.** Tiles can be long or tall now, so a picture needs fewer of them, and they need less overlap. Most upscales with the 4B model are +30 to +45 % faster than in 0.4.0. The numbers are [below](#timings-and-optimizations), the idea is in [COLORIZE.md](COLORIZE.md#and-the-tiles).
-
-**16x.** For when 4x is not enough.
+![The editor, in the Standard look with teal: on the left, a black-and-white photo from the Library of Congress with a dark green stroke on the front half of a 1930s car; on the right, the other half of the car, in that color](img/editor.jpg)
 
 ## Supported models
 
@@ -141,7 +117,7 @@ Tip: upscaled pictures embed the upscaling parameters, in all three output forma
 - Color fix, Fidelity, Auto contrast, Recolor strength, Skin tones, Sharpen and Film grain are applied after the model, in that order, so changing them shows without a new upscale (Recolor strength: with one exception, see [Advanced](#advanced)). A result's parameter record keeps them all, together with the signals or styles that were used, and opening the result again restores them.
 - **Resize before:** shrinks or enlarges the source before the upscale. Mode: by width, height, width and height, longest side or shortest side. Fit (width and height only): proportional, stretch or crop. When: always, only if larger, only if smaller. The line under it shows the resulting sizes.
 - **Resize before > Auto (training buckets):** makes each picture fit a bucket of a LoRA trainer, for training sets. See [TRAIN.md](TRAIN.md).
-- **Resize back to original size:** off by default. The finished upscale is saved and copied at the original's pixel dimensions (Lanczos): the model's detail and clean-up without a larger file. The viewer still shows the full upscale; once that has left memory, it shows the smaller saved file, enlarged. If Resize before crops the picture, the result gets the size of the part kept. Not with Auto (training buckets), and not for videos.
+- **Resize back to original size:** off by default. The finished upscale is saved and copied at the original's pixel dimensions (Lanczos): the model's detail and clean-up without a larger file. The viewer still shows the full upscale; once that has left memory, it shows the smaller saved file, enlarged. If Resize before crops the picture, the result gets the size of the part kept. Not with Auto (training buckets), and not for videos. By [speedyrulz](https://github.com/speedyrulz).
 - **Files in parallel:** 1 to 8, default 2. How many files are in flight in a batch: decoded ahead and written behind while the GPU works on one. The GPU still upscales one file at a time; 2 keeps it busy, more rarely helps.
 - **Save automatically:** on by default. Off, nothing is written until you use Save as (Ctrl+S).
 - **The viewer:** click toggles between Fit and 100 %, drag pans, the wheel zooms up to 400 %. Drag the divider to compare before and after; hold B to see the whole "before". Click **Before** or **After** to swap the sides, so that the result is on the left; the program remembers it. Right-click to see the upscaled side alone, without the divider and the labels; another right-click brings both back. While a tool of Touch-up is chosen, a click draws; hold Space or use the middle button to move the photo.
@@ -235,7 +211,7 @@ Every result stores the settings it was made with, whatever the format, so openi
 - **Look:** Standard, the default, is plain Windows 11. *Ink* has black panels in the dark theme and white ones in the light theme, with a strong contrast for whatever is chosen.
 - **Color:** the color of the main button, the sliders and the switches. *Windows* (the default) takes the accent color you have set in Windows. Or Red, Blue, Teal, or Gray, which is the one for judging the colors of a photo.
 
-Both change at once. Dark or light is up to the three buttons at the top right of the window.
+Both change at once. Dark or light is up to the three buttons at the top right of the window. From an idea by [speedyrulz](https://github.com/speedyrulz).
 
 ### Advanced
 
@@ -331,7 +307,7 @@ $sr = "D:\SR Upscale"
 
 ## ComfyUI nodes
 
-[ComfyUI-SR-Upscale](https://github.com/aoleg/SR-Upscale/tree/main/comfyui/ComfyUI-SR-Upscale) runs SR Upscale in a ComfyUI workflow, with the engine and the models of the app you have installed. Windows only. The signals that color or redraw a photo, Skin tones and the training buckets stay in the app.
+[ComfyUI-SR-Upscale](https://github.com/aoleg/SR-Upscale/tree/main/comfyui/ComfyUI-SR-Upscale), by [speedyrulz](https://github.com/speedyrulz), runs SR Upscale in a ComfyUI workflow, with the engine and the models of the app you have installed. Windows only. The signals that color or redraw a photo, Skin tones and the training buckets stay in the app.
 
 ## Troubleshooting
 
