@@ -29,8 +29,10 @@ namespace winrt::SRUpscale::implementation
             bool const job = w != m_work.end() && w->second.job;
             bool const ofRecord = job ? SmallFacesOfRecord(m_current) != nullptr
                                       : made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces &&
-                                            (made->second.settings.options.twice ? 4 : made->second.settings.options.scale) == scale;
-            if (!ofRecord) off = Str(L"SmallFacesNoteScale");
+                                            made->second.settings.FirstScale() == scale;
+            // With True size the photo itself goes through at 4x, also when 2x is chosen.
+            UpscaleOptions const o = InEffect(m_current);
+            if (!ofRecord) off = Str(o.resize.mode == ResizeMode::TrueSize && !o.twice && FacesAt(o.scale) ? L"SmallFacesNoteTrueSize" : L"SmallFacesNoteScale");
         }
         SmallFacesSwitch().IsEnabled(off.empty());
         SmallFacesSwitch().IsOn(off.empty() && Ctx().settings.options.smallFaces);
@@ -88,7 +90,7 @@ namespace winrt::SRUpscale::implementation
         RecordSettings const& r = made->second.settings;
         srup_grid const& g = FirstJob(w)->Grid();
         PixelSize const input{uint32_t(g.width), uint32_t(g.height)};
-        bool const same = (r.options.twice ? 4 : r.options.scale) == g.scale && r.smallFaces->input == input && r.options.resize == w.options.resize &&
+        bool const same = r.FirstScale() == g.scale && r.smallFaces->input == input && r.options.resize == w.options.resize &&
                           (r.options.resize.mode != ResizeMode::Auto || r.options.buckets == w.options.buckets);
         return same && !made->second.own.contains(FacesMadeWith(w)) ? r.smallFaces : nullptr;
     }

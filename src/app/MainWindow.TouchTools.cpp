@@ -22,6 +22,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* const item = m_queue.Find(m_current);
         TouchSituation s;
         s.oldColors = kOldColor;
+        s.simple = !Ctx().settings.advanced;
         s.item = item != nullptr;
         s.video = item && item->kind == ItemKind::Video;
         s.viewOnly = item && item->viewOnly;
@@ -66,8 +67,8 @@ namespace winrt::SRUpscale::implementation
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         // Undo takes back a click that waits too, which is a new step: there is nothing to redo then.
-        bool const waits = m_fills.Any() && !m_steps.OtherSince(m_fills.LastStep(), now);
-        StepName const back = waits ? m_fills.LastName() : m_steps.Name(-1, now), again = m_fills.Any() ? StepName::None : m_steps.Name(1, now);
+        bool const waits = m_fills.Any() && !Steps().OtherSince(m_fills.LastStep(), now);
+        StepName const back = waits ? m_fills.LastName() : Steps().Name(-1, now), again = m_fills.Any() ? StepName::None : Steps().Name(1, now);
         state.contents = look.contents;
         state.undo = look.contents && (back != StepName::None || (m_touchMoving && m_touchMoving->item == m_current));
         state.redo = look.contents && again != StepName::None;
@@ -87,15 +88,22 @@ namespace winrt::SRUpscale::implementation
         return {};
     }
 
-    // The scale of the job of the photo shown; before there is one for these settings the one that is set. With Auto each photo gets its own, not known
-    // until then: 0.
+    // The scale of the job of the photo shown; before there is one for these settings the one that is set. With Auto and
+    // True size each photo gets its own, not known until then: 0.
     int32_t MainWindow::ScaleShown()
     {
         auto const w = m_work.find(m_current);
         bool const made = w != m_work.end() && w->second.job && w->second.base == JobKeyBase(m_current);
-        UpscaleOptions const& o = Ctx().settings.options;
-        if (!made && o.resize.mode == ResizeMode::Auto) return 0;
-        return made ? FirstJob(w->second)->Grid().scale : Twice(m_current) ? 4 : o.scale;
+        if (made) return FirstJob(w->second)->Grid().scale;
+        UpscaleOptions const o = InEffect(m_current);
+        if (o.resize.mode == ResizeMode::Auto) return 0;
+        if (o.resize.mode == ResizeMode::TrueSize) // at 4x if it shrinks the photo, which the measure tells
+        {
+            auto const known = m_sizeById.find(m_current);
+            if (known == m_sizeById.end() || known->second.w == 0 || (!MeasureOf(m_current) && KeepOf(m_current) <= 0)) return 0;
+            return PlanFor(m_current, known->second, o).sized.Active() ? 4 : o.scale;
+        }
+        return Twice(m_current) ? 4 : o.scale;
     }
 
     bool MainWindow::RedrawWorks() { return RedrawOff().first.empty(); }

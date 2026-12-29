@@ -57,8 +57,8 @@ namespace winrt::SRUpscale::implementation
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
         if (CanSaveCurrent() && (NeedsPass(m_current) || NeedsColoring(m_current) || RedrawLacks(m_current)))
         {
-            WithColors(m_current, [this, id = m_current](EngineError const& e) {
-                if (e.Ok() && id == m_current) CopyResult();
+            WithColors(m_current, [this, id = m_current, simple = Simple(m_current)](EngineError const& e) {
+                if (e.Ok() && id == m_current && simple == Simple(id)) CopyResult(); // (else another picture was asked for)
                 else if (e.Ok() || e.Cancelled()) ShowMessage(Str(L"MsgCopyCancelled"), InfoBarSeverity::Informational);
                 else ShowMessage(StrF(L"MsgCopyFailed", {ColoringErrorText(e)}), InfoBarSeverity::Error);
             });
@@ -73,9 +73,10 @@ namespace winrt::SRUpscale::implementation
             SkinWork const skin = SkinFor(m_current);
             // As it would be saved: at the original's size with Resize back to original size.
             PixelSize back{};
-            if (EngineImage const& source = it->second.source; source && Ctx().settings.options.resizeBack)
+            if (EngineImage const& source = it->second.source; source && InEffect(m_current).resizeBack)
                 back = OriginalSize({uint32_t(Ctx().engine.srup_image_width(source.get())), uint32_t(Ctx().engine.srup_image_height(source.get()))},
                                     it->second.options.resize);
+            back = SavedSize(it->second, back);
             uint64_t const id = m_current;
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();

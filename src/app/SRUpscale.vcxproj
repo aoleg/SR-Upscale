@@ -221,6 +221,8 @@
     <ClInclude Include="FaceLanes.h" />
     <ClInclude Include="FaceLab.h" />
     <ClInclude Include="FaceRules.h" />
+    <ClInclude Include="Blur.h" />
+    <ClInclude Include="TrueSize.h" />
     <ClInclude Include="SmallFaces.h" />
     <ClInclude Include="SoftParts.h" />
     <ClInclude Include="SoftCard.h" />
@@ -243,6 +245,7 @@
     <ClInclude Include="SliderPass.h" />
     <ClInclude Include="TouchUp.h" />
     <ClInclude Include="StrokeWishes.h" />
+    <ClInclude Include="GrayStrokes.h" />
     <ClInclude Include="StrokesOnGrey.h" />
     <ClInclude Include="TouchMerge.h" />
     <ClInclude Include="TouchRecord.h" />
@@ -317,6 +320,8 @@
     <ClCompile Include="MainWindow.Fill.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchSave.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Versions.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.Advanced.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="MainWindow.TrueSize.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.History.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.Adjust.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.TouchLive.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -389,6 +394,8 @@
     <ClCompile Include="RedrawLayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceRules.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Blur.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="TrueSize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SmallFaces.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="SoftParts.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <!-- These call the engine by name (EngineBridge.cpp), as the command line does, which has them too. -->
@@ -403,6 +410,7 @@
     <ClCompile Include="Sizes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchUp.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="StrokeWishes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="GrayStrokes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="StrokesOnGrey.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchMerge.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TouchRecord.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

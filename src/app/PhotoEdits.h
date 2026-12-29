@@ -35,6 +35,11 @@ namespace srup_app
         bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || !SamePhoto(touch, nullptr); }
     };
 
+    // The same without the colors laid on by hand, but with Dodge and Burn: what the photo stays like beside them.
+    InputEdits WithoutColors(InputEdits const& edits);
+    // Whether that is the same photo for both: their sliders, Dodge and Burn.
+    bool SameButForColors(TouchStatePtr const& a, TouchStatePtr const& b);
+
     // Where its pixels come from: the file as it was read, and how that becomes the engine's input.
     struct PhotoSource
     {

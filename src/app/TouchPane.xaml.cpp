@@ -234,7 +234,7 @@ namespace winrt::SRUpscale::implementation
         if (strength)
         {
             m_grayAsked = false;
-            if (m_host) m_host->TouchValues().OfferGray(state.strength, m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
+            if (m_host) m_host->TouchValues().OfferGray(GrayOffered(), m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
         }
         if (palette || strength) ShowColors();
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
@@ -304,16 +304,18 @@ namespace winrt::SRUpscale::implementation
     {
         // Not only the box with the focus: with a click on another photo in the list the focus is gone already, and the box hears of it later.
         bool taken = false;
-        for (NumberBox const& box : Boxes())
-        {
-            auto const input = PartOf(box, L"InputBox").try_as<TextBox>(); // none in a group that was never open
-            if (!input) continue;
-            hstring const typed = input.Text();
-            if (typed == box.Text()) continue;
-            box.Text(typed); // reads it as Enter does, and ValueChanged comes at once
-            taken = true;
-        }
+        for (NumberBox const& box : Boxes()) taken |= TakeTyped(box);
         return taken;
+    }
+
+    bool TouchPane::TakeTyped(NumberBox const& box)
+    {
+        auto const input = PartOf(box, L"InputBox").try_as<TextBox>(); // none in a group that was never open
+        if (!input) return false;
+        hstring const typed = input.Text();
+        if (typed == box.Text()) return false;
+        box.Text(typed); // reads it as Enter does, and ValueChanged comes at once
+        return true;
     }
 
     bool TouchPane::RightClickAt(Windows::Foundation::Point at) { return IsEnabled() && m_ownMenu->Answer(at); }

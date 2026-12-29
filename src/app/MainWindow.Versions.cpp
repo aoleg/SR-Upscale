@@ -83,6 +83,8 @@ namespace winrt::SRUpscale::implementation
         v.secondOf = nullptr;
         v.before = nullptr;
         v.options.twice = twice;
+        v.pass = {};
+        v.sized = {};
         v.key = key;
         v.base = base;
         v.family = v.job->Id();
@@ -109,7 +111,7 @@ namespace winrt::SRUpscale::implementation
         // The 4x upscale for the settings of a 16x one, and the other way round.
         UpscaleOptions pair = StillOptions(id);
         bool const twice = pair.twice;
-        bool const paired = twice || (pair.scale == 4 && pair.resize.mode != ResizeMode::Auto);
+        bool const paired = twice || (pair.scale == 4 && pair.resize.mode != ResizeMode::Auto && pair.resize.mode != ResizeMode::TrueSize);
         pair.twice = !twice;
         pair.scale = 4;
         std::wstring const pairKey = paired ? JobKey(id, pair) : std::wstring();
@@ -199,7 +201,7 @@ namespace winrt::SRUpscale::implementation
                 item->tileCount = TileCount(w);
                 item->tileDone = TilesHeld(w);
             }
-            if (w.automatic) UpdateSizesText();
+            if (w.automatic || Ctx().settings.options.resize.mode == ResizeMode::TrueSize) UpdateSizesText();
         }
         // The colours being made for the version before stop where they are (Version::parts); a pass is the input's and goes on.
         StopColoring([id, job = FirstJob(w)](ColorRun const& c) { return c.item == id && !c.pass && c.job != job; });
@@ -315,7 +317,7 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(m_current);
         bool const made = it != m_work.end() && it->second.job && it->second.key == JobKey();
         uint64_t const pixels = uint64_t(g.output_width) * uint64_t(g.output_height), soft = made ? SoftToCome(m_current) : 0;
-        if (Twice(m_current)) // shown reduced, and coloured at a sixteenth of the size
+        if (SecondScale(m_current)) // shown reduced, and coloured at a sixteenth of the size
         {
             double const reduction = std::min(1.0, 16384.0 / std::max(g.output_width, g.output_height));
             return soft + (made ? MemoryToCome(it->second) : TileBytes(g, g.tile_count) + InputBytes(g) + SavedBytes(pixels)) + uint64_t(double(pixels) * reduction * reduction * 10) + pixels / 2;

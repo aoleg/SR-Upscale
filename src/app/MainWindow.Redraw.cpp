@@ -297,7 +297,7 @@ namespace winrt::SRUpscale::implementation
     {
         ItemWork& w = m_work[id];
         EngineError none;
-        auto const planned = EngineJob::Planned(w.first, none, w.job.get());
+        auto const planned = EngineJob::Planned(w.first, none, w.job.get(), w.pass.scale);
         if (!planned) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);
@@ -314,8 +314,7 @@ namespace winrt::SRUpscale::implementation
         w.job = planned;
         w.firstView = nullptr;
         w.second = nullptr;
-        w.secondFailed = false;
-        w.secondOf = nullptr;
+        w.secondFailed = false; // (`secondOf` stays that of `before`: MakeSecond compares it)
         if (QueueItem* const item = m_queue.Find(id))
         {
             item->tileCount = TileCount(w);
