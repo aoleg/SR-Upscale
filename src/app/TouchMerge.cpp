@@ -707,6 +707,13 @@ namespace srup_app
         std::vector<size_t> grays, colors;
         for (size_t i = 0; i < pieces.size(); ++i) (pieces[i].gray ? grays : colors).push_back(i);
 
+        // Whether pieces[later] lies on what an earlier one of the other kind took: a fifth of it is enough.
+        auto const on = [&](size_t later, std::vector<float> const& took) {
+            size_t all = 0, there = 0;
+            for (size_t i = 0; i < n; ++i)
+                if (pieces[later].covers[i]) ++all, there += took[i] > 0.5f;
+            return there * 5 >= all;
+        };
         std::vector<std::vector<float>> taken(pieces.size()); // for each piece; of those in color of one turn together, at the first of them
         if (!grays.empty())
         {
@@ -727,6 +734,10 @@ namespace srup_app
             ForEach<None>(colors.size(), [&](size_t i, None&) { masks[i] = TakenFor(c, covers[i], things[i], stop); }, stop);
             if (Stopped(stop)) return {};
             for (size_t k = 0; k < colors.size(); ++k)
+                for (size_t const g : grays)
+                    if (pieces[g].turn < pieces[colors[k]].turn && !masks[k].empty() && !on(colors[k], taken[g]))
+                        for (size_t i = 0; i < n; ++i) masks[k][i] &= taken[g][i] <= 0.5f;
+            for (size_t k = 0; k < colors.size(); ++k)
             {
                 if (masks[k].empty()) continue; // it is with an earlier one
                 for (size_t j = k + 1; j < colors.size(); ++j)
@@ -736,6 +747,9 @@ namespace srup_app
                     masks[j].clear();
                 }
                 taken[colors[k]] = Faded(masks[k], s);
+                for (size_t const g : grays)
+                    if (pieces[g].turn > pieces[colors[k]].turn && !on(g, taken[colors[k]]))
+                        for (size_t i = 0; i < n; ++i) taken[g][i] *= 1 - taken[colors[k]][i];
             }
         }
 

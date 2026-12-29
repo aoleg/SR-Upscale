@@ -41,7 +41,8 @@ namespace srup_app
 
     // The same with gray strokes among them (GrayStrokes.h). `plain`, `colored`: without strokes and with those of a color, as above; null: there is none of a
     // color. `without`, `with`: what the model gave for the photo in a tone, without strokes and with the gray ones; null: there is no gray one. They only show
-    // which pixels a gray one means, and these lose the color they have. A later stroke wins wherever it takes anything.
+    // which pixels a gray one means, and these lose the color they have. A later stroke wins wherever it takes anything; but between a gray one and one of a
+    // color only if it lies on what the earlier one took: painting one thing must not undo its neighbor, onto which the model lets a color spill.
     //   What is meant with a gray one: there not all goes one way, a red part of the thing loses its red, a blue one its blue. How far a pixel changed,
     // measured by what is under the stroke, says how much of it is taken; only inside the network's area, or without one if it changed much, and only what
     // hangs together with the stroke.
