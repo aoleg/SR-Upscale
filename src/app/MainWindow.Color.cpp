@@ -623,7 +623,8 @@ namespace winrt::SRUpscale::implementation
                 request.before = FieldsToCome(id, before);
                 Adapters::Entry const& finder = *m_adapters->GrayHelper(*pass.adapter);
                 std::string const grays = ColorKey(id, finder.info.id, false);
-                if (!w.grays || w.graysKey != grays || w.graysOf != w.input) w.grays = std::make_shared<Engine::GrayPasses>(), w.graysKey = grays, w.graysOf = w.input;
+                if (!w.grays || w.graysKey != grays || w.graysOf != w.overlayInput) // (that stays while the pixels do)
+                    w.grays = std::make_shared<Engine::GrayPasses>(), w.graysKey = grays, w.graysOf = w.overlayInput;
                 request.grayBy = finder.path, request.grayInfo = finder.info, request.grays = w.grays;
                 request.finder = m_objects;
                 request.things = w.job ? w.things : SelectionModelFile();

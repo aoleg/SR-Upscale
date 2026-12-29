@@ -17,8 +17,8 @@ namespace srup_app
         std::vector<float> colors; // as PaintedColors gives them: under gray ones 0. Empty: no color can be seen
         std::vector<float> gray;   // how far gray ones cover each pixel, 0..1. Empty: none can be seen
         // The same, but only of those that were painted one after another and are all gray or all not, the first ones first: a later one counts more
-        // (LayInOrder), and two of one color may have another one between them. One that was painted once more, over more than half of it, is of the turn of
-        // that one: what is seen of it is its edge. Gray ones have kGrayMark in a*.
+        // (LayInOrder), and two of one color may have another one between them. A later one of the same color covers nothing of an earlier turn, so that this
+        // means the same as before. Gray ones have kGrayMark in a*.
         struct Turn
         {
             bool gray = false;
