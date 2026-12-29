@@ -14,6 +14,7 @@ namespace srup_app
         constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
         constexpr float kShown = 0.3f;             // of the color of a stroke
 
+        using Ab = std::array<int16_t, 2>;
         bool Gray(TouchAction const& a) { return IsGray({a.a, a.b}); }
 
         TouchDrawn Drawn(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
@@ -39,7 +40,7 @@ namespace srup_app
             for (size_t i = 0; i < list.size(); ++i)
             {
                 if (!HasColor(list[i]->tool)) continue;
-                std::array<int16_t, 2> const to = color(*list[i], i);
+                Ab const to = color(*list[i], i);
                 if (list[i]->a == to[0] && list[i]->b == to[1]) continue;
                 TouchAction a = *list[i];
                 a.a = to[0], a.b = to[1];
@@ -47,12 +48,32 @@ namespace srup_app
             }
             return list;
         }
+
+        // Whether those after list[i] that have its color and that among(their index) picks cover more than half of what the Eraser has left of it.
+        template <typename F> bool Repeated(std::vector<TouchActionPtr> const& list, size_t i, F const& among, PixelSize photo, StopAsked const& stop)
+        {
+            TouchAction const& mine = *list[i];
+            std::vector<TouchActionPtr> few{list[i]};
+            bool any = false;
+            for (size_t k = i + 1; k < list.size(); ++k)
+            {
+                TouchAction const& a = *list[k];
+                bool const same = HasColor(a.tool) && among(k) && (Gray(mine) ? Gray(a) : a.a == mine.a && a.b == mine.b);
+                if (same || a.tool == TouchTool::Eraser) few.push_back(list[k]);
+                any = any || same;
+            }
+            if (!any) return false;
+            // That is the rule for later ones of other colors, so they get one.
+            few = Recolored(std::move(few), [](TouchAction const&, size_t k) { return Ab{int16_t(k ? 2 : 1), 0}; });
+            TouchActionPtr const first = few[0];
+            std::vector<TouchActionPtr> const left = StrokesOnGrey(few, photo, stop);
+            return std::find(left.begin(), left.end(), first) == left.end();
+        }
     }
 
     TonedStrokes TonedStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
     {
         constexpr float kSeen = 0.01f;
-        using Ab = std::array<int16_t, 2>;
         TonedStrokes out;
         size_t const n = size_t(place.input.w) * place.input.h;
         // (By the colors they have: two grays of the user's own are two colors there.)
@@ -66,6 +87,14 @@ namespace srup_app
             if (bool const is = Gray(*list[i]); grays.empty() || grays.back() != is) grays.push_back(is);
             turn[i] = grays.size() - 1;
         }
+        std::vector<size_t> const painted = turn;
+        for (size_t i = 0; i < list.size() && !Stopped(stop); ++i)
+            for (size_t to = grays.size(); HasColor(list[i]->tool) && to-- > painted[i] + 1;)
+                if (Repeated(list, i, [&](size_t k) { return painted[k] == to; }, place.photo, stop))
+                {
+                    turn[i] = to;
+                    break;
+                }
 
         out.covered.assign(n, 0.0f), out.colors.assign(2 * n, 0.0f);
         bool seen = false;

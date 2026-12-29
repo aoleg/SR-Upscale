@@ -17,7 +17,8 @@ namespace srup_app
         std::vector<float> covered; // 0..1; empty: nothing can be seen of them, and the rest is empty too
         std::vector<float> colors;  // of gray strokes 0
         // The same, but only of those that were painted one after another and are all gray or all not, the first ones first: a later one counts more
-        // (LayInOrder), and two of one color may have another one between them. Gray ones have kGrayMark in a*.
+        // (LayInOrder), and two of one color may have another one between them. One that was painted once more, over more than half of it, is of the turn of
+        // that one: what is seen of it is its edge. Gray ones have kGrayMark in a*.
         struct Turn
         {
             bool gray = false;
@@ -27,7 +28,7 @@ namespace srup_app
         std::vector<TouchActionPtr> list; // the strokes themselves
     };
     inline constexpr float kGrayMark = 100;
-    inline constexpr size_t kMostTurns = 16; // of more the earliest are taken together, gray over colors
+    inline constexpr size_t kMostTurns = 32; // of more the earliest are taken together, gray over colors
     TonedStrokes TonedStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
     // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone, with these on it. `shown`: the share of a color that the engine
