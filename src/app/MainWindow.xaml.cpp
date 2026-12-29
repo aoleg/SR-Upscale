@@ -763,8 +763,9 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnBodySizeChanged(IInspectable const&, SizeChangedEventArgs const&)
     {
         for (auto const& splitter : {PaneSplitter(), TouchSplitter()}) ApplyPaneWidth(PaneOf(splitter));
-        // Not all the texts of the buttons above fit into a narrow window: the longest gives way there (its name and its tooltip have it).
+        // Not all the texts of the buttons above fit into a narrow window: the longest gives way there, then another (their names and tooltips have them).
         DownloadModelsText().Visibility(BodyGrid().ActualWidth() < kFullToolbar ? Visibility::Collapsed : Visibility::Visible);
+        TouchUpText().Visibility(BodyGrid().ActualWidth() < kShortToolbar ? Visibility::Collapsed : Visibility::Visible);
     }
 
     void MainWindow::OnSplitterPressed(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)

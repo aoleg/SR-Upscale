@@ -63,7 +63,7 @@
                     <ToggleButton x:Name="TouchUpButton" x:Uid="TouchUpButton" Click="OnTouchUpClick" AccessKey="H">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE790;" FontSize="16" />
-                            <TextBlock x:Uid="TouchUpButtonText" />
+                            <TextBlock x:Name="TouchUpText" x:Uid="TouchUpButtonText" />
                         </StackPanel>
                     </ToggleButton>
                 </Grid>
