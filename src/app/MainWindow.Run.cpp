@@ -205,11 +205,11 @@ namespace winrt::SRUpscale::implementation
     }
 
     // Everything that makes the tiles: a change means a new job (UI design 5.3; engine API section 2).
-    std::wstring MainWindow::JobKey(uint64_t id) const { return JobKey(id, Ctx().settings.options); }
+    std::wstring MainWindow::JobKey(uint64_t id) const { return JobKey(id, InEffect(id)); }
 
     std::wstring MainWindow::JobKey(uint64_t id, UpscaleOptions const& o) const { return JobKeyBase(id, o) + TouchPart(id, o); }
 
-    std::wstring MainWindow::JobKeyBase(uint64_t id) const { return JobKeyBase(id, Ctx().settings.options); }
+    std::wstring MainWindow::JobKeyBase(uint64_t id) const { return JobKeyBase(id, InEffect(id)); }
 
     std::wstring MainWindow::JobKeyBase(uint64_t id, UpscaleOptions const& o) const
     {
@@ -239,7 +239,7 @@ namespace winrt::SRUpscale::implementation
             k += L"," + std::to_wstring(r.width) + L"," + std::to_wstring(r.height) + L"," + std::to_wstring(int(r.fit)) + L"," +
                  std::to_wstring(int(r.condition));
         // Recover tones: the upscale is of the photo healed as far as the sliders say. Not for videos (VideoFrameOptions).
-        if (Adapters::Entry const* const tone = ToneAdapter(); tone && !video)
+        if (Adapters::Entry const* const tone = ToneAdapter(o); tone && !video)
             k += L"|t" + std::wstring(to_hstring(tone->info.id)) + L"," + std::to_wstring(o.toneHighlights) + L"," + std::to_wstring(o.toneShadows);
         // A guided colorizer: the upscale is of the photo's black-and-white copy, whichever adapter colours it then; in Auto only of
         // a photo that needs it.
@@ -260,7 +260,7 @@ namespace winrt::SRUpscale::implementation
 
     UpscaleOptions MainWindow::StillOptions(uint64_t id) const
     {
-        UpscaleOptions o = Ctx().settings.options;
+        UpscaleOptions o = InEffect(id);
         if (o.resize.mode == ResizeMode::Auto || IsVideo(id)) o.twice = false;
         return o;
     }
@@ -322,17 +322,18 @@ namespace winrt::SRUpscale::implementation
         w.error.clear();
 
         auto const& s = Ctx().settings;
+        UpscaleOptions const now = InEffect(id);
         srup_job_settings js{};
         Ctx().engine.srup_job_settings_init(&js);
-        js.scale = Twice(id) ? 4 : s.options.scale; // of 16x this is the first pass
-        bool const automatic = s.options.resize.mode == ResizeMode::Auto;
-        js.creativity = automatic ? s.options.buckets.creativity : s.options.creativity;
+        js.scale = Twice(id) ? 4 : now.scale; // of 16x this is the first pass
+        bool const automatic = now.resize.mode == ResizeMode::Auto;
+        js.creativity = automatic ? now.buckets.creativity : now.creativity;
         js.overlap = s.overlap;
         js.tiling = item->kind == ItemKind::Video ? SRUP_TILING_AREA : JobTiling(s.tiling);
         js.own_tones = item->kind == ItemKind::Video && item->video.jobOwnTones;
         std::shared_ptr<TileChooser const> const chooser = s.tiling == Tiling::Fitted && item->kind == ItemKind::Picture ? m_engine->Chooser() : nullptr;
         js.attention = JobAttention();
-        int64_t seed = EngineStochastic() ? s.options.seed : 0; // a fixed value when the seed changes no pixels
+        int64_t seed = EngineStochastic() ? now.seed : 0; // a fixed value when the seed changes no pixels
         if (seed < 0)
         {
             // -1: a new seed for each upscale of a file, drawn once for all its tiles and recorded (UI design 3.3).
@@ -353,11 +354,11 @@ namespace winrt::SRUpscale::implementation
         // every model's, so that a change of model needs no new one.
         // A video's still: none of the Stills group's operations (OptionsFor), so no colour estimates either.
         // The settings' own: a job there may be is for others.
-        UpscaleOptions const options = item->kind == ItemKind::Video ? VideoFrameOptions(s.options) : s.options;
+        UpscaleOptions const options = item->kind == ItemKind::Video ? VideoFrameOptions(now) : now;
         std::shared_ptr<ColorModels const> colorModels = options.colorRestore != ColorRestoreMode::Never ? m_colorModels : nullptr;
         int32_t const colorThreads = Ctx().settings.threadCount;
         // Recover tones: the job is made of the picture as it is, and anew once the adapter's pass is there (HealJob).
-        Adapters::Entry const* const tone = item->kind == ItemKind::Picture ? ToneAdapter() : nullptr;
+        Adapters::Entry const* const tone = item->kind == ItemKind::Picture ? ToneAdapter(options) : nullptr;
         std::string const toneId = tone ? tone->info.id : std::string();
         // Colorize: the black-and-white measure whenever the mode is on, and the selected colorizer's chroma; with Recover
         // tones on that comes later, from the picture healed (EnsureColorEstimate).
@@ -656,13 +657,15 @@ namespace winrt::SRUpscale::implementation
 
     // Drops the jobs that no longer match the settings, except a file in progress: their tiles cannot be used again. The
     // picture shown keeps its own for a while, among its earlier versions.
-    void MainWindow::DropStaleJobs()
+    void MainWindow::DropStaleJobs(bool keepDone)
     {
         SwitchVersion(m_current);
         TrimVersions(); // the setting itself may be another
         for (auto& [id, w] : m_work)
         {
             if (id == m_runItem && m_running) continue;
+            if (keepDone && w.job && w.job->TilesDone() == w.job->Grid().tile_count)
+                if (QueueItem const* const item = m_queue.Find(id); item && (item->state == ItemState::Finished || item->state == ItemState::Failed)) continue;
             if (w.job && w.key != JobKey(id))
             {
                 w.job.reset();
@@ -863,7 +866,7 @@ namespace winrt::SRUpscale::implementation
         FolderFiles targets;
         std::set<uint64_t> again; // their results there have another touch-up
         for (uint64_t id : ids)
-            if (QueueItem const* item = m_queue.Find(id); item && TouchToRun(*item)) again.insert(id);
+            if (QueueItem const* item = m_queue.Find(id); item && TouchDiffers(*item)) again.insert(id);
         std::vector<TreeCopyStep> const steps = PlanTreeCopy(m_queue.Items(), ids, s, *m_treeSources, targets, again);
         std::set<uint64_t> notRun;
         std::vector<std::pair<uint64_t, std::vector<std::wstring>>> fill;
@@ -1090,6 +1093,7 @@ namespace winrt::SRUpscale::implementation
         if (id != m_current) DropVersions(); // a file added since the run began
         QueueItem* item = m_queue.Find(id);
         ItemWork& w = m_work[id];
+        if (item->state != ItemState::Running) w.begunSimple = !Ctx().settings.advanced;
         item->state = ItemState::Running;
         item->tileCount = TileCount(w);
         item->tileDone = TilesHeld(w);
@@ -1545,6 +1549,7 @@ namespace winrt::SRUpscale::implementation
         RefreshQueueRows();
         UpdateQueueSummary();
         UpdateModelUi();
+        ShowAsNow(m_current);
         m_runSizesPending = false;
         ClearProgress();
         if (cancelled) m_previewHeld = PreviewView(); // nor does a preview go on with it
@@ -1593,8 +1598,7 @@ namespace winrt::SRUpscale::implementation
 
     int32_t MainWindow::PlannedTiles(PixelSize source) const
     {
-        auto const& s = Ctx().settings;
-        InputPlan const plan = PlanInput(source, s.options);
+        InputPlan const plan = PlanInput(source, InEffect());
         if (plan.skipped || plan.input.w == 0) return 0;
         auto count = [&](PixelSize input, int32_t scale) {
             srup_grid g{};
@@ -1641,7 +1645,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::AppendReport(uint64_t id, char const* status, std::wstring const& note)
     {
         auto const& s = Ctx().settings;
-        if (s.options.resize.mode != ResizeMode::Auto || s.outputLocation != OutputLocation::TreeCopy || !s.saveAutomatically) return;
+        // As it was begun: its state is another by now, so that Simple would say how the next one will be.
+        auto const work = m_work.find(id);
+        bool const begun = std::string_view(status) != "skipped" && work != m_work.end() && work->second.begunSimple;
+        UpscaleOptions const o = begun ? *work->second.begunSimple ? SimpleOptions(s.options) : s.options : InEffect();
+        if (o.resize.mode != ResizeMode::Auto || s.outputLocation != OutputLocation::TreeCopy || !s.saveAutomatically) return;
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->pasted || item->viewOnly) return;
         std::wstring const copyRoot = TreeCopyRootFor(SourceRootOf(*item), s);
@@ -1654,7 +1662,7 @@ namespace winrt::SRUpscale::implementation
             f.result = ToUtf8(item->outputPath.substr(copyRoot.size() + 1));
         f.status = status;
         f.note = ToUtf8(note);
-        f.settings = s.options.buckets;
+        f.settings = o.buckets;
         if (auto it = m_work.find(id); it != m_work.end() && it->second.automatic)
         {
             ItemWork const& w = it->second;
@@ -1666,27 +1674,27 @@ namespace winrt::SRUpscale::implementation
             f.blackAndWhite = w.bw.blackAndWhite;
             f.measures = w.measures;
             ColorEstimate const* color = SelectedColor(w);
-            if (s.options.colorRestore != ColorRestoreMode::Never && color)
+            if (o.colorRestore != ColorRestoreMode::Never && color)
             {
                 f.colorMeasured = true;
-                f.colorWeight = ColorWeight(s.options.colorRestore, *color);
+                f.colorWeight = ColorWeight(o.colorRestore, *color);
                 f.colorChange = color->transform.change;
             }
             else if (RestorePass(id))
             {
                 f.colorMeasured = true;
-                f.colorWeight = RestoredWeight(s.options, it->second, false);
+                f.colorWeight = RestoredWeight(o, it->second, false);
             }
             else if (Painted(w))
             {
                 f.colorMeasured = true;
                 f.colorWeight = 1;
             }
-            else if (s.options.colorRestore != ColorRestoreMode::Never && SelectedColorKind() != ColorKind::Restorer && SelectedColorKind() != ColorKind::Painter && ColorReady(id, w)) // a colorizer: no change measured
+            else if (o.colorRestore != ColorRestoreMode::Never && SelectedColorKind() != ColorKind::Restorer && SelectedColorKind() != ColorKind::Painter && ColorReady(id, w)) // a colorizer: no change measured
             {
                 f.colorMeasured = true;
                 Adapters::Entry const* const adapter = AdapterFor(id);
-                f.colorWeight = adapter ? AdapterWeight(OptionsFor(id), *adapter, it->second) : ColorizeWeight(s.options.colorRestore, w.bwResidue);
+                f.colorWeight = adapter ? AdapterWeight(OptionsFor(id), *adapter, it->second) : ColorizeWeight(o.colorRestore, w.bwResidue);
             }
             if (f.note.empty() && f.status == "saved") f.note = w.plan.choice.reasons; // why this recipe
         }
@@ -1737,7 +1745,7 @@ namespace winrt::SRUpscale::implementation
     {
         auto it = m_work.find(id);
         if (it != m_work.end() && it->second.job) return it->second.job->Grid().scale;
-        return Twice(id) ? 4 : Ctx().settings.options.scale;
+        return Twice(id) ? 4 : InEffect(id).scale;
     }
 
     double MainWindow::SecondsPerWrite() const { return m_writesMeasured > 0 ? m_writeSeconds / m_writesMeasured : 0.0; }
@@ -1998,6 +2006,7 @@ namespace winrt::SRUpscale::implementation
             result.known = true;
             result.last = w.touch;
             RefreshRow(id);
+            ShowAsNow(id);
             UpdateRunProgress();
             UpdateUpscaleUi();
             return false;
@@ -2056,7 +2065,7 @@ namespace winrt::SRUpscale::implementation
         }
         // The operations as they are set now, the pre-resize as the job was made: it can have been changed while the
         // tiles were computed.
-        UpscaleOptions o = item->kind == ItemKind::Picture ? OptionsFor(id) : Ctx().settings.options;
+        UpscaleOptions o = item->kind == ItemKind::Picture ? OptionsFor(id) : InEffect(id);
         o.resize = w.options.resize;
         o.buckets = w.options.buckets;
         bool const guided = GuidedIn(o) != nullptr;
@@ -2267,11 +2276,15 @@ namespace winrt::SRUpscale::implementation
         auto const written = m_touchWriting.extract(pendingId);
         if (m_closing) return;
         QueueItem* item = m_queue.Find(id);
+        bool const faces = WantsSmallFaces(id); // (as it was begun: the state below ends that)
         if (item && e.Ok() && !written.empty())
         {
             TouchResult& result = m_touchResults[id];
             result.known = true;
-            result.last = result.written = written.mapped().touch;
+            result.last = written.mapped().touch;
+            // An earlier file may have the one that waits for Advanced; but not when this one took its place.
+            if (SamePath(result.openedPath, path)) result.opened = nullptr;
+            if (result.last || !TouchKept(id) || SamePath(result.writtenPath, path)) result.written = result.last, result.writtenPath = path;
             // `saved` is of the file that the row points to: Save as may have written another one.
             if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path)))
             {
@@ -2286,7 +2299,7 @@ namespace winrt::SRUpscale::implementation
         {
             if (uncolored)
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
-            else if (e.Ok() && work != m_work.end() && work->second.faces.failed && WantsSmallFaces(id))
+            else if (e.Ok() && work != m_work.end() && work->second.faces.failed && faces)
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SmallFacesFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
@@ -2334,7 +2347,7 @@ namespace winrt::SRUpscale::implementation
             if (work != m_work.end())
             {
                 std::wstring missing;
-                if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
+                if (work->second.faces.failed && faces) missing = Str(L"NotSmallFaces");
                 if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off || layer->For().tooLarge)))
                     missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
@@ -2352,6 +2365,7 @@ namespace winrt::SRUpscale::implementation
         UpdateRunProgress();
         // A file that is not shown gives back the memory of its tiles; it is shown from its saved PNG later.
         if (e.Ok() && id != m_current && !(m_running && id == m_runItem) && !ColoringOf(id) && !PassOf(id) && !RedrawWaited(id)) m_work.erase(id);
+        ShowAsNow(id);
         if (id == m_current) SyncAfter();
         UpdateUpscaleUi();
         if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
@@ -2378,6 +2392,7 @@ namespace winrt::SRUpscale::implementation
     {
         EndEdits(); // its tiles may be others then
         if (!CanSaveCurrent()) return;
+        bool const simple = Simple(m_current); // now: a file under way may be finished while the dialog is open
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
         std::set<std::wstring> none;
@@ -2406,9 +2421,9 @@ namespace winrt::SRUpscale::implementation
         if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
-        WithColors(m_current, [this, id = m_current, path, format](EngineError const& e) {
-            if (e.Ok()) WriteResult(id, path, format, true);
-            else if (e.Cancelled()) ShowMessage(StrF(L"MsgSaveCancelled", {FileNameOf(path)}), InfoBarSeverity::Informational);
+        WithColors(m_current, [this, id = m_current, path, format, simple](EngineError const& e) {
+            if (e.Ok() && simple == Simple(id)) WriteResult(id, path, format, true); // (else Advanced was switched: it would be another picture)
+            else if (e.Ok() || e.Cancelled()) ShowMessage(StrF(L"MsgSaveCancelled", {FileNameOf(path)}), InfoBarSeverity::Informational);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(ColoringErrorText(e))}), InfoBarSeverity::Error);
         });
     }
@@ -2424,8 +2439,9 @@ namespace winrt::SRUpscale::implementation
     UpscaleOptions MainWindow::OptionsFor(uint64_t id)
     {
         QueueItem const* item = m_queue.Find(id);
-        if (item && item->kind == ItemKind::Video) return VideoFrameOptions(Ctx().settings.options);
-        UpscaleOptions o = Ctx().settings.options;
+        if (item && item->kind == ItemKind::Video) return VideoFrameOptions(InEffect(id));
+        UpscaleOptions o = InEffect(id);
+        if (Simple(id)) return o; // no colors, whatever a job from before has
         if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && it->second.greyed && !GuidedIn(o))
         {
             // Its upscale is of the black-and-white copy: whatever is chosen during its run, it is finished as it was begun.
@@ -2692,7 +2708,7 @@ namespace winrt::SRUpscale::implementation
         TouchStatePtr const now = TouchOf(item.id);
         auto const known = m_touchResults.find(item.id);
         TouchStatePtr was = item.resultKey == JobKey(item.id) ? now : known != m_touchResults.end() ? known->second.saved : nullptr;
-        if (item.resultKey != JobKeyBase(item.id) + TouchPart(was, Ctx().settings.options)) return false;
+        if (item.resultKey != JobKeyBase(item.id) + TouchPart(was, InEffect(item.id))) return false;
         if (saved) *saved = std::move(was);
         return true;
     }

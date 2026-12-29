@@ -22,6 +22,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* const item = m_queue.Find(m_current);
         TouchSituation s;
         s.oldColors = kOldColor;
+        s.simple = !Ctx().settings.advanced;
         s.item = item != nullptr;
         s.video = item && item->kind == ItemKind::Video;
         s.viewOnly = item && item->viewOnly;
@@ -66,8 +67,8 @@ namespace winrt::SRUpscale::implementation
         TouchUp const touch = TouchSeen();
         SettingsStep const now = CurrentStep();
         // Undo takes back a click that waits too, which is a new step: there is nothing to redo then.
-        bool const waits = m_fills.Any() && !m_steps.OtherSince(m_fills.LastStep(), now);
-        StepName const back = waits ? m_fills.LastName() : m_steps.Name(-1, now), again = m_fills.Any() ? StepName::None : m_steps.Name(1, now);
+        bool const waits = m_fills.Any() && !Steps().OtherSince(m_fills.LastStep(), now);
+        StepName const back = waits ? m_fills.LastName() : Steps().Name(-1, now), again = m_fills.Any() ? StepName::None : Steps().Name(1, now);
         state.contents = look.contents;
         state.undo = look.contents && (back != StepName::None || (m_touchMoving && m_touchMoving->item == m_current));
         state.redo = look.contents && again != StepName::None;

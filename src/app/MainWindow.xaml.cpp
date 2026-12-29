@@ -10,6 +10,7 @@
 #include "SettingsDialog.xaml.h"
 
 #include <microsoft.ui.xaml.window.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 #include <filesystem>
 #include <limits>
@@ -239,6 +240,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::LoadOptionsToUi()
     {
         m_loading = true;
+        ShowAdvanced();
         auto const& s = Ctx().settings;
         auto const& o = s.options;
         SeedBox().Value(static_cast<double>(o.seed));
@@ -310,10 +312,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::RenewColorChoice()
     {
         SettleSteps();
+        SettleHidden();
         struct Renewed // nobody chose it: no step
         {
             MainWindow& w;
-            ~Renewed() { w.m_steps.Renew(w.CurrentStep()); }
+            ~Renewed() { w.RenewSteps(); }
         } const renewed{*this};
         auto& o = Ctx().settings.options;
         o.colorModel = InstalledVersion(m_adapters->Entries(), o.colorModel);
@@ -543,12 +546,13 @@ namespace winrt::SRUpscale::implementation
     {
         StopColoring([this](ColorRun const& c) { return c.waiters.empty() && !StepWanted(c); });
         std::vector<std::wstring> wanted;
-        if (Ctx().settings.options.colorRestore != ColorRestoreMode::Never)
-            for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer(), PainterIn(Ctx().settings.options)})
+        UpscaleOptions const now = InEffect();
+        if (now.colorRestore != ColorRestoreMode::Never)
+            for (Adapters::Entry const* a : {SelectedAdapter(), SelectedRestorer(), PainterIn(now)})
                 if (a) wanted.push_back(a->path);
         if (Adapters::Entry const* const kept = m_running && m_runItem ? AdapterFor(m_runItem) : nullptr) wanted.push_back(kept->path); // of the file under way
-        if (Adapters::Entry const* const tone = ToneAdapter()) wanted.push_back(tone->path);
-        if (Adapters::Entry const* const strokes = StrokeSignal()) wanted.push_back(strokes->path); // at every stroke
+        if (Adapters::Entry const* const tone = ToneAdapter(now)) wanted.push_back(tone->path);
+        if (Adapters::Entry const* const strokes = Ctx().settings.advanced ? StrokeSignal() : nullptr) wanted.push_back(strokes->path); // at every stroke
         if (TouchStatePtr const touch = TouchOf(m_current); touch && touch->key.redraw && BlurrySignal() &&
                                                             std::any_of(touch->touch.actions.begin(), touch->touch.actions.end(), [](TouchActionPtr const& a) {
                                                                 return a->tool == TouchTool::Redraw && a->method == RedrawMethod::Blurred;
@@ -575,8 +579,8 @@ namespace winrt::SRUpscale::implementation
         bool const was = m_loading;
         m_loading = true;
         auto const& o = Ctx().settings.options;
-        // Auto (training buckets): the mode's own Creativity, and Sharpen off (shown as 0, greyed out).
-        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        // Auto (training buckets): the mode's own Creativity, and Sharpen off (shown as 0, greyed out). Not with Advanced off, when it is hidden.
+        bool const automatic = InEffect().resize.mode == ResizeMode::Auto;
         int32_t const creativity = automatic ? o.buckets.creativity : o.creativity;
         CreativitySlider().Value(creativity);
         CreativityValueBox().Value(creativity);
@@ -607,7 +611,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateScaleButtons()
     {
         auto const& o = Ctx().settings.options;
-        bool const automatic = o.resize.mode == ResizeMode::Auto;
+        bool const automatic = InEffect().resize.mode == ResizeMode::Auto;
         int32_t const sc = o.twice ? 0 : o.scale;
         ModelFile const* m = SelectedModel();
         Scale1Button().IsChecked(!automatic && sc == 1);
@@ -642,7 +646,7 @@ namespace winrt::SRUpscale::implementation
         auto slider = sender.as<Slider>();
         double v = e.NewValue();
         if (slider == CreativitySlider())
-            (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
+            (InEffect().resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
         else if (slider == FidelitySlider()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
         else if (slider == SharpenSlider() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
         else if (slider == KeepTintSlider()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
@@ -670,7 +674,7 @@ namespace winrt::SRUpscale::implementation
         if (std::isfinite(v))
         {
             if (box == CreativityValueBox())
-                (o.resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
+                (InEffect().resize.mode == ResizeMode::Auto ? o.buckets.creativity : o.creativity) = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 8);
             else if (box == FidelityValueBox()) o.fidelity = SnapToStep(v, 0, 1, 0.05);
             else if (box == SharpenValueBox() && o.resize.mode != ResizeMode::Auto) o.sharpen = SnapToStep(v, 0, 2, 0.05);
             else if (box == KeepTintValueBox()) o.keepTint = SnapToStep(v, 0, 1, 0.05);
@@ -760,9 +764,12 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::OnBodySizeChanged(IInspectable const&, SizeChangedEventArgs const&)
     {
         for (auto const& splitter : {PaneSplitter(), TouchSplitter()}) ApplyPaneWidth(PaneOf(splitter));
-        // The buttons above just fit into the narrowest window since Touch-up is among them: the longest of their texts
-        // gives way there (its name and its tooltip have it).
-        DownloadModelsText().Visibility(!kOldColor && BodyGrid().ActualWidth() < kLeastWindow ? Visibility::Collapsed : Visibility::Visible);
+        // Not all the texts of the buttons above fit into a narrow window: the longest gives way there, then another (their names and tooltips have them).
+        double const text = Windows::UI::ViewManagement::UISettings().TextScaleFactor();
+        auto const give = [&](UIElement const& of, double width) { of.Visibility(BodyGrid().ActualWidth() < ToolbarWidth(width, text) ? Visibility::Collapsed : Visibility::Visible); };
+        give(DownloadModelsText(), kFullToolbar);
+        give(TouchUpText(), kShortToolbar);
+        give(AdvancedText(), kLeastToolbar);
     }
 
     void MainWindow::OnSplitterPressed(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)
@@ -1121,6 +1128,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::ShowMessage(hstring const& text, InfoBarSeverity severity)
     {
+        m_restoreShown = false;
         MessageBar().Severity(severity);
         MessageBar().Message(text);
         MessageBar().Content(nullptr);

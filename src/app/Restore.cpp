@@ -345,6 +345,7 @@ namespace srup_app
         }
         // Skin tones (SkinTones.h). A record made before it, or with it off, has none.
         o.skinTones = SkinTonesFromKey(StringOr(root.Path({"options", "skin_tones", "mode"})), SkinTones::Off);
+        r.skinCorrected = StringOr(root.Path({"options", "skin_tones", "state"})) == "corrected";
         // Colorize as the command line records it, with no Restore colors of its own: the colorizer, always applied.
         if (JsonValue const* cz = root.Path({"options", "colorize"}); cz && cz->type == JsonValue::Type::Object && o.colorRestore == ColorRestoreMode::Never)
         {
@@ -424,6 +425,16 @@ namespace srup_app
     {
         // (of 16x the second pass has many, whatever the first one had)
         return !r.evenTones && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
+    }
+
+    bool NeedsAdvanced(RecordSettings const& r)
+    {
+        UpscaleOptions const& o = r.options;
+        bool const sharpened = o.sharpen > 0 && std::abs(o.sharpen - UpscaleOptions{}.sharpen) > 1e-6;
+        return r.automatic || o.resize.mode != ResizeMode::None || o.resizeBack || o.fidelity > 0 || sharpened || o.colorFix != ColorFix::None ||
+               (o.skinTones != SkinTones::Off && (o.skinTones != SkinTones::Auto || r.skinCorrected)) ||
+               (o.colorRestore != ColorRestoreMode::Never && r.colorWeight != 0) || (o.tone && (o.toneHighlights > 0 || o.toneShadows > 0)) ||
+               r.touch.unread || !r.touch.touch.Empty() || (r.smallFaces && !r.smallFaces->heads.empty());
     }
 
     std::string Sha256OfFile(std::wstring const& path)
