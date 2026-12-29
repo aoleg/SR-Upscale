@@ -234,7 +234,7 @@ namespace winrt::SRUpscale::implementation
 
     // ---- on screen ---------------------------------------------------------------------------------------------
 
-    bool MainWindow::ShowTrueSize(QueueItem const* item, PixelSize photo, InputPlan const& plan)
+    bool MainWindow::ShowTrueSize(QueueItem const* item, InputPlan const& plan)
     {
         auto const& s = Ctx().settings;
         if (s.options.resize.mode != ResizeMode::TrueSize) return false;
@@ -263,13 +263,7 @@ namespace winrt::SRUpscale::implementation
             ResizeResultText().Text(!m_engine ? hstring() : Str(m_unmeasured == item->id ? L"TrueSizeFailed" : L"TrueSizeMeasuring"));
             MeasureLater(item->id);
         }
-        else if (plan.sized.Active() && keep > 0) ResizeResultText().Text(StrF(L"TrueSizeByHand", {dim(photo), dim(plan.input), dim(plan.result)}));
-        else if (plan.sized.Active()) 
-        {
-            // What it holds, also where the rule keeps more of it to reach the size (TrueSizePlan::raised).
-            auto const side = [&](uint32_t n) { return std::max(1u, uint32_t(std::lround(n * measure->share))); };
-            ResizeResultText().Text(StrF(L"TrueSizeActive", {dim({side(photo.w), side(photo.h)}), dim(photo), dim(plan.result)}));
-        }
+        else if (plan.sized.Active()) ResizeResultText().Text(StrF(L"TrueSizeActive", {dim(plan.input), dim(plan.result)}));
         else ResizeResultText().Text(StrF(keep > 0 ? L"TrueSizeWhole" : plan.sized.why == TrueSizeWhy::Sharp ? L"TrueSizeSharp" : L"TrueSizeUnknown", {dim(plan.result)}));
         return true;
     }

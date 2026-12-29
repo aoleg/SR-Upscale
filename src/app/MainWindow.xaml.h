@@ -512,7 +512,7 @@ namespace winrt::SRUpscale::implementation
         std::string TrueSizeRecord(uint64_t id, Version const& v) const;
         double KeepOf(uint64_t id) const;
         void SetKeep(uint64_t id, double percent);
-        bool ShowTrueSize(srup_app::QueueItem const* item, srup_app::PixelSize photo, srup_app::InputPlan const& plan); // the line and the box; false: the mode is another
+        bool ShowTrueSize(srup_app::QueueItem const* item, srup_app::InputPlan const& plan); // the line and the box; false: the mode is another
         void MeasureLater(uint64_t id, bool soon = false); // where no job is to come that would
         void MeasureRun(bool anew);                        // the files of the run that wait
         void TakeMeasure(uint64_t id, std::wstring const& path, srup_app::TrueSizeMeasure const& measure);

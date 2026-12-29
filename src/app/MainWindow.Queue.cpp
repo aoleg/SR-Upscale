@@ -767,7 +767,7 @@ namespace winrt::SRUpscale::implementation
         {
             ViewerSizeText().Text(L"");
             ResizeResultText().Text(o.resize.mode == ResizeMode::None ? L"" : Str(L"ResizeResultNoImage"));
-            ShowTrueSize(nullptr, {}, {});
+            ShowTrueSize(nullptr, {});
             return;
         }
         std::wstring const name = FileName(item->path);
@@ -775,7 +775,7 @@ namespace winrt::SRUpscale::implementation
         if (known == m_sizeById.end())
         {
             ViewerSizeText().Text(name);
-            ShowTrueSize(nullptr, {}, {}); // the box is of no other photo
+            ShowTrueSize(nullptr, {}); // the box is of no other photo
             return;
         }
         PixelSize const src = known->second;
@@ -783,14 +783,14 @@ namespace winrt::SRUpscale::implementation
         {
             // A video that cannot be read says why on its row.
             ViewerSizeText().Text(item->kind == ItemKind::Video ? hstring(name) : StrF(L"ViewerUnreadable", {name}));
-            ShowTrueSize(nullptr, {}, {});
+            ShowTrueSize(nullptr, {});
             ResizeResultText().Text(L"");
             return;
         }
         if (item->viewOnly)
         {
             ViewerSizeText().Text(StrF(L"ViewerSizeResult", {name, std::to_wstring(src.w), std::to_wstring(src.h)}));
-            ShowTrueSize(nullptr, {}, {});
+            ShowTrueSize(nullptr, {});
             ResizeResultText().Text(L"");
             UpdateRunEstimate();
             return;
@@ -821,7 +821,7 @@ namespace winrt::SRUpscale::implementation
         if (item->kind == ItemKind::Video)
             if (std::wstring const model = VideoModelName(item->video); !model.empty()) sizes = StrF(L"ViewerSizesModel", {std::wstring(sizes), model});
         ViewerSizeText().Text(sizes);
-        if (ShowTrueSize(item, src, plan)) {}
+        if (ShowTrueSize(item, plan)) {}
         else if (o.resize.mode == ResizeMode::None) ResizeResultText().Text(L"");
         else if (plan.automatic)
         {
