@@ -129,6 +129,10 @@ namespace srup_app
     {
         FloatImage picture; // 0..1
         bool haze = false;  // the enlarged cut-out was that; of a window with small faces nothing is laid back then, and it can be without a picture (OutOfFocus)
+        bool upscaleSoft = false; // so is the upscale there (OutOfFocus)
+        // Whether a window with small faces is laid back. One with people of a crowd also as haze: beside those of the next window that stay garbled, a face that
+        // is soft looks right, and so does a blurred crowd. Not where the upscale is soft itself: there it stays.
+        bool LiesOn(bool crowd) const { return !haze || (crowd && !upscaleSoft && !picture.px.empty()); }
         size_t Bytes() const { return picture.px.size() * sizeof(float); }
     };
     using RedrawnCutPtr = std::shared_ptr<RedrawnCut const>;
@@ -201,6 +205,7 @@ namespace srup_app
         PixelSize input;               // of a window with faces: the photo's, ...
         std::vector<HeadBox> heads;    // ... and the heads, instead of the mask: only these are laid back, ...
         std::vector<RedrawMask> above; // ... less what strokes of the Restore brush have there
+        bool crowd = false;            // some of the heads are of a crowd (OfCrowd in SmallFaces.h)
         bool covered = false;          // all heads lie in soft parts and were taken out: nothing is laid back, and nothing needs to be drawn
         bool Found() const { return covered || !heads.empty(); }
     };

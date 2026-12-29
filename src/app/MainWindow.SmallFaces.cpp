@@ -156,6 +156,7 @@ namespace winrt::SRUpscale::implementation
             {
                 FaceSearch how;
                 how.enlarged = enlarged;
+                if (!count) how.sure = kWeakFace; // for the crowds
                 how.stop = [stop] { return stop->load(); };
                 if (count && drawn.empty()) ok = true;
                 else if (auto const net = file->Net())

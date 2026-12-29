@@ -137,7 +137,7 @@ Nobody's nose changes because you've painted a helmet. That was not a given. The
 
 ## Small faces
 
-Every group photo has a back row. The model draws a face beautifully if the face is large enough, and makes a mess of it if it isn't. I shrank some good portraits to find out where that starts. At 2x, a head of 40 pixels, hair included, is fine. At 28, it's so-so. At 20, it's a potato. At 4x, 20 pixels are fine. See the pattern? It's not about the photo. It's about how large the head is when the model gets to draw it, and 80 pixels is the least it needs.
+Every group photo has a back row. The model draws a face beautifully if the face is large enough, and makes a mess of it if it isn't. I shrank some good portraits to find out where that starts. At 2x, a head of 40 pixels, hair included, is fine. At 28, it's so-so. At 20, it's a potato. At 4x, 20 pixels are fine. See the pattern? It's not about the photo. It's about how large the head is when the model gets to draw it, and 80 pixels is the least it needs. That was good portraits, though. In crowds, scanned from old prints, 4x still made a mess of heads up to 35 pixels, so at 4x, that's the limit now.
 
 So enlarge the small ones first:
 
@@ -149,7 +149,9 @@ So enlarge the small ones first:
 
 ![How Small face fix works: a small network finds the small faces in a group photo; windows with these faces are cut out, enlarged and drawn again; only the heads are laid back into the normal upscale; below, faces before and after](img/restore-10.jpg)
 
-It's called Small face fix, and it's on by default for photos, at 2x and 4x, with the 4B model. A crowd of 73 took twelve windows and about three seconds. If there are no small faces, all it costs is the search, and you won't notice.
+**Crowds are different.** In a blurred crowd, the finder sees one person in five. Draw only those again, and you get a patchwork: a few good faces among the potatoes. So where many people stand close together, the app takes the finder's weakest guesses, too, and draws the crowd again as a whole: heads, shoulders, and what's between them. If the crowd is out of focus, it comes out softer than before. That's how it was in the photo.
+
+It's called Small face fix, and it's on by default for photos, at 2x and 4x, with the 4B model. A group of 73 took twelve windows and about three seconds. A photo full of people can take twice as long as without the fix. If there are no small faces, all it costs is the search, and you won't notice.
 
 Then there are the people in the background, whom the camera didn't focus on. Drawing them again is a bad idea: a sharp face on a soft body looks like a sticker. So the fix leaves them alone. The trouble is that a 4x upscale doesn't. It takes the blur for something it has to draw, and gives them hard edges and features that nobody has. At 2x, the same model leaves them soft. So at 4x, the app makes a 2x upscale of these places as well and compares the two. Where the photo is out of focus around a face, and the 4x result is much sharper than the 2x one, light and dark come from the 2x upscale, enlarged, with a little grain, so that it doesn't look like plastic. The colors stay. The blurred background around the face goes along, or you would see where one ends and the other begins. 16x starts with a 4x upscale, so it gets this, too. Where there is something to do, the switch makes an upscale 6 to 25% slower.
 

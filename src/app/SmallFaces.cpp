@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <tuple>
 
 #include "Restore.h"
@@ -72,6 +73,43 @@ namespace srup_app
             return best;
         }
 
+        // Whether a weak find lies on the head or the chest of a person who is far larger: an ear, a mouth or a badge, and drawn again with the crowd it would
+        // take a piece of someone who came out well.
+        bool OnPerson(HeadBox const& find, HeadBox const& person)
+        {
+            double const h = person.Height(), dx = std::abs(find.x0 + find.x1 - person.x0 - person.x1) / 2, dy = (find.y0 + find.y1 - person.y0 - person.y1) / 2;
+            return find.Height() < 0.8 * h && dy > -0.6 * h && dy < 2 * h && dx < (dy < 0.55 * h ? 0.5 : 0.9) * h;
+        }
+
+        // The boxes of the people in a crowd. The surest come first; one whose middle another one covers already adds nothing to be drawn, and is left out.
+        std::vector<HeadBox> Thinned(std::vector<FaceBox> people, PixelSize input)
+        {
+            std::sort(people.begin(), people.end(), [](FaceBox const& a, FaceBox const& b) {
+                return std::tie(b.score, a.y0, a.x0, a.y1, a.x1) < std::tie(a.score, b.y0, b.x0, b.y1, b.x1);
+            });
+            std::map<std::pair<int, int>, std::vector<HeadBox>> kept; // by place, in cells of 32 pixels
+            std::vector<HeadBox> out;
+            for (FaceBox const& f : people)
+            {
+                HeadBox const h = HeadOf(f), box = Rounded(CrowdBox(h));
+                if (!(box.x1 > 0 && box.y1 > 0 && box.x0 < input.w && box.y0 < input.h)) continue;
+                double const x = (box.x0 + box.x1) / 2, y = (box.y0 + box.y1) / 2;
+                int const cx = int(std::floor(x / 32)), cy = int(std::floor(y / 32));
+                bool covered = false;
+                for (int j = cy - 1; j <= cy + 1 && !covered; ++j)
+                    for (int i = cx - 1; i <= cx + 1 && !covered; ++i)
+                        if (auto const it = kept.find({j, i}); it != kept.end())
+                            covered = std::any_of(it->second.begin(), it->second.end(), [&](HeadBox const& k) {
+                                double const dx = (x - (k.x0 + k.x1) / 2) / k.Width(), dy = (y - (k.y0 + k.y1) / 2) / k.Height();
+                                return box.Height() <= 1.2 * k.Height() && dx * dx + dy * dy < 0.35 * 0.35;
+                            });
+                if (covered) continue;
+                kept[{cy, cx}].push_back(box);
+                out.push_back(box);
+            }
+            return out;
+        }
+
         // More heads, each into the window in which it lies deepest; those that lie wholly in none are left out.
         void Settle(SmallFaces& faces, std::vector<HeadBox> const& more)
         {
@@ -85,16 +123,35 @@ namespace srup_app
         }
     }
 
+    bool OfCrowd(SmallFaces const& faces, FaceWindow const& window)
+    {
+        return std::any_of(window.heads.begin(), window.heads.end(), [&](uint32_t i) { return i < faces.crowd; });
+    }
+
     SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred)
     {
         SmallFaces out;
         out.input = input;
+        std::vector<bool> const crowd = InCrowd(found);
+        std::vector<FaceBox> known, people;
+        std::vector<HeadBox> large; // surely found, and not to be drawn again, or nearly so large
         for (FaceBox const& f : found)
+            if (HeadBox const h = Rounded(HeadOf(f)); f.score >= kSureFace && h.Height() * scale >= 0.8 * SmallHead(scale)) large.push_back(h);
+        for (size_t i = 0; i < found.size(); ++i)
         {
+            FaceBox const& f = found[i];
             HeadBox const h = Rounded(HeadOf(f));
-            if (IsSmall(h, scale) && h.Width() > 0 && h.Height() > 0) out.heads.push_back(h);
+            bool const small = IsSmall(h, scale) && h.Width() > 0 && h.Height() > 0;
+            if (small && crowd[i] && (f.score >= kSureFace || std::none_of(large.begin(), large.end(), [&](HeadBox const& p) { return OnPerson(h, p); })))
+                people.push_back(f);
+            if (f.score < kSureFace) continue;
+            known.push_back(f);
+            if (small && !crowd[i]) out.heads.push_back(h);
             if (CanBeSoft(h, input)) out.soft.heads.push_back(h);
         }
+        found = std::move(known);
+        std::vector<HeadBox> group = Thinned(people, input);
+        std::sort(group.begin(), group.end(), Before);
         if (!blurred.empty()) // held against all of the first search: one that is there, but too small or too large for a soft part, stays out
         {
             std::vector<FaceBox> all = found;
@@ -104,8 +161,10 @@ namespace srup_app
         }
         std::sort(out.heads.begin(), out.heads.end(), Before);
         std::sort(out.soft.heads.begin(), out.soft.heads.end(), Before);
+        out.crowd = group.size();
+        out.heads.insert(out.heads.begin(), group.begin(), group.end());
         out.first = out.heads.size();
-        out.windows = CoverHeads(out.heads, input);
+        out.windows = CoverHeads(out.heads, input, {.close = out.crowd});
         out.known = std::move(found);
         out.searched = out.windows.empty();
         return out;
@@ -121,15 +180,29 @@ namespace srup_app
                 f.x0 += w.x, f.x1 += w.x, f.y0 += w.y, f.y1 += w.y;
                 if (LiesIn(Rounded(HeadOf(f)), w, faces.input)) more.push_back(f); // half a face at the border is what a neighbor has whole
             }
+        // What is laid back with the crowd is there already: from another window it would be a second face, half over the first.
+        auto const drawnWithCrowd = [&](HeadBox const& h) {
+            double const x = (h.x0 + h.x1) / 2, y = (h.y0 + h.y1) / 2;
+            return std::any_of(faces.heads.begin(), faces.heads.begin() + ptrdiff_t(faces.crowd), [&](HeadBox const& k) {
+                return std::abs(x - (k.x0 + k.x1) / 2) < 0.4 * k.Width() && std::abs(y - (k.y0 + k.y1) / 2) < 0.4 * k.Height() && h.Height() < k.Height();
+            });
+        };
         size_t const before = faces.known.size();
         AddNewFaces(faces.known, std::move(more));
         std::vector<HeadBox> heads;
         for (size_t i = before; i < faces.known.size(); ++i)
-            if (HeadBox const h = Rounded(HeadOf(faces.known[i])); IsSmall(h, scale)) heads.push_back(h);
+            if (HeadBox const h = Rounded(HeadOf(faces.known[i])); IsSmall(h, scale) && !drawnWithCrowd(h)) heads.push_back(h);
         std::sort(heads.begin(), heads.end(), Before);
         Settle(faces, heads);
         faces.searched = true;
         return faces;
+    }
+
+    std::vector<bool> LaidOf(SmallFaces const& faces, std::vector<RedrawnCutPtr> const& drawn)
+    {
+        std::vector<bool> out;
+        for (size_t i = 0; i < drawn.size(); ++i) out.push_back(drawn[i] && drawn[i]->LiesOn(i < faces.windows.size() && OfCrowd(faces, faces.windows[i])));
+        return out;
     }
 
     std::optional<SmallFaces> Settled(SmallFaces const& faces, std::vector<bool> const& laid)
@@ -183,6 +256,7 @@ namespace srup_app
             p.wish = kFoundPlace;
             p.cut = w.at;
             p.input = faces.input;
+            p.crowd = OfCrowd(faces, w);
             for (uint32_t const i : w.heads) p.heads.push_back(faces.heads[i]);
             for (RedrawPlace const& s : strokes)
                 if (!s.Found() && !s.mask.Empty() && s.mask.at.x < w.at.x + w.at.w && w.at.x < s.mask.at.x + s.mask.at.w && s.mask.at.y < w.at.y + w.at.h &&
@@ -264,13 +338,14 @@ namespace srup_app
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale)
     {
         PixelRect const at = WindowAt(place, scale);
-        if (!drawn || drawn->haze || drawn->picture.w != at.w || drawn->picture.h != at.h) return std::nullopt;
+        if (!drawn || !drawn->LiesOn(place.crowd) || drawn->picture.w != at.w || drawn->picture.h != at.h) return std::nullopt;
         FaceWindow window{place.cut, {}};
         for (uint32_t i = 0; i < place.heads.size(); ++i) window.heads.push_back(i);
         std::vector<LayWindow> out;
         LayHeads(window, place.heads, place.input, scale, std::shared_ptr<FloatImage const>(drawn, &drawn->picture), nullptr, false, out);
         if (out.empty()) return std::nullopt;
-        if (place.sigma > 0) out[0].sigma = place.sigma; // as before some heads were taken out: the others keep their tones
+        out[0].deep = place.crowd;
+        if (place.sigma > 0) out[0].sigma = place.sigma, out[0].color = place.sigma * kColorOfSigma; // as before some heads were taken out: the others keep their tones
         if (place.above.empty()) return std::move(out[0]);
         // All strokes together, for the parts of one go over into each other: a face that gave way to one after the other would show there.
         LayMask strokes;
@@ -295,7 +370,7 @@ namespace srup_app
     std::string SmallFacesJson(SmallFaces const& faces, size_t rebuilt, std::vector<SoftHead> const* soft)
     {
         std::string const s = "{\"faces\": " + std::to_string(faces.heads.size()) + ", \"rebuilt\": " + std::to_string(rebuilt) + ", \"first\": " + std::to_string(faces.first) +
-                              ", \"width\": " + std::to_string(faces.input.w) + ", \"height\": " + std::to_string(faces.input.h) + ", \"quarters\": " + QuartersOf(faces.heads);
+                              (faces.crowd ? ", \"crowd\": " + std::to_string(faces.crowd) : std::string()) + ", \"width\": " + std::to_string(faces.input.w) + ", \"height\": " + std::to_string(faces.input.h) + ", \"quarters\": " + QuartersOf(faces.heads);
         return s + (soft && !soft->empty() ? ", \"soft\": {\"rule\": " + std::to_string(kSoftRule) + ", \"quarters\": " + QuartersOf(*soft) + "}}" : "}");
     }
 
@@ -318,7 +393,10 @@ namespace srup_app
         if (!Whole(v->Find("faces"), 0, kMostFaces, count) || !Whole(v->Find("first"), 0, count, first) || !Whole(v->Find("width"), 1, kMostSide, w) ||
             !Whole(v->Find("height"), 1, kMostSide, h))
             return std::nullopt;
+        double crowd = 0; // (0.5.0 knew none)
+        if (JsonValue const* const n = v->Find("crowd"); n && !Whole(n, 0, first, crowd)) return std::nullopt;
         SmallFaces out;
+        out.crowd = size_t(crowd);
         out.input = {uint32_t(w), uint32_t(h)};
         std::vector<HeadBox> heads;
         // As the finder's are: something of it in the photo, and small at any scale. A giant one would take minutes to lay back.
@@ -337,7 +415,7 @@ namespace srup_app
         }
         out.first = size_t(first);
         out.heads.assign(heads.begin(), heads.begin() + ptrdiff_t(out.first));
-        out.windows = CoverHeads(out.heads, out.input);
+        out.windows = CoverHeads(out.heads, out.input, {.close = out.crowd});
         Settle(out, {heads.begin() + ptrdiff_t(out.first), heads.end()});
         out.searched = true;
         return out;

@@ -76,6 +76,7 @@ namespace srup_app
         std::optional<SmallFaces> FacesSettled() const; // once it is whole, those with other windows for some (Settled). Nothing: none needs one
         size_t FacesRebuilt() const; // how many of them are laid back: not those of a window that came out as haze, ...
         size_t FacesLeft() const;    // ... which are these
+        bool OfCrowd(bool rebuilt) const; // whether people of a crowd are among the ones, or the others: guesses count there too, so no number is told
         size_t PlacesDrawn() const;  // those of strokes whose drawing is in the picture
         size_t PlacesOutOfFocus() const; // those of strokes whose enlarged drawing was haze, and which got the plain one. Not where a later stroke lies on them
         // Whether it can be seen: its drawing is there, and each tile that the upscale under its whole window depends on. Before that the upscale is shown.

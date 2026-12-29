@@ -971,8 +971,8 @@ namespace winrt::SRUpscale::implementation
             if (std::wstring const wish = RedrawWishOf(id, false); !wish.empty() && w.redrawFailed == wish) add(Str(L"RedrawStopped"));
             return out;
         }
-        if (size_t const n = layer->FacesRebuilt()) add(n == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(n)}));
-        if (size_t const n = layer->FacesLeft()) add(n == 1 ? Str(L"SmallFacesLeftOne") : StrF(L"SmallFacesLeft", {std::to_wstring(n)}));
+        if (size_t const n = layer->FacesRebuilt()) add(layer->OfCrowd(true) ? Str(L"SmallFacesCrowd") : n == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(n)}));
+        if (size_t const n = layer->FacesLeft()) add(layer->OfCrowd(false) ? Str(L"SmallFacesLeftSome") : n == 1 ? Str(L"SmallFacesLeftOne") : StrF(L"SmallFacesLeft", {std::to_wstring(n)}));
         if (layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));

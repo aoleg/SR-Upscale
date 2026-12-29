@@ -277,7 +277,7 @@ namespace srup_app
                     if (EngineError const error = UpscaleOutOfFocus(job, place.cut, task->soft); !error.Ok()) return error;
                 if (task->soft.value_or(false))
                 {
-                    task->made->haze = true;
+                    task->made->haze = task->made->upscaleSoft = true;
                     store->Keep(task->key, task->made);
                     task->known = task->made;
                     return {};
@@ -347,7 +347,8 @@ namespace srup_app
                     if (place.found && !task->soft)
                     {
                         if (EngineError const error = UpscaleOutOfFocus(*work->request.job, place.cut, task->soft); !error.Ok()) return error;
-                        task->made->haze = task->made->haze || task->soft.value_or(false);
+                        task->made->upscaleSoft = task->soft.value_or(false);
+                        task->made->haze = task->made->haze || task->made->upscaleSoft;
                         if (!task->soft) return {}; // still not: it is asked again when the place is
                     }
                     store->Keep(task->key, task->made);

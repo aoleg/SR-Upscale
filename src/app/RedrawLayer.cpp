@@ -36,7 +36,7 @@ namespace srup_app
         // Whether two places are laid on alike, given the same drawing.
         bool SamePlace(RedrawPlace const& a, RedrawPlace const& b)
         {
-            return &a == &b || (a.cut == b.cut && a.method == b.method && a.sigma == b.sigma && SameMask(a.mask, b.mask) &&
+            return &a == &b || (a.cut == b.cut && a.method == b.method && a.sigma == b.sigma && a.crowd == b.crowd && SameMask(a.mask, b.mask) &&
                                 std::equal(a.heads.begin(), a.heads.end(), b.heads.begin(), b.heads.end(),
                                            [](HeadBox const& p, HeadBox const& q) { return p.x0 == q.x0 && p.y0 == q.y0 && p.x1 == q.x1 && p.y1 == q.y1; }) &&
                                 std::equal(a.above.begin(), a.above.end(), b.above.begin(), b.above.end(), SameMask));
@@ -161,8 +161,7 @@ namespace srup_app
     std::optional<SmallFaces> RedrawLayer::FacesSettled() const
     {
         if (!m_of.faces || !m_of.faces->searched || !Whole()) return std::nullopt;
-        std::vector<bool> laid;
-        for (RedrawnCutPtr const& cut : Faces()) laid.push_back(cut && !cut->haze);
+        std::vector<bool> const laid = LaidOf(*m_of.faces, Faces());
         return laid.size() == m_of.faces->windows.size() ? Settled(*m_of.faces, laid) : std::nullopt;
     }
 
@@ -170,7 +169,7 @@ namespace srup_app
     {
         size_t n = 0;
         for (Piece const& p : m_pieces)
-            if (p.place->Found() && p.drawn && !p.drawn->haze) n += p.place->heads.size();
+            if (p.place->Found() && p.drawn && p.drawn->LiesOn(p.place->crowd)) n += p.place->heads.size();
         return n;
     }
 
@@ -178,8 +177,13 @@ namespace srup_app
     {
         size_t n = 0;
         for (Piece const& p : m_pieces)
-            if (p.place->Found() && p.drawn && p.drawn->haze) n += p.place->heads.size();
+            if (p.place->Found() && p.drawn && !p.drawn->LiesOn(p.place->crowd)) n += p.place->heads.size();
         return n;
+    }
+
+    bool RedrawLayer::OfCrowd(bool rebuilt) const
+    {
+        return std::any_of(m_pieces.begin(), m_pieces.end(), [&](Piece const& p) { return p.place->crowd && !p.place->heads.empty() && p.drawn && p.drawn->LiesOn(true) == rebuilt; });
     }
 
     size_t RedrawLayer::PlacesDrawn() const
@@ -213,6 +217,7 @@ namespace srup_app
             if (!in[i]) continue;
             out.heads.push_back(all.heads[i]);
             out.first += i < all.first;
+            out.crowd += i < all.crowd;
         }
         return out.heads.empty() && !SoftHeads() ? std::nullopt : std::optional(std::move(out));
     }
@@ -248,7 +253,7 @@ namespace srup_app
         if (at.width == 0) return;
         RedrawPlace const& p = *m_pieces[i].place;
         if (!p.Found()) return to.push_back(at);
-        if (m_pieces[i].drawn && m_pieces[i].drawn->haze) return; // the upscale stays
+        if (m_pieces[i].drawn && !m_pieces[i].drawn->LiesOn(p.crowd)) return; // the upscale stays
         for (HeadBox const& h : p.heads) // (LayHeads; what a stroke takes away only makes it less)
         {
             LayMask const m = HeadMask(h.x0 * m_scale, h.y0 * m_scale, h.x1 * m_scale, h.y1 * m_scale);

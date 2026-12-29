@@ -27,19 +27,25 @@ namespace srup_app
         PixelSize input;                 // of the job, in whose pixels everything here is
         std::vector<HeadBox> heads;      // the small ones, on quarters of a pixel, as the record has them; the finds of the second search last
         size_t first = 0;                // so many are of the first search: these alone have chosen the windows
+        size_t crowd = 0;                // and so many of these, the first ones, are people in a crowd (InCrowd), each with what is around the head (CrowdBox)
         std::vector<FaceWindow> windows; // each head in one of them
         std::vector<FaceBox> known;      // every face that was found, the large ones too, so that none is found anew. Not in the record
         bool searched = false;           // the second search is done, or there is none to do
         SoftFaces soft;                  // of the first search and the extra look, never of the second search, whatever the scale. Only an upscale at 4x asks for it
     };
 
-    // From the first search. `scale`: of the upscale. `blurred`: what the extra look has found (FindBlurred in FaceFinder.h). Those that are none of `found` add
+    // Whether some of a window's heads are of a crowd: then its drawing is laid back also when it is haze (RedrawnCut::LiesOn).
+    bool OfCrowd(SmallFaces const& faces, FaceWindow const& window);
+
+    // From the first search, with its weak finds (kWeakFace), which count in a crowd only. `scale`: of the upscale. `blurred`: what the extra look has found (FindBlurred in FaceFinder.h). Those that are none of `found` add
     // heads to `soft`, and change nothing else.
     SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred = {});
     // With what the second search has found: found[i] in the redrawn window i, in pixels of the input from the window's corner. Only heads that are small,
     // new, and lie wholly in a window. The windows stay the same ones.
     SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);
 
+    // For each window, whether its drawing is laid back. `drawn`: in their order; nullptr: none.
+    std::vector<bool> LaidOf(SmallFaces const& faces, std::vector<RedrawnCutPtr> const& drawn);
     // The finds of the second search again, now that the windows are drawn: `laid`, for each window, whether its drawing is laid back. A head in one that is
     // not goes to the one that is in which it lies deepest. Nothing: there is none to move. A record's faces come out as they were when it was made.
     std::optional<SmallFaces> Settled(SmallFaces const& faces, std::vector<bool> const& laid);

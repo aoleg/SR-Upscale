@@ -77,7 +77,7 @@
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
-  <data name="SmallFacesNoteTime" xml:space="preserve"><value>6–25% slower</value></data>
+  <data name="SmallFacesNoteTime" xml:space="preserve"><value>6–35% slower</value></data>
   <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>
   <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. At 4x, blurred faces stay soft. A rebuilt face is a guess.</value></data>
   <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
@@ -615,6 +615,8 @@
   <data name="SmallFacesNone" xml:space="preserve"><value>No small faces found.</value></data>
   <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
+  <data name="SmallFacesCrowd" xml:space="preserve"><value>Small faces in a crowd rebuilt.</value></data>
+  <data name="SmallFacesLeftSome" xml:space="preserve"><value>Some small faces left as they are: out of focus.</value></data>
   <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
   <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left as it is: out of focus.</value></data>
   <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Soft (4x and 16x).</value></data>

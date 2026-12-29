@@ -180,6 +180,7 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     how.stop = [&] { return srup_cancel_requested(in.cancel) != 0; };
     std::vector<srup_app::FaceBox> first, blurred;
     const srup_app::FacePhoto photo = srup_app::PhotoOf(srup_image_rgb8(in.photo), grid.width, grid.height, static_cast<size_t>(grid.width) * 3, 3, false);
+    how.sure = srup_app::kWeakFace;  // for the crowds
     if (!g_net->Find(photo, how, first)) return SRUP_CANCELLED;
     const double t_search = sw.seconds();
     Soft soft;
@@ -241,7 +242,7 @@ srup_status draw_faces(const SmallFacesJob& in, const srup_job_settings& setting
             const float* row = rgb.data() + (static_cast<size_t>(w.at.y * scale + y) * W + w.at.x * scale) * 3;
             normal.px.insert(normal.px.end(), row, row + static_cast<size_t>(normal.w) * 3);
         }
-        cut->haze = srup_app::OutOfFocus(normal, scale);
+        cut->haze = cut->upscaleSoft = srup_app::OutOfFocus(normal, scale);
         if (!cut->haze)
             if (const srup_status s = draw_window(in, settings, size, w.at, scale, *cut); s != SRUP_OK) return s;
         drawn.push_back(std::move(cut));
@@ -264,8 +265,7 @@ srup_status draw_faces(const SmallFacesJob& in, const srup_job_settings& setting
     for (size_t i = 0, n = 0; i < drawn.size(); ++i)
         if (drawn[i] && !drawn[i]->haze && n < found.size()) of[i] = std::move(found[n++]);
     faces = srup_app::WithMore(std::move(faces), of, scale);
-    std::vector<bool> laid;
-    for (const auto& cut : drawn) laid.push_back(cut && !cut->haze);
+    const std::vector<bool> laid = srup_app::LaidOf(faces, drawn);
     if (auto settled = srup_app::Settled(faces, laid)) faces = std::move(*settled);
     const double t_second = sw.seconds();
 
@@ -294,9 +294,9 @@ srup_status draw_faces(const SmallFacesJob& in, const srup_job_settings& setting
         srup_app::LayOn(rgb.data(), static_cast<size_t>(W) * 3, {0, 0, W, H}, {static_cast<uint32_t>(W), static_cast<uint32_t>(H)}, fits);
     json = record();
     const std::string beside = covered ? ", " + std::to_string(covered) + " in soft parts" : "";
-    std::printf("small faces: %zu rebuilt in %zu windows, %zu left as they are, out of focus%s (%zu faces found, %zu of the small ones in the second search); "
+    std::printf("small faces: %zu rebuilt in %zu windows, %zu left as they are, out of focus%s (%zu faces found, %zu people in crowds, %zu of the small ones in the second search); "
                 "search %.2f s, tiles %.2f s, second search %.2f s, laying back %.2f s%s%s\n",
-                rebuilt, windows.size(), faces.heads.size() - rebuilt - covered, beside.c_str(), faces.known.size(), faces.heads.size() - faces.first, t_search, t_tiles, t_second,
+                rebuilt, windows.size(), faces.heads.size() - rebuilt - covered, beside.c_str(), faces.known.size(), faces.crowd, faces.heads.size() - faces.first, t_search, t_tiles, t_second,
                 sw.seconds() - t_soft, in.whole ? "; whole windows" : "", soft_text(soft).c_str());
     std::fflush(stdout);
     return SRUP_OK;
