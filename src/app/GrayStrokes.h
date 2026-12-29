@@ -11,22 +11,26 @@
 
 namespace srup_app
 {
-    // The strokes that are seen on such a photo (StrokesOnGrey), as they lie on it. Planes of place.input.
+    // The strokes that are seen on such a photo (StrokesOnGrey), as they lie on it. Planes of place.input: a*, then b*, times how far each pixel is covered.
     struct TonedStrokes
     {
-        std::vector<float> covered; // how far each pixel is covered, 0..1; empty: nothing can be seen of them, and the rest is empty too
-        std::vector<float> colors;  // a*, then b*: the color there times how far it covers; of gray strokes 0
-        std::vector<float> gray;    // the same, with kGrayMark in a* where a gray stroke is, and nothing of the others; empty: there is none
-        std::vector<float> turn;    // which stroke is seen, times how far it covers: a later one has a higher number. Strokes one after another count as one
-                                    // as long as all are gray or none is. Empty unless there are both
+        std::vector<float> covered; // 0..1; empty: nothing can be seen of them, and the rest is empty too
+        std::vector<float> colors;  // of gray strokes 0
+        // The same, but only of those that were painted one after another and are all gray or all not, the first ones first: a later one counts more
+        // (LayInOrder), and two of one color may have another one between them. Gray ones have kGrayMark in a*.
+        struct Turn
+        {
+            bool gray = false;
+            std::vector<float> planes;
+        };
+        std::vector<Turn> turns;
         std::vector<TouchActionPtr> list; // the strokes themselves
     };
     inline constexpr float kGrayMark = 100;
+    inline constexpr size_t kMostTurns = 16; // of more the earliest are taken together, gray over colors
     TonedStrokes TonedStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
     // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone, with these on it. `shown`: the share of a color that the engine
     // lays on (srup_adapter_info::strokes_shown); the tone is there whole, and of a color of a stroke 30 %.
     std::vector<float> TonedPlanes(TonedStrokes const& strokes, size_t n, float shown);
-    // The turn of each piece (TonedStrokes::turn): of the strokes in it the last one of which a tenth of it is seen. `grays`: whether it is a gray one.
-    std::vector<int32_t> TurnsOf(TonedStrokes const& strokes, std::vector<std::vector<uint8_t>> const& pieces, std::vector<bool> const& grays);
 }

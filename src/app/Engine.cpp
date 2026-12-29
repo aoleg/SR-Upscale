@@ -1003,15 +1003,16 @@ namespace srup_app
         std::vector<PlaneColor> colors;
         for (TouchActionPtr const& a : strokes.list)
             if (PlaneColor const c{a->a / 100.0f, a->b / 100.0f}; HasColor(a->tool) && !IsGray({a->a, a->b}) && std::find(colors.begin(), colors.end(), c) == colors.end()) colors.push_back(c);
-        std::vector<PaintedPiece> pieces = PiecesOf(strokes.colors, w, h, colors);
-        std::vector<bool> grays(pieces.size(), false);
-        for (PaintedPiece& p : PiecesOf(strokes.gray, w, h, {{kGrayMark, 0}})) pieces.push_back(std::move(p)), grays.push_back(true);
+        std::vector<PlaneColor> const gray{{kGrayMark, 0}};
+        std::vector<PaintedPiece> pieces;
+        std::vector<LaidPiece> lie;
+        for (size_t t = 0; t < strokes.turns.size(); ++t)
+            for (PaintedPiece& p : PiecesOf(strokes.turns[t].planes, w, h, strokes.turns[t].gray ? gray : colors))
+                pieces.push_back(std::move(p)), lie.push_back({{}, strokes.turns[t].gray, int32_t(t)});
         std::vector<PieceArea> areas;
         if (e = ThingsOnWorker(request, pieces, w, h, areas, stop); !e.Ok()) return e;
         lap(2);
-        std::vector<int32_t> const turns = TurnsOf(strokes, pieces, grays);
-        std::vector<LaidPiece> lie;
-        for (size_t i = 0; i < pieces.size(); ++i) lie.push_back({std::move(pieces[i]), grays[i], turns[i]});
+        for (size_t i = 0; i < pieces.size(); ++i) lie[i].covers = std::move(pieces[i]);
         LaidInOrder const laid = LayInOrder(before.planes.data(), kept->toned.data(), with.data(), w, h, lie, areas, stop);
         if (laid.planes.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
         std::vector<float> const& mask = laid.mask;

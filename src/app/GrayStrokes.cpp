@@ -13,7 +13,6 @@ namespace srup_app
     {
         constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
         constexpr float kShown = 0.3f;             // of the color of a stroke
-        constexpr int32_t kTurns = 128;            // as many as a color can tell; earlier ones have the number of the first
 
         bool Gray(TouchAction const& a) { return IsGray({a.a, a.b}); }
 
@@ -59,16 +58,13 @@ namespace srup_app
         // (By the colors they have: two grays of the user's own are two colors there.)
         std::vector<TouchActionPtr> list = StrokesOnGrey(actions, place.photo, stop);
         std::erase_if(list, [](TouchActionPtr const& a) { return !(HasColor(a->tool) && a->strength > 0) && a->tool != TouchTool::Eraser; });
-        bool gray = false, color = false;
-        std::vector<int32_t> turn(list.size());
-        int32_t turns = 0;
-        for (size_t i = 0, last = list.size(); i < list.size(); ++i)
+        std::vector<size_t> turn(list.size()); // of each stroke
+        std::vector<bool> grays;               // of each turn
+        for (size_t i = 0; i < list.size(); ++i)
         {
             if (!HasColor(list[i]->tool)) continue;
-            bool const is = Gray(*list[i]);
-            (is ? gray : color) = true;
-            if (last == list.size() || Gray(*list[last]) != is) ++turns;
-            turn[i] = turns, last = i;
+            if (bool const is = Gray(*list[i]); grays.empty() || grays.back() != is) grays.push_back(is);
+            turn[i] = grays.size() - 1;
         }
 
         out.covered.assign(n, 0.0f), out.colors.assign(2 * n, 0.0f);
@@ -78,17 +74,23 @@ namespace srup_app
             seen = seen || c[2] >= kSeen;
         });
         if (!seen || Stopped(stop)) return {};
-        if (gray)
+        if (grays.size() == 1 && !grays[0])
+            out.turns.push_back({false, out.colors});
+        else
         {
-            out.gray.assign(2 * n, 0.0f);
-            Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{int16_t(kGrayMark * 100), 0} : Ab{}; }), place, stop),
-                 [&](size_t i, float const* c) { out.gray[i] = c[0]; });
-        }
-        if (gray && color)
-        {
-            out.turn.assign(n, 0.0f);
-            auto const number = [&](TouchAction const&, size_t i) { return Ab{int16_t(100 * std::max(1, kTurns - turns + turn[i])), 0}; };
-            Each(Drawn(Recolored(list, number), place, stop), [&](size_t i, float const* c) { out.turn[i] = c[0]; });
+            // What is seen of those of turns [from, to): all the others cover them as they do, and are nothing by themselves.
+            auto const add = [&](size_t from, size_t to, bool gray) {
+                TonedStrokes::Turn t{gray, std::vector<float>(2 * n)};
+                auto const color = [&](TouchAction const& a, size_t i) {
+                    if (turn[i] < from || turn[i] >= to || Gray(a) != gray) return Ab{};
+                    return gray ? Ab{int16_t(kGrayMark * 100), 0} : Ab{a.a, a.b};
+                };
+                Each(Drawn(Recolored(list, color), place, stop), [&](size_t i, float const* c) { t.planes[i] = c[0], t.planes[n + i] = c[1]; });
+                out.turns.push_back(std::move(t));
+            };
+            size_t const first = grays.size() > kMostTurns ? grays.size() - (kMostTurns - 2) : 0;
+            if (first) add(0, first, false), add(0, first, true);
+            for (size_t t = first; t < grays.size() && !Stopped(stop); ++t) add(t, t + 1, grays[t]);
         }
         out.list = std::move(list);
         if (Stopped(stop)) return {};
@@ -107,40 +109,5 @@ namespace srup_app
             planes[n + i] = (kToneB * left + (any ? kShown * strokes.colors[n + i] : 0)) / share;
         }
         return planes;
-    }
-
-    std::vector<int32_t> TurnsOf(TonedStrokes const& strokes, std::vector<std::vector<uint8_t>> const& pieces, std::vector<bool> const& grays)
-    {
-        std::vector<int32_t> turns(pieces.size());
-        if (strokes.turn.empty()) return turns;
-        // Gray strokes and others take turns, so an even number is always the one or the other: which, the pieces tell together. Where two strokes go over
-        // into each other, the number is one between theirs, and belongs to none.
-        std::vector<std::vector<size_t>> counts(pieces.size(), std::vector<size_t>(size_t(kTurns) + 1));
-        std::array<size_t, 2> even{}, all{};
-        for (size_t p = 0; p < pieces.size(); ++p)
-            for (size_t i = 0; i < pieces[p].size(); ++i)
-            {
-                if (!pieces[p][i] || strokes.covered[i] < 0.05f) continue;
-                float const number = strokes.turn[i] / strokes.covered[i];
-                int32_t const whole = std::clamp(int32_t(std::lround(number)), 1, kTurns);
-                if (std::fabs(number - whole) > 0.05f) continue;
-                ++counts[p][size_t(whole)], ++all[grays[p]];
-                if (whole % 2 == 0) ++even[grays[p]];
-            }
-        bool const grayIsEven = even[1] * std::max<size_t>(all[0], 1) >= even[0] * std::max<size_t>(all[1], 1);
-        for (size_t p = 0; p < pieces.size(); ++p)
-        {
-            size_t const size = size_t(std::count(pieces[p].begin(), pieces[p].end(), uint8_t(1)));
-            size_t most = 0;
-            int32_t last = 0;
-            for (int32_t t = 1; t <= kTurns; ++t)
-            {
-                size_t const seen = (t % 2 == 0) == (grays[p] == grayIsEven) ? counts[p][size_t(t)] : 0;
-                if (seen * 10 >= size && seen) last = t; // the last one of which there is enough
-                if (seen > most) most = seen, turns[p] = t;
-            }
-            if (last) turns[p] = last;
-        }
-        return turns;
     }
 }
