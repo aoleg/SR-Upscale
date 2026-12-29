@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 #include "GrayStrokes.h" // kToneA
@@ -780,6 +781,110 @@ namespace srup_app
             std::fill(most.begin(), most.end(), 0.0f);
         }
         return out;
+    }
+
+    namespace
+    {
+    // How well the points of a piece agree on an area: the overlap of what each of them says with what they say together, of the one in the middle and of a
+    // poor one.
+    struct Agreement
+    {
+        float middle = 0, poor = 0;
+    };
+    Agreement AgreementOn(PieceArea const& area)
+    {
+        constexpr size_t kPoints = std::tuple_size_v<PiecePoints>;
+        std::array<size_t, kPoints> both{}, any{};
+        for (uint16_t const said : area)
+        {
+            if (!said) continue;
+            bool const in = std::popcount(uint32_t(said)) > 0.34 * kPoints;
+            for (size_t k = 0; k < kPoints; ++k)
+            {
+                bool const own = said >> k & 1;
+                both[k] += own && in, any[k] += own || in;
+            }
+        }
+        std::array<float, kPoints> of{};
+        for (size_t k = 0; k < kPoints; ++k) of[k] = any[k] ? float(both[k]) / float(any[k]) : 0.0f;
+        std::sort(of.begin(), of.end());
+        return {of[kPoints / 2], of[2]};
+    }
+    }
+
+    std::vector<PaintedPiece> ApartPieces(PaintedPiece const& piece, int32_t w, int32_t h, size_t most)
+    {
+        std::vector<int32_t> label;
+        size_t const count = size_t(Label(Mask(piece.begin(), piece.end()), {w, h}, label)) - 1;
+        if (count < 2 || most < 2) return {piece};
+        std::vector<PaintedPiece> out(std::min(count, most), PaintedPiece(piece.size()));
+        for (size_t i = 0; i < label.size(); ++i)
+            if (label[i]) out[std::min(size_t(label[i]) - 1, out.size() - 1)][i] = 1;
+        return out;
+    }
+
+    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop)
+    {
+        constexpr size_t kArea = size_t(kFillSide) * kFillSide, kSizes = 3;
+        Change c;
+        c.s = {w, h};
+        c.k = std::max(w, h) / 1024.0;
+        size_t const n = c.s.N();
+        if (!n || layer.size() < 3 * n || pieces.empty()) return true;
+        float const* const weight = layer.data() + 2 * n;
+        Mask reach(n);
+        for (size_t p = 0; p < pieces.size(); ++p)
+        {
+            if (Stopped(stop)) return false;
+            PaintedPiece const& own = pieces[p].covers;
+            size_t const all = size_t(std::count_if(own.begin(), own.end(), [](uint8_t v) { return v != 0; }));
+            if (!all) continue;
+            Mask thing(own.begin(), own.end());
+            if (!pieces[p].filled)
+            {
+                bool known = p < areas.size() && areas[p].size() == kSizes * kArea;
+                if (known)
+                {
+                    std::array<PieceArea, kSizes> of;
+                    std::array<Mask, kSizes> is;
+                    std::array<float, kSizes> holds{}; // so much of the piece
+                    for (size_t i = 0; i < kSizes; ++i) of[i].assign(areas[p].begin() + ptrdiff_t(i * kArea), areas[p].begin() + ptrdiff_t((i + 1) * kArea));
+                    auto const look = [&](size_t i) {
+                        is[i] = ThingOf(of[i], own, c);
+                        size_t on = 0;
+                        for (size_t k = 0; k < n; ++k) on += own[k] && is[i][k];
+                        holds[i] = float(on) / float(all);
+                    };
+                    Agreement const small = AgreementOn(of[0]), middle = AgreementOn(of[1]);
+                    size_t pick = 1;
+                    if (small.middle >= 0.95f && small.poor >= 0.9f && small.middle >= middle.middle + 0.08f)
+                        if (look(0); holds[0] >= 0.85f) pick = 0;
+                    if (pick == 1)
+                        if (look(1); holds[1] < 0.7f)
+                            if (look(2); holds[2] >= holds[1] + 0.18f) pick = 2;
+                    known = holds[pick] > 0.3f; // else it is about something else
+                    if (known)
+                        for (size_t k = 0; k < n; ++k) thing[k] |= is[pick][k];
+                }
+                if (!known)
+                {
+                    Mask colored(n);
+                    for (size_t k = 0; k < n; ++k) colored[k] = own[k] || weight[k] > 0.05f;
+                    std::vector<int32_t> label;
+                    std::vector<uint8_t> touched(size_t(Label(colored, c.s, label)));
+                    for (size_t k = 0; k < n; ++k) touched[label[k]] |= own[k] != 0;
+                    for (size_t k = 0; k < n; ++k) thing[k] |= label[k] && touched[label[k]];
+                }
+            }
+            // (The network's outline is a little rough; the layer's own is the finer one.)
+            Grow(thing, c.s, c.Px(3));
+            for (size_t k = 0; k < n; ++k) reach[k] |= thing[k];
+        }
+        std::vector<float> const m = Faded(reach, c.s);
+        for (size_t plane = 0; plane < 3; ++plane)
+            for (size_t k = 0; k < n; ++k)
+                if (m[k] < 1) layer[plane * n + k] *= m[k];
+        return true;
     }
 
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h)

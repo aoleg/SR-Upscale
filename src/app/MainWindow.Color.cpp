@@ -8,6 +8,7 @@
 
 #include "AppContext.h"
 #include "PhotoEdits.h"
+#include "TouchMerge.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -636,6 +637,10 @@ namespace winrt::SRUpscale::implementation
                 std::string const plain = ColorKey(id, pass.adapter->info.id) + "|" + std::to_string(reinterpret_cast<uintptr_t>(w.overlayInput.get()));
                 if (!w.plain || w.plainKey != plain) w.plain = std::make_shared<Engine::PlainColors>(), w.plainKey = plain;
                 request.plain = w.plain;
+                if (!w.unpainted || w.unpaintedKey != "strokes|" + plain) w.unpainted = std::make_shared<Engine::Unpainted>(), w.unpaintedKey = "strokes|" + plain, w.unpaintedOf = w.input;
+                request.unpainted = w.unpainted;
+                request.finder = m_objects;
+                request.things = w.job ? w.things : SelectionModelFile();
             }
             if (QueueItem const* const item = m_queue.Find(id); item && item->kind == ItemKind::Picture && w.source && w.source != w.input)
             {
@@ -677,6 +682,9 @@ namespace winrt::SRUpscale::implementation
                 if (auto const& t = fields->strokesTook; !fields->strokesBy.empty())
                     TouchNote("with strokes, ms: photo without them " + std::to_string(int(t[0])) + ", with them " + std::to_string(int(t[1])) + ", things " + std::to_string(int(t[2])) + ", mask " +
                               std::to_string(int(t[3])) + ", drawing " + std::to_string(int(t[4])) + ", laid together " + std::to_string(int(t[5])) + (fields->thingsMissed ? "; the network could not say what they are on" : ""));
+                if (fields->info.kind == SRUP_ADAPTER_STROKES)
+                    TouchNote("strokes, ms: the model " + std::to_string(int(fields->strokesTook[1])) + ", things " + std::to_string(int(fields->strokesTook[2])) + ", their edges " +
+                              std::to_string(int(fields->strokesTook[3])) + (fields->thingsMissed ? "; the network could not say what they are on" : ""));
                 if (fields->info.kind == SRUP_ADAPTER_GUIDED || fields->info.kind == SRUP_ADAPTER_PAINT) // for the viewer, until its tiles are there
                 {
                     auto colors = std::make_shared<ChromaPlanes>();
@@ -783,6 +791,9 @@ namespace winrt::SRUpscale::implementation
                 else if (w.painted->unpainted == paint->unpainted) unpainted = healing->job->Before();
             }
         }
+        // The same for strokes and fills over a photo's own colors, whoever gave theirs.
+        else if (!(paint && paint->without) && !inputStands && w.touch && w.touch->wishes && w.painted == paint && w.toned == tones && w.strength == w.strengthIn && SameButForColors(w.touched, w.touch))
+            unpainted = w.touched && w.touched->wishes ? healing->job->Before() : healing->job;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> healing,
            EngineImage source, EngineImage input, UpscaleOptions options, PictureMeasures measures, std::shared_ptr<std::vector<uint8_t> const> alpha,
            InputEdits edits, std::shared_ptr<TouchedPicture const> touched, std::optional<srup_adapter_info> tiles, bool inputStands,
@@ -809,7 +820,21 @@ namespace winrt::SRUpscale::implementation
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
                 if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
                 if (e.Ok() && touched) e = job->HoldHints(touched->hints);
-                if (e.Ok() && edits.paint && edits.paint->without && !healing->dropped)
+                // Outside of what is painted the picture stays as it is without that. Of a photo colored from black and white the coloring says where that is; of
+                // any other the colors that are laid on it.
+                bool const lines = edits.paint && edits.paint->without;
+                EngineJob::Mask around;
+                if (lines) around = {edits.paint->around, edits.paint->width, edits.paint->height};
+                else if (touched && touched->hints)
+                {
+                    PixelSize const size{uint32_t(api.srup_image_width(seen.get())), uint32_t(api.srup_image_height(seen.get()))};
+                    double const k = std::min(1.0, 1024.0 / std::max(size.w, size.h));
+                    around.w = std::max(1, int32_t(std::lround(size.w * k))), around.h = std::max(1, int32_t(std::lround(size.h * k)));
+                    around.values.resize(size_t(around.w) * around.h);
+                    touched->drawn.HintWeights({0, 0, around.w, around.h}, around.w, around.h, around.values.data());
+                    around.values = AroundMask(around.values, around.w, around.h);
+                }
+                if (e.Ok() && !around.values.empty() && !healing->dropped)
                 {
                     srup_job_settings same{};
                     api.srup_job_settings_init(&same);
@@ -820,14 +845,14 @@ namespace winrt::SRUpscale::implementation
                         EngineImage plain = inputStands && healing->job->Before() ? healing->job->Before()->Image() : nullptr;
                         if (!plain)
                         {
-                            InputEdits was = edits;
-                            was.paint = edits.paint->without;
+                            InputEdits was = lines ? edits : WithoutColors(edits);
+                            if (lines) was.paint = edits.paint->without;
                             plain = EditedInput(api, SourceOf(api, source, input, options, measures, alpha), was, e, nullptr, [&] { return healing->dropped.load(); });
                         }
                         if (e.Ok() && plain) unpainted = EngineJob::Create(api, plain, same, e);
                         if (unpainted && keepTiling) undo->Fill(*unpainted, healing->job.get(), settings);
                     }
-                    if (e.Ok() && unpainted) e = job->KeepOutside(unpainted, edits.paint->around, edits.paint->width, edits.paint->height);
+                    if (e.Ok() && unpainted) e = job->KeepOutside(unpainted, around.values, around.w, around.h);
                 }
                 if (e.Ok() && keepTiling && !healing->dropped) taken = undo->Fill(*job, healing->job.get(), settings);
             }
@@ -887,6 +912,8 @@ namespace winrt::SRUpscale::implementation
                 w.toned = edits.tones;
                 w.painted = edits.paint;
                 w.touched = edits.touch;
+                w.strokesOf = edits.strokes;
+                w.thingsIn = w.things;
                 w.strengthIn = w.strength;
                 w.strokesIn = w.strokesId;
                 w.touchPicture = touched;

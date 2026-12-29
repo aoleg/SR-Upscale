@@ -611,6 +611,8 @@ namespace winrt::SRUpscale::implementation
             w.toned = nullptr;
             w.painted = nullptr;
             w.touched = nullptr;
+            w.strokesOf = nullptr;
+            w.thingsIn.clear();
             w.strengthIn = -1;
             w.strokesIn.clear();
             w.touchPicture = nullptr;
@@ -1232,6 +1234,19 @@ namespace winrt::SRUpscale::implementation
     // What the second pass's tiles for undo go by (TileStore).
     static std::wstring SecondTiles(std::wstring const& base) { return base + L"|second pass"; }
 
+    // Whether two layers are the same drawings to be made, whatever first pass each is of (RedrawWishOf begins with that).
+    static bool SameWish(RedrawLayer const* a, RedrawLayer const* b)
+    {
+        if (!a || !b) return a == b;
+        auto const rest = [](std::wstring const& wish) { // without the faces at its end, which are searched for anew after each stroke
+            size_t const from = std::min(wish.find(L'|'), wish.size());
+            return std::wstring_view(wish).substr(from, std::min(wish.rfind(L'|'), wish.size()) - from);
+        };
+        auto const &f = a->For().faces, &g = b->For().faces;
+        return rest(a->For().wish) == rest(b->For().wish) &&
+               (!f || !g ? f == g : f->input == g->input && std::ranges::equal(f->windows, g->windows, [](FaceWindow const& x, FaceWindow const& y) { return x.at == y.at; }));
+    }
+
     // Makes the second pass's job of the first's finished result, on a worker thread; `then` runs on the UI thread, never
     // before this returns.
     void MainWindow::MakeSecond(uint64_t id, std::function<void(EngineError const&)> then)
@@ -1253,21 +1268,22 @@ namespace winrt::SRUpscale::implementation
         auto const making = std::make_shared<Healing>();
         making->job = w.first;
         making->redrawn = w.redrawn;
+        bool const colors = !(w.painted && w.painted->without); // else a black-and-white photo, whose strokes are in the look's colors
         if (then) making->waiters.push_back(std::move(then));
         w.second = making;
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> making,
-           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings, bool sameLayer, SecondPass pass) -> fire_and_forget {
+           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings, bool sameLayer, bool colors, SecondPass pass) -> fire_and_forget {
             co_await resume_background();
             EngineError e;
             std::shared_ptr<ImagePyramid> view;
             std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn, pass);
-            if (job && sameLayer) KeepSecondOutside(*job, *making->job, before);
+            if (job && sameLayer) KeepSecondOutside(*job, *making->job, before, colors);
             TileStore::Taken const taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
             dispatcher.TryEnqueue([weak, id, making, job, view, taken, e] {
                 if (auto self = weak.get()) self->OnSecondMade(id, making, job, view, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, making, Ctx().settings.model, id == m_current, w.before, id == m_current ? m_undoTiles : std::make_shared<TileStore>(),
-          SecondTiles(w.base), w.secondOf == w.redrawn, w.pass);
+          SecondTiles(w.base), w.secondOf == w.redrawn || (colors && SameWish(w.secondOf.get(), w.redrawn.get())), colors, w.pass);
     }
 
     void MainWindow::OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<EngineJob> const& job,

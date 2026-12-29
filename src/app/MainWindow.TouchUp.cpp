@@ -300,7 +300,8 @@ namespace winrt::SRUpscale::implementation
     {
         auto const it = m_work.find(id);
         TouchStatePtr const touch = it != m_work.end() && it->second.job ? it->second.touch : TouchOf(id);
-        return ColorKey(id, signal) + kStrokesKey + std::to_string(touch ? touch->wishes : 0);
+        std::wstring const things = it != m_work.end() && it->second.job ? it->second.things : SelectionModelFile(); // the network says where a thing ends
+        return ColorKey(id, signal) + kStrokesKey + std::to_string(touch ? touch->wishes : 0) + (things.empty() ? std::string() : "|by " + ToUtf8(std::filesystem::path(things).filename().wstring()));
     }
 
     // For the strokes of `touch`, whatever its sliders say: they may be on their way.
@@ -316,7 +317,10 @@ namespace winrt::SRUpscale::implementation
         if (it != m_work.end())
             if (auto const made = it->second.fields.find(key); made != it->second.fields.end()) return made->second;
         auto const written = m_touchResults.find(id);
-        return written != m_touchResults.end() && written->second.answerKey == key ? written->second.answer : nullptr;
+        if (written == m_touchResults.end()) return nullptr;
+        // (A file that is shown as it is has the colors that it was saved with, whatever network is there by now.)
+        auto const bare = [](std::string const& k) { return k.substr(0, std::min(k.size(), k.find("|by ", std::min(k.size(), k.find(kStrokesKey))))); };
+        return written->second.answerKey == key || (!job && bare(written->second.answerKey) == bare(key)) ? written->second.answer : nullptr;
     }
 
     // A photo whose work was given back is shown from its file, and drawn on: what the strokes in it look like has to be known, and the pass for
@@ -357,7 +361,9 @@ namespace winrt::SRUpscale::implementation
         w.strength = StrengthInside(w.touch, o);
         Adapters::Entry const* const signal = StrokeSignal(w.touch);
         w.strokesId = signal ? signal->info.id : "";
-        if (!w.painted || wishes != (w.touch ? w.touch->wishes : 0)) w.things = SelectionModelFile(); // else the colors there are stay those of this photo (ColorKey)
+        bool const colored = w.painted || (w.touched && w.touched->wishes);
+        if (!colored || wishes != (w.touch ? w.touch->wishes : 0)) 
+            w.things = w.touched && w.touched->wishes && w.touch && w.touched->wishes == w.touch->wishes ? w.thingsIn : SelectionModelFile(); // else the colors there are stay those of this photo (ColorKey)
         w.options.recolorStrength = o.recolorStrength; // not of the job's settings, but in its key
         w.key = w.base + TouchPart(id, o);
     }
@@ -405,13 +411,13 @@ namespace winrt::SRUpscale::implementation
             TakeTouch(id, w);
             if (sliders() != before) w.passDeclined.clear(); // a pass of a new choice
             else std::erase_if(w.passDeclined, [](std::string const& key) { return key.find(kStrokesKey) != std::string::npos || key.find("|lines ") != std::string::npos; });
-            if (wishes != (w.touch ? w.touch->wishes : 0) && !w.paintId.empty())
+            if (wishes != (w.touch ? w.touch->wishes : 0))
             {
-                w.passDeclined.erase(ColorKey(id, w.paintId, false)); // the photo without them is needed again
+                if (!w.paintId.empty()) w.passDeclined.erase(ColorKey(id, w.paintId, false)); // the photo without them is needed again
                 // Colors of strokes that the network could not be asked about are not kept for the time when it can. (Those of the touch-up that this goes
                 // back to are: perhaps it never can.)
-                std::string const now = ColorKey(id, w.paintId);
-                std::erase_if(w.fields, [&](auto const& f) { return f.second && f.second->thingsMissed && f.second != w.painted && f.first != now && w.overlay.erase(f.first) + 1; });
+                std::string const now = w.paintId.empty() ? std::string() : ColorKey(id, w.paintId), nowStrokes = w.strokesId.empty() ? std::string() : StrokeKey(id, w.strokesId);
+                std::erase_if(w.fields, [&](auto const& f) { return f.second && f.second->thingsMissed && f.second != w.painted && f.second != w.strokesOf && f.first != now && f.first != nowStrokes && w.overlay.erase(f.first) + 1; });
             }
             w.healing = nullptr;
             w.healFailed = false;

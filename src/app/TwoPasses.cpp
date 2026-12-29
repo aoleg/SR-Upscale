@@ -128,7 +128,7 @@ namespace srup_app
         }
     }
 
-    void KeepSecondOutside(EngineJob& second, EngineJob const& first, std::shared_ptr<EngineJob> const& before)
+    void KeepSecondOutside(EngineJob& second, EngineJob const& first, std::shared_ptr<EngineJob> const& before, bool painted)
     {
         if (!first.Before() || !before) return;
         for (std::shared_ptr<EngineJob> const& plain : {before, before->Before()})
@@ -137,5 +137,15 @@ namespace srup_app
                 second.KeepOutside(plain, first.Around().values, first.Around().w, first.Around().h); // (made with other settings: not)
                 return;
             }
+        for (std::shared_ptr<EngineJob> const& other : {before, before->Before()})
+        {
+            if (!painted || !other || other->IsPlanned() || other->Before() || !other->First() || other->First()->Before() != first.Before()) continue;
+            EngineJob::Mask both = first.Around();
+            EngineJob::Mask const& theirs = other->First()->Around();
+            if (both.w != theirs.w || both.h != theirs.h || both.values.size() != theirs.values.size()) continue;
+            std::transform(both.values.begin(), both.values.end(), theirs.values.begin(), both.values.begin(), [](float a, float b) { return std::max(a, b); });
+            second.KeepOutside(other, both.values, both.w, both.h);
+            return;
+        }
     }
 }

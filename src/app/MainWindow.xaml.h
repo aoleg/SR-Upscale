@@ -367,6 +367,8 @@ namespace winrt::SRUpscale::implementation
             // The signal that colors what its strokes and fills ask for (StrokePass), the one the job is to have and the one its picture has; "": none, they
             // are laid on as they are.
             std::string strokesId, strokesIn;
+            srup_app::Engine::Fields strokesOf; // that signal's answer in the picture
+            std::wstring thingsIn; // `things` of the picture
             std::wstring things; // the file of the network that says what thing a stroke is on (Engine::FieldsRequest), "": none
             std::shared_ptr<srup_app::TouchedPicture const> touchPicture; // what `touched` made of the picture
             std::shared_ptr<srup_app::PhotoLight> light;                  // of `input`, for the touch-up

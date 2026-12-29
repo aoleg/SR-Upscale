@@ -301,7 +301,8 @@ namespace srup_app
             TouchStatePtr touch;
             std::shared_ptr<PhotoLight> light;
             // For SRUP_ADAPTER_STROKES: how `picture` lies on the photo that the strokes and fills of `touch` are on, and what is kept from one
-            // stroke to the next. Its planes are then a* and b*, each times the weight, and the weight (srup_engine_color_strokes).
+            // stroke to the next. Its planes are then a* and b*, each times the weight, and the weight (srup_engine_color_strokes), and end where the thing
+            // under each stroke does (LimitLayer): `finder`, `things` and, for what the network has said, `unpainted`, as below.
             TouchPlace place;
             std::shared_ptr<PlainColors> plain;
             // For SRUP_ADAPTER_PAINT with a photo that it colors from black and white: the strokes and fills of `touch` lie on that photo, at `place`, when
@@ -399,7 +400,7 @@ namespace srup_app
                                  AdapterFields& fields, std::vector<float> const* strokes = nullptr);
         EngineError StrokesOnWorker(FieldsRequest const& request, srup_cancel* token, std::vector<float> const& rgb, int32_t w, int32_t h, AdapterFields& fields);
         EngineError LinesOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields);
-        EngineError ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop);
+        EngineError ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop, bool sizes = false);
         EngineError DrawOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields, Unpainted* kept = nullptr, std::vector<float> const* around = nullptr);
         EngineError FieldsFromPass(FieldsRequest const& request, std::vector<float> const& seen, std::vector<float> const& made, AdapterFields& fields) const;
         EngineError ColorizeOnWorker(ColorizeRequest const& request, ColorizeCallbacks const& callbacks, srup_cancel* token,

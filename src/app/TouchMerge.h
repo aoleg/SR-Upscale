@@ -62,6 +62,20 @@ namespace srup_app
     LaidInOrder LayInOrder(float const* plain, float const* colored, float const* without, float const* with, int32_t w, int32_t h,
                            std::vector<LaidPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop = {});
 
+    // A color photo, where a signal answers with a layer over the photo's own colors (StrokesOnWorker): the layer ends where the thing does that each piece
+    // is on. `layer`: a* and b*, each times the weight, and the weight, planes of w x h. `areas`: for each piece all three of the network's, from the
+    // smallest to the largest, one behind the other; or empty, then what hangs together with the piece in the layer. A color photo has things on things
+    // that are to keep their colors, a bag before a coat: so it is the middle area, unless only the smallest one is clear, and the largest only where the middle
+    // one misses much of the piece and it does not. `filled`: the piece is the whole thing already, a Fill's. Told to stop: false.
+    struct LayerPiece
+    {
+        PaintedPiece covers;
+        bool filled = false;
+    };
+    // The pieces of one that is in several places, each of which is about a thing of its own; those past `most` stay one.
+    std::vector<PaintedPiece> ApartPieces(PaintedPiece const& piece, int32_t w, int32_t h, size_t most);
+    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop = {});
+
     // The mask for what is drawn with the merged planes: 1 wherever that mask is above 0, and fading outside of it.
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h);
 

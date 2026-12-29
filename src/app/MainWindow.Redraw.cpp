@@ -217,8 +217,7 @@ namespace winrt::SRUpscale::implementation
         w.job = planned;
         w.firstView = nullptr;
         w.second = nullptr;
-        w.secondFailed = false;
-        w.secondOf = nullptr;
+        w.secondFailed = false; // (`secondOf` stays that of `before`: MakeSecond compares it)
         if (QueueItem* const item = m_queue.Find(id))
         {
             item->tileCount = TileCount(w);

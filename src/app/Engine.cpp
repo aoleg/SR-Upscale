@@ -1071,7 +1071,7 @@ namespace srup_app
     }
 
     // Where the things are that are painted on. Without the network, or without memory for it, none is known; that is no error (MergeMask).
-    EngineError Engine::ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop)
+    EngineError Engine::ThingsOnWorker(FieldsRequest const& request, std::vector<PaintedPiece> const& pieces, int32_t w, int32_t h, std::vector<PieceArea>& areas, StopAsked const& stop, bool sizes)
     {
         areas.clear();
         if (!request.finder || request.things.empty() || pieces.empty() || m_devices.empty()) return {};
@@ -1092,7 +1092,7 @@ namespace srup_app
                 if (!kept->things.count(of)) fresh.push_back(of);
             if (fresh.empty()) return {};
             std::vector<PieceArea> said;
-            EngineError const e = request.finder->Whole({request.things, m_devices.front()}, *request.picture, kept->seen, fresh, said, stop);
+            EngineError const e = request.finder->Whole({request.things, m_devices.front()}, *request.picture, kept->seen, fresh, said, stop, sizes);
             for (size_t i = 0; i < said.size(); ++i) kept->things.insert_or_assign(fresh[i], std::move(said[i]));
             return e;
         };
@@ -1136,8 +1136,43 @@ namespace srup_app
         fields.region = place.region;
         PlainColors* const plain = request.plain.get();
         if (plain && plain->planes.size() != n * 2) plain->planes.assign(n * 2, 0.0f), plain->known = 0;
-        return CaptureError(m_api, m_api.srup_engine_color_strokes(m_engine, rgb.data(), w, h, wishes.data(), int32_t(wishes.size()), plain ? plain->planes.data() : nullptr,
-                                                                   plain ? &plain->known : nullptr, fields.planes.data(), fields.planes.size(), token));
+        auto from = std::chrono::steady_clock::now();
+        auto const lap = [&](size_t i) {
+            auto const now = std::chrono::steady_clock::now();
+            fields.strokesTook[i] = std::chrono::duration<float, std::milli>(now - from).count(), from = now;
+        };
+        EngineError e = CaptureError(m_api, m_api.srup_engine_color_strokes(m_engine, rgb.data(), w, h, wishes.data(), int32_t(wishes.size()), plain ? plain->planes.data() : nullptr,
+                                                                            plain ? &plain->known : nullptr, fields.planes.data(), fields.planes.size(), token));
+        if (!e.Ok() || asked.wishes.empty()) return e;
+
+        lap(1);
+        // The model lets a color run on to things like the painted one: it ends where that does.
+        StopAsked const stop = [&] { return m_api.srup_cancel_requested(token) != 0; };
+        std::vector<LayerPiece> pieces;
+        std::vector<PaintedPiece> strokes;
+        for (StrokeWishes::One const& of : asked.wishes)
+        {
+            std::vector<float> const& on = of.painted.empty() ? of.shape : of.painted;
+            float const half = 0.5f * std::min(1.0f, *std::max_element(on.begin(), on.end()));
+            PaintedPiece covers(n);
+            for (size_t i = 0; i < n; ++i) covers[i] = on[i] > half;
+            constexpr size_t kMost = 96; // in all, but one for each wish
+            size_t const room = of.filled || pieces.size() >= kMost ? 1 : kMost - pieces.size();
+            for (PaintedPiece& piece : ApartPieces(covers, fields.width, fields.height, room))
+            {
+                if (!of.filled) strokes.push_back(piece);
+                pieces.push_back({std::move(piece), of.filled});
+            }
+        }
+        std::vector<PieceArea> said, areas(pieces.size());
+        if (e = ThingsOnWorker(request, strokes, fields.width, fields.height, said, stop, true); !e.Ok()) return e;
+        lap(2);
+        for (size_t i = 0, k = 0; i < pieces.size(); ++i)
+            if (!pieces[i].filled && k < said.size()) areas[i] = std::move(said[k++]);
+        fields.thingsMissed = request.finder && !request.things.empty() && std::any_of(pieces.begin(), pieces.end(), [&](LayerPiece const& p) { return !p.filled && areas[size_t(&p - pieces.data())].empty(); });
+        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop)) return CaptureError(m_api, SRUP_CANCELLED);
+        lap(3);
+        return e;
     }
 
     // The photo with its paint on it, drawn anew in tiles: what the upscale is made of.
