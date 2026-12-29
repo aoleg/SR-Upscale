@@ -294,7 +294,7 @@ namespace srup_app
         o.pixels = normal.data();
         o.stride = size_t(at.w) * 12;
         if (EngineError const e = job.Blend(o, cancel); !e.Ok()) return e;
-        if (p.place->Found())
+        if (p.place->Found() || p.place->upscaled)
         {
             if (auto fit = FitFaces(*p.place, p.drawn, m_scale, m_size, {at, normal.data(), size_t(at.w) * 3})) s.fit.push_back(std::move(*fit));
         }
@@ -351,7 +351,7 @@ namespace srup_app
     {
         int32_t const scale = job.Grid().scale;
         std::vector<RedrawWish> wishes = RedrawWishesOf(ask.actions);
-        for (RedrawWish& w : wishes) w.off = w.method == RedrawMethod::Soft && !SoftAt(scale);
+        for (RedrawWish& w : wishes) w.off = (w.method == RedrawMethod::Soft && !SoftAt(scale)) || (w.method == RedrawMethod::Clear && !ClearAt(scale));
         std::vector<size_t> large;
         std::vector<RedrawSoft> soft;
         std::vector<RedrawPlace> places = PlacesOf(wishes, ask.place, scale, &large, &soft);
@@ -412,7 +412,7 @@ namespace srup_app
                     if ((q.drawn || q.failed) && q.key == p.key) p.drawn = q.drawn, p.failed = q.failed;
             if (!p.drawn && !place.covered && !ofJob) p.drawn = store.Find(p.key);
             if (!p.drawn && !place.covered && ofJob && !store.Empty()) // after a stroke somewhere else the upscale is another, and mostly the same here
-                if (auto const key = SourceKeyOf(job, place.cut, ask.settings)) p.drawn = store.Find(*key);
+                if (auto const key = SourceKeyOf(job, place.cut, UpscaledSettings(ask.settings, place.Found()))) p.drawn = store.Find(*key);
             if (p.drawn) p.failed = false;
             p.place = std::make_shared<RedrawPlace const>(std::move(place));
             pieces.push_back(std::move(p));

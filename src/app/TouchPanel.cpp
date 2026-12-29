@@ -87,7 +87,7 @@ namespace srup_app
         bool LooksLike(PanelColor const& a, PanelColor const& b) { return RgbOf(a) == RgbOf(b); }
 
         constexpr std::string_view kTools[] = {"move", "fill", "brush", "eraser", "dodge", "burn", "restore"}; // in the order of ViewTool
-        constexpr std::string_view kMethods[] = {"faithful", "clean", "soft"};
+        constexpr std::string_view kMethods[] = {"clear", "soft"};
     }
 
     // ---- colors ------------------------------------------------------------------------------------------------
@@ -226,7 +226,7 @@ namespace srup_app
         size = std::clamp(size, 2, 400);
         for (int32_t* v : {&feather, &strength, &toneFeather, &toneStrength, &redrawFeather}) *v = std::clamp(*v, 0, 100);
         area = std::clamp(area, 0, 2);
-        method = std::clamp(method, 0, 2);
+        method = std::clamp(method, 0, 1);
         if (own.size() > kOwnColors) own.resize(kOwnColors);
     }
 
@@ -309,7 +309,7 @@ namespace srup_app
         line("tone_strength", std::to_string(p.toneStrength));
         line("area", std::to_string(p.area));
         line("restore_feather", std::to_string(p.redrawFeather));
-        line("restore_method", std::string(kMethods[std::clamp(p.method, 0, 2)]));
+        line("restore_method", std::string(kMethods[std::clamp(p.method, 0, 1)]));
         line("colors_open", yes(p.colorsOpen));
         line("whole_open", yes(p.wholeOpen));
         line("picker_hsl", yes(p.pickerHsl));
@@ -370,7 +370,8 @@ namespace srup_app
         else if (key == "restore_feather") number(p.redrawFeather, 0, 100);
         else if (key == "restore_method")
         {
-            if (v == "blurred") v = "soft"; // what had its place before
+            if (v == "blurred") v = "soft";                       // what had its place before
+            else if (v == "faithful" || v == "clean") v = "clear"; // these two are only in saved pictures by now
             if (auto const it = std::find(std::begin(kMethods), std::end(kMethods), v); it != std::end(kMethods)) p.method = int32_t(it - std::begin(kMethods));
         }
         else if (key == "colors_open") yes(p.colorsOpen);

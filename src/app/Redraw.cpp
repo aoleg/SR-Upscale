@@ -978,7 +978,7 @@ namespace srup_app
             for (RedrawPart& part : divided[i])
             {
                 RedrawPlace p;
-                p.wish = i, p.method = wishes[i].method;
+                p.wish = i, p.method = wishes[i].method, p.upscaled = p.method == RedrawMethod::Clear;
                 p.cut = MovedCut(part.cut, part.mask.at, attempt, input);
                 p.sigma = LaySigma(wishes[i].stroke->radius / 64.0, place, scale);
                 if (!wishes[i].later.empty()) KeepShare(part.mask, whole[i], masks[i]);

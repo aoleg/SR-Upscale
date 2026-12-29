@@ -35,7 +35,7 @@ namespace srup_app
             a.radius = IsStroke(a.tool) ? std::clamp(a.radius, 1, kFarthest) : d.radius;
             a.area = IsStroke(a.tool) ? d.area : std::min<uint8_t>(a.area, 2);
             a.group = HasColor(a.tool) ? a.group : d.group;
-            a.method = a.tool == TouchTool::Redraw && a.method >= RedrawMethod::Faithful && a.method <= RedrawMethod::Soft ? a.method : d.method;
+            a.method = a.tool == TouchTool::Redraw && a.method >= RedrawMethod::Faithful && a.method <= RedrawMethod::Clear ? a.method : d.method;
         }
 
         // ---- bytes: whole numbers with 7 bits in each byte, the low ones first; signed ones with the sign in the lowest bit ----
@@ -132,7 +132,7 @@ namespace srup_app
             if (a.tool == TouchTool::Redraw)
             {
                 uint8_t method = 0;
-                if (!in.Byte(method, 3) || method == 0) return nullptr;
+                if (!in.Byte(method, 4) || method == 0) return nullptr;
                 a.method = static_cast<RedrawMethod>(method);
             }
             uint64_t radius = 0, count = 1;

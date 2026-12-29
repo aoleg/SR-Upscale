@@ -82,5 +82,8 @@ namespace srup_app
     // is the job. In the store it lies under SourceKeyOf.)
     RedrawKey KeyOf(EngineJob const& job, Redrawer::Place const& place, std::wstring const& settings);
     // Of a window that is cut from the result of `job` itself, a 4x one: by its pixels. Nothing: a tile is missing there, or it cannot be read.
+    // The settings in the key of a drawing that is cut from the upscale. A stroke's is another one than that of faces in the same place, which can be only the word that
+    // nothing is drawn there.
+    std::wstring UpscaledSettings(std::wstring const& settings, bool found);
     std::optional<RedrawKey> SourceKeyOf(EngineJob const& job, PixelRect const& cut, std::wstring const& settings);
 }

@@ -420,6 +420,23 @@ namespace srup_app
             return out;
         }
 
+        // The same for the place of a stroke, as one: nullptr, nothing is to be taken out.
+        std::shared_ptr<FloatImage const> WithoutRows(FloatImage const& drawn, float const* plain, size_t stride, PixelRect const& part, int32_t scale)
+        {
+            if (part.w < 16 * scale || part.h < 16 * scale) return nullptr;
+            std::vector<float> both, px;
+            both.reserve(size_t(part.w) * part.h * 2);
+            for (int32_t y = part.y; y < part.y + part.h; ++y)
+                for (int32_t x = part.x; x < part.x + part.w; ++x) both.push_back(Light(drawn.Row(y) + size_t(x) * 3)), both.push_back(Light(plain + size_t(y) * stride + size_t(x) * 3));
+            auto const hold = HoldBack(std::move(both), part.w, part.h, scale);
+            if (!hold) return nullptr;
+            for (int32_t y = part.y; y < part.y + part.h; ++y) px.insert(px.end(), drawn.Row(y) + size_t(part.x) * 3, drawn.Row(y) + size_t(part.x + part.w) * 3);
+            Filter(px, part.w, part.h, *hold, scale);
+            auto out = std::make_shared<FloatImage>(drawn);
+            for (int32_t y = 0; y < part.h; ++y) std::copy_n(px.data() + size_t(y) * part.w * 3, size_t(part.w) * 3, out->Row(part.y + y) + size_t(part.x) * 3);
+            return out;
+        }
+
         // The weights with the holes that strokes have made in them. `given`: the masks as they gave way, `fit` has them whole
         void CutHoles(LayFit& fit, std::vector<LayMask> const& given)
         {
@@ -587,6 +604,46 @@ namespace srup_app
             }
         }
 
+        // How much of each band of the noise a stroke's place needs to be as grainy as the picture was there: measured before and after, where the stroke is
+        // more than half. All of it goes onto the mix, so that the soft edge has it too (LayFit::edgeGrain).
+        void FillGrain(LayFit& fit, PixelSize size, PlainPart const& plain, PixelRect const& part)
+        {
+            LayMask const& m = fit.masks.at(0);
+            FloatImage before;
+            before.w = part.w, before.h = part.h;
+            before.px.reserve(size_t(part.w) * part.h * 3);
+            for (int32_t y = 0; y < part.h; ++y)
+            {
+                float const* const row = plain.rgb + size_t(part.y - plain.at.y + y) * plain.stride + size_t(part.x - plain.at.x) * 3;
+                before.px.insert(before.px.end(), row, row + size_t(part.w) * 3);
+            }
+            FloatImage laid = before;
+            LayOptions alone;
+            alone.threads = 1;
+            LayOn(laid.px.data(), size_t(part.w) * 3, part, size, {fit}, alone);
+            PixelRect const all{0, 0, part.w, part.h}, b{m.at.x - part.x, m.at.y - part.y, m.at.w, m.at.h};
+            auto const had = BandsOf(LightOf(before, all).v, part.w, part.h), has = BandsOf(LightOf(laid, all).v, part.w, part.h);
+            std::vector<bool> zone;
+            for (float const w : *m.plane) zone.push_back(w > 0.5f);
+            std::array<float, kGrainBands> gain{};
+            if (std::count(zone.begin(), zone.end(), true) >= 64)
+                for (size_t k = 0; k < kGrainBands; ++k)
+                {
+                    std::vector<float> filled(size_t(part.w) * part.h);
+                    for (int32_t y = 0; y < b.h; ++y)
+                        for (int32_t x = 0; x < b.w; ++x)
+                        {
+                            float const w = std::min((*m.plane)[size_t(y) * b.w + x], 1.0f);
+                            filled[size_t(b.y + y) * part.w + (b.x + x)] = std::sqrt(w * (2 - w)) * GrainNoise(k, m.at.x + x, m.at.y + y);
+                        }
+                    auto const calm = [&](std::vector<float> const& band) { return Calm(band, part.w, part.h, b, kZoneCalm, &zone); };
+                    double const p = calm(had[k]), now = calm(has[k]);
+                    if (p > now) gain[k] = float(std::sqrt(p * p - now * now) / std::max(calm(filled), 0.05));
+                    if (k > 0) gain[k] = std::min(gain[k], gain[k - 1]);
+                }
+            fit.grain = {gain}, fit.edgeGrain = {gain};
+        }
+
         std::vector<uint16_t> Deep(FloatImage const& image)
         {
             std::vector<uint16_t> out;
@@ -699,12 +756,23 @@ namespace srup_app
 
     std::optional<LayFit> FitFaces(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, PixelSize size, PlainPart const& plain, FaceSteps const& steps)
     {
-        std::optional<LayWindow> window = FaceWindowOf(place, drawn, scale);
+        std::optional<LayWindow> window = WindowOf(place, drawn, scale);
         if (!window) return std::nullopt;
         window->whole = steps.whole;
         PixelRect const& at = window->at;
         float const* const under = plain.rgb + size_t(at.y - plain.at.y) * plain.stride + size_t(at.x - plain.at.x) * 3;
         if (!place.upscaled) return FitWindow(*window, under, plain.stride);
+        if (!place.Found()) // a stroke: by its own shape. The user points at this place, so nothing of it is left as it was, or made softer
+        {
+            PixelRect const& own = window->masks.at(0).at;
+            int32_t const more = 8 * scale, x = own.x - at.x, y = own.y - at.y;
+            if (steps.rows)
+                if (auto even = WithoutRows(*window->redrawn, under, plain.stride, Within(x - more, y - more, x + own.w + more, y + own.h + more, {0, 0, at.w, at.h}), scale))
+                    window->redrawn = std::move(even);
+            LayFit fit = FitWindow(*window, under, plain.stride);
+            if (steps.grain) FillGrain(fit, size, plain, FinishPart(place, scale, size));
+            return fit;
+        }
         std::vector<Head> heads; // one for each mask
         std::vector<HeadBox> boxes;
         for (HeadBox const& h : place.heads)

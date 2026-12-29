@@ -1310,6 +1310,7 @@ namespace winrt::SRUpscale::implementation
         void DrawMasks(); // of the Restore brush
         std::pair<std::wstring, std::wstring> RedrawOff();
         bool RedrawWorks();
+        std::wstring RestoreOffHere();
         int32_t ScaleShown();
         bool ToolDraws();
         srup_app::RedrawMethod RedrawMethodNow();

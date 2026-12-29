@@ -75,6 +75,7 @@ namespace winrt::SRUpscale::implementation
         state.reset = look.contents && !touch.Empty();
         state.tones = touch.tones;
         std::tie(state.redrawOff, state.softOff) = RedrawOff();
+        if (state.redrawOff.empty()) state.redrawOff = RestoreOffHere();
         ShowTouchState(std::move(state), back, again);
     }
 
@@ -86,6 +87,13 @@ namespace winrt::SRUpscale::implementation
         if (!AdaptersRun()) return {std::wstring(Str(L"RedrawOffModel")), {}};
         if (int32_t const scale = ScaleShown(); scale && !SoftAt(scale)) return {{}, std::wstring(Str(L"RedrawOffScale"))};
         return {};
+    }
+
+    // Why there is nothing to paint for it here, though strokes of a saved picture are drawn: at 1x.
+    std::wstring MainWindow::RestoreOffHere()
+    {
+        int32_t const scale = ScaleShown();
+        return scale && !ClearAt(scale) ? std::wstring(Str(L"SmallFacesNoteScale")) : std::wstring();
     }
 
     // The scale of the job of the photo shown; before there is one for these settings the one that is set. With Auto and
@@ -112,14 +120,13 @@ namespace winrt::SRUpscale::implementation
     bool MainWindow::ToolDraws()
     {
         ViewTool const tool = ActiveTool();
-        return Draws(tool) && (tool != ViewTool::Redraw || RedrawWorks());
+        return Draws(tool) && (tool != ViewTool::Redraw || (RedrawWorks() && RestoreOffHere().empty()));
     }
 
     // What the next stroke is redrawn with.
     RedrawMethod MainWindow::RedrawMethodNow()
     {
-        int32_t const method = Ctx().settings.touch.method;
-        return method == 1 ? RedrawMethod::Clean : method == 2 && RedrawOff().second.empty() ? RedrawMethod::Soft : RedrawMethod::Faithful;
+        return Ctx().settings.touch.method == 1 && RedrawOff().second.empty() ? RedrawMethod::Soft : RedrawMethod::Clear;
     }
 
     // The tool that works on the photo now; Move wherever they have nothing to do.

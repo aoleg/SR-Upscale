@@ -52,6 +52,7 @@ namespace srup_app
     // What FitFaces reads of the plain upscale: the window, and for the grain what is around it. `size`: of the result.
     PixelRect FinishPart(RedrawPlace const& place, int32_t scale, PixelSize size);
     // A window with small faces, ready to be laid on (LayOn). Of one drawn from the photo it is FitWindow of FaceWindowOf, and no more. Else each head is made as
-    // soft as the picture there, loses lines that only the drawing has, is laid on where it changes something, and gets the grain. Nothing: nothing of it is laid on. The same whatever else is laid beside it, and on any thread.
+    // soft as the picture there, loses lines that only the drawing has, is laid on where it changes something, and gets the grain. The place
+    // of a stroke with Clear loses such lines and gets the grain, too, but by the stroke's own shape: no softer, and all of it is laid on. Nothing: nothing of it is laid on. The same whatever else is laid beside it, and on any thread.
     std::optional<LayFit> FitFaces(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale, PixelSize size, PlainPart const& plain, FaceSteps const& steps = {});
 }

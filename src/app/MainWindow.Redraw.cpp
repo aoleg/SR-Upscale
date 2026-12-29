@@ -982,7 +982,8 @@ namespace winrt::SRUpscale::implementation
         if (kRestoreTool && layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));
-        if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawSoftOffOne") : StrF(L"RedrawSoftOff", {std::to_wstring(off)}));
+        if (size_t const off = layer->For().off; off && !ClearAt(FirstJob(w)->Grid().scale)) add(off == 1 ? Str(L"RedrawScaleOffOne") : StrF(L"RedrawScaleOff", {std::to_wstring(off)}));
+        else if (off) add(off == 1 ? Str(L"RedrawSoftOffOne") : StrF(L"RedrawSoftOff", {std::to_wstring(off)}));
         return out;
     }
 }

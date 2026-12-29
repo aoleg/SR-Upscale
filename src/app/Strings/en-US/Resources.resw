@@ -664,6 +664,8 @@
   <data name="RedrawTooLargeOne" xml:space="preserve"><value>1 restore stroke left out: too large.</value></data>
   <data name="RedrawSoftOff" xml:space="preserve"><value>{0} restore strokes left out: Soft works at 4x and 16x.</value></data>
   <data name="RedrawSoftOffOne" xml:space="preserve"><value>1 restore stroke left out: Soft works at 4x and 16x.</value></data>
+  <data name="RedrawScaleOff" xml:space="preserve"><value>{0} restore strokes left out: not at 1x.</value></data>
+  <data name="RedrawScaleOffOne" xml:space="preserve"><value>1 restore stroke left out: not at 1x.</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
@@ -1008,18 +1010,13 @@
   <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess. Soft keeps blurred faces soft.</value></data>
   <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess. Soft keeps blurred faces soft.</value></data>
   <data name="TouchMethodLabel.Text" xml:space="preserve"><value>Method</value></data>
-  <data name="TouchMethodFaithfulButton.Content" xml:space="preserve"><value>Faithful</value></data>
-  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: faithful</value></data>
-  <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
-  <data name="TouchMethodHelpFaithful" xml:space="preserve"><value>Closest to the photo. Some faces may stay soft.</value></data>
-  <data name="TouchMethodCleanButton.Content" xml:space="preserve"><value>Clean</value></data>
-  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: clean</value></data>
-  <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
-  <data name="TouchMethodHelpClean" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
+  <data name="TouchMethodClearButton.Content" xml:space="preserve"><value>Clear</value></data>
+  <data name="TouchMethodClearButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: clear</value></data>
+  <data name="TouchMethodClearButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Redraws with clear detail.</value></data>
+  <data name="TouchMethodClearButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Redraws with clear detail.</value></data>
   <data name="TouchMethodSoftButton.Content" xml:space="preserve"><value>Soft</value></data>
   <data name="TouchMethodSoftButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: soft</value></data>
-  <data name="TouchMethodSoftButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>For faces out of focus. Keeps them soft and natural.</value></data>
-  <data name="TouchMethodHelpSoft" xml:space="preserve"><value>For faces out of focus. Keeps them soft and natural.</value></data>
+  <data name="TouchMethodSoftTip" xml:space="preserve"><value>For faces out of focus. Keeps them soft and natural.</value></data>
   <data name="TouchAreaLabel.Text" xml:space="preserve"><value>Area</value></data>
   <data name="TouchAreaSmallButton.Content" xml:space="preserve"><value>Small</value></data>
   <data name="TouchAreaSmallButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: small</value></data>

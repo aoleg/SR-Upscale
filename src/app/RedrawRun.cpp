@@ -159,6 +159,8 @@ namespace srup_app
         }
     }
 
+    std::wstring UpscaledSettings(std::wstring const& settings, bool found) { return found ? settings : settings + L"|stroke"; }
+
     RedrawKey KeyOf(EngineJob const& job, Redrawer::Place const& place, std::wstring const& settings)
     {
         EngineApi const& api = job.Api();
@@ -168,7 +170,7 @@ namespace srup_app
             RedrawKey key;
             key.pixels = job.Id();
             for (int32_t const v : {place.cut.x, place.cut.y, place.cut.w, place.cut.h}) key.made += std::to_wstring(v) + L",";
-            key.made += L"of the job|" + settings;
+            key.made += L"of the job|" + UpscaledSettings(settings, place.found);
             return key;
         }
         if (place.upscaled)
@@ -177,7 +179,7 @@ namespace srup_app
             srup_grid grid{};
             grid.size = sizeof(grid);
             if (SettingsAt4x(job, of).Ok() && api.srup_grid_compute_ex(job.Grid().width, job.Grid().height, of.scale, of.overlap, of.tiling, &grid) == SRUP_OK)
-                return KeyOfTiles(api.srup_image_rgb8(image), PhotoOf(job), place.cut, grid, settings, api.srup_grid_tile);
+                return KeyOfTiles(api.srup_image_rgb8(image), PhotoOf(job), place.cut, grid, UpscaledSettings(settings, place.found), api.srup_grid_tile);
         }
         return KeyOf(api.srup_image_rgb8(image), {uint32_t(api.srup_image_width(image)), uint32_t(api.srup_image_height(image))}, place.cut, place.method, job.Grid().scale,
                      place.found ? settings + L"|found" : settings);
@@ -349,7 +351,7 @@ namespace srup_app
                     task->source = work->request.job;
                     bool missing = false;
                     if (EngineError const error = SourceOf(job, place.cut, task->part, missing); !error.Ok()) return error;
-                    task->key = KeyOfSource(task->part, place.cut, size, work->request.settings);
+                    task->key = KeyOfSource(task->part, place.cut, size, UpscaledSettings(work->request.settings, place.found));
                 }
                 else task->key = place.key.made.empty() ? KeyOf(job, place, work->request.settings) : place.key;
                 if (task->known = store->Find(task->key); task->known) return {};
@@ -478,6 +480,7 @@ namespace srup_app
                         if (EngineError const error = JoinedResult(*job, 1, work->stopped, large); !error.Ok() || work->stopped) return error;
                         KeepDrawing(large, task->part, SourcePart(place.cut, PhotoOf(*work->request.job)), place.cut, work->scale, *task->made);
                         task->part = {};
+                        if (!place.found) task->made->fine = {}, task->made->source = {}; // (a stroke is not made softer)
                     }
                     else if (EngineError const error = JoinedResult(*job, canvas / work->scale, work->stopped, picture); !error.Ok() || work->stopped) return error;
                     if (!task->again && !place.upscaled && CanBeHaze(place.method))
