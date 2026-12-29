@@ -23,7 +23,7 @@ namespace srup_app
     // The weight of the redrawn detail: an ellipse, or any shape. All in pixels of the result, whose first pixel covers 0..1.
     struct LayMask
     {
-        double cx = 0, cy = 0, rx = 0, ry = 0; // an ellipse and its half axes: ...
+        double cx = 0, cy = 0, rx = 0, ry = 0; // an ellipse and its half axes (beside a `plane` only for LayFit::edgeGrain): ...
         double full = 0.8, none = 1.15;        // ... 1 up to `full` of them from the middle, then evenly down to 0 at `none`
         PixelRect at;                          // or these pixels, ...
         std::shared_ptr<std::vector<float> const> plane; // ... at.w * at.h weights of 0 to 1; nullptr: the ellipse
@@ -68,9 +68,9 @@ namespace srup_app
         std::vector<float> tones; // w * h * 3; empty: none
         std::vector<std::array<float, kGrainBands>> grain; // for each mask, how much of each band is added under it to the lightness, less toward black and
                                                            // white; where masks overlap, that of the one with the most weight. Empty: none
-        // The same for the soft edge of an ellipse. `grain` goes with the drawing's weight and ends where this begins, between kEdgeFrom and kEdgeTo from the
-        // middle (in half axes). This one goes onto the mix of all windows, so much more of it where old and new are mixed as their grain loses: two halves
-        // of other grain are weaker than either. Empty: `grain` alone, everywhere
+        // The same for the soft edge of an ellipse; between kEdgeFrom and kEdgeTo from the middle (in half axes) `grain` goes over into it. With it all grain goes
+        // onto the mix of all windows, so much more of it where old and new are mixed as their own grain loses there: two halves of other grain are weaker
+        // than either. Empty: `grain` alone, onto the drawing, with its weight
         std::vector<std::array<float, kGrainBands>> edgeGrain;
     };
     inline constexpr double kEdgeFrom = 0.6, kEdgeTo = 0.8;

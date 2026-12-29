@@ -1219,12 +1219,25 @@ UpscaleSetup upscale_setup(const Opts& o) {
 
 // --small-faces: where it does not work it is refused before any work, not left out. --small-faces-test (not in the help): whole lays all of each
 // redrawn window back, flash lets the Flash model draw them; photo draws them from the photo, as 0.5.0 did; no-grain leaves the grain out, no-match also
-// what makes the heads softer; shares changes nothing, but as each of these prints how fine every window is; soft-fails and soft-lay-fails let the soft parts fail at their first 2x tiles or as
-// they are laid on.
+// what makes the heads softer; no-rows leaves in lines that only the drawing has, no-ground lays the background of the heads on as well; shares changes nothing,
+// but as each of these prints how fine every window is; soft-fails and soft-lay-fails let the soft parts fail at their first 2x tiles or as they are laid on.
+// Those of no-... may be several, with commas.
+bool small_faces_test(const Opts& o, const char* name) {
+    const std::string all = "," + o.get("small-faces-test") + ",";
+    return all.find("," + std::string(name) + ",") != std::string::npos;
+}
 void check_small_faces(const Opts& o, const UpscaleSetup& s) {
     const std::string test = o.get("small-faces-test");
-    if (!test.empty() && (!o.has("small-faces") || (test != "whole" && test != "flash" && test != "photo" && test != "no-grain" && test != "no-match" && test != "shares" && test != "soft-fails" && test != "soft-lay-fails")))
-        throw UsageError("--small-faces-test takes whole, flash, photo, no-grain, no-match, shares, soft-fails or soft-lay-fails and needs --small-faces", false);
+    bool known = test.rfind("no-", 0) == 0;
+    for (size_t at = 0; known && at <= test.size();) {
+        const size_t end = std::min(test.find(',', at), test.size());
+        const std::string one = test.substr(at, end - at);
+        known = one == "no-grain" || one == "no-match" || one == "no-rows" || one == "no-ground";
+        at = end + 1;
+    }
+    for (const char* one : {"whole", "flash", "photo", "shares", "soft-fails", "soft-lay-fails"}) known |= test == one;
+    if (!test.empty() && (!o.has("small-faces") || !known))
+        throw UsageError("--small-faces-test takes whole, flash, photo, no-grain, no-match, no-rows, no-ground, shares, soft-fails or soft-lay-fails and needs --small-faces", false);
     if (!o.has("small-faces")) return;
     if (!srup_app::FacesAt(s.js.scale)) throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
     srup_file_info info;
@@ -1716,7 +1729,8 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             const std::string test = o.get("small-faces-test");
             f.whole = test == "whole", f.shares = !test.empty();
             f.upscaled = test != "photo" && test != "flash";  // (Flash has not the timestep of the drawings)
-            f.softness = test != "no-match", f.grain = f.softness && test != "no-grain";
+            f.softness = !small_faces_test(o, "no-match"), f.grain = f.softness && !small_faces_test(o, "no-grain");
+            f.rows = !small_faces_test(o, "no-rows"), f.ground = !small_faces_test(o, "no-ground");
             f.soft = g.scale == 4 && test != "flash";
             f.soft_fails = test == "soft-fails" ? SmallFacesJob::Fails::Tiles : test == "soft-lay-fails" ? SmallFacesJob::Fails::Lay : SmallFacesJob::Fails::Never;
             srup_adapter_info with{};  // (the job has this adapter by now, so it can be read)

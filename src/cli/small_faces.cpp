@@ -356,7 +356,7 @@ srup_status draw_faces(const SmallFacesJob& in, const srup_job_settings& setting
     std::vector<std::optional<srup_app::LayFit>> each(places.size());  // by the plain upscale, as in the application, ...
     const srup_app::PixelSize whole{static_cast<uint32_t>(W), static_cast<uint32_t>(H)};
     srup_app::ForEach<char>(places.size(), [&](size_t i, char&) {
-        each[i] = srup_app::FitFaces(places[i], drawn.at(i), scale, whole, {{0, 0, W, H}, rgb.data(), static_cast<size_t>(W) * 3}, {in.softness, in.grain, in.whole});
+        each[i] = srup_app::FitFaces(places[i], drawn.at(i), scale, whole, {{0, 0, W, H}, rgb.data(), static_cast<size_t>(W) * 3}, {in.softness, in.grain, in.rows, in.ground, in.whole});
     });
     std::vector<srup_app::LayFit> fits;
     for (size_t i = 0; i < places.size(); ++i)

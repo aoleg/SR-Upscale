@@ -473,7 +473,7 @@ namespace srup_app
                     bool anyWhole = false, anyDeep = false, any = false;
                     for (Part const* p : here) anyDeep |= p->fit->deep;
                     if (anyDeep) std::memset(s.parts.data(), 0, n * sizeof(float));
-                    bool anyEdge = false; // grain for the soft edges, which waits for the weights of all
+                    bool anyEdge = false; // grain that waits for the weights of all
                     for (Part const* p : here)
                     {
                         if (y < p->seen.y || y >= Bottom(p->seen)) continue;
@@ -514,7 +514,7 @@ namespace srup_app
                         bool const edged = !f.grain.empty() && f.edgeGrain.size() == f.grain.size();
                         if (edged && !anyEdge) s.edges.assign(n, 0.0f), anyEdge = true;
                         if (edged) s.edge.assign(size_t(wide), 0.0f);
-                        if (!f.grain.empty()) // onto the drawing itself, so that it goes with its weight
+                        if (!f.grain.empty())
                         {
                             std::vector<float>&most = s.most, &one = s.one;
                             most.assign(size_t(wide) + 4, 0.0f);
@@ -525,13 +525,13 @@ namespace srup_app
                                 if (y < b.y || y >= Bottom(b)) continue;
                                 one.assign(size_t(b.w) + 4, 0.0f);
                                 AddMask(*m, y, b.x, Right(b), one.data());
-                                double const dy = m->plane ? 0 : (y + 0.5 - m->cy) / m->ry;
+                                double const dy = !(m->rx > 0) ? 0 : (y + 0.5 - m->cy) / m->ry;
                                 for (int32_t i = 0; i < b.w; ++i)
                                     if (size_t const at = size_t(b.x + i - from); one[size_t(i)] > most[at])
                                     {
                                         most[at] = one[size_t(i)], s.gain[at] = size_t(m - f.masks.data()) + 1;
                                         if (!edged) continue;
-                                        double const dx = m->plane ? 0 : (b.x + i + 0.5 - m->cx) / m->rx;
+                                        double const dx = !(m->rx > 0) ? 0 : (b.x + i + 0.5 - m->cx) / m->rx;
                                         s.far[at] = float((std::sqrt(dx * dx + dy * dy) - kEdgeFrom) / (kEdgeTo - kEdgeFrom)); // 0: inside, 1: the edge
                                     }
                             }
@@ -540,6 +540,13 @@ namespace srup_app
                                 size_t const which = s.gain[size_t(i)];
                                 if (!which) continue;
                                 float const* const gain = f.grain[which - 1].data();
+                                if (edged) // later, onto the mix
+                                {
+                                    float const out = std::clamp(s.far[size_t(i)], 0.0f, 1.0f);
+                                    float const* const rim = f.edgeGrain[which - 1].data();
+                                    for (size_t b = 0; b < kGrainBands; ++b) s.edge[size_t(i)] += (gain[b] + out * (rim[b] - gain[b])) * GrainNoise(b, from + i, y);
+                                    continue;
+                                }
                                 float* const by = pixels + size_t(i) * 3;
                                 float const* const plain = normal + size_t(i) * 3;
                                 float const light = 0.299f * (plain[0] + by[0]) + 0.587f * (plain[1] + by[1]) + 0.114f * (plain[2] + by[2]);
@@ -547,13 +554,6 @@ namespace srup_app
                                 float more = 0;
                                 for (size_t b = 0; b < kGrainBands; ++b) more += gain[b] * GrainNoise(b, from + i, y);
                                 more *= fade;
-                                if (float const out = edged ? std::clamp(s.far[size_t(i)], 0.0f, 1.0f) : 0; out > 0)
-                                {
-                                    float ring = 0;
-                                    for (size_t b = 0; b < kGrainBands; ++b) ring += f.edgeGrain[which - 1][b] * GrainNoise(b, from + i, y);
-                                    s.edge[size_t(i)] = out * ring * fade;
-                                    more *= 1 - out;
-                                }
                                 by[0] += more, by[1] += more, by[2] += more;
                             }
                         }
@@ -611,9 +611,11 @@ namespace srup_app
                     if (anyEdge) // of the weight w, which it has by now, it becomes sqrt(2 w - w * w): that is what w parts new and 1 - w parts old grain lack
                         for (size_t i = 0; i < n; ++i)
                         {
-                            float const w = std::min(s.sum[i], 1.0f);
+                            float const w = std::min(s.sum[i], 1.0f), part = 1 / std::max(1.0f, s.sum[i]);
                             if (!(w > 0) || s.edges[i] == 0) continue;
-                            float const more = s.edges[i] * std::sqrt((2 - w) / w);
+                            float const *const p = row + 3 * i, *const c = s.change.data() + 3 * i;
+                            float const light = 0.299f * (p[0] + part * c[0]) + 0.587f * (p[1] + part * c[1]) + 0.114f * (p[2] + part * c[2]);
+                            float const fade = std::clamp(std::min(light, 1 - light) * (255.0f / 30), 0.0f, 1.0f), more = s.edges[i] * std::sqrt((2 - w) / w) * fade;
                             s.change[3 * i] += more, s.change[3 * i + 1] += more, s.change[3 * i + 2] += more;
                         }
                     if (anyWhole) // together they are one place more, below the masks, whose weight falls towards their common edge

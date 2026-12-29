@@ -1,8 +1,10 @@
 #include "FaceFinish.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <utility>
 
 #include "SmallFaces.h"
@@ -193,12 +195,310 @@ namespace srup_app
             return out;
         }
 
-        // The soft edge of a head: from here to there from the middle of its ellipse, in half axes
-        constexpr double kRingFrom = 0.8, kRingTo = 1.1;
-        constexpr double kRingCalm = 0.3; // which part of it is taken for calm. With less the edge gets too much: the noise is least at its outer side, what is mixed at the inner one
+        // Where the grain of a head is measured, from the middle of its ellipse in half axes: inside, and in the soft edge
+        constexpr double kInsideTo = 0.7, kRingFrom = 0.8, kRingTo = 1.1;
+        constexpr double kZoneCalm = 0.3; // which part of either is taken for calm
 
-        // How much of each band of the noise a head needs to have the grain of what is around it. `edges`: and how much its soft edge, to have what was there
-        void FillGrain(LayFit& fit, std::vector<Head> const& heads, int32_t scale, PixelSize size, PlainPart const& plain, PixelRect const& part, bool edges)
+        double Away(LayMask const& m, double x, double y) // from the middle of the ellipse, in half axes; the middle of the pixel (x, y)
+        {
+            double const dx = (x + 0.5 - m.cx) / m.rx, dy = (y + 0.5 - m.cy) / m.ry;
+            return std::sqrt(dx * dx + dy * dy);
+        }
+        double WeightAt(LayMask const& m, double away) { return std::clamp((m.none - away) / (m.none - m.full), 0.0, 1.0); }
+        PixelRect BoxOf(LayMask const& m, double far, PixelRect const& in) // the ellipse, `far` times as large
+        {
+            return Within(int32_t(std::floor(m.cx - far * m.rx)), int32_t(std::floor(m.cy - far * m.ry)), int32_t(std::ceil(m.cx + far * m.rx)), int32_t(std::ceil(m.cy + far * m.ry)), in);
+        }
+
+        // ---- Lines that only the drawing has: grain that runs in rows becomes dashes in the upscale, and lines in the drawing
+
+        struct Wave
+        {
+            float re, im;
+        };
+        class Waves // of a square with n x n values, n a power of two
+        {
+        public:
+            explicit Waves(size_t n) : m_n(n), m_turn(n / 2), m_from(n)
+            {
+                for (size_t i = 0; i < n / 2; ++i)
+                {
+                    double const a = -2 * 3.14159265358979323846 * double(i) / double(n);
+                    m_turn[i] = {float(std::cos(a)), float(std::sin(a))};
+                }
+                for (size_t i = 1; i < n; ++i) m_from[i] = m_from[i / 2] / 2 + (i % 2 ? n / 2 : 0);
+            }
+            // Rows, then columns. `back`: to values, n * n times too large.
+            void Turn(std::vector<Wave>& a, bool back) const
+            {
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    for (size_t y = 0; y < m_n; ++y) Line(a.data() + y * m_n, back);
+                    for (size_t y = 0; y < m_n; ++y)
+                        for (size_t x = 0; x < y; ++x) std::swap(a[y * m_n + x], a[x * m_n + y]);
+                }
+            }
+
+        private:
+            void Line(Wave* a, bool back) const
+            {
+                for (size_t i = 0; i < m_n; ++i)
+                    if (m_from[i] > i) std::swap(a[i], a[m_from[i]]);
+                for (size_t half = 1; half < m_n; half *= 2)
+                    for (size_t at = 0; at < m_n; at += 2 * half)
+                        for (size_t i = 0; i < half; ++i)
+                        {
+                            Wave const t = m_turn[i * (m_n / 2 / half)];
+                            float const im = back ? -t.im : t.im;
+                            Wave &p = a[at + i], &q = a[at + i + half];
+                            Wave const v{q.re * t.re - q.im * im, q.re * im + q.im * t.re};
+                            q = {p.re - v.re, p.im - v.im}, p = {p.re + v.re, p.im + v.im};
+                        }
+            }
+            size_t m_n;
+            std::vector<Wave> m_turn;
+            std::vector<size_t> m_from;
+        };
+
+        constexpr int kRings = 4, kWays = 12;
+        using WayTable = std::array<std::array<double, kWays>, kRings>;
+        struct Sector
+        {
+            int ring = -1, way = 0;
+        };
+        // Which ring and which direction the frequency (x, y) of n x n lies in; rings of these cycles for each pixel at 2x, half of them at 4x
+        Sector SectorOf(size_t x, size_t y, size_t n, int32_t scale)
+        {
+            constexpr double kEdges[kRings + 1] = {0.18, 0.25, 0.32, 0.4, 0.5};
+            double const fx = (x < n / 2 ? double(x) : double(x) - double(n)) / double(n), fy = (y < n / 2 ? double(y) : double(y) - double(n)) / double(n);
+            double const r = std::sqrt(fx * fx + fy * fy) * scale / 2;
+            Sector out;
+            if (r < kEdges[0] || r >= kEdges[kRings]) return out;
+            while (r >= kEdges[out.ring + 1]) ++out.ring;
+            out.way = (int(std::lround(std::atan2(fy, fx) / 3.14159265358979323846 * kWays)) + kWays) % kWays;
+            return out;
+        }
+        size_t SideFor(int32_t least)
+        {
+            size_t n = 32;
+            while (n < size_t(least)) n *= 2;
+            return n;
+        }
+
+        // How much each direction is held back, 1: not at all. Nothing: none is worth it. `both`: the lightness of the drawing and of the picture, two values each pixel.
+        std::optional<WayTable> HoldBack(std::vector<float> both, int32_t w, int32_t h, int32_t scale)
+        {
+            std::vector<float> const broad = GaussFiltered(both, w, h, 2.0 * scale, 2, 0, 0);
+            size_t const n = SideFor(std::max(w, h));
+            std::vector<Wave> a(n * n); // the two at once, as the real and the imaginary part
+            auto const hann = [](int32_t i, int32_t side) { return 0.5 - 0.5 * std::cos(2 * 3.14159265358979323846 * i / (side - 1)); };
+            for (int32_t y = 0; y < h; ++y)
+                for (int32_t x = 0; x < w; ++x)
+                {
+                    size_t const i = (size_t(y) * w + x) * 2;
+                    float const v = float(hann(x, w) * hann(y, h));
+                    a[size_t(y) * n + x] = {(both[i] - broad[i]) * v, (both[i + 1] - broad[i + 1]) * v};
+                }
+            Waves(n).Turn(a, false);
+            WayTable drawn{}, plain{}, count{};
+            for (size_t y = 0; y < n; ++y)
+                for (size_t x = 0; x <= n / 2; ++x) // (the others are the same once more)
+                {
+                    Sector const s = SectorOf(x, y, n, scale);
+                    if (s.ring < 0) continue;
+                    Wave const p = a[y * n + x], q = a[(n - y) % n * n + (n - x) % n];
+                    double const r0 = double(p.re) + q.re, i0 = double(p.im) - q.im, r1 = double(p.im) + q.im, i1 = double(q.re) - p.re;
+                    drawn[s.ring][s.way] += r0 * r0 + i0 * i0, plain[s.ring][s.way] += r1 * r1 + i1 * i1, count[s.ring][s.way] += 1;
+                }
+            WayTable out{};
+            double least = 1;
+            for (int ring = 0; ring < kRings; ++ring)
+            {
+                auto const shares = [&](WayTable const& of) {
+                    std::array<double, kWays> v{}, sorted{};
+                    for (int i = 0; i < kWays; ++i) v[i] = count[ring][i] > 0 ? of[ring][i] / count[ring][i] : 0;
+                    sorted = v;
+                    std::sort(sorted.begin(), sorted.end());
+                    double const middle = (sorted[kWays / 2 - 1] + sorted[kWays / 2]) / 2;
+                    for (double& s : v) s = middle > 0 ? s / middle : 1;
+                    return v;
+                };
+                auto const q = shares(drawn), p = shares(plain);
+                for (int i = 0; i < kWays; ++i)
+                {
+                    double const most = std::max(3.0, 1.5 * p[i]); // times the middle direction. A real fence stands out in the picture, too, and stays
+                    out[ring][i] = q[i] > most ? std::sqrt(most / q[i]) : 1;
+                    least = std::min(least, out[ring][i]);
+                }
+            }
+            if (least > 0.8) return std::nullopt;
+            return out;
+        }
+
+        // `px`: w x h pixels in three colors
+        void Filter(std::vector<float>& px, int32_t w, int32_t h, WayTable const& hold, int32_t scale)
+        {
+            int32_t const reach = 12 * scale;
+            size_t const n = SideFor(std::max(w, h) + 2 * reach);
+            std::vector<float> factor(n * n, 1.0f); // with frequency 0 in the middle
+            for (size_t y = 0; y < n; ++y)
+                for (size_t x = 0; x < n; ++x)
+                    if (Sector const s = SectorOf(x, y, n, scale); s.ring >= 0) factor[(y + n / 2) % n * n + (x + n / 2) % n] = float(hold[s.ring][s.way]);
+            factor = GaussFiltered(factor, int32_t(n), int32_t(n), 1.5 * double(n) / (std::max(w, h) + 2 * reach), 1, 0, 0);
+            Waves const waves(n);
+            auto const mirror = [](int32_t i, int32_t side) {
+                while (i < 0 || i >= side) i = i < 0 ? -1 - i : 2 * side - 1 - i;
+                return i;
+            };
+            for (int c = 0; c < 3; c += 2) // two colors at once
+            {
+                std::vector<Wave> a(n * n);
+                for (size_t y = 0; y < n; ++y)
+                    for (size_t x = 0; x < n; ++x)
+                    {
+                        float const* const p = px.data() + (size_t(mirror(int32_t(y) - reach, h)) * w + size_t(mirror(int32_t(x) - reach, w))) * 3;
+                        a[y * n + x] = {p[c], c ? 0 : p[1]};
+                    }
+                waves.Turn(a, false);
+                for (size_t y = 0; y < n; ++y)
+                    for (size_t x = 0; x < n; ++x)
+                    {
+                        auto const at = [&](size_t u, size_t v) { return factor[(v + n / 2) % n * n + (u + n / 2) % n]; };
+                        float const f = (at(x, y) + at((n - x) % n, (n - y) % n)) / 2 / (float(n) * float(n)); // the same for both signs: so the colors stay apart
+                        a[y * n + x].re *= f, a[y * n + x].im *= f;
+                    }
+                waves.Turn(a, true);
+                for (int32_t y = 0; y < h; ++y)
+                    for (int32_t x = 0; x < w; ++x)
+                    {
+                        Wave const v = a[size_t(y + reach) * n + size_t(x + reach)];
+                        float* const p = px.data() + (size_t(y) * w + x) * 3;
+                        p[c] = v.re;
+                        if (!c) p[1] = v.im;
+                    }
+            }
+        }
+
+        // The drawing of a window without lines that the picture has not. Most heads have none. Nothing: no head has. `plain`: the picture under the window.
+        std::shared_ptr<FloatImage const> WithoutRows(FloatImage const& drawn, float const* plain, size_t stride, std::vector<LayMask> const& ellipses, PixelRect const& at, int32_t scale)
+        {
+            std::shared_ptr<FloatImage> out;
+            std::vector<double> deepest;
+            PixelRect const all{0, 0, drawn.w, drawn.h};
+            for (LayMask m : ellipses)
+            {
+                m.cx -= at.x, m.cy -= at.y;
+                double const half = 2.2 * std::max(m.rx, m.ry);
+                PixelRect const part = Within(int32_t(m.cx - half), int32_t(m.cy - half), int32_t(m.cx + half), int32_t(m.cy + half), all), own = BoxOf(m, m.none, part);
+                if (part.w < 16 * scale || part.h < 16 * scale || !own.w) continue;
+                std::vector<float> both;
+                both.reserve(size_t(part.w) * part.h * 2);
+                for (int32_t y = part.y; y < part.y + part.h; ++y)
+                    for (int32_t x = part.x; x < part.x + part.w; ++x) both.push_back(Light(drawn.Row(y) + size_t(x) * 3)), both.push_back(Light(plain + size_t(y) * stride + size_t(x) * 3));
+                auto const hold = HoldBack(std::move(both), part.w, part.h, scale);
+                if (!hold && ellipses.size() == 1) continue;
+                std::vector<float> px;
+                if (hold)
+                {
+                    for (int32_t y = part.y; y < part.y + part.h; ++y) px.insert(px.end(), drawn.Row(y) + size_t(part.x) * 3, drawn.Row(y) + size_t(part.x + part.w) * 3);
+                    Filter(px, part.w, part.h, *hold, scale);
+                    if (!out) out = std::make_shared<FloatImage>(drawn);
+                }
+                if (deepest.empty()) deepest.assign(size_t(drawn.w) * drawn.h, std::numeric_limits<double>::max());
+                for (int32_t y = own.y; y < own.y + own.h; ++y)
+                    for (int32_t x = own.x; x < own.x + own.w; ++x)
+                    {
+                        double const d = Away(m, x, y);
+                        double& best = deepest[size_t(y) * drawn.w + x];
+                        if (d >= m.none || d >= best) continue;
+                        best = d;
+                        size_t const to = (size_t(y) * drawn.w + x) * 3;
+                        if (hold) std::copy_n(px.data() + (size_t(y - part.y) * part.w + (x - part.x)) * 3, 3, out->px.data() + to);
+                        else if (out) std::copy_n(drawn.px.data() + to, 3, out->px.data() + to);
+                    }
+            }
+            return out;
+        }
+
+        // The weights with the holes that strokes have made in them. `given`: the masks as they gave way, `fit` has them whole
+        void CutHoles(LayFit& fit, std::vector<LayMask> const& given)
+        {
+            for (size_t i = 0; i < given.size(); ++i)
+            {
+                LayMask const& g = given[i];
+                if (!g.plane) continue;
+                LayMask& m = fit.masks[i];
+                auto plane = std::make_shared<std::vector<float>>(g.plane->size());
+                for (int32_t y = 0; y < g.at.h; ++y)
+                    for (int32_t x = 0; x < g.at.w; ++x)
+                    {
+                        size_t const k = size_t(y) * g.at.w + x;
+                        float const own = float(WeightAt(g, Away(g, g.at.x + x, g.at.y + y))), left = (*g.plane)[k];
+                        int32_t const u = g.at.x + x - m.at.x, v = g.at.y + y - m.at.y;
+                        float const now = !m.plane ? own : u >= 0 && v >= 0 && u < m.at.w && v < m.at.h ? (*m.plane)[size_t(v) * m.at.w + u] : 0;
+                        (*plane)[k] = left == own ? now : own > 0 ? now * (left / own) : 0;
+                    }
+                m.at = g.at, m.plane = std::move(plane);
+            }
+        }
+
+        // Beyond the middle of a head only what really changed is laid on: the picture keeps its own background. `under`: the picture under the window
+        void KeepGround(LayFit& fit, float const* under, size_t stride, int32_t scale, PixelSize size)
+        {
+            constexpr double kSame = 4 / 255.0, kOther = 6 / 255.0; // so far apart nothing has changed; and so much more: all has
+            constexpr double kMiddle = 0.75, kMiddleSoft = 0.25;    // the middle, which is always drawn, and how soft it ends
+            int32_t const w = fit.at.w, h = fit.at.h, k = scale / 2;
+            std::vector<float> plain, change;
+            plain.reserve(size_t(w) * h * 3);
+            for (int32_t y = 0; y < h; ++y) plain.insert(plain.end(), under + size_t(y) * stride, under + size_t(y) * stride + size_t(w) * 3);
+            change = plain;
+            LayFit full = fit;
+            LayMask one;
+            one.at = fit.at, one.plane = std::make_shared<std::vector<float> const>(size_t(w) * h, 1.0f);
+            full.masks = {one}, full.deep = false;
+            LayOptions alone;
+            alone.threads = 1;
+            LayOn(change.data(), size_t(w) * 3, fit.at, size, {full}, alone);
+            for (size_t i = 0; i < change.size(); ++i) change[i] -= plain[i];
+            change = GaussFiltered(change, w, h, 2.5 * k, 3, 0, 0);
+            std::vector<float> much(size_t(w) * h), wide(much.size());
+            for (size_t i = 0; i < much.size(); ++i)
+                much[i] = float(std::clamp((std::max({std::abs(change[3 * i]), std::abs(change[3 * i + 1]), std::abs(change[3 * i + 2])}) - kSame) / kOther, 0.0, 1.0));
+            // The largest within 2 pixels (4 at 4x) each way, then soft
+            int32_t const r = 2 * k;
+            for (int32_t y = 0; y < h; ++y)
+                for (int32_t x = 0; x < w; ++x)
+                {
+                    float most = 0;
+                    for (int32_t i = std::max(0, x - r); i <= std::min(w - 1, x + r); ++i) most = std::max(most, much[size_t(y) * w + i]);
+                    wide[size_t(y) * w + x] = most;
+                }
+            for (int32_t y = 0; y < h; ++y)
+                for (int32_t x = 0; x < w; ++x)
+                {
+                    float most = 0;
+                    for (int32_t i = std::max(0, y - r); i <= std::min(h - 1, y + r); ++i) most = std::max(most, wide[size_t(i) * w + x]);
+                    much[size_t(y) * w + x] = most;
+                }
+            much = GaussFiltered(much, w, h, 2.0 * k, 1, 0, 0);
+            for (LayMask& m : fit.masks)
+            {
+                m.at = BoxOf(m, m.none, fit.at);
+                auto plane = std::make_shared<std::vector<float>>();
+                plane->reserve(size_t(m.at.w) * m.at.h);
+                for (int32_t y = m.at.y; y < m.at.y + m.at.h; ++y)
+                    for (int32_t x = m.at.x; x < m.at.x + m.at.w; ++x)
+                    {
+                        double const d = Away(m, x, y), middle = std::clamp((kMiddle - d) / kMiddleSoft, 0.0, 1.0);
+                        plane->push_back(float(WeightAt(m, d) * std::max(double(much[size_t(y - fit.at.y) * w + (x - fit.at.x)]), middle)));
+                    }
+                m.plane = std::move(plane);
+            }
+        }
+
+        // How much of each band of the noise a head needs to have the grain of what is around it. `edges`: and how much its soft edge. Of a head alone both are measured at the
+        // same places before and after. In the picture tiny faces of a crowd are broken up, which would be taken for grain: inside, they go by what is around.
+        void FillGrain(LayFit& fit, std::vector<Head> const& heads, std::vector<HeadBox> const& boxes, int32_t scale, PixelSize size, PlainPart const& plain, PixelRect const& part, bool edges)
         {
             FloatImage before;
             before.w = part.w, before.h = part.h;
@@ -243,42 +543,47 @@ namespace srup_app
             if (!edges) return;
             // What mixing old and new grain leaves to be filled
             std::vector<float> weight(size_t(part.w) * part.h);
-            auto const away = [&](LayMask const& m, int32_t x, int32_t y) { return std::hypot((part.x + x + 0.5 - m.cx) / m.rx, (part.y + y + 0.5 - m.cy) / m.ry); };
-            auto const box = [&](LayMask const& m, double far) {
-                return Within(int32_t(std::floor(m.cx - far * m.rx)) - part.x, int32_t(std::floor(m.cy - far * m.ry)) - part.y, int32_t(std::ceil(m.cx + far * m.rx)) - part.x,
-                              int32_t(std::ceil(m.cy + far * m.ry)) - part.y, all);
-            };
             for (LayMask const& m : fit.masks)
             {
-                PixelRect const b = box(m, m.none);
+                PixelRect const b = m.plane ? m.at : BoxOf(m, m.none, part);
                 for (int32_t y = b.y; y < b.y + b.h; ++y)
-                    for (int32_t x = b.x; x < b.x + b.w; ++x) weight[size_t(y) * part.w + x] += float(std::clamp((m.none - away(m, x, y)) / (m.none - m.full), 0.0, 1.0));
+                    for (int32_t x = b.x; x < b.x + b.w; ++x)
+                        weight[size_t(y - part.y) * part.w + (x - part.x)] += m.plane ? (*m.plane)[size_t(y - b.y) * b.w + (x - b.x)] : float(WeightAt(m, Away(m, x, y)));
             }
+            std::vector<std::vector<float>> filled = noise;
             for (size_t i = 0; i < weight.size(); ++i)
             {
                 float const w = std::min(weight[i], 1.0f), lacks = std::sqrt(w * (2 - w));
-                for (auto& band : noise) band[i] *= lacks;
+                for (auto& band : filled) band[i] *= lacks;
             }
-            for (LayMask const& m : fit.masks)
+            for (size_t i = 0; i < fit.masks.size(); ++i)
             {
-                std::array<float, kGrainBands> gain{};
-                PixelRect const b = box(m, kRingTo);
-                std::vector<bool> ring;
-                for (int32_t y = b.y; y < b.y + b.h; ++y)
-                    for (int32_t x = b.x; x < b.x + b.w; ++x)
-                    {
-                        double const d = away(m, x, y);
-                        ring.push_back(d > kRingFrom && d < kRingTo);
-                    }
-                if (std::count(ring.begin(), ring.end(), true) >= 64)
+                LayMask const& m = fit.masks[i];
+                auto const measure = [&](double from, double to) {
+                    std::array<float, kGrainBands> gain{};
+                    PixelRect b = BoxOf(m, to, part);
+                    std::vector<bool> zone;
+                    for (int32_t y = b.y; y < b.y + b.h; ++y)
+                        for (int32_t x = b.x; x < b.x + b.w; ++x)
+                        {
+                            double const d = Away(m, x, y);
+                            zone.push_back(d > from && d < to);
+                        }
+                    if (std::count(zone.begin(), zone.end(), true) < 64) return gain;
+                    b.x -= part.x, b.y -= part.y;
                     for (size_t k = 0; k < kGrainBands; ++k)
                     {
-                        double const p = Calm(had[k], part.w, part.h, b, kRingCalm, &ring), now = Calm(has[k], part.w, part.h, b, kRingCalm, &ring),
-                                     n = Calm(noise[k], part.w, part.h, b, kRingCalm, &ring);
-                        if (p > now && n > 0) gain[k] = float(std::sqrt(p * p - now * now) / n);
+                        auto const calm = [&](std::vector<float> const& band) { return Calm(band, part.w, part.h, b, kZoneCalm, &zone); };
+                        constexpr double kLeast = 0.05; // of the noise
+                        double const p = calm(had[k]), now = calm(has[k]);
+                        if (p > now) // where little is laid on there is hardly any to be filled: not more than all of the picture's
+                            gain[k] = float(std::min(std::sqrt(p * p - now * now) / std::max(calm(filled[k]), kLeast), p / std::max(calm(noise[k]), kLeast)));
                         if (k > 0) gain[k] = std::min(gain[k], gain[k - 1]);
                     }
-                fit.edgeGrain.push_back(gain);
+                    return gain;
+                };
+                if (!boxes[i].crowd) fit.grain[i] = measure(-1, kInsideTo);
+                fit.edgeGrain.push_back(measure(kRingFrom, kRingTo));
             }
         }
 
@@ -434,8 +739,16 @@ namespace srup_app
                 window->redrawn = std::make_shared<FloatImage const>(scale == s ? std::move(soft) : Reduced(soft, s / scale));
             }
         }
+        bool const parts = !steps.whole; // else all of the window is laid on, as it is
+        if (steps.rows && parts)
+            if (auto even = WithoutRows(*window->redrawn, under, plain.stride, window->masks, at, scale)) window->redrawn = std::move(even);
         LayFit fit = FitWindow(*window, under, plain.stride);
-        if (steps.grain && heads.size() == fit.masks.size()) FillGrain(fit, heads, scale, size, plain, FinishPart(place, scale, size), !steps.whole);
+        std::vector<LayMask> const given = fit.masks; // a stroke changes nothing in the rest of a face: so all is measured without its hole
+        for (LayMask& m : fit.masks)
+            if (m.rx > 0) m.plane = nullptr, m.at = {};
+        if (steps.ground && parts) KeepGround(fit, under, plain.stride, scale, size);
+        if (steps.grain && heads.size() == fit.masks.size()) FillGrain(fit, heads, boxes, scale, size, plain, FinishPart(place, scale, size), parts);
+        CutHoles(fit, given);
         return fit;
     }
 }
