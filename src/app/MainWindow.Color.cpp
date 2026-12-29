@@ -108,9 +108,8 @@ namespace winrt::SRUpscale::implementation
                std::any_of(m_page.files.begin(), m_page.files.end(), [&](DownloadFile const* o) { return o->group == f.group && LaterVersion(o->id, f.id); });
     }
 
-    Adapters::Entry const* MainWindow::ToneAdapter() const
+    Adapters::Entry const* MainWindow::ToneAdapter(UpscaleOptions const& o) const
     {
-        auto const& o = Ctx().settings.options;
         return o.tone && (o.toneHighlights > 0 || o.toneShadows > 0) && AdaptersRun() ? InstalledTone() : nullptr;
     }
 
@@ -139,7 +138,7 @@ namespace winrt::SRUpscale::implementation
     // No colorizer in use: its memory on the card is given back (in the background: it waits for a prediction).
     void MainWindow::ReleaseColorizer()
     {
-        if (!m_colorizers || (Ctx().settings.options.colorRestore != ColorRestoreMode::Never && !SelectedColorizer().empty())) return;
+        if (!m_colorizers || (InEffect().colorRestore != ColorRestoreMode::Never && !SelectedColorizer().empty())) return;
         [](std::shared_ptr<Colorizers> colorizers) -> fire_and_forget {
             co_await resume_background();
             colorizers->Release();
@@ -190,7 +189,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* item = m_queue.Find(id);
         auto it = m_work.find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
-        if (!it->second.job) return ToneAdapter();
+        if (!it->second.job) return ToneAdapter(InEffect(id));
         return !it->second.toneId.empty() && AdaptersRun() ? m_adapters->Find(it->second.toneId) : nullptr;
     }
 
@@ -236,10 +235,10 @@ namespace winrt::SRUpscale::implementation
     {
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->viewOnly || item->kind != ItemKind::Picture) return 0;
-        int32_t const tone = ((m_work.count(id) ? TonePass(id) : ToneAdapter()) ? 1 : 0) +
-                             ((m_work.count(id) ? PaintPass(id) : PainterIn(Ctx().settings.options)) ? 1 : 0) +
+        int32_t const tone = ((m_work.count(id) ? TonePass(id) : ToneAdapter(InEffect(id))) ? 1 : 0) +
+                             ((m_work.count(id) ? PaintPass(id) : PainterIn(InEffect(id))) ? 1 : 0) +
                              ((m_work.count(id) ? StrokePass(id) : StrokeSignal(TouchOf(id))) ? 1 : 0);
-        if (!SelectedRestorer() || Ctx().settings.options.colorRestore == ColorRestoreMode::Never) return tone;
+        if (!SelectedRestorer() || InEffect(id).colorRestore == ColorRestoreMode::Never) return tone;
         auto it = m_work.find(id);
         if (it == m_work.end() || !it->second.job || RestoredWeight(OptionsFor(id), it->second, false) < 0) return tone + 1;
         return tone + (RestorePass(id) ? 1 : 0);
@@ -249,14 +248,14 @@ namespace winrt::SRUpscale::implementation
     // after the touch-up's sliders for the tones; what follows the pass it does not see.
     std::string MainWindow::ColorKey(uint64_t id, std::string const& adapter, bool lines)
     {
-        Adapters::Entry const* const tone = m_work.count(id) ? TonePass(id) : ToneAdapter(); // (without work it is shown from its saved file)
+        Adapters::Entry const* const tone = m_work.count(id) ? TonePass(id) : ToneAdapter(InEffect(id)); // (without work it is shown from its saved file)
         std::string key = tone ? adapter + "@" + tone->info.id : adapter;
         Adapters::Entry const* const painter = m_adapters ? m_adapters->Find(adapter) : nullptr;
         auto const it = m_work.find(id);
         if (TouchStatePtr const touch = it != m_work.end() && it->second.job ? it->second.touch : TouchOf(id); touch && touch->key.tones)
             key += "|touch " + ToUtf8(touch->tones);
         if (!painter || !painter->Paints() || it == m_work.end()) return key;
-        UpscaleOptions const& o = it->second.job ? it->second.options : Ctx().settings.options;
+        UpscaleOptions const o = it->second.job ? it->second.options : InEffect(id);
         if (o.colorInput != ColorInput::Auto) key += std::string("|") + ColorInputKey(o.colorInput);
         if (lines && LinesBy(id) == painter) // with the strokes on it, it is another photo; and whether there is a network that finds the things under them
         {

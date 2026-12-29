@@ -94,6 +94,30 @@ namespace srup_app
         if (!Silenced(question)) silenced.emplace_back(question);
     }
 
+    UpscaleOptions SimpleOptions(UpscaleOptions o)
+    {
+        o.fidelity = 0;
+        o.sharpen = 0;
+        o.colorFix = ColorFix::None;
+        o.colorRestore = ColorRestoreMode::Never;
+        o.keepTint = 0;
+        o.filmGrain = 0;
+        o.skinTones = SkinTones::Off;
+        o.smallFaces = false;
+        o.tone = false;
+        o.resize.mode = ResizeMode::None;
+        o.resizeBack = false;
+        return o;
+    }
+
+    void TakeSimpleOptions(UpscaleOptions& to, UpscaleOptions const& from)
+    {
+        to.scale = from.scale;
+        to.twice = from.twice;
+        to.creativity = from.creativity;
+        to.seed = from.seed;
+    }
+
     void Settings::Normalize()
     {
         if (theme != Theme::System && theme != Theme::Dark && theme != Theme::Light) theme = Theme::System;
@@ -288,6 +312,7 @@ namespace srup_app
         kv("theme", ThemeName(s.theme));
         kv("look", kLooks[static_cast<size_t>(s.look)]);
         kv("accent", kAccents[static_cast<size_t>(s.accent)]);
+        kb("advanced", s.advanced);
         kw("model", s.model);
         ki("scale", s.options.scale);
         ki("creativity", s.options.creativity);
@@ -409,6 +434,7 @@ namespace srup_app
             if (key == "theme") ParseEnum(v, s.theme, kThemes);
             else if (key == "look") ParseEnum(v, s.look, kLooks);
             else if (key == "accent") ParseEnum(v, s.accent, kAccents);
+            else if (key == "advanced") b(s.advanced);
             else if (key == "model") s.model = FromUtf8(v);
             else if (key == "scale" && ParseInt(v, i)) s.options.scale = static_cast<int32_t>(i);
             else if (key == "creativity" && ParseInt(v, i)) s.options.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
@@ -532,7 +558,13 @@ namespace srup_app
     Settings LoadSettings(std::wstring const& path)
     {
         std::ifstream f(path, std::ios::binary);
-        if (!f) { Settings s; s.Normalize(); return s; }
+        if (!f)
+        {
+            Settings s;
+            if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) s.advanced = kAdvancedAtFirstStart;
+            s.Normalize();
+            return s;
+        }
         std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         return ParseSettings(text);
     }

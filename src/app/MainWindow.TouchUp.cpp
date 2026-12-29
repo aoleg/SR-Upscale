@@ -68,7 +68,9 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The photo's touch-up, or nullptr. Asked many times for each refresh: nothing is computed here.
-    TouchStatePtr MainWindow::TouchOf(uint64_t id) const
+    TouchStatePtr MainWindow::TouchOf(uint64_t id) const { return Simple(id) ? nullptr : TouchKept(id); }
+
+    TouchStatePtr MainWindow::TouchKept(uint64_t id) const
     {
         if (auto const it = m_touchUps.find(id); it != m_touchUps.end()) return it->second;
         if (kOldColor || TestText().empty()) return nullptr;
@@ -167,9 +169,9 @@ namespace winrt::SRUpscale::implementation
                 self->SliderHeld(down == '1');
             }
             auto const now = std::filesystem::last_write_time(TouchTestPath(), error);
-            if (!self || error || now == written || self->EditsOff()) return;
+            if (!self || error || now == written || self->EditsOff() || !Ctx().settings.advanced) return;
             written = now;
-            self->m_touchUps.insert_or_assign(self->m_current, self->TouchOf(self->m_current)); // from here on without the file's text
+            self->m_touchUps.insert_or_assign(self->m_current, self->TouchKept(self->m_current)); // from here on without the file's text
             TestText() = ReadTestFile();
             TouchNote("another touch-up");
             TouchStatePtr const touch = self->TestTouch(self->m_current);
@@ -283,7 +285,7 @@ namespace winrt::SRUpscale::implementation
     // (Of a photo that is drawn anew the record does not say whether it was colored from black and white: either will do.)
     Adapters::Entry const* MainWindow::StrokesBy(RecordSettings const& r) const
     {
-        Adapters::Entry const* const painter = PainterIn(Ctx().settings.options);
+        Adapters::Entry const* const painter = PainterIn(InEffect());
         return painter && (r.paintedFromGrey || painter->info.id == r.touch.signal) ? painter : StrokeSignal();
     }
 
@@ -349,7 +351,7 @@ namespace winrt::SRUpscale::implementation
     // The job of `w`, whose settings are those of now, is to have the photo's touch-up as it is now. Until HealJob has made it, it waits (JobWaits).
     void MainWindow::TakeTouch(uint64_t id, ItemWork& w)
     {
-        UpscaleOptions const& o = Ctx().settings.options;
+        UpscaleOptions const o = InEffect(id);
         uint64_t const wishes = w.touch ? w.touch->wishes : 0;
         w.touch = TouchOf(id);
         w.strength = StrengthInside(w.touch, o);
@@ -364,7 +366,7 @@ namespace winrt::SRUpscale::implementation
     // steps, and from RestoreTouch for a photo that is not shown, without one. Not during a run.
     bool MainWindow::SetTouch(uint64_t id, TouchStatePtr touch)
     {
-        if (kOldColor || EditsOff()) return false;
+        if (kOldColor || EditsOff() || !Ctx().settings.advanced) return false;
         bool const same = SameTouch(TouchOf(id), touch);
         m_touchUps.insert_or_assign(id, std::move(touch));
         if (!same) TouchChanged(id);
@@ -373,6 +375,12 @@ namespace winrt::SRUpscale::implementation
 
     // Whether the photo's last result has another touch-up than it has now: then Upscale takes it up again by itself.
     bool MainWindow::TouchToRun(QueueItem const& item) const
+    {
+        // (With Advanced off its touch-up waits: Upscale would make every such photo anew without it.)
+        return Ctx().settings.advanced && TouchDiffers(item);
+    }
+
+    bool MainWindow::TouchDiffers(QueueItem const& item) const
     {
         if (item.kind != ItemKind::Picture || item.viewOnly) return false;
         auto const it = m_touchResults.find(item.id);

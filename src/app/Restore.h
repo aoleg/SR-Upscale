@@ -53,6 +53,7 @@ namespace srup_app
         // options.creativity are the picture's (the scale its placement gave, the mode's Creativity), not the ordinary
         // ones, and are not restored as such.
         bool automatic = false;
+        bool skinCorrected = false; // options.skin_tones: its step has changed the picture
         // Restore colors: options.colorRestore, colorModel and keepTint hold the record's; the weight it applied to the
         // picture (information only, -1 when the record has none: off, or made before colour restoration).
         double colorWeight = -1;
@@ -75,6 +76,10 @@ namespace srup_app
     Tiling TilingOf(RecordSettings const& r, Tiling now, bool oneTile);
     // Whether its tiles kept a brightness each of their own (4B in 0.4.1 and 0.4.2): made again, the picture has other pixels.
     bool UnevenTiles(RecordSettings const& r, bool oneTile);
+
+    // Whether more than the model, the scale and Creativity has made it. What every upscale of a new installation has does not count: a little
+    // sharpening, and small faces that were looked for where there are none.
+    bool NeedsAdvanced(RecordSettings const& r);
 
     // Lower-case hex SHA-256 of a file's bytes (Windows CNG), or "" when it cannot be read.
     std::string Sha256OfFile(std::wstring const& path);

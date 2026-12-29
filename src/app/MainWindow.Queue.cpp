@@ -761,7 +761,7 @@ namespace winrt::SRUpscale::implementation
         UpdateViewerGeometry();
         UpdateSeedUsed();
         QueueItem* item = m_queue.Find(m_current);
-        auto const& o = Ctx().settings.options;
+        UpscaleOptions const o = InEffect(m_current);
         if (!item)
         {
             ViewerSizeText().Text(L"");

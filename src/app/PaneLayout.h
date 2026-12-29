@@ -10,6 +10,9 @@ namespace srup_app
     inline constexpr double kLeastPane = 300, kPaneShare = 0.30, kPaneStep = 16;
     inline constexpr int32_t kLeastWindow = 900, kLeastWindowTouchUp = 1100;
 
+    // The buttons above the panes with all their texts are as wide as this; in a narrower window "Download models" has only its picture.
+    inline constexpr double kFullToolbar = 1020;
+
     enum class PaneSide { Left, Right };
 
     inline double MostPane(double least, double body) { return std::max(least, std::floor(kPaneShare * body)); }
