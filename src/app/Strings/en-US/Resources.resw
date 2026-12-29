@@ -615,10 +615,10 @@
   <data name="SmallFacesNone" xml:space="preserve"><value>No small faces found.</value></data>
   <data name="SmallFacesDone" xml:space="preserve"><value>{0} small faces rebuilt.</value></data>
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
-  <data name="SmallFacesCrowd" xml:space="preserve"><value>Small faces in a crowd rebuilt.</value></data>
-  <data name="SmallFacesLeftSome" xml:space="preserve"><value>Some small faces left as they are: out of focus.</value></data>
-  <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
-  <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left as it is: out of focus.</value></data>
+  <data name="SmallFacesCrowd" xml:space="preserve"><value>Small faces rebuilt.</value></data>
+  <data name="SmallFacesLeftSome" xml:space="preserve"><value>Small faces left blurred.</value></data>
+  <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left blurred.</value></data>
+  <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left blurred.</value></data>
   <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Soft (4x and 16x).</value></data>
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
