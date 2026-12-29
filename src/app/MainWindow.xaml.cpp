@@ -10,6 +10,7 @@
 #include "SettingsDialog.xaml.h"
 
 #include <microsoft.ui.xaml.window.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 #include <filesystem>
 #include <limits>
@@ -764,8 +765,11 @@ namespace winrt::SRUpscale::implementation
     {
         for (auto const& splitter : {PaneSplitter(), TouchSplitter()}) ApplyPaneWidth(PaneOf(splitter));
         // Not all the texts of the buttons above fit into a narrow window: the longest gives way there, then another (their names and tooltips have them).
-        DownloadModelsText().Visibility(BodyGrid().ActualWidth() < kFullToolbar ? Visibility::Collapsed : Visibility::Visible);
-        TouchUpText().Visibility(BodyGrid().ActualWidth() < kShortToolbar ? Visibility::Collapsed : Visibility::Visible);
+        double const text = Windows::UI::ViewManagement::UISettings().TextScaleFactor();
+        auto const give = [&](UIElement const& of, double width) { of.Visibility(BodyGrid().ActualWidth() < ToolbarWidth(width, text) ? Visibility::Collapsed : Visibility::Visible); };
+        give(DownloadModelsText(), kFullToolbar);
+        give(TouchUpText(), kShortToolbar);
+        give(AdvancedText(), kLeastToolbar);
     }
 
     void MainWindow::OnSplitterPressed(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)

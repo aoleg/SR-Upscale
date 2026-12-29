@@ -55,7 +55,7 @@
                 <ToggleButton x:Name="AdvancedButton" x:Uid="AdvancedButton" Click="OnAdvancedClick" AccessKey="A">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE9E9;" FontSize="16" />
-                        <TextBlock x:Uid="AdvancedButtonText" />
+                        <TextBlock x:Name="AdvancedText" x:Uid="AdvancedButtonText" />
                     </StackPanel>
                 </ToggleButton>
                 <!-- A disabled button shows no tooltip: its host has it (MainWindow.TouchPanel.cpp) -->

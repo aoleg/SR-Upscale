@@ -2392,6 +2392,7 @@ namespace winrt::SRUpscale::implementation
     {
         EndEdits(); // its tiles may be others then
         if (!CanSaveCurrent()) return;
+        bool const simple = Simple(m_current); // now: a file under way may be finished while the dialog is open
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
         std::set<std::wstring> none;
@@ -2420,7 +2421,7 @@ namespace winrt::SRUpscale::implementation
         if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
-        WithColors(m_current, [this, id = m_current, path, format, simple = Simple(m_current)](EngineError const& e) {
+        WithColors(m_current, [this, id = m_current, path, format, simple](EngineError const& e) {
             if (e.Ok() && simple == Simple(id)) WriteResult(id, path, format, true); // (else Advanced was switched: it would be another picture)
             else if (e.Ok() || e.Cancelled()) ShowMessage(StrF(L"MsgSaveCancelled", {FileNameOf(path)}), InfoBarSeverity::Informational);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(ColoringErrorText(e))}), InfoBarSeverity::Error);
