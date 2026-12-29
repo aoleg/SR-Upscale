@@ -1239,7 +1239,8 @@ void check_small_faces(const Opts& o, const UpscaleSetup& s) {
     if (!test.empty() && (!o.has("small-faces") || !known))
         throw UsageError("--small-faces-test takes whole, flash, photo, no-grain, no-match, no-rows, no-ground, shares, soft-fails or soft-lay-fails and needs --small-faces", false);
     if (!o.has("small-faces")) return;
-    if (!srup_app::FacesAt(s.js.scale)) throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
+    if (!srup_app::FacesAt(s.js.scale) && !o.has("true-size") && !o.has("true-size-keep"))  // (which goes through at 4x where it makes the photo smaller)
+        throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
     srup_file_info info;
     srup_file_info_init(&info);
     api_check(srup_identify_file(upath(o.need("transformer")).wstring().c_str(), &info), "transformer");
@@ -1282,7 +1283,6 @@ void check_true_size(const Opts& o) {
     for (const char* k : {"true-size-blur", "true-size-t", "true-size-second"})
         if (o.has(k) && !true_size_asked(o)) throw UsageError(std::string("--") + k + " needs --true-size or --true-size-keep", false);
     if (!true_size_asked(o)) return;
-    if (o.has("small-faces") && !srup_app::kFaceLab) throw UsageError("--small-faces does not work with --true-size", false);  // whose first pass is at 4x
     real_opt(o, "true-size-keep", 50, 5, 100), real_opt(o, "true-size-blur", 1, 0, 8), real_opt(o, "true-size-t", 0.1, 0.001, 1);
     if (const long long n = int_opt(o, "true-size-second", 2, 0, 4); n == 1 || n == 3) throw UsageError("--true-size-second is 0, 2 or 4", false);
     if (o.has("transformer")) {
@@ -1560,6 +1560,29 @@ struct UpscaleResult {
 
 using JobOwner = std::unique_ptr<srup_job, srup_status (*)(srup_job*)>;
 
+// What --small-faces is to do with a finished pass.
+SmallFacesJob small_faces_job(const Opts& o, srup_engine* eng, srup_job* job, const Prepared& p, int32_t tile_pipeline) {
+    srup_grid g{};
+    g.size = sizeof g;
+    api_check(srup_job_get_grid(job, &g), "grid");
+    SmallFacesJob f;
+    f.engine = eng, f.job = job, f.photo = p.img.get(), f.input = p.healed ? p.healed.get() : p.img.get();
+    f.tile_pipeline = tile_pipeline, f.cancel = g_ctrl_c;
+    const std::string test = o.get("small-faces-test");
+    f.whole = test == "whole", f.shares = !test.empty();
+    f.upscaled = test != "photo" && test != "flash";  // (Flash has not the timestep of the drawings)
+    f.softness = !small_faces_test(o, "no-match"), f.grain = f.softness && !small_faces_test(o, "no-grain");
+    f.rows = !small_faces_test(o, "no-rows"), f.ground = !small_faces_test(o, "no-ground");
+    f.soft = g.scale == 4 && test != "flash";
+    f.soft_fails = test == "soft-fails" ? SmallFacesJob::Fails::Tiles : test == "soft-lay-fails" ? SmallFacesJob::Fails::Lay : SmallFacesJob::Fails::Never;
+    srup_adapter_info with{};  // (the job has this adapter by now, so it can be read)
+    if (f.soft && !o.get("upscale-adapter").empty() && is_adapter(o.get("upscale-adapter"), with, SRUP_ADAPTER_UPSCALE)) f.adapter_scales = with.scales;
+    srup_engine_memory dm{};
+    dm.size = sizeof dm;
+    if (srup_engine_get_device_memory(eng, 0, &f.device, &dm) != SRUP_OK) f.device = 0;
+    return f;
+}
+
 // --true-size: the job of the second pass, made of the first one's finished result, as 16x is in the application (src/app/TwoPasses.cpp), with values of
 // its own. Small faces are rebuilt in the first result, which the second pass is to see.
 JobOwner second_pass(const Opts& o, srup_engine* eng, const Prepared& p, int32_t tile_pipeline, std::string& small_faces, size_t& faces_rebuilt, double& faces_s) {
@@ -1579,10 +1602,7 @@ JobOwner second_pass(const Opts& o, srup_engine* eng, const Prepared& p, int32_t
         api_check(srup_job_blend(first, &bo, g_ctrl_c), "blend of the first pass");
         if (o.has("small-faces")) {
             Stopwatch sf;
-            SmallFacesJob s;
-            s.engine = eng, s.job = first, s.photo = p.img.get(), s.input = p.healed ? p.healed.get() : p.img.get();
-            s.tile_pipeline = tile_pipeline, s.whole = o.get("small-faces-test") == "whole", s.cancel = g_ctrl_c;
-            api_check(rebuild_small_faces(s, f.px, W, H, small_faces, faces_rebuilt), "small faces");
+            api_check(rebuild_small_faces(small_faces_job(o, eng, first, p, tile_pipeline), f.px, W, H, small_faces, faces_rebuilt), "small faces");
             faces_s = sf.seconds();
         }
         if (plan.blur > 0) srup_app::BlurRows(f, 0, H, 0, H, plan.blur, rgb);
@@ -1721,24 +1741,10 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
         api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
-        if (o.has("small-faces") && !second) {  // before all that is done to the upscale
+        if (o.has("small-faces") && !second && !srup_app::FacesAt(g.scale)) std::printf("small faces: not at 1x\n");  // (True size leaves this photo as it is)
+        else if (o.has("small-faces") && !second) {  // before all that is done to the upscale
             Stopwatch sf;
-            SmallFacesJob f;
-            f.engine = eng, f.job = job, f.photo = img, f.input = p.healed ? p.healed.get() : img;
-            f.tile_pipeline = ro.tile_pipeline, f.cancel = g_ctrl_c;
-            const std::string test = o.get("small-faces-test");
-            f.whole = test == "whole", f.shares = !test.empty();
-            f.upscaled = test != "photo" && test != "flash";  // (Flash has not the timestep of the drawings)
-            f.softness = !small_faces_test(o, "no-match"), f.grain = f.softness && !small_faces_test(o, "no-grain");
-            f.rows = !small_faces_test(o, "no-rows"), f.ground = !small_faces_test(o, "no-ground");
-            f.soft = g.scale == 4 && test != "flash";
-            f.soft_fails = test == "soft-fails" ? SmallFacesJob::Fails::Tiles : test == "soft-lay-fails" ? SmallFacesJob::Fails::Lay : SmallFacesJob::Fails::Never;
-            srup_adapter_info with{};  // (the job has this adapter by now, so it can be read)
-            if (f.soft && !o.get("upscale-adapter").empty() && is_adapter(o.get("upscale-adapter"), with, SRUP_ADAPTER_UPSCALE)) f.adapter_scales = with.scales;
-            srup_engine_memory dm{};
-            dm.size = sizeof dm;
-            if (srup_engine_get_device_memory(eng, 0, &f.device, &dm) != SRUP_OK) f.device = 0;
-            api_check(rebuild_small_faces(f, fres, W, H, small_faces, faces_rebuilt), "small faces");
+            api_check(rebuild_small_faces(small_faces_job(o, eng, job, p, ro.tile_pipeline), fres, W, H, small_faces, faces_rebuilt), "small faces");
             r.t_small_faces = sf.seconds();
         }
         if (reduced) reduce_result(fres, W, H, p.sized->plan.result), res.rgb.resize(fres.size());

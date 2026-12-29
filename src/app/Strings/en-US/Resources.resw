@@ -82,7 +82,6 @@
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
   <data name="SmallFacesNoteScale" xml:space="preserve"><value>Not at 1x.</value></data>
-  <data name="SmallFacesNoteTrueSize" xml:space="preserve"><value>Not with True size.</value></data>
   <data name="SmallFacesNoteTime" xml:space="preserve"><value>Slower with many faces.</value></data>
   <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>
   <data name="SmallFacesTip" xml:space="preserve"><value>Rebuilds faces too small to come out well. A rebuilt face is a guess.</value></data>

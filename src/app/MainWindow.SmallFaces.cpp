@@ -21,8 +21,7 @@ namespace winrt::SRUpscale::implementation
         m_loading = true;
         QueueItem const* const item = m_queue.Find(m_current);
         hstring off = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
-        bool sized = false; // the photo goes through at 4x then, also when 2x is chosen
-        if (int32_t const scale = ScaleShown(&sized); off.empty() && scale && (!FacesAt(scale) || (sized && !kFaceLab)))
+        if (int32_t const scale = ScaleShown(); off.empty() && scale && !FacesAt(scale)) // (where True size makes the photo smaller it is 4)
         {
             // A saved picture that was opened again has no job until something is to be made of it: then its record alone says that it has faces.
             auto const w = m_work.find(m_current);
@@ -31,7 +30,7 @@ namespace winrt::SRUpscale::implementation
             bool const ofRecord = job ? SmallFacesOfRecord(m_current) != nullptr
                                       : made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces &&
                                             made->second.settings.FirstScale() == scale;
-            if (!ofRecord) off = Str(sized ? L"SmallFacesNoteTrueSize" : L"SmallFacesNoteScale");
+            if (!ofRecord) off = Str(L"SmallFacesNoteScale");
         }
         SmallFacesSwitch().IsEnabled(off.empty());
         SmallFacesSwitch().IsOn(off.empty() && Ctx().settings.options.smallFaces);
@@ -75,12 +74,10 @@ namespace winrt::SRUpscale::implementation
         return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && SmallFacesHere(id) && RedrawWorks();
     }
 
-    // Whether this build rebuilds them at the scale of its job, and of a photo that True size has not made smaller. Else only those of a saved picture that was opened
-    // again.
+    // Whether they are rebuilt at the scale of its job. Else only those of a saved picture that was opened again.
     bool MainWindow::SmallFacesHere(uint64_t id)
     {
         auto const it = m_work.find(id);
-        if (!kFaceLab && it != m_work.end() && it->second.sized.Active()) return SmallFacesOfRecord(id) != nullptr;
         return FacesAt(it != m_work.end() && it->second.job ? FirstJob(it->second)->Grid().scale : JobScale(id)) || SmallFacesOfRecord(id);
     }
 
