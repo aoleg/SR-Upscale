@@ -40,13 +40,14 @@ namespace srup_app
         };
     }
 
-    SoftLayer::SoftLayer(Of of) : m_of(std::move(of))
+    std::vector<SoftLayer::Part> SoftLayer::PartsOf(Sheet const& sheet, PixelSize input)
     {
-        SoftMap const& map = m_of.map;
+        std::vector<Part> out;
+        SoftMap const& map = sheet.map;
         PixelRect const& c = map.cells;
-        if (c.w <= 0) return;
-        srup_rect const all{0, 0, int32_t(Size().w), int32_t(Size().h)};
-        int32_t const wide = (SoftGrid(m_of.input).w + kCells - 1) / kCells;
+        if (c.w <= 0) return out;
+        srup_rect const all{0, 0, int32_t(input.w) * 4, int32_t(input.h) * 4};
+        int32_t const wide = (SoftGrid(input).w + kCells - 1) / kCells;
         for (int32_t j = c.y / kCells; j <= (c.y + c.h - 1) / kCells; ++j)
             for (int32_t i = c.x / kCells; i <= (c.x + c.w - 1) / kCells; ++i)
             {
@@ -78,23 +79,72 @@ namespace srup_app
                     h.Add(map.tone.data() + at * 3, size_t(read.width) * 3);
                 }
                 srup_rect const twice{p.at.x / 2 - kReach, p.at.y / 2 - kReach, p.at.width / 2 + 2 * kReach, p.at.height / 2 + 2 * kReach};
-                for (size_t t = 0; t < m_of.tiles.size(); ++t)
-                    if (PixelRect const& r = m_of.tilesAt.at(t); Both({r.x * 2, r.y * 2, r.w * 2, r.h * 2}, twice).width) h.Add(uint64_t(uint32_t(m_of.tiles[t])));
+                for (size_t t = 0; t < sheet.tiles.size(); ++t)
+                    if (PixelRect const& r = sheet.tilesAt.at(t); Both({r.x * 2, r.y * 2, r.w * 2, r.h * 2}, twice).width) h.Add(uint64_t(uint32_t(sheet.tiles[t])));
                 p.hash = h.h;
-                m_parts.push_back(p);
+                out.push_back(p);
             }
+        return out;
+    }
+
+    SoftLayer::SoftLayer(Of of) : m_job(of.job)
+    {
+        auto in = std::make_shared<In>();
+        in->of = std::move(of);
+        for (Sheet const& s : in->of.sheets)
+        {
+            m_parts.push_back(PartsOf(s, in->of.input));
+            std::vector<Part> const &a = m_all, &b = m_parts.back();
+            std::vector<Part> joined;
+            for (size_t i = 0, k = 0; i < a.size() || k < b.size();)
+                if (k == b.size() || (i < a.size() && a[i].place < b[k].place)) joined.push_back(a[i++]);
+                else if (i == a.size() || b[k].place < a[i].place) joined.push_back(b[k++]);
+                else
+                {
+                    Hash h;
+                    h.Add(a[i].hash), h.Add(b[k].hash);
+                    joined.push_back({a[i].place, Around(a[i].at, b[k].at), h.h}); // (one place: still 512 at most)
+                    ++i, ++k;
+                }
+            m_all = std::move(joined);
+        }
+        if (in->of.sheets.size() > 1)
+        {
+            srup_rect box{};
+            for (Sheet const& s : in->of.sheets) box = Around(box, {s.map.cells.x, s.map.cells.y, s.map.cells.w, s.map.cells.h});
+            in->both.cells = {box.x, box.y, box.width, box.height};
+            in->both.mask.resize(size_t(box.width) * box.height);
+            for (Sheet const& s : in->of.sheets)
+                for (int32_t y = 0; y < s.map.cells.h; ++y)
+                    for (int32_t x = 0; x < s.map.cells.w; ++x)
+                    {
+                        float& v = in->both.mask[size_t(s.map.cells.y + y - box.y) * box.width + size_t(s.map.cells.x + x - box.x)];
+                        v += (1 - v) * s.map.mask[size_t(y) * s.map.cells.w + x]; // of what the one under it has left
+                    }
+        }
+        m_in = std::move(in);
+    }
+
+    SoftLayer::SoftLayer(SoftLayer const& of, uint64_t job, std::vector<srup_rect> const& without)
+        : m_in(of.m_in), m_parts(of.m_parts), m_all(of.m_all), m_job(job), m_borrowed(true)
+    {
+        auto const gone = [&](Part const& p) { return std::any_of(without.begin(), without.end(), [&](srup_rect const& r) { return Both(p.at, r).width > 0; }); };
+        for (std::vector<Part>& parts : m_parts) std::erase_if(parts, gone);
+        std::erase_if(m_all, gone);
     }
 
     uint64_t SoftLayer::MapBytes() const
     {
-        SoftMap const& m = m_of.map;
-        return (m.mask.capacity() + m.grain.capacity() + m.tone.capacity()) * sizeof(float) + m_parts.capacity() * sizeof(Part);
+        uint64_t bytes = m_in->both.mask.capacity() * sizeof(float) + m_all.capacity() * sizeof(Part);
+        for (Sheet const& s : m_in->of.sheets) bytes += (s.map.mask.capacity() + s.map.grain.capacity() + s.map.tone.capacity()) * sizeof(float);
+        for (auto const& p : m_parts) bytes += p.capacity() * sizeof(Part);
+        return bytes;
     }
 
     std::vector<srup_rect> SoftLayer::Changes(srup_rect const& region) const
     {
         std::vector<srup_rect> out;
-        for (Part const& p : m_parts)
+        for (Part const& p : m_all)
             if (srup_rect const r = Both(p.at, region); r.width) out.push_back(r);
         return out;
     }
@@ -104,8 +154,8 @@ namespace srup_app
         std::vector<srup_rect> out;
         if (before == now) return out;
         static std::vector<Part> const none;
-        std::vector<Part> const &a = before ? before->m_parts : none, &b = now ? now->m_parts : none;
-        bool const one = before && now && before->JobId() == now->JobId();
+        std::vector<Part> const &a = before ? before->m_all : none, &b = now ? now->m_all : none;
+        bool const one = before && now && before->JobId() == now->JobId() && (before->m_in == now->m_in || !(before->m_borrowed || now->m_borrowed)); // the hash knows no job
         for (size_t i = 0, k = 0; i < a.size() || k < b.size();)
         {
             if (k == b.size() || (i < a.size() && a[i].place < b[k].place)) out.push_back(a[i++].at);
@@ -121,14 +171,21 @@ namespace srup_app
 
     EngineError SoftLayer::Apply(SoftCard& card, uint64_t job, srup_rect const& region, float* rgb, size_t stride, srup_cancel* cancel) const
     {
-        if (job != m_of.job) return {};
+        if (job != m_job) return {};
+        for (size_t i = 0; i < Sheets().size(); ++i)
+            if (EngineError const e = LayOn(card, Sheets()[i], m_parts[i], region, rgb, stride, cancel); !e.Ok()) return e;
+        return {};
+    }
+
+    EngineError SoftLayer::LayOn(SoftCard& card, Sheet const& sheet, std::vector<Part> const& parts, srup_rect const& region, float* rgb, size_t stride, srup_cancel* cancel) const
+    {
         return SoftGuarded([&]() -> EngineError {
             srup_rect const all{0, 0, int32_t(Size().w), int32_t(Size().h)};
-            SoftMap const& map = m_of.map;
-            PixelRect const grid = SoftGrid(m_of.input), &c = map.cells;
+            SoftMap const& map = sheet.map;
+            PixelRect const grid = SoftGrid(m_in->of.input), &c = map.cells;
             std::vector<srup_rect> pieces; // the parts that lie in one square of kPiece, together
             std::vector<int64_t> squares;
-            for (Part const& p : m_parts)
+            for (Part const& p : parts)
             {
                 srup_rect const r = Both(Both(p.at, region), all);
                 if (!r.width) continue;
@@ -154,7 +211,7 @@ namespace srup_app
                 o.format = SRUP_FORMAT_RGB_F32;
                 o.pixels = twice.data();
                 o.stride = size_t(px.width) * 12;
-                if (srup_status const s = srup_job_blend(m_of.laid.get(), &o, cancel); s != SRUP_OK) return SoftError(s);
+                if (srup_status const s = srup_job_blend(sheet.laid.get(), &o, cancel); s != SRUP_OK) return SoftError(s);
                 l.twice = twice.data(), l.x = px.x, l.y = px.y, l.width = px.width, l.height = px.height;
 
                 // Its cells and one more on each side; outside the map's rectangle all is 0.
@@ -184,18 +241,25 @@ namespace srup_app
     {
         return SoftGuarded([&]() -> EngineError {
             out = nullptr;
-            if (turn.state.laid.empty()) return {};
             SoftLayer::Of l;
             l.job = of.id;
             l.input = of.ground.input;
-            l.tiles = turn.state.laid;
-            for (int32_t const t : l.tiles) l.tilesAt.push_back(of.ground.tiles.at(size_t(t)).at);
-            if (before && before->JobId() == of.id && before->Tiles() == l.tiles) l.laid = before->Laid();
-            else if (EngineError const e = LaidSoftJob(of, tiles, l.tiles, l.laid); !e.Ok()) return e;
-            SoftMeans means;
-            if (EngineError const e = SoftMeansOf(of, *l.laid, l.tiles, cancel, means); !e.Ok()) return e;
-            l.map = SoftMapOf(of.wish, of.ground.tiles, turn.known, turn.state, means);
-            if (l.map.cells.w <= 0) return {};
+            for (SoftSheet const& sheet : SoftSheetsOf(turn.state))
+            {
+                SoftLayer::Sheet s;
+                s.tiles = sheet.tiles;
+                for (int32_t const t : s.tiles) s.tilesAt.push_back(of.ground.tiles.at(size_t(t)).at);
+                if (before && before->JobId() == of.id)
+                    for (SoftLayer::Sheet const& b : before->Sheets())
+                        if (b.tiles == s.tiles) s.laid = b.laid;
+                if (!s.laid)
+                    if (EngineError const e = LaidSoftJob(of, tiles, s.tiles, s.laid); !e.Ok()) return e;
+                SoftMeans means;
+                if (EngineError const e = SoftMeansOf(of, *s.laid, s.tiles, cancel, means); !e.Ok()) return e;
+                s.map = SoftMapOf(of.wish, of.ground.tiles, turn.known, turn.state, sheet, means, l.sheets.empty() ? nullptr : &l.sheets.back().map);
+                if (s.map.cells.w > 0) l.sheets.push_back(std::move(s));
+            }
+            if (l.sheets.empty()) return {};
             l.flagged = turn.state.flagged;
             l.strokes = turn.state.strokes;
             out = std::make_shared<SoftLayer const>(std::move(l));

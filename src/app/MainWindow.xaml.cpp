@@ -296,8 +296,16 @@ namespace winrt::SRUpscale::implementation
         LoadSkinFinder();
         m_objects = std::make_shared<ObjectFinder>(Ctx().engine);
         if (m_engine)
-            m_engine->SetReleaseGuard([colorizers, finder = m_skinFinder, objects = m_objects](std::function<void(std::vector<int32_t> const&)> const& release) {
-                colorizers->ReleaseAround([&] { finder->ReleaseAround([&] { objects->ReleaseAround(release); }); });
+            m_engine->SetReleaseGuard([colorizers, finder = m_skinFinder, objects = m_objects, soft = m_softCard](std::function<void(std::vector<int32_t> const&)> const& release) {
+                auto const both = [&](std::vector<int32_t> const& used) {
+                    soft->ReleaseAround([&](std::vector<int32_t> const& also) {
+                        std::vector<int32_t> all = used;
+                        for (int32_t const d : also)
+                            if (std::find(all.begin(), all.end(), d) == all.end()) all.push_back(d);
+                        release(all);
+                    });
+                };
+                colorizers->ReleaseAround([&] { finder->ReleaseAround([&] { objects->ReleaseAround(both); }); });
             });
         SyncFill();
         RenewColorChoice();

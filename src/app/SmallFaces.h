@@ -30,11 +30,12 @@ namespace srup_app
         std::vector<FaceWindow> windows; // each head in one of them
         std::vector<FaceBox> known;      // every face that was found, the large ones too, so that none is found anew. Not in the record
         bool searched = false;           // the second search is done, or there is none to do
-        SoftFaces soft;                  // of the first search alone, whatever the scale; the second one never adds to it. Only an upscale at 4x asks for it
+        SoftFaces soft;                  // of the first search and the extra look, never of the second search, whatever the scale. Only an upscale at 4x asks for it
     };
 
-    // From the first search. `scale`: of the upscale.
-    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale);
+    // From the first search. `scale`: of the upscale. `blurred`: what the extra look has found (FindBlurred in FaceFinder.h). Those that are none of `found` add
+    // heads to `soft`, and change nothing else.
+    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred = {});
     // With what the second search has found: found[i] in the redrawn window i, in pixels of the input from the window's corner. Only heads that are small,
     // new, and lie wholly in a window. The windows stay the same ones.
     SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);
@@ -50,6 +51,9 @@ namespace srup_app
     // SmallFaces. `sigma` stays that of all heads of the window; without heads left it is `covered`. How many were taken out: with 0 the place is as before.
     // `soft`: the finished map; `scale`: of the upscale.
     size_t LeaveCovered(RedrawPlace& place, SoftMap const& soft, int32_t scale);
+    // The same for all of them, as PlacesOf gives them. Whether a window is covered goes by its heads of the first search alone: it is not drawn for one that the
+    // second search has found in a window beside it, and that Settled gives back to that one.
+    size_t LeaveCovered(std::vector<RedrawPlace>& places, SmallFaces const& faces, SoftMap const& soft, int32_t scale);
     // One of them, drawn, ready for LayBack.h: its heads as ellipses, without what a stroke has there. Nothing: the drawing does not fit, or it is out of focus there.
     std::optional<LayWindow> FaceWindowOf(RedrawPlace const& place, RedrawnCutPtr const& drawn, int32_t scale);
 

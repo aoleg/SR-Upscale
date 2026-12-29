@@ -395,6 +395,7 @@ namespace srup_app
         PixelRect const whole = SoftWhole(tile, input), cells = SoftCells(tile, input);
         for (auto* v : {&m.mask, &m.blurTwice, &m.blurLarge, &m.detail}) *v = Filled(std::move(*v), whole, cells, 1);
         m.means = Filled(std::move(m.means), whole, cells, 3);
+        if (!m.paint.empty()) m.paint = Filled(std::move(m.paint), whole, cells, 3);
         m.cells = cells;
         return m;
     }
@@ -404,10 +405,14 @@ namespace srup_app
         PixelRect const grid = SoftGrid(wish.input);
         std::vector<PixelRect> const cells = CellsOf(tiles, wish.input);
         SoftState out;
-        std::set<int32_t> photo, want, waits, grow, laid;
-        auto const seen = [&](int32_t t) { // what is known of it; nothing: it is asked for
+        struct Tiles
+        {
+            std::set<int32_t> want, waits, laid;
+        } heads, strokes; // for whom; many are for both
+        std::set<int32_t> photo, grow;
+        auto const seen = [&](int32_t t, Tiles& of) { // what is known of it; nothing: it is asked for
             SoftSeen const* const s = Find(known.tiles, t, cells);
-            if (!s) (tiles[size_t(t)].ready ? want : waits).insert(t);
+            if (!s) (tiles[size_t(t)].ready ? of.want : of.waits).insert(t);
             return s;
         };
 
@@ -420,7 +425,7 @@ namespace srup_app
                 SoftBlur const* const blur = Find(known.photo, t, cells);
                 if (!blur) photo.insert(t);
                 else if (AtHead(blur->sigma, cells[size_t(t)], h) >= kPhotoBlur)
-                    if (SoftSeen const* const s = seen(t))
+                    if (SoftSeen const* const s = seen(t, heads))
                     {
                         double const twice = AtHead(s->blurTwice, cells[size_t(t)], h), large = AtHead(s->blurLarge, cells[size_t(t)], h);
                         if (twice > kTwiceBlur && twice / large > kSharpened) out.flagged.push_back(h);
@@ -432,18 +437,20 @@ namespace srup_app
         {
             PixelRect const& c = cells[size_t(t)];
             if (!c.w) continue;
-            bool any = std::any_of(out.flagged.begin(), out.flagged.end(), [&](SoftHead const& h) { return Touches(h, c); });
+            if (std::any_of(out.flagged.begin(), out.flagged.end(), [&](SoftHead const& h) { return Touches(h, c); }) && seen(t, heads)) heads.laid.insert(t);
+            bool any = false;
             for (size_t i = 0; i < wish.strokes.size(); ++i)
                 if (Touches(wish.strokes[i], c)) any = true, missing[i] = missing[i] || !Find(known.tiles, t, cells);
-            if (any && seen(t)) laid.insert(t);
+            if (any && seen(t, strokes)) strokes.laid.insert(t);
         }
         for (size_t i = 0; i < wish.strokes.size(); ++i)
             if (!missing[i]) out.strokes.push_back(wish.strokes[i].hash);
 
-        // The soft area goes on into the tiles beside, as far as it hangs together. Only once all that is laid for certain is known: a round without a
-        // part of it could call for a tile that nobody needs in the end.
+        // The soft area of the heads goes on into the tiles beside, as far as it hangs together; tiles that are there for a stroke alone are none of it. Only
+        // once all that is laid for the heads for certain is known: a round without a part of it could call for a tile that nobody needs in the end.
         Team team(kThreads);
-        while (photo.empty() && want.empty() && !out.flagged.empty() && !laid.empty())
+        std::set<int32_t>& laid = heads.laid;
+        while (photo.empty() && heads.want.empty() && !laid.empty())
         {
             std::vector<int32_t> const numbers(laid.begin(), laid.end());
             std::vector<Laid> const parts = LaidOf(numbers, cells, known);
@@ -454,7 +461,7 @@ namespace srup_app
                 for (int32_t q = 0; q < int32_t(tiles.size()); ++q)
                 {
                     PixelRect const both = Common(t.cells, cells[size_t(q)]);
-                    if (both.w < kShared || both.h < kShared || laid.contains(q) || waits.contains(q) || more.contains(q)) continue;
+                    if (both.w < kShared || both.h < kShared || laid.contains(q) || heads.waits.contains(q) || more.contains(q)) continue;
                     int64_t shows = 0;
                     for (int32_t y = both.y; y < Bottom(both); ++y)
                     {
@@ -467,33 +474,46 @@ namespace srup_app
             size_t const before = laid.size();
             for (int32_t const q : more)
             {
-                if (seen(q)) laid.insert(q);
-                else if (waits.contains(q)) grow.insert(q);
+                if (seen(q, heads)) laid.insert(q);
+                else if (heads.waits.contains(q) && !strokes.waits.contains(q)) grow.insert(q);
             }
             if (laid.size() == before) break;
         }
 
-        out.wantPhoto.assign(photo.begin(), photo.end()), out.wantTiles.assign(want.begin(), want.end());
-        out.waitsFor.assign(waits.begin(), waits.end()), out.waitsGrow.assign(grow.begin(), grow.end());
+        out.forHeads.assign(laid.begin(), laid.end());
+        for (auto const part : {&Tiles::want, &Tiles::waits, &Tiles::laid}) (heads.*part).insert((strokes.*part).begin(), (strokes.*part).end());
+        out.wantPhoto.assign(photo.begin(), photo.end()), out.wantTiles.assign(heads.want.begin(), heads.want.end());
+        out.waitsFor.assign(heads.waits.begin(), heads.waits.end()), out.waitsGrow.assign(grow.begin(), grow.end());
         out.laid.assign(laid.begin(), laid.end());
-        out.settled = photo.empty() && want.empty() && waits.empty();
+        out.settled = photo.empty() && heads.want.empty() && heads.waits.empty();
         return out;
     }
 
-    SoftMap SoftMapOf(SoftWish const& wish, std::vector<SoftTile> const& tiles, SoftKnown const& known, SoftState const& state, SoftMeans const& twice)
+    std::vector<SoftSheet> SoftSheetsOf(SoftState const& state)
+    {
+        std::vector<SoftSheet> out;
+        bool const one = state.laid == state.forHeads;
+        if (!state.forHeads.empty()) out.push_back({state.forHeads, true, one});
+        if (!one) out.push_back({state.laid, false, true});
+        return out;
+    }
+
+    SoftMap SoftMapOf(SoftWish const& wish, std::vector<SoftTile> const& tiles, SoftKnown const& known, SoftState const& state, SoftSheet const& sheet, SoftMeans const& twice,
+                      SoftMap const* under)
     {
         SoftMap out;
-        if (state.laid.empty()) return out;
+        if (sheet.tiles.empty()) return out;
         PixelRect const grid = SoftGrid(wish.input);
         if (twice.rgb.size() != 3 * Count(twice.cells)) throw std::invalid_argument("soft parts: the means of the 2x upscale have another size than their cells");
-        std::vector<Laid> const laid = LaidOf(state.laid, CellsOf(tiles, wish.input), known);
+        std::vector<Laid> const laid = LaidOf(sheet.tiles, CellsOf(tiles, wish.input), known);
         Team team(kThreads);
-        Sheet const s = Together(laid, grid, state.flagged, true, team);
+        Sheet const s = Together(laid, grid, sheet.heads ? state.flagged : std::vector<SoftHead>{}, true, team);
 
         std::vector<float> mask(Count(s.at));
         for (size_t i = 0; i < mask.size(); ++i) mask[i] = s.Whole(i) * s.fade[i];
         for (SoftStroke const& stroke : wish.strokes)
         {
+            if (!sheet.strokes) break;
             PixelRect const both = Common(stroke.cells, s.at);
             for (int32_t y = both.y; y < Bottom(both); ++y)
                 for (int32_t x = both.x; x < Right(both); ++x)
@@ -501,6 +521,14 @@ namespace srup_app
                     size_t const i = At(s.at, x, y);
                     mask[i] = std::max(mask[i], std::min(stroke.weight[At(stroke.cells, x, y)], 1.0f) * s.fade[i]);
                 }
+        }
+        if (under && under->cells.w > 0)
+        {
+            PixelRect const both = Common(under->cells, s.at);
+            for (int32_t y = both.y; y < Bottom(both); ++y)
+                for (int32_t x = both.x; x < Right(both); ++x)
+                    if (float const has = under->mask[At(under->cells, x, y)]; has > 0)
+                        if (float& v = mask[At(s.at, x, y)]; v > 0) v = v > has ? (v - has) / (1 - has) : 0.0f; // of what is left of the 4x upscale there
         }
         int32_t x0 = grid.w, y0 = grid.h, x1 = -1, y1 = -1;
         for (int32_t y = 0; y < s.at.h; ++y)
@@ -544,6 +572,8 @@ namespace srup_app
                         float const d[3]{large[0] - small[0], large[1] - small[1], large[2] - small[2]};
                         light[i] = 0.299f * d[0] + 0.587f * d[1] + 0.114f * d[2];
                         for (int k = 0; k < 3; ++k) color[k][i] = d[k] - light[i];
+                        if (!t.seen->paint.empty()) // (nothing of it goes on into the broad lightness: that is of the whole soft area)
+                            for (int k = 0; k < 3; ++k) color[k][i] += t.seen->paint[3 * At(t.cells, x, y) + size_t(k)];
                     }
             }
         });

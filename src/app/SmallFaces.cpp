@@ -85,7 +85,7 @@ namespace srup_app
         }
     }
 
-    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale)
+    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred)
     {
         SmallFaces out;
         out.input = input;
@@ -94,6 +94,13 @@ namespace srup_app
             HeadBox const h = Rounded(HeadOf(f));
             if (IsSmall(h, scale) && h.Width() > 0 && h.Height() > 0) out.heads.push_back(h);
             if (CanBeSoft(h, input)) out.soft.heads.push_back(h);
+        }
+        if (!blurred.empty()) // held against all of the first search: one that is there, but too small or too large for a soft part, stays out
+        {
+            std::vector<FaceBox> all = found;
+            AddNewFaces(all, std::move(blurred));
+            for (size_t i = found.size(); i < all.size(); ++i)
+                if (HeadBox const h = Rounded(HeadOf(all[i])); CanBeSoft(h, input)) out.soft.heads.push_back(h);
         }
         std::sort(out.heads.begin(), out.heads.end(), Before);
         std::sort(out.soft.heads.begin(), out.soft.heads.end(), Before);
@@ -201,6 +208,27 @@ namespace srup_app
         for (HeadBox const& h : place.heads) heights.push_back(h.Height() * scale);
         size_t const gone = std::erase_if(place.heads, covered);
         if (gone) place.sigma = HeadSigma(std::move(heights)), place.covered = place.heads.empty();
+        return gone;
+    }
+
+    size_t LeaveCovered(std::vector<RedrawPlace>& places, SmallFaces const& faces, SoftMap const& soft, int32_t scale)
+    {
+        size_t gone = 0, i = 0;
+        for (FaceWindow const& w : faces.windows)
+        {
+            if (w.heads.empty()) continue; // (it has no place)
+            RedrawPlace& p = places.at(i++);
+            RedrawPlace first;
+            first.input = p.input;
+            for (uint32_t const head : w.heads)
+                if (head < faces.first) first.heads.push_back(faces.heads[head]);
+            gone += LeaveCovered(p, soft, scale);
+            LeaveCovered(first, soft, scale);
+            if (!first.covered || p.covered) continue;
+            gone += p.heads.size();
+            p.heads.clear();
+            p.covered = true;
+        }
         return gone;
     }
 

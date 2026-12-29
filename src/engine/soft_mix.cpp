@@ -177,12 +177,12 @@ Blocks grain_blocks(Way& way, const float* light, int w, int h, float* pictures,
     way.down(r.spread, values, blocks), way.down(r.flat, values + blocks, blocks), way.down(r.light, values + 2 * blocks, blocks);
     return r;
 }
-// The grain in the flattest of the blocks that `take` wants; none when there are fewer than 8.
+// The grain in the flattest of the blocks that `take` wants, as it would be in the middle tones; none when there are fewer than 8.
 template <typename Take>
 std::optional<float> grain_of(const Blocks& all, Take&& take) {
     std::vector<float> spread, flat;
     for (size_t i = 0; i < all.flat.size(); ++i)
-        if (all.light[i] > 12.0f && all.light[i] < 243.0f && take(i)) spread.push_back(all.spread[i]), flat.push_back(all.flat[i]);
+        if (all.light[i] > 12.0f && all.light[i] < 243.0f && take(i)) spread.push_back(all.spread[i] / grain_by(all.light[i] / 255.0f)), flat.push_back(all.flat[i]);
     if (flat.size() < 8) return {};
     return of_the_flattest(flat, spread, std::max<size_t>(1, static_cast<size_t>(flat.size() * 0.3)));
 }
@@ -243,7 +243,7 @@ SoftSeen compare_with(Way& way, const float* twice, size_t twice_stride, const f
         if (!has) has = grain_of(of_large, any);
         if (!had) had = grain_of(of_twice, any);  // a Soft stroke needs a grain where the mask has nothing
         if (has && had) {
-            const double g = std::min(static_cast<double>(*has), 3.0), e = *had;
+            const double g = std::min(static_cast<double>(*has), 2.4), e = *had;
             r.grain = static_cast<float>(std::sqrt(std::max(0.0, g * g - e * e)));
         }
     }
@@ -326,7 +326,10 @@ void lay_band(const Lay& l, int w, int first, int last, RowRoom& room) noexcept 
             const float m = between(a[0], b[0], ty);
             if (!(m >= kLeastWeight)) continue;
             const float noise = mul(static_cast<float>(n0[i] + 4 * n1[i] + n2[i]), mul(between(a[1], b[1], ty), kGrainStep));
-            for (int c = 0; c < 3; ++c) p[c] = laid(p[c], large[3 * i + c], between(a[2 + c], b[2 + c], ty), noise, m);
+            float now[3];
+            for (int c = 0; c < 3; ++c) now[c] = add(large[3 * i + c], between(a[2 + c], b[2 + c], ty));
+            const float fine = mul(noise, grain_by(light_of(now)));
+            for (int c = 0; c < 3; ++c) p[c] = laid(p[c], now[c], fine, m);
         }
     }
 }

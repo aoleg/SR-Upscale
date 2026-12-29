@@ -34,6 +34,19 @@ namespace srup_app
             o.stride = size_t(region.width) * 12;
             return SoftError(srup_job_blend(&job, &o, cancel));
         }
+
+        // What the cells of `painted` have more than those of `plain`, both of 8 x 8 pixels; 0 to the bit where the pixels are the same
+        std::vector<float> PaintOn(std::vector<float> const& painted, std::vector<float> const& plain, PixelRect const& cells)
+        {
+            std::vector<double> sum(Count(cells) * 3);
+            size_t i = 0;
+            for (int32_t y = 0; y < cells.h * 8; ++y)
+                for (int32_t x = 0; x < cells.w * 8; ++x)
+                    for (size_t k = 0; k < 3; ++k, ++i) sum[(size_t(y / 8) * cells.w + size_t(x / 8)) * 3 + k] += double(painted[i]) - plain[i];
+            std::vector<float> out;
+            for (double const v : sum) out.push_back(float(v / 64));
+            return out;
+        }
     }
 
     EngineError SoftGroundOf(srup_job const& large, uint32_t adapterScales, int32_t more, SoftGround& out)
@@ -126,9 +139,15 @@ namespace srup_app
             size_t const stride = size_t(t.output.width) * 3;
             std::vector<float> own(stride * t.output.height), large(Count(c) * 64 * 3);
             if (srup_status const s = srup_job_tile_pixels(&twice, tile, SRUP_FORMAT_RGB_F32, own.data(), stride * sizeof(float)); s != SRUP_OK) return SoftError(s);
-            if (EngineError const e = Blended(*of.large, {c.x * 8, c.y * 8, c.w * 8, c.h * 8}, SRUP_BLEND_FINAL, large.data(), cancel); !e.Ok()) return e;
-
             SoftSeen m;
+            srup_rect const at{c.x * 8, c.y * 8, c.w * 8, c.h * 8};
+            if (EngineError const e = Blended(of.plain ? *of.plain : *of.large, at, SRUP_BLEND_FINAL, large.data(), cancel); !e.Ok()) return e;
+            if (of.plain)
+            {
+                std::vector<float> painted(large.size());
+                if (EngineError const e = Blended(*of.large, at, SRUP_BLEND_FINAL, painted.data(), cancel); !e.Ok()) return e;
+                if (painted != large) m.paint = PaintOn(painted, large, c);
+            }
             for (auto* v : {&m.mask, &m.blurTwice, &m.blurLarge, &m.detail}) v->resize(Count(c));
             m.means.resize(Count(c) * 3);
             srup_soft_seen seen{};
@@ -142,30 +161,38 @@ namespace srup_app
         });
     }
 
-    EngineError NextSoftTurn(SoftCard& card, SoftOf const& of, SoftKnown known, srup_job const* twice, srup_cancel* cancel, SoftTurn& out)
+    EngineError NextSoftTurn(SoftCard& card, SoftOf const& of, SoftKnown known, srup_job const* twice, srup_cancel* cancel, SoftTurn& out,
+                             std::function<EngineError()> const& open)
     {
         return SoftGuarded([&]() -> EngineError {
-            for (;;)
+            for (bool opened = !open;;)
             {
                 if (EngineError const e = Asked(cancel); !e.Ok()) return e;
                 SoftState state = SoftNext(of.wish, SoftReady(of.ground, *of.large), known);
-                std::vector<int32_t> run;
+                std::vector<int32_t> run, plain;
+                if (bool const measures = !state.wantPhoto.empty() || !state.wantTiles.empty(); measures && !std::exchange(opened, true))
+                    if (EngineError const e = open(); !e.Ok()) return e;
                 for (int32_t const t : state.wantPhoto)
                 {
                     if (EngineError const e = Asked(cancel); !e.Ok()) return e;
                     if (EngineError const e = SoftBlurIn(card, of, t, known.photo[t]); !e.Ok()) return e;
                 }
                 if (!state.wantPhoto.empty()) continue; // that may call for more 2x tiles: all of them in one run
+                for (int32_t const t : of.plain ? state.wantTiles : std::vector<int32_t>{})
+                    for (int32_t const k : of.ground.under[size_t(t)])
+                        if (!srup_job_tile_done(of.plain.get(), k) && std::find(plain.begin(), plain.end(), k) == plain.end()) plain.push_back(k);
                 for (int32_t const t : state.wantTiles)
                 {
+                    if (!plain.empty()) break;
                     if (EngineError const e = Asked(cancel); !e.Ok()) return e;
                     if (!twice || !srup_job_tile_done(twice, t)) run.push_back(t);
                     else if (EngineError const e = SoftSeenIn(card, of, t, *twice, cancel, known.tiles[t]); !e.Ok()) return e;
                 }
-                if (run.empty() && !state.wantTiles.empty()) continue;
+                if (run.empty() && plain.empty() && !state.wantTiles.empty()) continue;
                 out.known = std::move(known);
                 out.state = std::move(state);
                 out.run = std::move(run);
+                out.runPlain = std::move(plain);
                 return {};
             }
         });

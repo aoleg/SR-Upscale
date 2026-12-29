@@ -32,7 +32,8 @@ namespace winrt::SRUpscale::implementation
             if (m_running) SetThreadExecutionState(ES_CONTINUOUS);
             ++*m_afterGeneration; // what is being composed ends with the parts in hand
             m_composer.reset();
-            m_redrawer.reset(); // it has requests on the engine
+            m_softRun.reset(); // these two have requests on the engine
+            m_redrawer.reset();
             m_engine.reset();
             m_fillWorker.reset();
             m_downloader.reset(); // stops the transfer; its .part stays for the next start
@@ -97,6 +98,8 @@ namespace winrt::SRUpscale::implementation
             Engine::Post const post = [dispatcher](std::function<void()> fn) { dispatcher.TryEnqueue(std::move(fn)); };
             m_engine = std::make_unique<Engine>(Ctx().engine, post);
             m_redrawer = std::make_unique<Redrawer>(*m_engine, post, m_redrawStore);
+            m_softCard = std::make_shared<SoftCard>();
+            m_softRun = std::make_unique<SoftRun>(*m_engine, post, m_softCard);
             // A lost graphics device unloads the model by itself, in a run, a preview or a video's frame: it is loaded no more,
             // and Upscale loads it again.
             m_engine->StateChanged = [this](Engine::State state) {

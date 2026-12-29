@@ -52,6 +52,12 @@ namespace srup_app
         return m_releases;
     }
 
+    bool SoftCard::Lost() const
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        return m_lost;
+    }
+
     // m_opening and `lock` are held. New calls do without the card from now on; those that have it end first.
     void SoftCard::Free(std::unique_lock<std::mutex>& lock)
     {
@@ -108,6 +114,13 @@ namespace srup_app
 
     EngineError SoftCard::Apply(srup_soft_layer const& layer, float* rgb, int32_t w, int32_t h, int64_t stride, int32_t x, int32_t y)
     {
+        if (failsForTests)
+        {
+            EngineError e;
+            e.status = SRUP_E_INTERNAL;
+            e.message = "a test wants it to fail";
+            return e;
+        }
         if (Use const use(*this); use.Card())
             if (Measured(srup_soft_apply(use.Card(), &layer, rgb, w, h, stride, x, y)).Ok()) return {}; // (it writes nothing when it fails)
         srup_card* processor = nullptr;

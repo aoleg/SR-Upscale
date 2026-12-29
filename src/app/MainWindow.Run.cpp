@@ -595,6 +595,8 @@ namespace winrt::SRUpscale::implementation
             w.before = nullptr;
             w.base = key;
             w.redrawn = nullptr; // (of the job before; what was drawn is in the store)
+            w.soft = nullptr;
+            w.softLook = nullptr;
             w.secondOf = nullptr;
             w.redrawMaking = nullptr;
             w.redrawFailed.reset();
@@ -676,6 +678,8 @@ namespace winrt::SRUpscale::implementation
                 w.input.reset();
                 w.touchPicture.reset();
                 w.redrawn.reset();
+                w.soft.reset();
+                w.softLook.reset();
                 w.secondOf.reset();
                 w.redrawMaking.reset();
                 w.chroma.clear(); // an adapter's is as large as the result
@@ -761,6 +765,8 @@ namespace winrt::SRUpscale::implementation
         if (QueueItem const* current = m_queue.Find(m_current); ids.empty() && current && !CurrentViewOnly() && current->kind == ItemKind::Picture &&
                                                                 current->state != ItemState::Saving)
             ids.push_back(m_current);
+        for (uint64_t const id : ids) // the user asks once more
+            if (auto const w = m_work.find(id); w != m_work.end() && w->second.soft) SoftRetry(*w->second.soft);
         if (ids.empty())
         {
             ShowMessage(Str(L"MsgNothingToUpscale"), InfoBarSeverity::Informational);
@@ -1267,6 +1273,18 @@ namespace winrt::SRUpscale::implementation
         }
         auto const waiters = std::move(making->waiters);
         making->waiters.clear();
+        if (!result.Ok() && !result.Cancelled() && result.soft && it != m_work.end() && SoftBreaks(id, making->job->Id())) // once more, of the first result without any soft part
+        {
+            it->second.secondFailed = false;
+            if (waiters.empty()) return GoOnRedraw(id);
+            return WithRedraw(id, [this, id, waiters](EngineError const& drawn) {
+                auto const tell = [waiters](EngineError const& made) {
+                    for (auto const& fn : waiters) fn(made);
+                };
+                if (drawn.Ok()) MakeSecond(id, tell);
+                else tell(drawn);
+            }, m_running && id == m_runItem);
+        }
         if (waiters.empty() && !result.Ok() && !result.Cancelled())
             ShowMessage(result.status == SRUP_E_HOST_OUT_OF_MEMORY ? Str(L"MsgHostMemory") : StrF(L"MsgPreviewFailed", {std::wstring(to_hstring(result.message))}),
                         InfoBarSeverity::Error);
@@ -1330,10 +1348,10 @@ namespace winrt::SRUpscale::implementation
             return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
                                                     std::to_wstring(saved.h)}));
 
-        uint64_t const needed = MemoryToCome(w);
-        auto fits = [&] {
+        uint64_t const needed = MemoryToCome(w), soft = SoftToCome(id);
+        auto fits = [&](bool withSoft = true) {
             HostMemory const m = ReadHostMemory();
-            return !m.total || m.free >= needed;
+            return !m.total || m.free >= needed + (withSoft ? soft : 0);
         };
         if (fits()) return true;
         DropVersions();
@@ -1356,6 +1374,7 @@ namespace winrt::SRUpscale::implementation
             }(get_weak(), DispatcherQueue(), id, m_runGeneration);
             return false;
         }
+        if (soft && fits(false)) return LeaveSoftOut(id), true; // no file fails for its soft parts: a line says that it has none
         return fail(StrF(L"Error16xMemory", {FormatBytes(needed), FormatBytes(ReadHostMemory().free)}));
     }
 
@@ -1799,6 +1818,14 @@ namespace winrt::SRUpscale::implementation
                 f.tiles += int64_t(w->second.redrawn->Pieces().size());
                 f.tilesDone += int64_t(w->second.redrawn->Done());
             }
+            // And the tiles at 2x for the soft parts: those that are there, and with a request under way those it still makes.
+            if (auto w = m_work.find(id); f.tiles > 0 && w != m_work.end() && w->second.soft)
+            {
+                int64_t const there = int64_t(w->second.soft->tiles.size());
+                bool const more = m_redrawRun && m_redrawRun->kind == RedrawKind::Soft && m_redrawRun->item == id;
+                f.tiles += there + (more ? int64_t(m_redrawRun->total - m_redrawRun->Done()) : 0);
+                f.tilesDone += there;
+            }
             if (auto w = m_work.find(id); w != m_work.end() && w->second.job) f.tileWeight = TileAreaFactor(w->second.job->Grid());
             switch (item->state)
             {
@@ -2106,8 +2133,8 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const lines = LinesBy(id);
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
-                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0));
-        // Its other metadata says what AI did to it. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
+                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr));
+        // Its other metadata says what AI did to it: soft parts are nothing that was drawn. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
         // black-and-white when it has no color of its own.
         AiParts ai;
         ai.faces = lies ? lies->FacesRebuilt() : 0;
@@ -2256,10 +2283,26 @@ namespace winrt::SRUpscale::implementation
                 auto self = weak.get();
                 if (!self) return;
                 if (auto it = self->m_work.find(id); it != self->m_work.end()) it->second.skinFailed = skinFailed;
+                if (e.soft && self->WriteWithoutSoft(id, pendingId, path, key, format, saveAs, post.redrawn ? post.redrawn->JobId() : 0)) return;
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
           greyAsGrey, std::move(sidecars), saveAs, bucket, back, knownBw, SkinFor(id), aiUse);
+    }
+
+    // The soft parts could not be laid on the result: it is written without any, once the faces are there that lay in them. That is no failure of the file
+    // (design rule: a line says so). false: it cannot be done.
+    bool MainWindow::WriteWithoutSoft(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, OutputFormat format, bool saveAs, uint64_t job)
+    {
+        auto const it = m_work.find(id);
+        if (m_closing || !m_queue.Find(id) || it == m_work.end() || it->second.key != key || !SoftBreaks(id, job)) return false;
+        WithRedraw(id, [this, id, pendingId, path, key, format, saveAs](EngineError const& drawn) {
+            if (!drawn.Ok()) return OnResultWritten(id, pendingId, path, key, drawn, saveAs, {});
+            m_writesPending.erase(pendingId);
+            m_touchWriting.erase(pendingId);
+            WriteResult(id, path, format, saveAs);
+        });
+        return true;
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
@@ -2290,6 +2333,8 @@ namespace winrt::SRUpscale::implementation
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok() && work != m_work.end() && work->second.faces.failed && WantsSmallFaces(id))
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SmallFacesFailed"))), InfoBarSeverity::Warning);
+            else if (e.Ok() && SoftFailed(id))
+                ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SoftFacesFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
             if (item && e.Ok() && (item->state == ItemState::Finished || item->state == ItemState::Failed))
@@ -2337,6 +2382,7 @@ namespace winrt::SRUpscale::implementation
             {
                 std::wstring missing;
                 if (work->second.faces.failed && WantsSmallFaces(id)) missing = Str(L"NotSmallFaces");
+                if (SoftFailed(id)) missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotSoftFaces"));
                 if (auto const& layer = work->second.redrawn; StrokesLeftOut(work->second) || (layer && (layer->Failed() || layer->For().off || layer->For().tooLarge)))
                     missing += (missing.empty() ? L"" : L"; ") + std::wstring(Str(L"NotAllRedrawn"));
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
@@ -2344,6 +2390,7 @@ namespace winrt::SRUpscale::implementation
             if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
             if (ofRun) AppendReport(id, "saved", item->error);
         }
+        else if (e.Cancelled() || e.noModel) item->state = ItemState::Cancelled; // what was still to be drawn for it was (WriteWithoutSoft); its tiles are kept
         else
         {
             item->state = ItemState::Failed;
@@ -3258,7 +3305,7 @@ namespace winrt::SRUpscale::implementation
         bool const first = !m_after && m_nextAsked != generation, firstPlain = withPlain && !m_afterPlain && m_nextAsked != generation;
         auto under = AskForNext();
         m_nextAsked = generation;
-        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), job = it->second.job, changed = std::move(changed), post, reduction, generation,
+        m_composer->Post([weak = get_weak(), dispatcher = DispatcherQueue(), id, job = it->second.job, changed = std::move(changed), post, reduction, generation,
                           current = m_afterGeneration, stats = m_afterStats, threads, withPlain, over, touched = MadeOf(it->second), under = std::move(under), w, h, first,
                           firstPlain, inside = m_plainKey.ends_with(L"|s")]() mutable {
             if (current->load() != generation) return;
@@ -3298,7 +3345,12 @@ namespace winrt::SRUpscale::implementation
                     bool made = false;
                     try
                     {
-                        made = ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain).Ok();
+                        EngineError const e = ComposePatch(*job, changed[i], post, reduction, *patch, nullptr, withPlain);
+                        made = e.Ok();
+                        if (e.soft && post.redrawn)
+                            dispatcher.TryEnqueue([weak, id, of = post.redrawn->JobId(), generation] {
+                                if (auto self = weak.get()) self->OnSoftNotLaid(id, of, generation);
+                            });
                     }
                     catch (std::bad_alloc const&) // like one that failed: leaving the thread it would end the program
                     {
@@ -3462,8 +3514,10 @@ namespace winrt::SRUpscale::implementation
         if (now)
         {
             if (m_afterTimer) m_afterTimer.Stop();
-            if (std::exchange(m_tonesMoved, false)) OnJobOptionsChanged();
-            else SyncAfter();
+            if (std::exchange(m_tonesMoved, false)) return OnJobOptionsChanged();
+            SyncAfter();
+            // The switch for small faces: of a photo without any there is no layer to come that would go on with the soft parts.
+            if (SoftStandOf(m_current) == SoftStand::Due) RequestPreview();
             return;
         }
         if (!m_afterTimer)
@@ -3588,17 +3642,24 @@ namespace winrt::SRUpscale::implementation
             // Nor does the second job of 16x, which has its tiles from the one before.
             else if (!JobWaits(w) && FirstWaits(w) && w.before && w.first->TilesDone() == w.first->Grid().tile_count && !w.second && !w.secondFailed && !RedrawLacks(m_current)) MakeSecond(m_current);
         };
+        // Nor do the soft parts when no more than a stroke of theirs is gone, or was there before.
+        auto const soften = [this] {
+            auto const it = m_work.find(m_current);
+            if (it == m_work.end() || !it->second.job || it->second.key != JobKey() || SoftStandOf(m_current, false) != SoftStand::Due) return;
+            if (SoftWishText(*FirstJob(it->second), SoftWishOf(m_current, false)) != m_softNeedsModel && SyncRedraw(m_current) == RedrawNext::Soft) StartSoft(m_current);
+        };
         // No preview during a run (UI design 4), after an Eject (3.2), or without a decoded file.
         if (m_running || m_videoRunning || m_ejected || !m_engine || !m_image || !HasImage(m_view) || m_closing)
         {
             if (!m_running) StopPreview();
-            if (!m_running && !m_videoRunning && !m_closing) heal();
+            if (!m_running && !m_videoRunning && !m_closing) heal(), soften();
             return;
         }
         if (m_slider.held && m_slider.moved) return StopPreview(); // asked again when it is let go (SliderHeld)
         if (m_modelState != ModelState::Loaded)
         {
             heal();
+            soften();
             if (m_modelState == ModelState::Loading) LoadSelectedModel([this](bool ok) { if (ok) RequestPreview(); });
             return;
         }

@@ -60,6 +60,7 @@ namespace srup_app
         PixelRect cells; // SoftCells
         std::vector<float> mask, blurTwice, blurLarge, detail;
         std::vector<float> means; // 3 for each cell, of the 4x upscale, 0..1
+        std::vector<float> paint; // 3 for each cell: what is painted there more than that, when the 4x upscale is that of the photo without the paint; empty: nothing
         float grain = 0;
     };
     SoftBlur SoftBlurOf(PixelRect const& tile, PixelSize input, std::vector<float> sigma);
@@ -80,7 +81,8 @@ namespace srup_app
         std::vector<int32_t> waitsFor;  // tiles that are wanted but not ready; they count as not laid, ...
         std::vector<int32_t> waitsGrow; // ... and of these the ones that no head and no stroke needs, only the soft area that reaches them
         std::vector<SoftHead> flagged;
-        std::vector<int32_t> laid;     // in order; only known ones
+        std::vector<int32_t> laid;     // in order; only known ones. Of these ...
+        std::vector<int32_t> forHeads; // ... those around the flagged heads, and those that the soft area goes on into. A stroke is no reason for more of it
         std::vector<uint64_t> strokes; // the hashes of those that have all of their tiles in `laid`
         bool settled = false;          // this is the end, whatever becomes ready
     };
@@ -97,9 +99,19 @@ namespace srup_app
     {
         PixelRect cells;          // those with a mask above 0, and one more on each side where the photo has one; w = 0: nothing is soft
         std::vector<float> mask;  // 0..1; 0 or at least 0.004
-        std::vector<float> grain; // to add, levels of 0..255
+        std::vector<float> grain; // to add, levels of 0..255 in the middle tones: the engine lays less on light and dark pixels
         std::vector<float> tone;  // 3 for each cell, to add to the 2x upscale, 0..1
     };
-    // `state`: what SoftNext has made of the same three. While tiles are wanted or waited for it is the map of those that are laid.
-    SoftMap SoftMapOf(SoftWish const& wish, std::vector<SoftTile> const& tiles, SoftKnown const& known, SoftState const& state, SoftMeans const& twice);
+    // Tiles that are blended with each other. A tile more changes the pixels and the area of those beside it: what lies around the heads must not depend on where
+    // a stroke is. So a stroke that needs more tiles than the heads has a sheet of its own, which lies on that of the heads.
+    struct SoftSheet
+    {
+        std::vector<int32_t> tiles;
+        bool heads = false, strokes = false; // whom it is for
+    };
+    std::vector<SoftSheet> SoftSheetsOf(SoftState const& state); // in the order in which they are laid on; at most two
+    // `state`: what SoftNext has made of the same three. While tiles are wanted or waited for it is the map of those that are laid. `under`: the map of the sheet
+    // that lies there already: with both of them a cell has the larger one of the two weights.
+    SoftMap SoftMapOf(SoftWish const& wish, std::vector<SoftTile> const& tiles, SoftKnown const& known, SoftState const& state, SoftSheet const& sheet, SoftMeans const& twice,
+                      SoftMap const* under = nullptr);
 }

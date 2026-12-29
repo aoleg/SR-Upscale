@@ -66,7 +66,7 @@ struct Soft {
     srup_app::SoftCard card;
     std::shared_ptr<const srup_app::SoftLayer> layer;  // nullptr: nothing is soft
     size_t heads = 0, flagged = 0, made = 0, laid = 0;  // faces, and 2x tiles
-    double t_tiles = 0, t_rest = 0;
+    double t_look = 0, t_tiles = 0, t_rest = 0;
     bool asked = false, failed = false;
 };
 
@@ -136,9 +136,9 @@ srup_app::EngineError lay_soft(const SmallFacesJob& in, Soft& soft, std::vector<
 // The end of the line about the faces.
 std::string soft_text(const Soft& soft) {
     if (!soft.asked) return {};
-    char buf[256];
-    std::snprintf(buf, sizeof buf, "; soft parts: %s%zu of %zu faces, %zu tiles made at 2x in %.2f s, %zu of them laid on, the rest %.2f s", soft.failed ? "failed, " : "",
-                  soft.failed ? 0 : soft.flagged, soft.heads, soft.made, soft.t_tiles, soft.layer ? soft.laid : 0, soft.t_rest);
+    char buf[320];
+    std::snprintf(buf, sizeof buf, "; soft parts: %s%zu of %zu faces, looked for once more in %.2f s, %zu tiles made at 2x in %.2f s, %zu of them laid on, the rest %.2f s",
+                  soft.failed ? "failed, " : "", soft.failed ? 0 : soft.flagged, soft.heads, soft.t_look, soft.made, soft.t_tiles, soft.layer ? soft.laid : 0, soft.t_rest);
     return buf;
 }
 
@@ -178,13 +178,18 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
     srup::Stopwatch sw;
     srup_app::FaceSearch how;
     how.stop = [&] { return srup_cancel_requested(in.cancel) != 0; };
-    std::vector<srup_app::FaceBox> first;
-    if (!g_net->Find(srup_app::PhotoOf(srup_image_rgb8(in.photo), grid.width, grid.height, static_cast<size_t>(grid.width) * 3, 3, false), how, first))
-        return SRUP_CANCELLED;
-    const srup_app::SmallFaces faces = srup_app::FacesOf(std::move(first), size, scale);
+    std::vector<srup_app::FaceBox> first, blurred;
+    const srup_app::FacePhoto photo = srup_app::PhotoOf(srup_image_rgb8(in.photo), grid.width, grid.height, static_cast<size_t>(grid.width) * 3, 3, false);
+    if (!g_net->Find(photo, how, first)) return SRUP_CANCELLED;
     const double t_search = sw.seconds();
-
     Soft soft;
+    if (in.soft && scale == 4) {
+        sw = srup::Stopwatch();
+        if (!srup_app::FindBlurred(*g_net, photo, how, blurred)) return SRUP_CANCELLED;
+        soft.t_look = sw.seconds();
+    }
+    const srup_app::SmallFaces faces = srup_app::FacesOf(std::move(first), size, scale, std::move(blurred));
+
     soft.asked = in.soft && scale == 4 && !faces.soft.heads.empty();
     if (soft.asked) {
         sw = srup::Stopwatch();
@@ -216,9 +221,7 @@ srup_status draw_faces(const SmallFacesJob& in, const srup_job_settings& setting
     // Heads in soft parts are not rebuilt: a sharp face in a soft picture would show. A window without any other is not drawn.
     const auto places_now = [&](size_t* covered) {
         std::vector<srup_app::RedrawPlace> places = srup_app::PlacesOf(faces, {});  // one for each window, in their order
-        size_t gone = 0;
-        if (soft.layer)
-            for (srup_app::RedrawPlace& p : places) gone += srup_app::LeaveCovered(p, soft.layer->Map(), scale);
+        const size_t gone = soft.layer ? srup_app::LeaveCovered(places, faces, soft.layer->Map(), scale) : 0;
         if (covered) *covered = gone;
         return places;
     };

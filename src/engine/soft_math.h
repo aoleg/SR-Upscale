@@ -104,10 +104,20 @@ SOFT_BOTH Cells cells_at(int x, int n) {
 }
 SOFT_BOTH float between(float a, float b, float t) { return add(a, mul(sub(b, a), t)); }
 
-// The new value: the enlarged one with its tone and grain, laid over `was` with the weight m. What is not a number stays as it was: a card and a
-// processor would make other bits of it.
-SOFT_BOTH float laid(float was, float large, float tone, float grain, float m) {
-    const float sum = add(add(large, tone), grain);
+// How much grain a lightness of 0..1 has, 1 in the middle tones: both upscales make little of it near black and almost none in white (the median of 14
+// photos), where an even grain would show as dirt. Straight lines between nine points, 32 levels apart.
+SOFT_BOTH float grain_by(float light) {
+    static constexpr float by[9] = {0.1f, 0.62f, 0.92f, 1.0f, 1.0f, 0.82f, 0.56f, 0.3f, 0.04f};
+    const float p = mul(within(light, 0.0f, 1.0f), 7.96875f);  // 255 / 32
+    const int i = static_cast<int>(p);
+    return add(by[i], mul(sub(by[i + 1], by[i]), sub(p, static_cast<float>(i))));
+}
+SOFT_BOTH float light_of(const float* rgb) { return add(add(mul(0.299f, rgb[0]), mul(0.587f, rgb[1])), mul(0.114f, rgb[2])); }
+
+// The new value: the enlarged one, which has its tone already, with its grain, laid over `was` with the weight m. What is not a number stays as it
+// was: a card and a processor would make other bits of it.
+SOFT_BOTH float laid(float was, float large, float grain, float m) {
+    const float sum = add(large, grain);
     const float now = add(was, mul(sub(within(sum, 0.0f, 1.0f), was), m));
     return sum == sum && now == now ? now : was;
 }
@@ -135,6 +145,7 @@ struct Lay {
         const float noise = mul(static_cast<float>(grain_at(seed, x, y)), mul(g, kGrainStep));
         const int fx = cubic_first(x), fy = cubic_first(y);
         float* const p = rgb + static_cast<size_t>(py) * stride + static_cast<size_t>(px) * 3;
+        float now[3];
         for (int c = 0; c < 3; ++c) {
             float large = 0.0f;
             for (int j = 0; j < 4; ++j) {
@@ -144,8 +155,10 @@ struct Lay {
                 large = add(large, mul(cubic_weight(y & 1, j), line));
             }
             const float t = between(between(tone[3 * aa + c], tone[3 * ab + c], h.t), between(tone[3 * ba + c], tone[3 * bb + c], h.t), v.t);
-            p[c] = laid(p[c], large, t, noise, m);
+            now[c] = add(large, t);
         }
+        const float fine = mul(noise, grain_by(light_of(now)));
+        for (int c = 0; c < 3; ++c) p[c] = laid(p[c], now[c], fine, m);
     }
 };
 

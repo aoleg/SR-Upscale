@@ -1459,7 +1459,7 @@ typedef struct srup_soft_seen {
     float* blur_large;
     float* detail;     /* how much their fine detail differs, in levels */
     float* means;      /* 3 for each cell: the mean of `large` there, 0..1 */
-    float grain;       /* out: the grain that the enlarged 2x pixels need to look like the 4x result, in levels; at most 3 */
+    float grain;       /* out: the grain that the enlarged 2x pixels need to look like the 4x result, in levels of the middle tones; at most 2.4 */
 } srup_soft_seen;
 SRUP_API void srup_soft_seen_init(srup_soft_seen* s);
 /* twice: a part of the 2x result, width x height, multiples of 4. large: the 4x result there, 2 * width x 2 * height. The same input gives the same
@@ -1475,9 +1475,10 @@ typedef struct srup_soft_layer {
     int32_t x, y, width, height;
     int64_t stride;
     int32_t full_width, full_height; /* of the whole 2x result */
-    /* For each cell the weight, 0..1; the grain, in levels; and three numbers to add to the enlarged pixels, 0..1. Between the middles of the
-       cells they are interpolated. The whole picture has ceil(full_width / 4) x ceil(full_height / 4) cells; the layer has at least those that the
-       piece touches and one more on each side, cut at the picture. A row of `tone` has 3 * cell_stride floats. */
+    /* For each cell the weight, 0..1; the grain, in levels of the middle tones (light and dark pixels get less of it, white almost none); and
+       three numbers to add to the enlarged pixels, 0..1. Between the middles of the cells they are interpolated. The whole picture has
+       ceil(full_width / 4) x ceil(full_height / 4) cells; the layer has at least those that the piece touches and one more on each side, cut at
+       the picture. A row of `tone` has 3 * cell_stride floats. */
     const float* mask;
     const float* grain;
     const float* tone;

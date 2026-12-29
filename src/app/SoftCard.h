@@ -8,6 +8,7 @@
 
 #include <srup.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -33,12 +34,14 @@ namespace srup_app
         // How often the devices were released so far. Whoever is about to measure asks for it while a model is loaded, and hands it to Open: when the model
         // has gone since, Open says SRUP_CANCELLED and does not bring the process back onto a card that was just given free.
         uint64_t Releases() const;
+        bool Lost() const; // the card was, as a call here has noticed, and nobody has released the devices since
         // Worker thread: the handle on `device` (-1: the processor, for tests), for Blur, Compare and from then on Apply. It stays until the release. After
         // the card was lost: SRUP_E_DEVICE_LOST until then.
         EngineError Open(int32_t device, uint64_t releases);
         // As srup_soft_blur and srup_soft_compare. Never on the processor instead: no room on the card is a failure.
         EngineError Blur(float const* rgb, int32_t w, int32_t h, int64_t stride, int32_t unit, float* blur, size_t count);
         EngineError Compare(float const* twice, int64_t twiceStride, float const* large, int64_t largeStride, int32_t w, int32_t h, srup_soft_seen& out);
+        std::atomic<bool> failsForTests{false}; // Apply does, on the processor too
         // As srup_soft_apply.
         EngineError Apply(srup_soft_layer const& layer, float* rgb, int32_t w, int32_t h, int64_t stride, int32_t x, int32_t y);
 

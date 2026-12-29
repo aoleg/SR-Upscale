@@ -133,6 +133,11 @@ namespace srup_app
         // the first. Then its result is worth more than 8 bits on its way to the file or to the second pass. Set right after Create too.
         bool Edited() const { return m_first ? m_first->Edited() : m_edited; }
         void SetEdited(bool edited) { m_edited = edited; }
+        // Its photo without the colors laid on by hand, for the soft parts, whose 2x tiles are larger than its own: a black-and-white photo comes out another one
+        // all over with a colored thing in it. It is made when it is asked for, on that thread; Image() without such colors. nullptr after an error.
+        EngineImage Uncolored(EngineError& error) const { return m_uncolored ? m_uncolored(error) : m_image; }
+        std::function<EngineImage(EngineError&)> const& UncoloredBy() const { return m_uncolored; }
+        void SetUncolored(std::function<EngineImage(EngineError&)> make) { m_uncolored = std::move(make); } // right after Create too
 
     private:
         EngineJob(EngineApi const& api);
@@ -147,6 +152,7 @@ namespace srup_app
         mutable std::atomic<uint64_t> m_decided{0}; // the chooser's Decisions its tiles were found right at
         bool m_crowded = false;
         bool m_edited = false;
+        std::function<EngineImage(EngineError&)> m_uncolored;
         std::string m_upscaleAdapter;
         std::shared_ptr<TouchHints const> m_hints;
         int32_t m_holdReach = 0;

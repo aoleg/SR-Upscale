@@ -803,6 +803,11 @@ namespace winrt::SRUpscale::implementation
                 js.gentle = edits.paint ? edits.paint->gentle : 0;
                 if (e.Ok()) job = EngineJob::Create(api, seen, js, e, nullptr, healing->job->Chooser(), keepTiling);
                 if (job) job->SetEdited(inputStands ? healing->job->Edited() : edits.Any());
+                if (job && inputStands) job->SetUncolored(healing->job->UncoloredBy());
+                else if (job && edits.touch && std::any_of(edits.touch->touch.actions.begin(), edits.touch->touch.actions.end(), [](TouchActionPtr const& a) { return HasColor(a->tool); }))
+                    job->SetUncolored([&api, from = SourceOf(api, source, input, options, measures, alpha), bare = edits.WithoutColors()](EngineError& error) {
+                        return EditedInput(api, from, bare, error);
+                    });
                 if (e.Ok() && edits.paint) e = job->HoldColors(*edits.paint, tiles ? &*tiles : nullptr, touched ? touched->held.get() : nullptr);
                 if (e.Ok() && touched) e = job->HoldHints(touched->hints);
                 if (e.Ok() && edits.paint && edits.paint->without && !healing->dropped)
@@ -864,7 +869,15 @@ namespace winrt::SRUpscale::implementation
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
                 for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
                     if (c->job == FirstJob(w)) c->job = job;
-                if (otherInput && !w.first && id == m_current) StepAfter(*w.job, *w.job, *job, taken.before);
+                if (otherInput && !w.first && id == m_current)
+                {
+                    StepAfter(*w.job, *w.job, *job, taken.before);
+                    SoftLayer const* const soft = w.redrawn && w.redrawn->For().soft && w.redrawn->JobId() == w.job->Id() ? w.redrawn->For().soft.get() : nullptr;
+                    std::vector<int32_t> same; // to the pixel, with the colors that are held
+                    for (int32_t i = 0; soft && m_afterStep.to == job->Id() && i < job->Grid().tile_count; ++i)
+                        if (std::find(m_afterStep.changed.begin(), m_afterStep.changed.end(), i) == m_afterStep.changed.end()) same.push_back(i);
+                    w.softLook = same.empty() ? nullptr : SoftLook(*soft, *job, same);
+                }
                 (w.first ? w.first : w.job) = job;
                 if (EngineError none; w.first && (w.job->IsPlanned() || otherInput)) // its tiles go by the first pass's, and it is made of that one's result
                     if (auto const planned = EngineJob::Planned(job, none, w.before.get()))

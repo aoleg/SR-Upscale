@@ -116,6 +116,18 @@ namespace srup_app
         }
     }
 
+    InputEdits InputEdits::WithoutColors() const
+    {
+        InputEdits out = *this;
+        if (!touch) return out;
+        TouchUp bare = touch->touch;
+        std::erase_if(bare.actions, [](TouchActionPtr const& a) { return HasColor(a->tool); });
+        out.touch = StateOf(std::move(bare));
+        out.strokes = nullptr;
+        out.drawn = {}; // that has them
+        return out;
+    }
+
     FloatImage EditedPhoto(EngineApi const& api, PhotoSource const& from, InputEdits const& edits, EngineError& error, TouchedPicture* touched, StopAsked const& stop)
     {
         error = {};

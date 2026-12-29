@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "SoftCard.h"
@@ -17,27 +18,33 @@ namespace srup_app
     class SoftLayer
     {
     public:
-        struct Of
+        struct Sheet // SoftSheet, ready
         {
-            uint64_t job = 0; // the number of the 4x result, ...
-            PixelSize input;  // ... and the photo's size
-            SoftJob laid;     // the 2x job that has the laid tiles and no others
+            SoftJob laid;                   // the 2x job that has its tiles and no others
             std::vector<int32_t> tiles;     // which these are, ...
             std::vector<PixelRect> tilesAt; // ... and where, in pixels of the photo
             SoftMap map;                    // not empty
-            std::vector<SoftHead> flagged;  // for the record
-            std::vector<uint64_t> strokes;  // the hashes of those that are in it
+        };
+        struct Of
+        {
+            uint64_t job = 0;              // the number of the 4x result, ...
+            PixelSize input;               // ... and the photo's size
+            std::vector<Sheet> sheets;     // one or two, laid on one after the other
+            std::vector<SoftHead> flagged; // for the record
+            std::vector<uint64_t> strokes; // the hashes of those that are in it
         };
         explicit SoftLayer(Of of);
 
-        uint64_t JobId() const { return m_of.job; }
-        PixelSize Size() const { return {m_of.input.w * 4, m_of.input.h * 4}; } // of the 4x result
-        SoftMap const& Map() const { return m_of.map; }                         // for LeaveCovered (SmallFaces.h)
-        std::vector<SoftHead> const& Flagged() const { return m_of.flagged; }
-        std::vector<uint64_t> const& Strokes() const { return m_of.strokes; }
-        std::vector<int32_t> const& Tiles() const { return m_of.tiles; }
-        SoftJob const& Laid() const { return m_of.laid; }
-        uint64_t MapBytes() const; // without the job
+        // The same on another 4x result of this size, until that one has its own, but for what lies on `without`: nothing is worked out for it.
+        SoftLayer(SoftLayer const& of, uint64_t job, std::vector<srup_rect> const& without);
+
+        uint64_t JobId() const { return m_job; }
+        PixelSize Size() const { return {m_in->of.input.w * 4, m_in->of.input.h * 4}; } // of the 4x result
+        SoftMap const& Map() const { return m_in->both.cells.w ? m_in->both : m_in->of.sheets.front().map; } // for LeaveCovered (SmallFaces.h): its weights
+        std::vector<SoftHead> const& Flagged() const { return m_in->of.flagged; }
+        std::vector<uint64_t> const& Strokes() const { return m_in->of.strokes; }
+        std::vector<Sheet> const& Sheets() const { return m_in->of.sheets; }
+        uint64_t MapBytes() const; // without the jobs
 
         // The pixels of the 4x result that it changes, in rectangles of at most 512 a side.
         std::vector<srup_rect> Changes(srup_rect const& region) const;
@@ -54,8 +61,30 @@ namespace srup_app
             srup_rect at{};
             uint64_t hash = 0; // of all that its pixels are made of but the 4x result
         };
-        Of m_of;
-        std::vector<Part> m_parts; // by their place
+        struct In // what is shared by the layers of several results
+        {
+            Of of;
+            SoftMap both;                 // the larger weight of two sheets, and nothing else; w = 0: there is one alone
+        };
+        static std::vector<Part> PartsOf(Sheet const& sheet, PixelSize input);
+        EngineError LayOn(SoftCard& card, Sheet const& sheet, std::vector<Part> const& parts, srup_rect const& region, float* rgb, size_t stride, srup_cancel* cancel) const;
+        std::shared_ptr<In const> m_in;
+        std::vector<std::vector<Part>> m_parts; // of each sheet, by their place
+        std::vector<Part> m_all;                // of all sheets together
+        uint64_t m_job = 0;
+        bool m_borrowed = false; // it was worked out for another result
+    };
+
+    // What has come of a request for soft parts (SoftRun.h). It never changes.
+    struct SoftOutcome
+    {
+        uint64_t number = 0; // of its own, and never 0: two that may differ have two
+        uint64_t job = 0;    // the number of the 4x result
+        std::wstring wish;   // SoftWishText: what was asked for, and of it ...
+        std::vector<uint64_t> strokes; // ... the hashes of the strokes
+        bool settled = false; // it is the end; else more 4x tiles can change it
+        bool failed = false;  // there are none, and strokes with Soft are as if they were not there (the design's rule 6)
+        std::shared_ptr<SoftLayer const> layer; // nullptr: nothing is soft
     };
 
     // The last step, once NextSoftTurn has nothing more to run: nullptr when nothing is soft. `before`: an earlier layer of the same 4x result, whose job is used again

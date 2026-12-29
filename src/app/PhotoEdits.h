@@ -30,6 +30,8 @@ namespace srup_app
         std::shared_ptr<PhotoLight> light;
         std::shared_ptr<AdapterFields const> strokes; // the colors that the model gave for its strokes and fills; none: they are laid on as they are
         std::shared_future<TouchDrawn> drawn; // all that is laid on, which another thread draws already; not valid, or another place's in the end: drawn here
+        // Without the colors laid on by hand: what is to see the photo as it was before them. The rest is as it is.
+        InputEdits WithoutColors() const;
         bool Any() const { return (tones && (highlights > 0 || shadows > 0)) || grey || paint || !SamePhoto(touch, nullptr); }
     };
 

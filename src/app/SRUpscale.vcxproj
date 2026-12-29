@@ -221,6 +221,7 @@
     <ClInclude Include="SoftCard.h" />
     <ClInclude Include="SoftSteps.h" />
     <ClInclude Include="SoftLayer.h" />
+    <ClInclude Include="SoftRun.h" />
     <None Include="FaceLanes.inl" />
     <ClInclude Include="Measures.h" />
     <ClInclude Include="Sizes.h" />
@@ -389,6 +390,7 @@
     <ClCompile Include="SoftCard.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>SRUP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
     <ClCompile Include="SoftSteps.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>SRUP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
     <ClCompile Include="SoftLayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>SRUP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="SoftRun.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceLanes.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <!-- For processors with AVX2 alone; FaceFinder.cpp asks for it. -->
     <ClCompile Include="FaceLanes8.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet></ClCompile>

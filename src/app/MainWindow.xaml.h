@@ -33,6 +33,8 @@
 #include "RedrawTurns.h"
 #include "SmallFaces.h"
 #include "SkinTones.h"
+#include "SoftCard.h"
+#include "SoftRun.h"
 #include "StrokeWishes.h"
 #include "StrokesOnGrey.h"
 #include "TestSources.h"
@@ -404,6 +406,9 @@ namespace winrt::SRUpscale::implementation
             // What is redrawn of it (MainWindow.Redraw.cpp): it lies on the tiles as the operations do, of 16x on those of the first pass; `secondOf`: what
             // `job` was made with there.
             std::shared_ptr<srup_app::RedrawLayer const> redrawn, secondOf;
+            // What is known of its soft parts (SoftRun.h): with the switch off too, so that they are there again at once. nullptr: nothing was asked for yet.
+            std::shared_ptr<srup_app::SoftKept> soft;
+            std::shared_ptr<srup_app::SoftLayer const> softLook; // after a touch-up, until that knows it for the new job: how it was (SoftLook), for the screen
         };
         // The small faces of a photo (MainWindow.SmallFaces.cpp)
         struct FaceSearchUnderWay // ends with whoever wanted it
@@ -415,10 +420,12 @@ namespace winrt::SRUpscale::implementation
         {
             std::weak_ptr<srup_image const> of;                 // the photo, as it goes into the model
             std::optional<std::vector<srup_app::FaceBox>> found; // all of them, in the photo itself
+            std::vector<srup_app::FaceBox> blurred;             // and those of the extra look, for the soft parts alone (FindBlurred)
             std::shared_ptr<srup_app::SmallFaces const> plan;   // what is rebuilt of them, for ...
             double scale = 0;                                   // ... this one, ...
             std::wstring settings;                              // ... and drawings made with these (FacesMadeWith): they were looked through
             std::unique_ptr<FaceSearchUnderWay> search;
+            std::optional<std::vector<bool>> covered;           // the windows that lay in soft parts, and were not looked through; nothing: not looked yet, or from a record
             bool failed = false;                                // they could not be looked for
         };
         struct FaceFile // the network's file, read once
@@ -623,22 +630,41 @@ namespace winrt::SRUpscale::implementation
         void SmallFacesChanged(uint64_t id);
         void LookForFaces(uint64_t id, PhotoFaces& f, std::vector<srup_app::RedrawnCutPtr> windows, double enlarged);
         // The Restore brush and the small faces on the picture (MainWindow.Redraw.cpp).
-        enum class RedrawNext { Nothing, Comes, Draw }; // nothing is missing; something is made or looked for; places are to be drawn
-        struct RedrawRun // the passes under way
+        enum class RedrawNext { Nothing, Comes, Draw, Soft }; // nothing is missing; something is made or looked for; places are to be drawn; soft parts are to be made
+        enum class RedrawKind { Strokes, Soft, Faces };       // in the order in which they are done
+        struct RedrawRun // what is under way on the card: one for all kinds, so that nobody has to ask twice
         {
+            RedrawKind kind = RedrawKind::Strokes;
             uint64_t item = 0;
             std::shared_ptr<srup_app::EngineJob> job;
             std::wstring wish;
             std::vector<srup_app::RedrawKey> keys;          // as they were asked for
-            std::vector<srup_app::RedrawKey> left, strokes; // still to come, one for each place; and those that are of strokes
-            size_t total = 0;                               // the places, with those that were there before
-            size_t Done() const { return total - std::min(total, left.size()); }
+            std::vector<srup_app::RedrawKey> left;          // still to come, one for each place
+            size_t total = 0;                               // the places, with those that were there before. Soft: tiles at 2x, 0 while it is not known which, ...
+            size_t tiles = 0;                               // ... and so many of these are there
+            size_t Done() const { return kind == RedrawKind::Soft ? std::min(total, tiles) : total - std::min(total, left.size()); }
         };
         std::wstring RedrawWishOf(uint64_t id, bool look = true);
         static std::wstring DrawnWith(ItemWork const& w); // the settings that its drawings are known again by (RedrawKey)
         static std::wstring FacesMadeWith(ItemWork const& w); // the same with the touch-up of its photo: what the second search looked through
         static bool SecondStale(ItemWork& w);
+        static bool CoveredElsewhere(ItemWork const& w);
+        static std::wstring StrokeWords(ItemWork const& w); // how RedrawWishOf begins
         bool RedrawLacks(uint64_t id, bool look = true);
+        // The soft parts of a 4x result (SoftRun.h).
+        srup_app::SoftWish SoftWishOf(uint64_t id, bool look); // of a stroke the hash alone, which is enough for the words. `cells`: SoftRun::Request
+        srup_app::SoftStand SoftStandOf(uint64_t id, bool look = true);
+        std::shared_ptr<srup_app::SoftOutcome const> SoftKnownOf(uint64_t id, bool look = true); // for the layer; nullptr: nothing is known, or nothing asked for
+        std::shared_ptr<srup_app::SoftLayer const> SoftLookOf(uint64_t id, bool look = true); // ItemWork::softLook, while it is to be seen
+        void DropSoftLook(ItemWork& w, uint64_t id); // once what is known tells more
+        void LeaveSoftOut(uint64_t id); // there is no memory for it: as after a failure
+        bool SoftFailed(uint64_t id) { return SoftStandOf(id, false) == srup_app::SoftStand::Failed; }
+        void StartSoft(uint64_t id);
+        void OnSoftEnded(std::shared_ptr<RedrawRun> const& run, srup_app::SoftEnd end, srup_app::EngineError const& e);
+        void OnSoftNotLaid(uint64_t id, uint64_t job, uint64_t generation); // on the picture shown
+        bool SoftBreaks(uint64_t id, uint64_t job); // they could not be laid on a job's result: it goes on without any. false: that job is gone
+        bool TakesTurn(uint64_t id);
+        std::vector<size_t> StrokesMissing(uint64_t id) const;
         RedrawNext SyncRedraw(uint64_t id);
         void MakeLayer(uint64_t id, ItemWork& w, std::wstring const& wish);
         void OnLayerMade(uint64_t id, std::shared_ptr<ItemWork::RedrawMaking> const& making, std::shared_ptr<srup_app::RedrawLayer const> layer,
@@ -650,6 +676,7 @@ namespace winrt::SRUpscale::implementation
         void StepRedraw(uint64_t id);
         void WithRedraw(uint64_t id, std::function<void(srup_app::EngineError const&)> then, bool ofRun = false);
         std::vector<size_t> RedrawMissing(uint64_t id, bool all) const;
+        bool RedrawsAll(uint64_t id) const; // whatever part of it is in view
         void StartRedraw(uint64_t id, bool all);
         void OnRedrawn(std::shared_ptr<RedrawRun> const& run, size_t place, srup_app::RedrawnCutPtr const& cut);
         void OnRedrawEnded(std::shared_ptr<RedrawRun> const& run, srup_app::EngineError const& e, std::vector<size_t> const& failed);
@@ -663,7 +690,7 @@ namespace winrt::SRUpscale::implementation
         void NextRedraw(); // a moment later: the card is free for whoever waits
         void DropStaleRedraws();
         double FarFromView(uint64_t id, srup_app::EngineJob const& job, srup_rect const& r) const;
-        void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted) const;
+        void TilesForRedraw(uint64_t id, std::vector<int32_t>& wanted);
         void ShowRedrawn();
         void ShowRedrawnSoon(); // together with those that come within the next second
         void ShowLaid();
@@ -674,7 +701,10 @@ namespace winrt::SRUpscale::implementation
         bool OfThisModel(ItemWork const& w) const; // its job is of the model chosen now
         bool StrokesLeftOut(ItemWork const& w); // the brush was used, and with this model or card nothing can be redrawn
         std::shared_ptr<srup_app::RedrawStore> m_redrawStore = std::make_shared<srup_app::RedrawStore>();
-        std::unique_ptr<srup_app::Redrawer> m_redrawer; // set with the engine
+        std::unique_ptr<srup_app::Redrawer> m_redrawer; // set with the engine, ...
+        std::shared_ptr<srup_app::SoftCard> m_softCard; // ... and so are these
+        std::unique_ptr<srup_app::SoftRun> m_softRun;
+        std::wstring m_softNeedsModel; // what was asked of it last without a model, and needs one (SoftWishText)
         std::shared_ptr<RedrawRun> m_redrawRun;
         srup_app::RedrawWaiters m_redrawWaiters; // a Save as, a Copy or the run
         bool m_redrawNextDue = false;            // NextRedraw is on its way
@@ -827,6 +857,7 @@ namespace winrt::SRUpscale::implementation
         bool SaveResult(uint64_t id); // true when its PNG is being written
         // format: the file type to write (automatic saves: the one set in Settings; Save as: the one chosen).
         void WriteResult(uint64_t id, std::wstring const& path, srup_app::OutputFormat format, bool saveAs);
+        bool WriteWithoutSoft(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::OutputFormat format, bool saveAs, uint64_t job);
         void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs,
                              srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;
@@ -1122,7 +1153,8 @@ namespace winrt::SRUpscale::implementation
         static bool PartThere(ItemWork const& w, uint64_t part);
         bool TakeSide(std::wstring const& signature, std::wstring const& place, std::wstring const& base, ItemWork const& w);
         bool ComposedTogether(uint64_t id);
-        uint64_t HostMemoryToCome() const;
+        uint64_t HostMemoryToCome();
+        uint64_t SoftToCome(uint64_t id); // the same for its soft parts alone
         static uint64_t MemoryToCome(Version const& v); // what one upscale can still take, to its saved result
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_versionTimer{nullptr};
 

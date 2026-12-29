@@ -76,6 +76,7 @@ namespace winrt::SRUpscale::implementation
             if (EngineImage const& source = it->second.source; source && Ctx().settings.options.resizeBack)
                 back = OriginalSize({uint32_t(Ctx().engine.srup_image_width(source.get())), uint32_t(Ctx().engine.srup_image_height(source.get()))},
                                     it->second.options.resize);
+            uint64_t const id = m_current;
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
             co_await resume_background();
@@ -122,10 +123,11 @@ namespace winrt::SRUpscale::implementation
                 error.status = SRUP_E_INTERNAL;
                 error.message = ToUtf8(ex.message());
             }
-            dispatcher.TryEnqueue([weak, error, stream] {
+            dispatcher.TryEnqueue([weak, error, stream, id, of = post.redrawn ? post.redrawn->JobId() : 0] {
                 auto self = weak.get();
                 if (!self) return;
                 self->UpdateRunEstimate();
+                if (error.soft && id == self->m_current && self->SoftBreaks(id, of)) return void(self->CopyResult()); // once more, without any soft part
                 if (!error.Ok())
                 {
                     self->ShowMessage(StrF(L"MsgCopyFailed", {FromUtf8(error.message)}), InfoBarSeverity::Error);

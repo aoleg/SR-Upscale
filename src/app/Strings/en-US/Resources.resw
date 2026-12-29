@@ -620,7 +620,13 @@
   <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Soft (4x and 16x).</value></data>
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
+  <data name="SoftFacesLooking" xml:space="preserve"><value>Looking at blurred faces…</value></data>
+  <data name="SoftFacesDrawing" xml:space="preserve"><value>Keeping blurred faces soft: part {0} of {1}</value></data>
+  <data name="SoftFacesDone" xml:space="preserve"><value>{0} blurred faces kept soft.</value></data>
+  <data name="SoftFacesDoneOne" xml:space="preserve"><value>1 blurred face kept soft.</value></data>
+  <data name="SoftFacesFailed" xml:space="preserve"><value>Blurred faces could not be kept soft.</value></data>
   <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>
+  <data name="NotSoftFaces" xml:space="preserve"><value>blurred faces not kept soft</value></data>
   <data name="NotAllRedrawn" xml:space="preserve"><value>not every place redrawn</value></data>
   <data name="RedrawPlaces" xml:space="preserve"><value>Redrawing: place {0} of {1}</value></data>
   <data name="RedrawFailedPlaces" xml:space="preserve"><value>Could not be redrawn: {0} of {1} places.</value></data>
@@ -639,6 +645,8 @@
   <data name="RunStatusRedrawPlaces" xml:space="preserve"><value>{0}: redrawing, place {1} of {2}</value></data>
   <data name="RunStatusSmallFaces" xml:space="preserve"><value>{0}: rebuilding small faces, part {1} of {2}</value></data>
   <data name="RunStatusFindingFaces" xml:space="preserve"><value>{0}: looking for small faces</value></data>
+  <data name="RunStatusSoftLooking" xml:space="preserve"><value>{0}: looking at blurred faces</value></data>
+  <data name="RunStatusSoftFaces" xml:space="preserve"><value>{0}: keeping blurred faces soft, part {1} of {2}</value></data>
   <data name="RunStatusColoring" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}</value></data>
   <data name="RunStatusColoringFirst" xml:space="preserve"><value>{0}: coloring</value></data>
   <data name="RunStatusColoringLeft" xml:space="preserve"><value>{0}: coloring, tile {1} of {2}, about {3} left</value></data>

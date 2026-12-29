@@ -207,6 +207,7 @@ namespace srup_app
         bool noModel = false;     // the request needed a loaded model and none was loaded (status SRUP_E_BUSY)
         bool pass = false;        // of a tone or restoration adapter's pass (Engine::MakeFields), for the message
         bool touchUp = false;     // of the touch-up laid on a photo, for the message too
+        bool soft = false;        // of the soft parts, laid on (RedrawLayer): without them the picture can be composed all the same
 
         bool Ok() const { return status == SRUP_OK; }
         bool Cancelled() const { return status == SRUP_CANCELLED; }

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
 #include <memory>
 #include <new>
@@ -49,8 +50,10 @@ namespace srup_app
     struct SoftOf // what soft parts are asked for; it never changes
     {
         SoftJob large;     // the 4x result
+        SoftJob plain;     // where that one keeps the outside of a mask (srup_job_keep_outside), the job before it: the same photo without what is painted on it. A
+                           // stroke must not decide what is soft beside the painted thing: so this one is looked at, and of `large` only its colors are taken
         uint64_t id = 0;   // its number (EngineJob::Id): the layer goes on no other
-        SoftImage picture; // that the 2x job is made of: the 4x job's, or, when that one keeps the outside of a mask, that of the job before it
+        SoftImage picture; // that the 2x job is made of: the 4x job's without what is painted on it (EngineJob::Uncolored, or that of `plain`)
         SoftGround ground;
         SoftWish wish;
     };
@@ -61,9 +64,12 @@ namespace srup_app
         SoftState state;
         std::vector<int32_t> run; // the 2x tiles to make now, in this order. Empty: nothing more can be done, and `state` says whether for good.
                                   // (An empty list must never reach srup_engine_run, for which it means all tiles.)
+        std::vector<int32_t> runPlain; // before that: tiles of SoftOf::plain that it lacks, though `large` has them (from an undo). Seldom any
     };
-    // `twice`: the 2x job with the tiles that were made for this so far; nullptr: there is none yet. `card` is open.
-    EngineError NextSoftTurn(SoftCard& card, SoftOf const& of, SoftKnown known, srup_job const* twice, srup_cancel* cancel, SoftTurn& out);
+    // `twice`: the 2x job with the tiles that were made for this so far; nullptr: there is none yet. `open` opens the card: asked before anything is measured, and
+    // not at all when all is known. Without it the card is open.
+    EngineError NextSoftTurn(SoftCard& card, SoftOf const& of, SoftKnown known, srup_job const* twice, srup_cancel* cancel, SoftTurn& out,
+                             std::function<EngineError()> const& open = {});
 
     EngineError NewSoftJob(SoftOf const& of, std::shared_ptr<srup_job>& out); // for the runs; without a tile
     EngineError ShareSoftTiles(srup_job const& twice, SoftTiles& to);         // all that it has and `to` has not
