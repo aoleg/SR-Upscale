@@ -6,6 +6,7 @@
 
 #include "AppContext.h"
 #include "FaceFinder.h"
+#include "FaceLab.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -19,7 +20,18 @@ namespace winrt::SRUpscale::implementation
         bool const was = m_loading;
         m_loading = true;
         QueueItem const* const item = m_queue.Find(m_current);
-        hstring const off = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
+        hstring off = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
+        if (int32_t const scale = ScaleShown(); off.empty() && scale && !FacesAt(scale))
+        {
+            // A saved picture that was opened again has no job until something is to be made of it: then its record alone says that it has faces.
+            auto const w = m_work.find(m_current);
+            auto const made = m_dropped.find(m_current);
+            bool const job = w != m_work.end() && w->second.job;
+            bool const ofRecord = job ? SmallFacesOfRecord(m_current) != nullptr
+                                      : made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces &&
+                                            (made->second.settings.options.twice ? 4 : made->second.settings.options.scale) == scale;
+            if (!ofRecord) off = Str(L"SmallFacesNoteScale");
+        }
         SmallFacesSwitch().IsEnabled(off.empty());
         SmallFacesSwitch().IsOn(off.empty() && Ctx().settings.options.smallFaces);
         hstring const note = off.empty() ? Str(L"SmallFacesNoteTime") : off;
@@ -55,7 +67,30 @@ namespace winrt::SRUpscale::implementation
     bool MainWindow::WantsSmallFaces(uint64_t id)
     {
         QueueItem const* const item = m_queue.Find(id);
-        return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && RedrawWorks();
+        return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && SmallFacesHere(id) && RedrawWorks();
+    }
+
+    // Whether this build rebuilds them at the scale of its job. At the others only those of a saved picture that was opened again.
+    bool MainWindow::SmallFacesHere(uint64_t id)
+    {
+        auto const it = m_work.find(id);
+        return FacesAt(it != m_work.end() && it->second.job ? FirstJob(it->second)->Grid().scale : JobScale(id)) || SmallFacesOfRecord(id);
+    }
+
+    // The faces that a saved picture was made with, when it was opened again and its photo has the same size and scale as then. Else, or for
+    // settings that the photo had before that: nullptr.
+    std::shared_ptr<SmallFaces const> MainWindow::SmallFacesOfRecord(uint64_t id)
+    {
+        auto const it = m_work.find(id);
+        auto const made = m_dropped.find(id);
+        if (it == m_work.end() || !it->second.input || !it->second.job || made == m_dropped.end() || !made->second.applied || !made->second.settings.smallFaces) return nullptr;
+        ItemWork const& w = it->second;
+        RecordSettings const& r = made->second.settings;
+        srup_grid const& g = FirstJob(w)->Grid();
+        PixelSize const input{uint32_t(g.width), uint32_t(g.height)};
+        bool const same = (r.options.twice ? 4 : r.options.scale) == g.scale && r.smallFaces->input == input && r.options.resize == w.options.resize &&
+                          (r.options.resize.mode != ResizeMode::Auto || r.options.buckets == w.options.buckets);
+        return same && !made->second.own.contains(FacesMadeWith(w)) ? r.smallFaces : nullptr;
     }
 
     // What the drawings of its small faces go by: the second search looks through these, and those made with something else can show other faces. (What the
@@ -84,15 +119,13 @@ namespace winrt::SRUpscale::implementation
         f.covered.reset();
         f.settings = settings;
         // A saved picture that was opened again has the faces it was made with, whatever would be found today. Of the same part of the photo, that is.
-        if (auto const made = m_dropped.find(id); made != m_dropped.end() && made->second.applied && made->second.settings.smallFaces && !made->second.own.contains(settings))
-            if (RecordSettings const& r = made->second.settings; (r.options.twice ? 4 : r.options.scale) == scale && r.smallFaces->input == input &&
-                                                                 r.options.resize == w.options.resize && (r.options.resize.mode != ResizeMode::Auto || r.options.buckets == w.options.buckets))
-            {
-                f.search = nullptr;
-                f.scale = scale;
-                f.plan = r.smallFaces;
-                return f.plan;
-            }
+        if (auto const made = SmallFacesOfRecord(id))
+        {
+            f.search = nullptr;
+            f.scale = scale;
+            f.plan = made;
+            return f.plan;
+        }
         if (RedrawLayer const* const layer = w.redrawn.get(); layer && layer->JobId() == FirstJob(w)->Id() && layer->For().faces) // an earlier version is back
         {
             f.search = nullptr;

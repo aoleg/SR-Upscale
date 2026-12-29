@@ -624,6 +624,8 @@ namespace winrt::SRUpscale::implementation
         void UpdateSkinNote();
         // Small face fix (MainWindow.SmallFaces.cpp)
         bool WantsSmallFaces(uint64_t id);
+        bool SmallFacesHere(uint64_t id);
+        std::shared_ptr<srup_app::SmallFaces const> SmallFacesOfRecord(uint64_t id);
         std::shared_ptr<srup_app::SmallFaces const> SmallFacesOf(uint64_t id, bool look = true);
         bool SmallFacesWait(uint64_t id, bool look = true);
         void SmallFacesDrawn(uint64_t id, std::shared_ptr<srup_app::SmallFaces const> const& of, std::vector<srup_app::RedrawnCutPtr> windows);
@@ -1248,6 +1250,7 @@ namespace winrt::SRUpscale::implementation
         void DrawMasks(); // of the Restore brush
         std::pair<std::wstring, std::wstring> RedrawOff();
         bool RedrawWorks();
+        int32_t ScaleShown();
         bool ToolDraws();
         srup_app::RedrawMethod RedrawMethodNow();
         void TellNewPaint();

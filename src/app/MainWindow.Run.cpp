@@ -285,6 +285,7 @@ namespace winrt::SRUpscale::implementation
         {
             SyncAfter();
             UpdateSeedUsed();
+            UpdateSmallFacesUi();
             UpdateTouchUi(); // with Auto its scale is known again (RedrawOff)
         }
         std::wstring const key = JobKey(id);
@@ -641,6 +642,7 @@ namespace winrt::SRUpscale::implementation
             SyncAfter();
             UpdateSeedUsed();
         }
+        if (id == m_current) UpdateSmallFacesUi(); // its scale, and the faces of a result that was opened again
         if (w.automatic && id == m_current)
         {
             UpdateSizesText(); // the measured recipe and the model's output of this picture, or why it is skipped
@@ -1984,6 +1986,7 @@ namespace winrt::SRUpscale::implementation
         bool const anyToRun = std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return !q.viewOnly && q.kind == ItemKind::Picture; });
         UpscaleButton().IsEnabled(m_running || m_videoRunning || waited || (m_engine && anyToRun) || AnyVideoToRun());
         SaveAsButton().IsEnabled(CanSaveCurrent());
+        UpdateSmallFacesUi();
         UpdateTouchUi();
         UpdateEjectUi();
     }
@@ -2133,7 +2136,7 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const lines = LinesBy(id);
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.first.get(),
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
-                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture, smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr));
+                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr));
         // Its other metadata says what AI did to it: soft parts are nothing that was drawn. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
         // black-and-white when it has no color of its own.
         AiParts ai;

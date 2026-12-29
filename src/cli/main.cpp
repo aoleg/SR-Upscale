@@ -50,6 +50,7 @@
 #include "colorize.h"
 #endif
 
+#include "../app/FaceLab.h"
 #include "../app/Grey.h"
 #include "../app/ResultNames.h"
 #include "small_faces.h"
@@ -1222,7 +1223,7 @@ void check_small_faces(const Opts& o, const UpscaleSetup& s) {
     if (!test.empty() && (!o.has("small-faces") || (test != "whole" && test != "flash" && test != "soft-fails" && test != "soft-lay-fails")))
         throw UsageError("--small-faces-test takes whole, flash, soft-fails or soft-lay-fails and needs --small-faces", false);
     if (!o.has("small-faces")) return;
-    if (s.js.scale == 1) throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
+    if (s.js.scale == 1 || !srup_app::FacesAt(s.js.scale)) throw UsageError(srup_app::kFaceLab ? "--small-faces works at 2x and 4x, not at 1x" : "--small-faces works at 2x only", false);
     srup_file_info info;
     srup_file_info_init(&info);
     api_check(srup_identify_file(upath(o.need("transformer")).wstring().c_str(), &info), "transformer");
@@ -3082,8 +3083,12 @@ void usage() {
         "      tile plan of versions up to 0.4.0, whose default overlap was 0.25 (name both to repeat an old result);\n"
         "      grid1024 is the reference's grid of 1024-pixel tiles.\n"
         "      --small-faces: finds faces too small to come out well and draws them again, larger, as Small face fix in\n"
-        "      the app; everything around the heads stays as it is. A rebuilt face is a guess. At 2x and 4x, with the 4B model.\n"
-        "      At 4x, blurred faces and the blurred background around them stay soft: some tiles are made at 2x for that.\n"
+        "      the app; everything around the heads stays as it is. A rebuilt face is a guess. With the 4B model,\n"
+#if SRUP_FACE_LAB
+        "      at 2x and 4x. At 4x, blurred faces and the blurred background around them stay soft.\n"
+#else
+        "      at 2x only.\n"
+#endif
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"

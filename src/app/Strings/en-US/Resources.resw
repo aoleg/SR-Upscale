@@ -77,13 +77,14 @@
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
-  <data name="SmallFacesNoteTime" xml:space="preserve"><value>6–35% slower</value></data>
+  <data name="SmallFacesNoteScale" xml:space="preserve"><value>Only at 2x.</value></data>
+  <data name="SmallFacesNoteTime" xml:space="preserve"><value>Slower with many faces.</value></data>
   <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>
-  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. At 4x, blurred faces stay soft. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Rebuilds faces too small to come out well. A rebuilt face is a guess.</value></data>
   <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="SmallFacesSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Small face fix</value></data>
-  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. At 4x, blurred faces stay soft. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Rebuilds faces too small to come out well. A rebuilt face is a guess.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>

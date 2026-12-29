@@ -223,6 +223,8 @@ namespace winrt::SRUpscale::implementation
         }
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
+        // A scale at which this build rebuilds no small faces: that the picture has none says nothing of the switch.
+        if (!FacesAt(r.options.twice ? 4 : r.options.scale) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
         // Colours by a method of an earlier version, which this one does not have: said, with nothing to download. The step is off
         // then, and the entry chosen before stays, as it does for a result without colours.
         std::wstring methodNote;

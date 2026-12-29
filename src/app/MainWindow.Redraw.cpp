@@ -944,7 +944,7 @@ namespace winrt::SRUpscale::implementation
         // (Heads that were looked at and turned out not to be soft are nothing to draw.)
         SoftOutcome const* const known = w.soft && w.soft->job == FirstJob(w)->Id() ? w.soft->outcome.get() : nullptr;
         bool const sharp = known && known->settled && !known->layer;
-        bool const faces = item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces &&
+        bool const faces = item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && SmallFacesHere(id) &&
                            !(w.faces.plan && w.faces.plan->heads.empty() && (w.faces.plan->soft.heads.empty() || sharp || !SoftAt(FirstJob(w)->Grid().scale)));
         if (!faces && !(w.touch && w.touch->key.redraw)) return false;
         auto const& models = m_catalog.transformers;
@@ -973,7 +973,7 @@ namespace winrt::SRUpscale::implementation
         }
         if (size_t const n = layer->FacesRebuilt()) add(layer->OfCrowd(true) ? Str(L"SmallFacesCrowd") : n == 1 ? Str(L"SmallFacesDoneOne") : StrF(L"SmallFacesDone", {std::to_wstring(n)}));
         if (size_t const n = layer->FacesLeft(); n && !(layer->OfCrowd(true) && layer->FacesRebuilt())) add(layer->OfCrowd(false) ? Str(L"SmallFacesLeftSome") : n == 1 ? Str(L"SmallFacesLeftOne") : StrF(L"SmallFacesLeft", {std::to_wstring(n)}));
-        if (layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
+        if (kRestoreTool && layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));
         if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawSoftOffOne") : StrF(L"RedrawSoftOff", {std::to_wstring(off)}));

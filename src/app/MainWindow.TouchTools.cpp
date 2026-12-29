@@ -83,13 +83,19 @@ namespace winrt::SRUpscale::implementation
         if (!m_adapters || m_scanPending) return {};
         if (ColorizeDevice() < 0) return {std::wstring(Str(L"RedrawOffGpu")), {}};
         if (!AdaptersRun()) return {std::wstring(Str(L"RedrawOffModel")), {}};
-        // The scale of its job; before there is one for these settings the one that is set. With Auto each photo gets its own, not known until then.
+        if (int32_t const scale = ScaleShown(); scale && !SoftAt(scale)) return {{}, std::wstring(Str(L"RedrawOffScale"))};
+        return {};
+    }
+
+    // The scale of the job of the photo shown; before there is one for these settings the one that is set. With Auto each photo gets its own, not known
+    // until then: 0.
+    int32_t MainWindow::ScaleShown()
+    {
         auto const w = m_work.find(m_current);
         bool const made = w != m_work.end() && w->second.job && w->second.base == JobKeyBase(m_current);
         UpscaleOptions const& o = Ctx().settings.options;
-        if (!made && o.resize.mode == ResizeMode::Auto) return {};
-        if (!SoftAt(made ? w->second.job->Grid().scale : Twice(m_current) ? 4 : o.scale)) return {{}, std::wstring(Str(L"RedrawOffScale"))};
-        return {};
+        if (!made && o.resize.mode == ResizeMode::Auto) return 0;
+        return made ? FirstJob(w->second)->Grid().scale : Twice(m_current) ? 4 : o.scale;
     }
 
     bool MainWindow::RedrawWorks() { return RedrawOff().first.empty(); }
