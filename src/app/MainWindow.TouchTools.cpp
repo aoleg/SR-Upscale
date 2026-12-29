@@ -73,22 +73,22 @@ namespace winrt::SRUpscale::implementation
         state.redo = look.contents && again != StepName::None;
         state.reset = look.contents && !touch.Empty();
         state.tones = touch.tones;
-        std::tie(state.redrawOff, state.blurredOff) = RedrawOff();
+        std::tie(state.redrawOff, state.softOff) = RedrawOff();
         ShowTouchState(std::move(state), back, again);
     }
 
-    // The signal for the Restore brush's Blurred, or nullptr.
-    Adapters::Entry const* MainWindow::BlurrySignal() const { return m_adapters && AdaptersRun() ? m_adapters->LatestRedraw() : nullptr; }
-
-    // Why the Restore brush, and why its Blurred alone, can do nothing with the photo shown; empty: it can. Not known yet: nothing is said.
+    // Why the Restore brush, and why its Soft alone, can do nothing with the photo shown; empty: it can. Not known yet: nothing is said.
     std::pair<std::wstring, std::wstring> MainWindow::RedrawOff()
     {
         if (!m_adapters || m_scanPending) return {};
         if (ColorizeDevice() < 0) return {std::wstring(Str(L"RedrawOffGpu")), {}};
         if (!AdaptersRun()) return {std::wstring(Str(L"RedrawOffModel")), {}};
-        Adapters::Entry const* const blurry = BlurrySignal();
-        if (!blurry) return {{}, std::wstring(Str(L"RedrawOffSignal"))};
-        if (PaintPass(m_current) == blurry) return {{}, std::wstring(Str(L"RedrawOffDrawn"))};
+        // The scale of its job; before there is one for these settings the one that is set. With Auto each photo gets its own, not known until then.
+        auto const w = m_work.find(m_current);
+        bool const made = w != m_work.end() && w->second.job && w->second.base == JobKeyBase(m_current);
+        UpscaleOptions const& o = Ctx().settings.options;
+        if (!made && o.resize.mode == ResizeMode::Auto) return {};
+        if (!SoftAt(made ? w->second.job->Grid().scale : Twice(m_current) ? 4 : o.scale)) return {{}, std::wstring(Str(L"RedrawOffScale"))};
         return {};
     }
 
@@ -105,7 +105,7 @@ namespace winrt::SRUpscale::implementation
     RedrawMethod MainWindow::RedrawMethodNow()
     {
         int32_t const method = Ctx().settings.touch.method;
-        return method == 1 ? RedrawMethod::Clean : method == 2 && RedrawOff().second.empty() ? RedrawMethod::Blurred : RedrawMethod::Faithful;
+        return method == 1 ? RedrawMethod::Clean : method == 2 && RedrawOff().second.empty() ? RedrawMethod::Soft : RedrawMethod::Faithful;
     }
 
     // The tool that works on the photo now; Move wherever they have nothing to do.

@@ -109,15 +109,6 @@ namespace srup_app
         return latest;
     }
 
-    Adapters::Entry const* Adapters::LatestRedraw() const
-    {
-        Entry const* latest = nullptr;
-        for (auto const& e : m_entries)
-            if (e.Signal() && RedrawsPhoto(e.info) && !MakesBlackAndWhite(e.info) && e.info.variant == m_variant && (!latest || LaterVersion(e.info.id, latest->info.id)))
-                latest = &e;
-        return latest;
-    }
-
     std::string Adapters::Sha256(std::wstring const& path)
     {
         std::lock_guard<std::mutex> guard(m_lock);

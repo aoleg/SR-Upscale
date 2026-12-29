@@ -270,8 +270,8 @@
                                     <TextBlock x:Uid="SmallFacesLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <ToggleSwitch x:Name="SmallFacesSwitch" x:Uid="SmallFacesSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSmallFacesToggled" />
                                 </Grid>
-                                <TextBlock x:Name="SmallFacesNote" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,0,0,0" />
+                                <TextBlock x:Name="SmallFacesNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                                 <!-- Recover tones (Adapters.h) and Restore colors (ColorRestore.h): applied after Fidelity and before Sharpen, in this order. -->
                                 <Grid x:Name="ToneRow" ColumnSpacing="8">

@@ -264,7 +264,7 @@ namespace srup_app
         o.pixels = normal.data();
         o.stride = size_t(at.w) * 12;
         if (EngineError const e = job.Blend(o, cancel); !e.Ok()) return e;
-        if (auto const window = WindowOf(*p.place, p.drawn, m_scale, normal.data(), size_t(at.w) * 3)) s.fit.push_back(FitWindow(*window, normal.data(), size_t(at.w) * 3));
+        if (auto const window = WindowOf(*p.place, p.drawn, m_scale)) s.fit.push_back(FitWindow(*window, normal.data(), size_t(at.w) * 3));
         s.made = true;
         return {};
     }
@@ -309,18 +309,19 @@ namespace srup_app
     {
         int32_t const scale = job.Grid().scale;
         std::vector<RedrawWish> wishes = RedrawWishesOf(ask.actions);
-        for (RedrawWish& w : wishes) w.off = StepsOf(w.method).signal && ask.signal.file.empty();
+        for (RedrawWish& w : wishes) w.off = w.method == RedrawMethod::Soft && !SoftAt(scale);
         std::vector<size_t> large;
-        std::vector<RedrawPlace> places = PlacesOf(wishes, ask.place, scale, &large);
+        std::vector<RedrawSoft> soft;
+        std::vector<RedrawPlace> places = PlacesOf(wishes, ask.place, scale, &large, &soft);
         if (ask.faces)
         {
-            std::vector<RedrawPlace> faces = PlacesOf(*ask.faces, places); // the last: the user waits for the strokes
+            std::vector<RedrawPlace> faces = PlacesOf(*ask.faces, places, soft); // the last: the user waits for the strokes
             places.insert(places.end(), std::make_move_iterator(faces.begin()), std::make_move_iterator(faces.end()));
         }
-        RedrawLayer::Of of{ask.wish, {}, ask.faces, size_t(std::count_if(wishes.begin(), wishes.end(), [](RedrawWish const& w) { return w.off; }))};
+        RedrawLayer::Of of{ask.wish, {}, {}, ask.faces, size_t(std::count_if(wishes.begin(), wishes.end(), [](RedrawWish const& w) { return w.off; }))};
         for (size_t i = 0; i < wishes.size(); ++i)
         {
-            if (wishes[i].off) continue;
+            if (wishes[i].off || wishes[i].method == RedrawMethod::Soft) continue;
             bool const none = std::find(large.begin(), large.end(), i) != large.end();
             if (!none) of.strokes.push_back(wishes[i].stroke->hash);
             else
@@ -329,11 +330,13 @@ namespace srup_app
                 if (tooLarge) tooLarge->push_back(wishes[i].stroke);
             }
         }
+        PixelSize const input{uint32_t(ask.place.input.w), uint32_t(ask.place.input.h)};
+        for (RedrawSoft const& s : soft) of.soft.push_back({wishes[s.wish].stroke->hash, std::make_shared<SoftStroke const>(SoftStrokeOf(s.mask, input))});
         std::vector<RedrawLayer::Piece> pieces;
         for (RedrawPlace& place : places)
         {
             RedrawLayer::Piece p;
-            p.key = KeyOf(job, {place.cut, place.method, place.Found()}, ask.settings, ask.signal);
+            p.key = KeyOf(job, {place.cut, place.method, place.Found()}, ask.settings);
             p.stroke = place.Found() ? 0 : wishes[place.wish].stroke->hash;
             if (before)
                 for (RedrawLayer::Piece const& q : before->Pieces())

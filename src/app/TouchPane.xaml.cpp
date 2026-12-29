@@ -219,7 +219,7 @@ namespace winrt::SRUpscale::implementation
         enable(TouchResetButton(), state.reset);
         SetName(TouchUndoButton(), state.undoName.empty() ? Str(L"UndoPlain") : hstring(state.undoName));
         SetName(TouchRedoButton(), state.redoName.empty() ? Str(L"RedoPlain") : hstring(state.redoName));
-        bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->blurredOff != state.blurredOff;
+        bool const fill = !m_state || m_state->fill != state.fill, flat = !m_state || m_state->flat != state.flat || m_state->redrawOff != state.redrawOff || m_state->softOff != state.softOff;
         bool const palette = m_state ? m_state->palette != state.palette : state.palette != nullptr;
         bool const strength = m_state ? m_state->strength != state.strength : !state.strength;
         m_state = state;
@@ -242,7 +242,7 @@ namespace winrt::SRUpscale::implementation
         {
             // What disappears or is dimmed now (the button for the download, the areas, the methods) must not have the focus: it would leave the panel.
             for (Control const& gone : std::initializer_list<Control>{TouchFillDownload(), TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton(),
-                                                                      TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodBlurredButton()})
+                                                                      TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodSoftButton()})
                 if (gone.FocusState() != FocusState::Unfocused) Tools()[size_t(Shown())].Focus(gone.FocusState());
             ShowTool();
         }
@@ -345,13 +345,13 @@ namespace winrt::SRUpscale::implementation
         Show(TouchSizeRow(), Draws(tool));
         Show(TouchFeatherRow(), Draws(tool));
         Show(TouchToneStrengthRow(), tone);
-        std::wstring const off = m_state ? m_state->redrawOff : std::wstring(), blurredOff = m_state ? m_state->blurredOff : std::wstring();
+        std::wstring const off = m_state ? m_state->redrawOff : std::wstring(), softOff = m_state ? m_state->softOff : std::wstring();
         bool const redraws = tool == ViewTool::Redraw && off.empty();
         Show(TouchMethodRow(), redraws);
         Show(TouchMethodHelp(), redraws);
-        if (std::wstring const& why = off.empty() ? blurredOff : off; !why.empty()) TouchRedrawNote().Text(why);
-        Show(TouchRedrawNote(), tool == ViewTool::Redraw && !(off.empty() && blurredOff.empty()));
-        TouchMethodBlurredButton().IsEnabled(blurredOff.empty());
+        if (std::wstring const& why = off.empty() ? softOff : off; !why.empty()) TouchRedrawNote().Text(why);
+        Show(TouchRedrawNote(), tool == ViewTool::Redraw && !(off.empty() && softOff.empty()));
+        TouchMethodSoftButton().IsEnabled(softOff.empty());
         // "Strength" needs a wider column, and the three sliders stay in line.
         for (ColumnDefinition const& column : {TouchSizeLabelColumn(), TouchFeatherLabelColumn()})
             column.Width(GridLengthHelper::FromPixels(tone ? 76 : 56));
@@ -385,11 +385,11 @@ namespace winrt::SRUpscale::implementation
         m_setting = false;
         for (ToggleButton const& button : {TouchAreaSmallButton(), TouchAreaMediumButton(), TouchAreaLargeButton()})
             button.IsChecked(TagOf(button) == v.area);
-        // The one for blurred faces stays remembered where it cannot be used; the first stands in for it (MainWindow::RedrawMethodNow).
-        int32_t const method = v.method == 2 && m_state && !m_state->blurredOff.empty() ? 0 : v.method;
-        for (ToggleButton const& button : {TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodBlurredButton()})
+        // Soft stays remembered where it cannot be used; the first stands in for it (MainWindow::RedrawMethodNow).
+        int32_t const method = v.method == 2 && m_state && !m_state->softOff.empty() ? 0 : v.method;
+        for (ToggleButton const& button : {TouchMethodFaithfulButton(), TouchMethodCleanButton(), TouchMethodSoftButton()})
             button.IsChecked(TagOf(button) == method);
-        TouchMethodHelp().Text(Str(method == 0 ? L"TouchMethodHelpFaithful" : method == 1 ? L"TouchMethodHelpClean" : L"TouchMethodHelpBlurred"));
+        TouchMethodHelp().Text(Str(method == 0 ? L"TouchMethodHelpFaithful" : method == 1 ? L"TouchMethodHelpClean" : L"TouchMethodHelpSoft"));
     }
 
     int32_t& TouchPane::NumberOf(IInspectable const& control)

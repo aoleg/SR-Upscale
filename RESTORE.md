@@ -149,14 +149,13 @@ So enlarge the small ones first:
 
 ![How Small face fix works: a small network finds the small faces in a group photo; windows with these faces are cut out, enlarged and drawn again; only the heads are laid back into the normal upscale; below, faces before and after](img/restore-10.jpg)
 
-It's called Small face fix, and it's on by default for photos, at 2x and 4x, with the 4B model. A crowd of 73 took twelve windows and about three seconds. If there are no small faces, all it costs is the search, and you won't notice. Faces that are out of focus stay as they are.
+It's called Small face fix, and it's on by default for photos, at 2x and 4x, with the 4B model. A crowd of 73 took twelve windows and about three seconds. If there are no small faces, all it costs is the search, and you won't notice.
+
+Then there are the people in the background, whom the camera didn't focus on. Drawing them again is a bad idea: a sharp face on a soft body looks like a sticker. So the fix leaves them alone. The trouble is that a 4x upscale doesn't. It takes the blur for something it has to draw, and gives them hard edges and features that nobody has. At 2x, the same model leaves them soft. So at 4x, the app makes a 2x upscale of these places as well and compares the two. Where the photo is out of focus around a face, and the 4x result is much sharper than the 2x one, light and dark come from the 2x upscale, enlarged, with a little grain, so that it doesn't look like plastic. The colors stay. The blurred background around the face goes along, or you would see where one ends and the other begins. 16x starts with a 4x upscale, so it gets this, too. Where there is something to do, the switch makes an upscale 6 to 25% slower.
 
 A new face is a guess, of course. Under a dozen pixels, there's nothing left to go by, and the best it can do is a face that doesn't scare anybody.
 
-> [!NOTE]
-> The **Restore** brush is coming soon. It's not in the app yet.
-
-And if it has missed one, or you don't like what you got, you will be able to do it by hand. That's what the **Restore** brush is for, and it's still in the works. Once it's good enough, it goes into [Touch-up](README.md#touch-up). Paint over a face, and it goes the same way. There are three kinds. *Faithful* is what Small face fix does. *Clean* gives you clearer eyes and skin, and may lose the glasses. *Blurred* is for faces out of focus, and mostly fiction. Don't like it? Paint again, and you get another try.
+And if it has missed one, or you don't like what you got, do it by hand: that's what the **Restore** brush in [Touch-up](README.md#touch-up) is for. Paint over a face, and it goes the same way. There are three kinds. *Faithful* is what Small face fix does. *Clean* gives you clearer eyes and skin, and may lose the glasses. Don't like it? Paint again, and you get another try. *Soft* is for faces out of focus, and it's the opposite of the other two: it draws nothing. Wherever you paint, you get the soft 2x version, no questions asked. It works at 4x and 16x; at 2x, there is nothing softer to take.
 
 ## Where it gives up
 
@@ -165,5 +164,7 @@ Whatever appears in a fully clipped area is made up. It looks plausible, and it 
 It also paints when it shouldn't. A real sunset looks a lot like a tint, so on Always, it loses most of its orange. On Auto, the app leaves this one alone. It works the other way, too: a strong sepia tone can pass for faded color, and then the photo comes back in better sepia. If you know it's a black-and-white print, say so: **Treat as**, Black-and-white. And if there's only one color in the whole photo, taking it off doesn't bring the others back: the snow stays beige, the sky stays gray.
 
 ![A real sunset that loses most of its orange, and a slide that is yellow all through: the yellow is off, but the snow is beige and the sky is gray](img/restore-7.jpg)
+
+A face out of focus stays out of focus. The app keeps it natural; it can't bring back what the lens didn't see.
 
 Scratches and dust stay, unless you send the photo through Blurry prints, which draws everything again and leaves them out. And all of this is for photos and the 4B model only: no video, no Flash.

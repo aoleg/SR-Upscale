@@ -77,12 +77,13 @@
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
+  <data name="SmallFacesNoteTime" xml:space="preserve"><value>6–25% slower</value></data>
   <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>
-  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. At 4x, blurred faces stay soft. A rebuilt face is a guess.</value></data>
   <data name="SmallFacesSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="SmallFacesSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Small face fix</value></data>
-  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. A rebuilt face is a guess.</value></data>
+  <data name="SmallFacesSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Finds faces too small to come out well and draws them again, larger. At 4x, blurred faces stay soft. A rebuilt face is a guess.</value></data>
   <data name="ToneSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
   <data name="ToneSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ToneSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recover tones</value></data>
@@ -616,7 +617,7 @@
   <data name="SmallFacesDoneOne" xml:space="preserve"><value>1 small face rebuilt.</value></data>
   <data name="SmallFacesLeft" xml:space="preserve"><value>{0} small faces left as they are: out of focus.</value></data>
   <data name="SmallFacesLeftOne" xml:space="preserve"><value>1 small face left as it is: out of focus.</value></data>
-  <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Blurred.</value></data>
+  <data name="RedrawOutOfFocus" xml:space="preserve"><value>Out of focus where you painted: if this doesn't help, try Soft (4x and 16x).</value></data>
   <data name="SmallFacesLooking" xml:space="preserve"><value>Looking for small faces…</value></data>
   <data name="SmallFacesDrawing" xml:space="preserve"><value>Rebuilding small faces: part {0} of {1}</value></data>
   <data name="NotSmallFaces" xml:space="preserve"><value>small faces not rebuilt</value></data>
@@ -627,8 +628,8 @@
   <data name="RedrawStopped" xml:space="preserve"><value>Not every place could be redrawn: Upscale tries again.</value></data>
   <data name="RedrawTooLarge" xml:space="preserve"><value>{0} restore strokes left out: too large.</value></data>
   <data name="RedrawTooLargeOne" xml:space="preserve"><value>1 restore stroke left out: too large.</value></data>
-  <data name="RedrawBlurredOff" xml:space="preserve"><value>{0} restore strokes left out: Blurred can't run here.</value></data>
-  <data name="RedrawBlurredOffOne" xml:space="preserve"><value>1 restore stroke left out: Blurred can't run here.</value></data>
+  <data name="RedrawSoftOff" xml:space="preserve"><value>{0} restore strokes left out: Soft works at 4x and 16x.</value></data>
+  <data name="RedrawSoftOffOne" xml:space="preserve"><value>1 restore stroke left out: Soft works at 4x and 16x.</value></data>
   <data name="RunProgress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Progress</value></data>
   <data name="RunStatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="RunStatusRestoring" xml:space="preserve"><value>{0}: restoring colors</value></data>
@@ -950,8 +951,7 @@
   <data name="TouchFlatGpu" xml:space="preserve"><value>Without a graphics card, the color is only laid over the photo as you paint it.</value></data>
   <data name="RedrawOffGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
   <data name="RedrawOffModel" xml:space="preserve"><value>Needs the 4B model.</value></data>
-  <data name="RedrawOffSignal" xml:space="preserve"><value>Blurred needs the signal for blurry prints, which is missing from res\signals.</value></data>
-  <data name="RedrawOffDrawn" xml:space="preserve"><value>Blurred is off: the whole photo is drawn with it already.</value></data>
+  <data name="RedrawOffScale" xml:space="preserve"><value>Soft works at 4x and 16x.</value></data>
   <data name="TouchFlatSignal" xml:space="preserve"><value>The color is only laid over the photo as you paint it: the color strokes file is missing from res\signals.</value></data>
   <data name="TouchFlatLook" xml:space="preserve"><value>This color model has not learned about strokes: a stroke may stay a stroke.</value></data>
   <data name="TouchBrushText.Text" xml:space="preserve"><value>Brush</value></data>
@@ -972,8 +972,8 @@
   <data name="TouchBurnButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Darken</value></data>
   <data name="TouchRedrawText.Text" xml:space="preserve"><value>Restore</value></data>
   <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Restore</value></data>
-  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
-  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess.</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess. Soft keeps blurred faces soft.</value></data>
+  <data name="TouchRedrawButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Draw small faces and details anew, larger. The new detail is a guess. Soft keeps blurred faces soft.</value></data>
   <data name="TouchMethodLabel.Text" xml:space="preserve"><value>Method</value></data>
   <data name="TouchMethodFaithfulButton.Content" xml:space="preserve"><value>Faithful</value></data>
   <data name="TouchMethodFaithfulButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: faithful</value></data>
@@ -983,10 +983,10 @@
   <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: clean</value></data>
   <data name="TouchMethodCleanButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
   <data name="TouchMethodHelpClean" xml:space="preserve"><value>Clearest eyes and skin. May lose small things such as glasses.</value></data>
-  <data name="TouchMethodBlurredButton.Content" xml:space="preserve"><value>Blurred</value></data>
-  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: blurred</value></data>
-  <data name="TouchMethodBlurredButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
-  <data name="TouchMethodHelpBlurred" xml:space="preserve"><value>For faces out of focus. Mostly invented.</value></data>
+  <data name="TouchMethodSoftButton.Content" xml:space="preserve"><value>Soft</value></data>
+  <data name="TouchMethodSoftButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Method: soft</value></data>
+  <data name="TouchMethodSoftButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>For faces out of focus. Keeps them soft and natural.</value></data>
+  <data name="TouchMethodHelpSoft" xml:space="preserve"><value>For faces out of focus. Keeps them soft and natural.</value></data>
   <data name="TouchAreaLabel.Text" xml:space="preserve"><value>Area</value></data>
   <data name="TouchAreaSmallButton.Content" xml:space="preserve"><value>Small</value></data>
   <data name="TouchAreaSmallButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Area: small</value></data>

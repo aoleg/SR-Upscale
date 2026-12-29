@@ -285,6 +285,7 @@ namespace winrt::SRUpscale::implementation
         {
             SyncAfter();
             UpdateSeedUsed();
+            UpdateTouchUi(); // with Auto its scale is known again (RedrawOff)
         }
         std::wstring const key = JobKey(id);
         ItemWork& w = m_work[id];
@@ -641,6 +642,7 @@ namespace winrt::SRUpscale::implementation
         if (w.automatic && id == m_current)
         {
             UpdateSizesText(); // the measured recipe and the model's output of this picture, or why it is skipped
+            UpdateTouchUi();   // its scale is known now: whether Restore has Soft
         }
     }
 

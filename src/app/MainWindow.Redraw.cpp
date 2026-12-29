@@ -19,7 +19,7 @@ namespace winrt::SRUpscale::implementation
 {
     // ---- what is wanted ----------------------------------------------------------------------------------------
 
-    // "": nothing. Else in words that another layer would have others for: the job, the strokes with the signal for them, and the faces. `look`: the faces
+    // "": nothing. Else in words that another layer would have others for: the job, the strokes and the faces. `look`: the faces
     // are looked for if they are not known.
     std::wstring MainWindow::RedrawWishOf(uint64_t id, bool look)
     {
@@ -30,19 +30,11 @@ namespace winrt::SRUpscale::implementation
         auto const faces = SmallFacesOf(id, look);
         bool const any = faces && !faces->windows.empty();
         if (!strokes && !any) return {};
-        Adapters::Entry const* const signal = strokes ? BlurredBy(id) : nullptr;
-        return std::to_wstring(FirstJob(it->second)->Id()) + L"|" + std::to_wstring(strokes) + L"|" + (signal ? signal->path : std::wstring()) + L"|" +
+        return std::to_wstring(FirstJob(it->second)->Id()) + L"|" + std::to_wstring(strokes) + L"|" +
                std::to_wstring(reinterpret_cast<uintptr_t>(any ? faces.get() : nullptr)); // (the layer keeps them: no others get this address)
     }
 
     std::wstring MainWindow::DrawnWith(ItemWork const& w) { return w.first ? FirstPassSettings(w.base) : w.base; }
-
-    // The signal for the strokes with Blurred; nullptr: there is none, or the whole photo is drawn with it already.
-    Adapters::Entry const* MainWindow::BlurredBy(uint64_t id)
-    {
-        Adapters::Entry const* const signal = BlurrySignal();
-        return signal && PaintPass(id) != signal ? signal : nullptr;
-    }
 
     // Whether the second pass of 16x was made with other detail than the first one's result has now.
     bool MainWindow::SecondStale(ItemWork& w)
@@ -111,20 +103,6 @@ namespace winrt::SRUpscale::implementation
         return RedrawNext::Nothing;
     }
 
-    Redrawer::Signal MainWindow::SignalFor(uint64_t id, ItemWork& w)
-    {
-        Redrawer::Signal out;
-        if (Adapters::Entry const* const signal = BlurredBy(id))
-        {
-            out.file = signal->path;
-            out.officialVae = m_catalog.vae.path;
-            out.info = signal->info;
-            out.grey = PaintSeesGrey(w, signal->info);
-            out.sha256 = [adapters = m_adapters, path = signal->path] { return adapters->Sha256(path); };
-        }
-        return out;
-    }
-
     // On a worker thread, with the drawings that are known: then OnLayerMade.
     void MainWindow::MakeLayer(uint64_t id, ItemWork& w, std::wstring const& wish)
     {
@@ -132,11 +110,7 @@ namespace winrt::SRUpscale::implementation
         making->wish = wish;
         w.redrawMaking = making;
         RedrawAsk ask;
-        if (w.touch && w.touch->key.redraw)
-        {
-            ask.actions = w.touch->touch.actions;
-            ask.signal = SignalFor(id, w);
-        }
+        if (w.touch && w.touch->key.redraw) ask.actions = w.touch->touch.actions;
         if (auto faces = SmallFacesOf(id); faces && !faces->windows.empty()) ask.faces = std::move(faces);
         ask.settings = DrawnWith(w);
         ask.wish = wish;
@@ -362,7 +336,6 @@ namespace winrt::SRUpscale::implementation
             run->keys.push_back(p.key);
             request.places.push_back({p.place->cut, p.place->method, p.place->Found()});
         }
-        if (!run->strokes.empty()) request.signal = SignalFor(id, w);
         Redrawer::Callbacks callbacks; // (its end is told by a posted call, which can come when the window is gone)
         callbacks.cut = [weak = get_weak(), run](size_t place, RedrawnCutPtr const& cut) {
             if (auto self = weak.get()) self->OnRedrawn(run, place, cut);
@@ -709,7 +682,7 @@ namespace winrt::SRUpscale::implementation
         if (layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));
-        if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawBlurredOffOne") : StrF(L"RedrawBlurredOff", {std::to_wstring(off)}));
+        if (size_t const off = layer->For().off) add(off == 1 ? Str(L"RedrawSoftOffOne") : StrF(L"RedrawSoftOff", {std::to_wstring(off)}));
         return out;
     }
 }

@@ -145,7 +145,28 @@ namespace srup_app
         return out;
     }
 
-    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes)
+    namespace
+    {
+        // The part of a mask that a window sees: with one pixel around it, for LayMaskOf goes from pixel to pixel. A stroke with Soft can be as large as the
+        // photo, and each window has its own copy. Empty: nothing of it is there.
+        RedrawMask PartOf(RedrawMask const& m, PixelRect const& window)
+        {
+            int32_t const x0 = std::max(m.at.x, window.x - 1), x1 = std::min(m.at.x + m.at.w, window.x + window.w + 1);
+            int32_t const y0 = std::max(m.at.y, window.y - 1), y1 = std::min(m.at.y + m.at.h, window.y + window.h + 1);
+            RedrawMask out;
+            if (x0 >= x1 || y0 >= y1) return out;
+            out.at = {x0, y0, x1 - x0, y1 - y0};
+            out.weight.reserve(size_t(out.at.w) * out.at.h);
+            for (int32_t y = y0; y < y1; ++y)
+            {
+                auto const row = m.weight.begin() + ptrdiff_t(y - m.at.y) * m.at.w + (x0 - m.at.x);
+                out.weight.insert(out.weight.end(), row, row + out.at.w);
+            }
+            return std::any_of(out.weight.begin(), out.weight.end(), [](float v) { return v > 0; }) ? out : RedrawMask{};
+        }
+    }
+
+    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes, std::vector<RedrawSoft> const& soft)
     {
         std::vector<RedrawPlace> out;
         for (FaceWindow const& w : faces.windows)
@@ -160,6 +181,8 @@ namespace srup_app
                 if (!s.Found() && !s.mask.Empty() && s.mask.at.x < w.at.x + w.at.w && w.at.x < s.mask.at.x + s.mask.at.w && s.mask.at.y < w.at.y + w.at.h &&
                     w.at.y < s.mask.at.y + s.mask.at.h)
                     p.above.push_back(s.mask);
+            for (RedrawSoft const& s : soft)
+                if (RedrawMask part = PartOf(s.mask, w.at); !part.Empty()) p.above.push_back(std::move(part));
             out.push_back(std::move(p));
         }
         return out;

@@ -13,17 +13,18 @@ using namespace srup_app;
 
 namespace winrt::SRUpscale::implementation
 {
-    // Off and dimmed, with the reason, while a video is shown or where it cannot be done; the setting is kept.
+    // Off and dimmed, with the reason, while a video is shown or where it cannot be done; the setting is kept. Else the line says what it costs.
     void MainWindow::UpdateSmallFacesUi()
     {
         bool const was = m_loading;
         m_loading = true;
         QueueItem const* const item = m_queue.Find(m_current);
-        hstring const note = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
-        SmallFacesSwitch().IsEnabled(note.empty());
-        SmallFacesSwitch().IsOn(note.empty() && Ctx().settings.options.smallFaces);
+        hstring const off = item && item->kind == ItemKind::Video ? Str(L"SmallFacesNoteVideo") : hstring(RedrawOff().first);
+        SmallFacesSwitch().IsEnabled(off.empty());
+        SmallFacesSwitch().IsOn(off.empty() && Ctx().settings.options.smallFaces);
+        hstring const note = off.empty() ? Str(L"SmallFacesNoteTime") : off;
         if (SmallFacesNote().Text() != note) SmallFacesNote().Text(note);
-        SmallFacesNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        SmallFacesNote().Visibility(Visibility::Visible);
         m_loading = was;
     }
 

@@ -637,8 +637,6 @@ namespace winrt::SRUpscale::implementation
         std::wstring RedrawWishOf(uint64_t id, bool look = true);
         static std::wstring DrawnWith(ItemWork const& w); // the settings that its drawings are known again by (RedrawKey)
         static std::wstring FacesMadeWith(ItemWork const& w); // the same with the touch-up of its photo: what the second search looked through
-        srup_app::Adapters::Entry const* BlurredBy(uint64_t id);
-        srup_app::Redrawer::Signal SignalFor(uint64_t id, ItemWork& w);
         static bool SecondStale(ItemWork& w);
         bool RedrawLacks(uint64_t id, bool look = true);
         RedrawNext SyncRedraw(uint64_t id);
@@ -1220,7 +1218,6 @@ namespace winrt::SRUpscale::implementation
         bool RedrawWorks();
         bool ToolDraws();
         srup_app::RedrawMethod RedrawMethodNow();
-        srup_app::Adapters::Entry const* BlurrySignal() const;
         void TellNewPaint();
         void OnLayersDrawn(uint64_t id, uint64_t number, uint64_t strokes, srup_app::StrokeLayers::Drawn const& drawn, std::vector<srup_app::TouchShow::New> paint);
         struct LayersWish

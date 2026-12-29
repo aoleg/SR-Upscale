@@ -1215,11 +1215,12 @@ UpscaleSetup upscale_setup(const Opts& o) {
 }
 
 // --small-faces: where it does not work it is refused before any work, not left out. --small-faces-test (not in the help): whole lays all of each
-// redrawn window back, flash lets the Flash model draw them.
+// redrawn window back, flash lets the Flash model draw them; soft-fails and soft-lay-fails let the soft parts fail at their first 2x tiles or as
+// they are laid on.
 void check_small_faces(const Opts& o, const UpscaleSetup& s) {
     const std::string test = o.get("small-faces-test");
-    if (!test.empty() && (!o.has("small-faces") || (test != "whole" && test != "flash")))
-        throw UsageError("--small-faces-test takes whole or flash and needs --small-faces", false);
+    if (!test.empty() && (!o.has("small-faces") || (test != "whole" && test != "flash" && test != "soft-fails" && test != "soft-lay-fails")))
+        throw UsageError("--small-faces-test takes whole, flash, soft-fails or soft-lay-fails and needs --small-faces", false);
     if (!o.has("small-faces")) return;
     if (s.js.scale == 1) throw UsageError("--small-faces works at 2x and 4x, not at 1x", false);
     srup_file_info info;
@@ -1515,7 +1516,16 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             Stopwatch sf;
             SmallFacesJob f;
             f.engine = eng, f.job = job, f.photo = img, f.input = p.healed ? p.healed.get() : img;
-            f.tile_pipeline = ro.tile_pipeline, f.whole = o.get("small-faces-test") == "whole", f.cancel = g_ctrl_c;
+            f.tile_pipeline = ro.tile_pipeline, f.cancel = g_ctrl_c;
+            const std::string test = o.get("small-faces-test");
+            f.whole = test == "whole";
+            f.soft = g.scale == 4 && test != "flash";
+            f.soft_fails = test == "soft-fails" ? SmallFacesJob::Fails::Tiles : test == "soft-lay-fails" ? SmallFacesJob::Fails::Lay : SmallFacesJob::Fails::Never;
+            srup_adapter_info with{};  // (the job has this adapter by now, so it can be read)
+            if (f.soft && !o.get("upscale-adapter").empty() && is_adapter(o.get("upscale-adapter"), with, SRUP_ADAPTER_UPSCALE)) f.adapter_scales = with.scales;
+            srup_engine_memory dm{};
+            dm.size = sizeof dm;
+            if (srup_engine_get_device_memory(eng, 0, &f.device, &dm) != SRUP_OK) f.device = 0;
             api_check(rebuild_small_faces(f, fres, W, H, small_faces, faces_rebuilt), "small faces");
             r.t_small_faces = sf.seconds();
         }
@@ -3073,6 +3083,7 @@ void usage() {
         "      grid1024 is the reference's grid of 1024-pixel tiles.\n"
         "      --small-faces: finds faces too small to come out well and draws them again, larger, as Small face fix in\n"
         "      the app; everything around the heads stays as it is. A rebuilt face is a guess. At 2x and 4x, with the 4B model.\n"
+        "      At 4x, blurred faces and the blurred background around them stay soft: some tiles are made at 2x for that.\n"
         "      --out-dir: several pictures, with the models loaded once. Folders are scanned for every type Windows can\n"
         "      open (--recursive: their subfolders too, mirrored in the output folder), earlier results left out. Each\n"
         "      result is <name>_<suffix>.<type> in the output folder (made if needed); one that is already there is\n"

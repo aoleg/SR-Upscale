@@ -43,8 +43,9 @@ namespace srup_app
     // not goes to the one that is in which it lies deepest. Nothing: there is none to move. A record's faces come out as they were when it was made.
     std::optional<SmallFaces> Settled(SmallFaces const& faces, std::vector<bool> const& laid);
 
-    // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces.
-    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes);
+    // The windows as places to redraw, from the top down. `strokes`: the places of the Restore brush, which lie on top of the faces; `soft`: its strokes
+    // with Soft, to which they give way, too.
+    std::vector<RedrawPlace> PlacesOf(SmallFaces const& faces, std::vector<RedrawPlace> const& strokes, std::vector<RedrawSoft> const& soft = {});
     // Takes the heads out of the place of a window (as PlacesOf gives it) that lie in soft parts: a sharp face in a soft picture would show. Never out of
     // SmallFaces. `sigma` stays that of all heads of the window; without heads left it is `covered`. How many were taken out: with 0 the place is as before.
     // `soft`: the finished map; `scale`: of the upscale.

@@ -30,10 +30,16 @@ namespace srup_app
             uint64_t stroke = 0; // of which one (TouchAction::hash); 0: of small faces
             bool failed = false; // it could not be drawn: the upscale stays there
         };
+        struct SoftOne // a stroke with Soft: no piece, for nothing is drawn of it
+        {
+            uint64_t stroke = 0; // TouchAction::hash
+            std::shared_ptr<SoftStroke const> cells;
+        };
         struct Of // what it was made for
         {
             std::wstring wish;                       // in words of the caller's: another layer has others
-            std::vector<uint64_t> strokes;           // all of the Restore brush, but for those that cannot be drawn
+            std::vector<uint64_t> strokes;           // all of the Restore brush, but for those that cannot be drawn and those with Soft
+            std::vector<SoftOne> soft;               // those with Soft: for SoftWish::strokes
             std::shared_ptr<SmallFaces const> faces; // whose windows are the last pieces
             size_t off = 0;                          // so many strokes cannot be drawn here (RedrawWish::off), ...
             size_t tooLarge = 0;                     // ... and so many want too much at once
@@ -100,7 +106,6 @@ namespace srup_app
     {
         std::vector<TouchActionPtr> actions;     // the touch-up's
         TouchPlace place;                        // how the job's picture lies on the photo
-        Redrawer::Signal signal;                 // for RedrawMethod::Blurred; without a file such a stroke is left out
         std::shared_ptr<SmallFaces const> faces; // nullptr: none
         std::wstring settings;                   // MainWindow::JobKeyBase, for KeyOf
         std::wstring wish;
