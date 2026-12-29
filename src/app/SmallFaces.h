@@ -39,8 +39,8 @@ namespace srup_app
     bool OfCrowd(SmallFaces const& faces, FaceWindow const& window);
 
     // From the first search, with its weak finds (kWeakFace), which count in a crowd only. `scale`: of the upscale. `blurred`: what the extra look has found (FindBlurred in FaceFinder.h). Those that are none of `found` add
-    // heads to `soft`, and change nothing else.
-    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred = {});
+    // heads to `soft`, and change nothing else. `anyWitness`: a crowd as until 0.5.0, for comparisons.
+    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred = {}, bool anyWitness = false);
     // With what the second search has found: found[i] in the redrawn window i, in pixels of the input from the window's corner. Only heads that are small,
     // new, and lie wholly in a window. The windows stay the same ones.
     SmallFaces WithMore(SmallFaces faces, std::vector<std::vector<FaceBox>> const& found, double scale);

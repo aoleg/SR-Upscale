@@ -128,11 +128,11 @@ namespace srup_app
         return std::any_of(window.heads.begin(), window.heads.end(), [&](uint32_t i) { return i < faces.crowd; });
     }
 
-    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred)
+    SmallFaces FacesOf(std::vector<FaceBox> found, PixelSize input, double scale, std::vector<FaceBox> blurred, bool anyWitness)
     {
         SmallFaces out;
         out.input = input;
-        std::vector<bool> const crowd = InCrowd(found);
+        std::vector<bool> const crowd = InCrowd(found, anyWitness ? std::numeric_limits<double>::infinity() : WitnessHead(scale));
         std::vector<FaceBox> known, people;
         std::vector<HeadBox> large; // surely found, and not to be drawn again, or nearly so large
         for (FaceBox const& f : found)

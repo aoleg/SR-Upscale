@@ -259,7 +259,7 @@ srup_status rebuild_small_faces(const SmallFacesJob& in, std::vector<float>& rgb
         if (!srup_app::FindBlurred(*g_net, photo, how, blurred)) return SRUP_CANCELLED;
         soft.t_look = sw.seconds();
     }
-    srup_app::SmallFaces faces = srup_app::FacesOf(std::move(first), size, scale, std::move(blurred));
+    srup_app::SmallFaces faces = srup_app::FacesOf(std::move(first), size, scale, std::move(blurred), !in.upscaled);
     faces.upscaled = in.upscaled;
     Source source;
     if (in.upscaled && !faces.windows.empty())
