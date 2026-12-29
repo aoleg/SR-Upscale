@@ -220,6 +220,7 @@
     <ClInclude Include="FaceFinder.h" />
     <ClInclude Include="FaceLanes.h" />
     <ClInclude Include="FaceLab.h" />
+    <ClInclude Include="FaceFinish.h" />
     <ClInclude Include="FaceRules.h" />
     <ClInclude Include="Blur.h" />
     <ClInclude Include="TrueSize.h" />
@@ -393,6 +394,7 @@
     <ClCompile Include="RedrawRun.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="RedrawLayer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceFinder.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="FaceFinish.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="FaceRules.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Blur.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TrueSize.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

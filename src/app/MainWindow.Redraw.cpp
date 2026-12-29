@@ -408,6 +408,11 @@ namespace winrt::SRUpscale::implementation
         for (size_t i = 0; i < pieces.size(); ++i)
         {
             if (!pieces[i].Missing()) continue;
+            // One that is cut from the upscale itself waits until that is there.
+            auto const& tiles = it->second.redrawn->TilesOf(i);
+            if (pieces[i].place->upscaled && FirstJob(it->second)->Grid().scale == kSourceScale &&
+                !std::all_of(tiles.begin(), tiles.end(), [&](int32_t t) { return FirstJob(it->second)->TileDone(t); }))
+                continue;
             double const away = FarFromView(id, *FirstJob(it->second), it->second.redrawn->Reach(i));
             if (all || away >= 0) found.push_back({pieces[i].stroke ? -1 : away < 0 ? 1e18 : away, i});
         }
@@ -485,7 +490,7 @@ namespace winrt::SRUpscale::implementation
             run->left.push_back(p.key);
             if (std::find(run->keys.begin(), run->keys.end(), p.key) != run->keys.end()) continue;
             run->keys.push_back(p.key);
-            request.places.push_back({p.place->cut, p.place->method, p.place->Found()});
+            request.places.push_back({.cut = p.place->cut, .method = p.place->method, .found = p.place->Found(), .upscaled = p.place->upscaled, .key = p.key});
         }
         Redrawer::Callbacks callbacks; // (its end is told by a posted call, which can come when the window is gone)
         callbacks.cut = [weak = get_weak(), run](size_t place, RedrawnCutPtr const& cut) {
@@ -735,6 +740,8 @@ namespace winrt::SRUpscale::implementation
             if (auto const job = jobOf(w.item); w.Gone(job, job ? m_work.at(w.item).base : std::wstring())) stale.push_back(w.item);
         if (auto const job = m_redrawRun ? jobOf(m_redrawRun->item) : nullptr; m_redrawRun && (!job || job != m_redrawRun->job)) stale.push_back(m_redrawRun->item);
         for (uint64_t const id : stale) StopRedraw(id);
+        if (m_redrawer)
+            m_redrawer->DropBeside([&](uint64_t job) { return std::any_of(m_work.begin(), m_work.end(), [&](auto const& w) { return w.second.job && FirstJob(w.second)->Id() == job; }); });
     }
 
     // ---- the picture shown -------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ rem Usage: build-app.cmd [Release|Debug] [old-color|window-tests|face-lab]   (de
 rem old-color: with the earlier color methods as well (SRUP_OLD_COLOR), for comparison. It takes the engine of
 rem build.cmd release-old-color and has folders of its own: build\app\<Configuration>-old-color, RELEASE-old-color.
 rem window-tests: a build that tests of its window can steer (SRUP_WINDOW_TESTS). It goes to the usual folders and must not be released.
-rem face-lab: with Small face fix at every scale and the Restore brush (SRUP_FACE_LAB). The usual folders; must not be released.
+rem face-lab: with the Restore brush, and Small face fix also with True size (SRUP_FACE_LAB). The usual folders; must not be released.
 rem Output: build\app\<Configuration>\SRUpscale.App.exe and build\launcher\<Configuration>\SRUpscale.exe under the
 rem repository root. A Release build is then laid out in RELEASE\ at the repository root, the portable folder that
 rem becomes the release: the launcher SRUpscale.exe and licenses\ at the top, the application and everything it loads

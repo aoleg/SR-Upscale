@@ -81,7 +81,7 @@
   <data name="ToneTip" xml:space="preserve"><value>Generative recovery of blown-out highlights and clipped shadows.</value></data>
   <data name="ToneTipAdapter" xml:space="preserve"><value>{0} Adapter: {1}.</value></data>
   <data name="SmallFacesNoteVideo" xml:space="preserve"><value>For photos, not for videos.</value></data>
-  <data name="SmallFacesNoteScale" xml:space="preserve"><value>Only at 2x.</value></data>
+  <data name="SmallFacesNoteScale" xml:space="preserve"><value>Not at 1x.</value></data>
   <data name="SmallFacesNoteTrueSize" xml:space="preserve"><value>Not with True size.</value></data>
   <data name="SmallFacesNoteTime" xml:space="preserve"><value>Slower with many faces.</value></data>
   <data name="SmallFacesLabel.Text" xml:space="preserve"><value>Small face fix</value></data>

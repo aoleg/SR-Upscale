@@ -90,10 +90,11 @@ namespace winrt::SRUpscale::implementation
 
     // The scale of the job of the photo shown; before there is one for these settings the one that is set. With Auto and
     // True size each photo gets its own, not known until then: 0.
-    int32_t MainWindow::ScaleShown()
+    int32_t MainWindow::ScaleShown(bool* sized)
     {
         auto const w = m_work.find(m_current);
         bool const made = w != m_work.end() && w->second.job && w->second.base == JobKeyBase(m_current);
+        if (made && sized) *sized = w->second.sized.Active();
         if (made) return FirstJob(w->second)->Grid().scale;
         UpscaleOptions const o = InEffect(m_current);
         if (o.resize.mode == ResizeMode::Auto) return 0;
@@ -101,7 +102,9 @@ namespace winrt::SRUpscale::implementation
         {
             auto const known = m_sizeById.find(m_current);
             if (known == m_sizeById.end() || known->second.w == 0 || (!MeasureOf(m_current) && KeepOf(m_current) <= 0)) return 0;
-            return PlanFor(m_current, known->second, o).sized.Active() ? 4 : o.scale;
+            bool const active = PlanFor(m_current, known->second, o).sized.Active();
+            if (sized) *sized = active;
+            return active ? 4 : o.scale;
         }
         return Twice(m_current) ? 4 : o.scale;
     }

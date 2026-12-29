@@ -133,7 +133,11 @@ namespace srup_app
         // Whether a window with small faces is laid back. One with people of a crowd also as haze: beside those of the next window that stay garbled, a face that
         // is soft looks right, and so does a blurred crowd. Not where the upscale is soft itself: there it stays.
         bool LiesOn(bool crowd) const { return !haze || (crowd && !upscaleSoft && !picture.px.empty()); }
-        size_t Bytes() const { return picture.px.size() * sizeof(float); }
+        // Of a window with small faces that was drawn from the finished upscale, for a 2x result: the drawing and what it was made of, at 4x of the photo. How soft
+        // each head is to be is measured there, and not before the second search has found the last of them (FitFaces in FaceFinish.h).
+        std::vector<uint16_t> fine;
+        std::vector<uint8_t> source;
+        size_t Bytes() const { return picture.px.size() * sizeof(float) + fine.size() * sizeof(uint16_t) + source.size(); }
     };
     using RedrawnCutPtr = std::shared_ptr<RedrawnCut const>;
 
@@ -159,6 +163,7 @@ namespace srup_app
         RedrawnCutPtr Find(RedrawKey const& key); // and it is the newest from then on; nullptr: not there
         void Keep(RedrawKey key, RedrawnCutPtr cut);
         void Trim(uint64_t most); // the oldest go first
+        bool Empty() const;
         uint64_t Bytes() const;
         uint64_t Idle() const; // of those that nobody uses
 
@@ -206,6 +211,7 @@ namespace srup_app
         std::vector<HeadBox> heads;    // ... and the heads, instead of the mask: only these are laid back, ...
         std::vector<RedrawMask> above; // ... less what strokes of the Restore brush have there
         bool crowd = false;            // some of the heads are of a crowd (OfCrowd in SmallFaces.h)
+        bool upscaled = false;         // of a window with faces: SmallFaces::upscaled
         bool covered = false;          // all heads lie in soft parts and were taken out: nothing is laid back, and nothing needs to be drawn
         bool Found() const { return covered || !heads.empty(); }
     };

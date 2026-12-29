@@ -830,6 +830,12 @@ namespace srup_app
         }
     }
 
+    bool RedrawStore::Empty() const
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        return m_kept.empty();
+    }
+
     uint64_t RedrawStore::Idle() const
     {
         std::lock_guard<std::mutex> guard(m_lock);

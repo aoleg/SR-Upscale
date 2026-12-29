@@ -19,6 +19,7 @@ namespace srup_app
     struct HeadBox // with the hair; it may reach past the edge of the photo
     {
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        bool crowd = false; // of a RedrawPlace: this is a CrowdBox
         double Width() const { return x1 - x0; }
         double Height() const { return y1 - y0; }
     };
