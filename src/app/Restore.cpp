@@ -465,7 +465,7 @@ namespace srup_app
         return r.automatic || o.resize.mode != ResizeMode::None || o.resizeBack || o.fidelity > 0 || sharpened || o.colorFix != ColorFix::None ||
                (o.skinTones != SkinTones::Off && (o.skinTones != SkinTones::Auto || r.skinCorrected)) ||
                (o.colorRestore != ColorRestoreMode::Never && r.colorWeight != 0) || (o.tone && (o.toneHighlights > 0 || o.toneShadows > 0)) ||
-               r.touch.unread || !r.touch.touch.Empty() || (r.smallFaces && !r.smallFaces->heads.empty());
+               r.touch.unread || !r.touch.touch.Empty() || (r.smallFaces && (!r.smallFaces->heads.empty() || !r.smallFaces->soft.heads.empty()));
     }
 
     std::string Sha256OfFile(std::wstring const& path)

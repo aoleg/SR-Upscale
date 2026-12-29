@@ -74,7 +74,7 @@ namespace winrt::SRUpscale::implementation
                 if (ok && item && item->path == path) self->m_trueSizes[id] = measure;
                 self->m_measuring = 0;
                 if (!ok) self->m_unmeasured = id;
-                if (id == self->m_current && !self->m_closing) self->UpdateSizesText();
+                if (id == self->m_current && !self->m_closing) self->UpdateSizesText(), self->UpdateSmallFacesUi();
             });
         }(get_weak(), DispatcherQueue(), id, item->path, work == m_work.end() ? nullptr : work->second.source);
     }
@@ -121,7 +121,7 @@ namespace winrt::SRUpscale::implementation
             item->tileCount = PlannedTiles(id, known->second);
             if (m_running) UpdateRunProgress();
         }
-        if (id == m_current) UpdateSizesText();
+        if (id == m_current) UpdateSizesText(), UpdateSmallFacesUi();
     }
 
     void MainWindow::RenewTrueSize()

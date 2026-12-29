@@ -1248,9 +1248,12 @@ namespace winrt::SRUpscale::implementation
     static bool SameWish(RedrawLayer const* a, RedrawLayer const* b)
     {
         if (!a || !b) return a == b;
-        auto const rest = [](std::wstring const& wish) { // without the faces at its end, which are searched for anew after each stroke
-            size_t const from = std::min(wish.find(L'|'), wish.size());
-            return std::wstring_view(wish).substr(from, std::min(wish.rfind(L'|'), wish.size()) - from);
+        auto const rest = [](std::wstring const& wish) { // without the job, and without the faces, which are searched for anew after each stroke
+            auto const next = [&wish](size_t from) { return std::min(wish.find(L'|', from), wish.size() - 1) + 1; };
+            size_t const strokes = next(0);
+            size_t faces = next(strokes);
+            if (std::wstring_view(wish).substr(faces).starts_with(L"as it was|")) faces = next(faces);
+            return wish.substr(strokes, faces - strokes) + L"|" + wish.substr(std::min(wish.find(L'|', faces), wish.size()));
         };
         auto const &f = a->For().faces, &g = b->For().faces;
         return rest(a->For().wish) == rest(b->For().wish) &&

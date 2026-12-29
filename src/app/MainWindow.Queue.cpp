@@ -751,7 +751,7 @@ namespace winrt::SRUpscale::implementation
                 auto self = weak.get();
                 if (!self) return;
                 self->m_sizeById[id] = size;
-                if (self->m_current == id) self->UpdateSizesText();
+                if (self->m_current == id) self->UpdateSizesText(), self->UpdateSmallFacesUi();
             });
         }(std::move(path), id, weak, dispatcher);
     }
