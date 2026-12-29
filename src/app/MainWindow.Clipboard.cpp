@@ -76,6 +76,7 @@ namespace winrt::SRUpscale::implementation
             if (EngineImage const& source = it->second.source; source && InEffect(m_current).resizeBack)
                 back = OriginalSize({uint32_t(Ctx().engine.srup_image_width(source.get())), uint32_t(Ctx().engine.srup_image_height(source.get()))},
                                     it->second.options.resize);
+            back = SavedSize(it->second, back);
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
             co_await resume_background();

@@ -27,6 +27,7 @@ namespace winrt::SRUpscale::implementation
         void PickedColor(std::optional<srup_app::Rgb8> color);
         void StepBrush(int32_t by, bool feather); // the keys [ and ], for the chosen tool
         // A number that is being typed counts from now on (a stroke begins, and its box still has the focus). false: none was.
+        static bool TakeTyped(Microsoft::UI::Xaml::Controls::NumberBox const& box); // any number box
         bool TakeTypedValue();
         // A right-click that came as a message of the window, in its coordinates. false: nothing here answers it.
         bool RightClickAt(Windows::Foundation::Point at);

@@ -20,7 +20,7 @@ namespace srup_app
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
     // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
-    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6 };
+    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6, TrueSize = 7 };
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
     enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
@@ -55,6 +55,7 @@ namespace srup_app
         int32_t height = 1024;
         FitMode fit = FitMode::Proportional;
         ResizeCondition condition = ResizeCondition::OnlyIfLarger;
+        double keep = 0; // True size: percent of the side length, set by hand; 0: as measured. Each photo's own (MainWindow::m_trueKeep), never saved
         bool operator==(ResizeSettings const&) const = default;
     };
 

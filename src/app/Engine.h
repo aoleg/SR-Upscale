@@ -80,7 +80,8 @@ namespace srup_app
                                                  std::shared_ptr<EngineJob> first = nullptr, std::shared_ptr<TileChooser const> chooser = nullptr,
                                                  bool keepTiling = false);
         // The second pass until there is a first result to make it of: its grid, and no tile. `like`: with the tiling of this one.
-        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr);
+        // `scale`: the second pass's; 4 for 16x.
+        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr, int32_t scale = 4);
         ~EngineJob();
         EngineJob(EngineJob const&) = delete;
         EngineJob& operator=(EngineJob const&) = delete;

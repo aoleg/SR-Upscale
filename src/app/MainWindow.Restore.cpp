@@ -31,6 +31,9 @@ namespace winrt::SRUpscale::implementation
             int32_t const scale = r.options.twice ? 4 : std::max(1, r.options.scale), by = r.options.twice ? 16 : scale;
             srup_grid g{};
             g.size = sizeof(g);
+            if (r.trueInput.w > 0)
+                return Ctx().engine.srup_grid_compute_ex &&
+                       Ctx().engine.srup_grid_compute_ex(int32_t(r.trueInput.w), int32_t(r.trueInput.h), 4, kMinOverlap, SRUP_TILING_AREA, &g) == SRUP_OK && g.tile_count == 1;
             return Ctx().engine.srup_grid_compute_ex &&
                    Ctx().engine.srup_grid_compute_ex(r.outputWidth / by, r.outputHeight / by, scale, kMinOverlap, SRUP_TILING_AREA, &g) == SRUP_OK && g.tile_count == 1;
         }
@@ -105,7 +108,7 @@ namespace winrt::SRUpscale::implementation
             StopColoring();
             m_work.clear();
             ForgetTouches();
-            m_sizeById.clear();
+            ForgetSizes();
             m_current = 0;
         }
         auto added = m_queue.Add(std::move(plan), !replacing);
@@ -202,7 +205,8 @@ namespace winrt::SRUpscale::implementation
         auto& s = Ctx().settings;
         SettleSteps(); // a change made just before is a step of its own
         m_restoreUndo = CurrentStep();
-        SettingsStep const own = OwnStep();
+        m_restoreUndoOf = m_current;
+        SettingsStep const own = OwnStep(m_current);
         m_restoreTouch.reset();
         if (!r.automatic) // (else they are the mode's)
         {
@@ -285,9 +289,11 @@ namespace winrt::SRUpscale::implementation
 
         SettleSteps(); // a change made just before is a step of its own
         m_restoreUndo = undoTo ? *undoTo : CurrentStep();
+        m_restoreUndoOf = m_current;
         int64_t const seed = s.options.seed;
         UpscaleOptions const before = s.options;
         s.options = r.options;
+        SetKeep(id, std::exchange(s.options.resize.keep, 0.0));
         // A result of Auto (training buckets): the mode and its settings; the ordinary Scale, Creativity, Sharpen
         // and Resize back (not used in the mode) stay as they were, for when the mode is left.
         if (r.automatic)
@@ -336,6 +342,8 @@ namespace winrt::SRUpscale::implementation
         if (r.hasOverlap) s.overlap = SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05);
         bool const uneven = UnevenTiles(r, OneTile(r));
         if (uneven) tilingNote += Str(L"MsgTilesUneven");
+        bool const otherChain = OtherTrueSize(r);
+        if (otherChain) tilingNote += Str(L"MsgTrueSizeOther");
 
         // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
         VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;
@@ -412,7 +420,7 @@ namespace winrt::SRUpscale::implementation
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now, or
         // when its tiles were joined as they came: those made now would not go with the file's.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven ? JobKey(id) : std::wstring();
+            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven && !otherChain ? JobKey(id) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -455,7 +463,13 @@ namespace winrt::SRUpscale::implementation
     {
         if (!m_restoreUndo || m_running) return;
         UndoRestoredTouch(); // first: a step with the settings before it as they are now
-        ApplyStep(*std::exchange(m_restoreUndo, std::nullopt));
+        SettingsStep step = *std::exchange(m_restoreUndo, std::nullopt);
+        if (m_restoreUndoOf != m_current) // Keep is the one setting that is a photo's own
+        {
+            if (Ctx().settings.advanced && m_queue.Find(m_restoreUndoOf)) SetKeep(m_restoreUndoOf, step.options.resize.keep);
+            step.options.resize.keep = KeepOf(m_current);
+        }
+        ApplyStep(step);
         MessageBar().IsOpen(false);
     }
 
@@ -482,7 +496,7 @@ namespace winrt::SRUpscale::implementation
         StopColoringOf(id);
         m_work.erase(id);
         ForgetTouch(id);
-        m_sizeById.erase(id);
+        ForgetSize(id);
         if (id == m_previewItem) StopPreview();
         // The row keeps its id but not its picture: the viewer decodes the new source instead of keeping the original.
         if (id == m_imageId)

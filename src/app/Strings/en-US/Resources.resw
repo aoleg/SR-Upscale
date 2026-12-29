@@ -456,6 +456,7 @@
   <data name="MsgTilingFitted896" xml:space="preserve"><value> Tiles set to Fitted, 0.4.0 and earlier (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgTilingGrid1024" xml:space="preserve"><value> Tiles set to 1024 grid (Settings &gt; Advanced) to match it.</value></data>
   <data name="MsgRecolorStrength" xml:space="preserve"><value> Recolor strength set to {0} (Settings &gt; Advanced) to match it.</value></data>
+  <data name="MsgTrueSizeOther" xml:space="preserve"><value> It is made again: True size went another way for this result.</value></data>
   <data name="MsgTilesUneven" xml:space="preserve"><value> It is made again: tiles now get the photo's brightness, so no edges show between them.</value></data>
   <data name="MsgSmallFacesOff" xml:space="preserve"><value> Small face fix is now off to match it.</value></data>
   <data name="MsgTreeCopyAllDone" xml:space="preserve"><value>Already done: {0}. Nothing is left to upscale. Delete a result to upscale it again.</value></data>
@@ -604,6 +605,24 @@
   <data name="ResizeStateNone" xml:space="preserve"><value>None</value></data>
   <data name="ResizeStateShortest" xml:space="preserve"><value>Shortest {0}</value></data>
   <data name="ResizeStateWidth" xml:space="preserve"><value>Width {0}</value></data>
+  <data name="ResizeTrueSize.Content" xml:space="preserve"><value>True size</value></data>
+  <data name="ResizeTrueSize.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>For soft scans: shrinks the photo to the detail it really has, then upscales it. Faces and textures come out clearer. Scratches stay, and very small writing may change.</value></data>
+  <data name="ResizeStateTrueSize" xml:space="preserve"><value>True size</value></data>
+  <data name="TrueSizeKeepBox.Header" xml:space="preserve"><value>Keep (%)</value></data>
+  <data name="TrueSizeKeepBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Keep, percent of the width and height</value></data>
+  <data name="TrueSizeKeepBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How much of the width and height the photo is shrunk to. It is measured for each photo; correct it when captions, borders or a sharpened scan mislead the measure. Empty it to have it measured again.</value></data>
+  <data name="TrueSizeActive" xml:space="preserve"><value>This scan holds about {0} of its {1} pixels. It is shrunk first, then upscaled to {2}.</value></data>
+  <data name="TrueSizeByHand" xml:space="preserve"><value>{0}, shrunk to {1}, upscaled to {2}</value></data>
+  <data name="TrueSizeSharp" xml:space="preserve"><value>This photo is sharp. Nothing is shrunk. It is upscaled to {0}.</value></data>
+  <data name="TrueSizeWhole" xml:space="preserve"><value>Nothing is shrunk. The photo is upscaled to {0}.</value></data>
+  <data name="TrueSizeUnknown" xml:space="preserve"><value>There are too few clear edges to measure this photo. Nothing is shrunk. It is upscaled to {0}.</value></data>
+  <data name="TrueSizeMeasuring" xml:space="preserve"><value>The photo is being measured.</value></data>
+  <data name="TrueSizeFailed" xml:space="preserve"><value>This photo could not be measured.</value></data>
+  <data name="TrueSizeOff16x" xml:space="preserve"><value>True size does nothing at 16x.</value></data>
+  <data name="TrueSizeOffVideo" xml:space="preserve"><value>True size is for photos, not for videos.</value></data>
+  <data name="TrueSizeOffFlash" xml:space="preserve"><value>True size needs the 4B model. It does nothing with this one.</value></data>
+  <data name="TrueSizeOffRedraws" xml:space="preserve"><value>True size does nothing with {0}: this signal draws blurry photos anew by itself.</value></data>
+  <data name="ErrorTrueSizeMemory" xml:space="preserve"><value>True size needs about {0} of memory for this picture, {1} available</value></data>
   <data name="ResizeWidth.Content" xml:space="preserve"><value>Width</value></data>
   <data name="ResizeWidthAndHeight.Content" xml:space="preserve"><value>Width and height</value></data>
   <data name="ResizeWidthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Target width in pixels</value></data>

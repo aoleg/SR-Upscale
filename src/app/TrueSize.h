@@ -5,7 +5,10 @@
 
 #include "Sizes.h"
 
+#include "srup.h"
+
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace srup_app
@@ -51,6 +54,7 @@ namespace srup_app
     {
         TrueSizeWhy why = TrueSizeWhy::Unknown;
         double share = 1;        // that is kept, after the rule has had its say
+        double asked = 1;        // that was measured, or set by hand
         bool raised = false;     // it is more than was measured or asked for: two passes at 4x would not reach the size
         PixelSize input;         // the photo reduced
         int32_t second = 0;      // the scale of the second pass, 2 or 4; 0: there is none. (The first is always 4x.)
@@ -62,4 +66,15 @@ namespace srup_app
     };
     // For a result `scale` (1, 2, 4) times the photo's size. `share`: set by hand, else 0 for the measured one.
     TrueSizePlan PlanTrueSize(PixelSize photo, int32_t scale, TrueSizeMeasure const& measure, double share = 0, TrueSizeTuning const& tuning = {});
+
+    // What a result's record says of it, "true_size": {...}, so that it can be made again: how much was kept, who said so, and the chain. The rest of
+    // the record tells of the last pass.
+    struct TrueSizeFirst
+    {
+        float timestep = 0; // 0: of `creativity`
+        int32_t creativity = 0;
+        srup_tiling tiling = SRUP_TILING_AREA;
+        std::string adapter;
+    };
+    std::string TrueSizeJson(TrueSizePlan const& plan, TrueSizeMeasure const& measure, int32_t scale, bool byHand, TrueSizeFirst const& first, float secondTimestep);
 }

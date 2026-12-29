@@ -1,5 +1,6 @@
 #include "Restore.h"
 #include "SmallFaces.h"
+#include "TrueSize.h"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -292,6 +293,22 @@ namespace srup_app
         r.evenTones = root.Path({"upscale", "even_tones"}) != nullptr;
         if (JsonValue const* first = root.Path({"options", "first_pass", "tiling"}); first && first->type == JsonValue::Type::String)
             r.tilingName = StringOr(first);
+        // True size: the same, and the scale is the one that was asked for. (What was measured is measured again, and comes out the same.)
+        if (JsonValue const* sized = root.Path({"options", "true_size"}); sized && sized->type == JsonValue::Type::Object && sized->Find("scale"))
+        {
+            o.scale = int32_t(IntIn(NumberOr(sized->Find("scale"), o.scale), INT32_MIN, INT32_MAX));
+            o.creativity = int32_t(IntIn(NumberOr(sized->Path({"first", "creativity"}), UpscaleOptions{}.creativity), INT32_MIN, INT32_MAX));
+            if (std::string const tiling = StringOr(sized->Path({"first", "tiling"})); !tiling.empty()) r.tilingName = tiling;
+            o.resize.mode = ResizeMode::TrueSize;
+            if (JsonValue const* by = sized->Find("by_hand"); by && by->type == JsonValue::Type::Bool && by->boolean) o.resize.keep = NumberOr(sized->Find(sized->Find("asked") ? "asked" : "keep"), 0) * 100;
+            r.trueSecond = int32_t(IntIn(NumberOr(sized->Path({"second", "scale"}), 0), 0, 4));
+            r.trueShare = NumberOr(sized->Find("keep"), 0);
+            r.trueFirstTimestep = NumberOr(sized->Path({"first", "t"}), 0);
+            r.trueBlur = NumberOr(sized->Path({"second", "blur"}), 0);
+            r.trueTimestep = NumberOr(sized->Path({"second", "t"}), 0);
+            if (JsonValue const* in = sized->Find("input"); in && in->type == JsonValue::Type::Array && in->items.size() == 2)
+                r.trueInput = {uint32_t(IntIn(NumberOr(&in->items[0], 0), 0, 1 << 20)), uint32_t(IntIn(NumberOr(&in->items[1], 0), 0, 1 << 20))};
+        }
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         r.touch = ReadTouchRecord(root.Find("options"));
         if (auto faces = ReadSmallFaces(root.Find("options"))) r.smallFaces = std::make_shared<SmallFaces const>(std::move(*faces));
@@ -356,7 +373,12 @@ namespace srup_app
                 o.keepTint = 0.0;
             }
         }
-        if (JsonValue const* rs = root.Path({"options", "resize"}))
+        if (JsonValue const* rs = root.Path({"options", "resize"}); rs && StringOr(rs->Find("mode")) == "true_size")
+        {
+            o.resize.mode = ResizeMode::TrueSize;
+            if (o.resize.keep <= 0) o.resize.keep = NumberOr(rs->Find("keep"), 0); // only when set by hand
+        }
+        else if (rs)
         {
             std::string const mode = StringOr(rs->Find("mode"), "none");
             o.resize.mode = mode == "width"              ? ResizeMode::Width
@@ -423,8 +445,17 @@ namespace srup_app
 
     bool UnevenTiles(RecordSettings const& r, bool oneTile)
     {
-        // (of 16x the second pass has many, whatever the first one had)
-        return !r.evenTones && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
+        // (Of 16x the second pass has many, whatever the first one had. True size is younger than the photo's brightness: without the entry there was one tile.)
+        return !r.evenTones && r.trueInput.w == 0 && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
+    }
+
+    bool OtherTrueSize(RecordSettings const& r)
+    {
+        if (r.trueInput.w == 0 || !(r.trueShare > 0)) return false;
+        // The chain goes by the share and the scale alone. One that was measured must also be one that is reduced at all.
+        TrueSizePlan const now = PlanTrueSize({1000, 1000}, r.options.scale, {}, r.trueShare);
+        bool const kept = r.options.resize.keep <= 0 && r.trueShare >= TrueSizeTuning{}.limit;
+        return kept || r.trueFirstTimestep > 0 || now.second != r.trueSecond || std::abs(now.blur - r.trueBlur) > 1e-3 || std::abs(now.timestep - r.trueTimestep) > 1e-3 || std::abs(now.share - r.trueShare) > 1e-4;
     }
 
     bool NeedsAdvanced(RecordSettings const& r)

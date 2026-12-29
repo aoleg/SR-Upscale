@@ -1604,17 +1604,7 @@ std::string true_size_json(const TrueSizeRun& t, const srup_job* first, const sr
     srup_job_settings a{}, b{};
     a.size = b.size = sizeof a;
     api_check(srup_job_get_settings(first, &a), "settings"), api_check(srup_job_get_settings(last, &b), "settings");
-    char buf[512];
-    std::snprintf(buf, sizeof buf, "\"true_size\": {\"scale\": %d, \"keep\": %.5g, \"by_hand\": %s, \"measured\": %.5g, \"edges\": %d, \"input\": [%u, %u]", t.scale,
-                  t.plan.share, t.by_hand > 0 ? "true" : "false", t.measure.share, t.measure.edges, t.plan.input.w, t.plan.input.h);
-    std::string j = buf;
-    // The first pass: the record itself tells of the last one.
-    j += ", \"first\": {\"scale\": 4, " + (a.timestep > 0 ? "\"t\": " + short_number(a.timestep) : "\"creativity\": " + std::to_string(a.creativity)) + ", \"tiling\": \"" +
-         (a.tiling == SRUP_TILING_AREA ? "area" : a.tiling == SRUP_TILING_FITTED ? "fitted" : a.tiling == SRUP_TILING_GRID1024 ? "grid1024" : "whole") + "\"" +
-         (a.upscale_adapter[0] ? ", \"adapter\": \"" + json_escape(a.upscale_adapter) + "\"" : std::string()) + "}";
-    if (t.plan.second) std::snprintf(buf, sizeof buf, ", \"second\": {\"scale\": %d, \"blur\": %.4g, \"t\": %.6g}", t.plan.second, t.plan.blur, b.timestep), j += buf;
-    std::snprintf(buf, sizeof buf, ", \"result\": [%u, %u]}", t.plan.result.w, t.plan.result.h);
-    return j + buf;
+    return srup_app::TrueSizeJson(t.plan, t.measure, t.scale, t.by_hand > 0, {a.timestep, a.creativity, a.tiling, a.upscale_adapter}, b.timestep);
 }
 
 // The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,

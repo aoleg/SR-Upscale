@@ -339,7 +339,7 @@ namespace winrt::SRUpscale::implementation
             return PlaceOf(api, SourceOf(api, w.source, w.input, w.options, w.measures, w.alpha));
         }
         PixelSize const photo = SizeOf(*m_image);
-        InputPlan const plan = PlanInput(photo, StillOptions(m_current));
+        InputPlan const plan = PlanFor(m_current, photo, StillOptions(m_current));
         if (plan.input.w && plan.input.h) return {plan.region, photo, plan.input};
         return {AllOf(*m_image), photo, photo}; // too small for Auto: it is only looked at
     }

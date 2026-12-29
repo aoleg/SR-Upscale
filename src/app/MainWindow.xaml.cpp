@@ -970,7 +970,7 @@ namespace winrt::SRUpscale::implementation
         auto const& r = Ctx().settings.options.resize;
         auto const& b = Ctx().settings.options.buckets;
         bool const automatic = r.mode == ResizeMode::Auto;
-        bool none = r.mode == ResizeMode::None || automatic; // Auto: the width, height, fit and condition do not apply
+        bool none = r.mode == ResizeMode::None || automatic || r.mode == ResizeMode::TrueSize; // Auto: the width, height, fit and condition do not apply
         bool side = r.mode == ResizeMode::LongestSide || r.mode == ResizeMode::ShortestSide;
         // Fields that do not apply are hidden (UI design 3.3).
         ResizeWidthBox().Visibility(r.mode == ResizeMode::Width || r.mode == ResizeMode::WidthAndHeight || side ? Visibility::Visible : Visibility::Collapsed);
@@ -978,6 +978,7 @@ namespace winrt::SRUpscale::implementation
         ResizeHeightBox().Visibility(r.mode == ResizeMode::Height || r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
         ResizeFitCombo().Visibility(r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
         ResizeBackSwitch().IsEnabled(!automatic); // Auto: the result is exactly its bucket
+        TrueSizeKeepBox().Visibility(r.mode == ResizeMode::TrueSize ? Visibility::Visible : Visibility::Collapsed);
         ResizeConditionCombo().Visibility(none ? Visibility::Collapsed : Visibility::Visible);
 
         std::wstring state;
@@ -991,6 +992,7 @@ namespace winrt::SRUpscale::implementation
         case ResizeMode::ShortestSide: state = StrF(L"ResizeStateShortest", {std::to_wstring(r.width)}); break;
         case ResizeMode::Auto: state = StrF(L"ResizeStateAuto", {std::to_wstring(b.resolution)}); break;
         }
+        if (r.mode == ResizeMode::TrueSize) state = Str(L"ResizeStateTrueSize");
         ResizeStateText().Text(state);
         ResizeAutoSummary().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
         if (automatic)

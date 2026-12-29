@@ -143,7 +143,8 @@ namespace srup_app
             if (id->size() > 63 || id->find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos)
                 id->clear();
         auto& r = options.resize;
-        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 6) r.mode = ResizeMode::None;
+        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 7) r.mode = ResizeMode::None;
+        r.keep = r.keep > 0 ? std::clamp(r.keep, 1.0, 100.0) : 0.0;
         auto& bk = options.buckets;
         auto isTier = [](int32_t t) { return t == 2048 || t == 1536 || t == 1280 || t == 1024 || t == 768 || t == 512; };
         if (bk.trainer != Trainer::AiToolkit && bk.trainer != Trainer::Musubi) bk.trainer = Trainer::AiToolkit;
@@ -258,6 +259,7 @@ namespace srup_app
             case ResizeMode::LongestSide: return "longest_side";
             case ResizeMode::ShortestSide: return "shortest_side";
             case ResizeMode::Auto: return "auto";
+            case ResizeMode::TrueSize: return "true_size";
             default: return "none";
             }
         }
@@ -281,7 +283,7 @@ namespace srup_app
         const char* kColorFix[] = {"none", "wavelet", "adain"};
         const char* kColorRestore[] = {"never", "auto", "always"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
-        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto"};
+        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto", "true_size"};
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};

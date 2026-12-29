@@ -330,7 +330,7 @@ namespace winrt::SRUpscale::implementation
         srup_tiling const tiling = Ctx().settings.tiling == Tiling::Grid1024 ? SRUP_TILING_GRID1024 : SRUP_TILING_FITTED;
         int32_t steps = 0;
         if (grid && Ctx().engine.srup_adapter_step_count(&adapter->info, grid->output_width, grid->output_height, tiling, &steps) == SRUP_OK) return pass + steps;
-        int32_t const tiles = Twice(id) ? item->tileCount / 17 : item->tileCount; // of 16x the first pass's, a sixteenth of the second's
+        int32_t const second = SecondScale(id), tiles = item->tileCount / (1 + second * second); // of two passes the first one's: of 16x a sixteenth of the second's
         return pass + (item->tileCount > 0 ? tiles + 1 : 0); // about as many tiles as the upscale has
     }
 
@@ -871,7 +871,7 @@ namespace winrt::SRUpscale::implementation
                 if (otherInput && !w.first && id == m_current) StepAfter(*w.job, *w.job, *job, taken.before);
                 (w.first ? w.first : w.job) = job;
                 if (EngineError none; w.first && (w.job->IsPlanned() || otherInput)) // its tiles go by the first pass's, and it is made of that one's result
-                    if (auto const planned = EngineJob::Planned(job, none, w.before.get()))
+                    if (auto const planned = EngineJob::Planned(job, none, w.before.get(), w.pass.scale))
                     {
                         if (w.before && id == m_current) StepAfter(*w.job, *w.before, *planned, {}); // what is on screen waits for the second one
                         w.job = planned;

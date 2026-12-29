@@ -22,9 +22,9 @@ namespace winrt::SRUpscale::implementation
         return item && (item->state == ItemState::Running || item->state == ItemState::Saving) ? !now : now;
     }
 
-    UpscaleOptions MainWindow::InEffect(uint64_t id) const { return Simple(id) ? SimpleOptions(Ctx().settings.options) : Ctx().settings.options; }
+    UpscaleOptions MainWindow::InEffect(uint64_t id) const { return WithTrueSize(id, Simple(id) ? SimpleOptions(Ctx().settings.options) : Ctx().settings.options); }
 
-    UpscaleOptions MainWindow::InEffect() const { return Ctx().settings.advanced ? Ctx().settings.options : SimpleOptions(Ctx().settings.options); }
+    UpscaleOptions MainWindow::InEffect() const { return WithTrueSize(0, Ctx().settings.advanced ? Ctx().settings.options : SimpleOptions(Ctx().settings.options)); }
 
     // The button, and the rows it hides. The Touch-up button has its own look (TouchBlock::Simple).
     void MainWindow::ShowAdvanced()
@@ -93,12 +93,12 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::SettleHidden()
     {
-        if (!Ctx().settings.advanced) m_steps.Settle(OwnStep());
+        if (!Ctx().settings.advanced) m_steps.Settle(OwnStep(m_steps.Photo())); // another photo can be shown since
     }
 
     void MainWindow::RenewSteps()
     {
         Steps().Renew(CurrentStep());
-        if (!Ctx().settings.advanced) m_steps.Renew(OwnStep());
+        if (!Ctx().settings.advanced) m_steps.Renew(OwnStep(m_steps.Photo()));
     }
 }

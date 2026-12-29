@@ -167,15 +167,15 @@ namespace srup_app
         return job;
     }
 
-    std::shared_ptr<EngineJob> EngineJob::Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like)
+    std::shared_ptr<EngineJob> EngineJob::Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like, int32_t scale)
     {
         std::shared_ptr<EngineJob> job(new EngineJob(first->m_api));
         srup_grid const& g = first->m_grid;
         job->m_first = first;
         job->m_chooser = first->m_chooser;
-        srup_tiling const tiling = like ? like->m_grid.tiling : job->m_chooser ? job->m_chooser->Choose(g.output_width, g.output_height, 4) : g.tiling;
+        srup_tiling const tiling = like ? like->m_grid.tiling : job->m_chooser ? job->m_chooser->Choose(g.output_width, g.output_height, scale) : g.tiling;
         job->m_grid.size = sizeof(srup_grid);
-        error = CaptureError(first->m_api, first->m_api.srup_grid_compute_ex(g.output_width, g.output_height, 4, g.overlap, tiling, &job->m_grid));
+        error = CaptureError(first->m_api, first->m_api.srup_grid_compute_ex(g.output_width, g.output_height, scale, g.overlap, tiling, &job->m_grid));
         return error.Ok() ? job : nullptr;
     }
 

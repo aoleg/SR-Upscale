@@ -60,21 +60,21 @@ namespace srup_app
             return Finished(std::move(view));
         }
 
-        float SecondTimestep(EngineApi const& api, std::wstring const& transformer)
+        float BakedOrNone(EngineApi const& api, std::wstring const& transformer, float wanted)
         {
             int32_t count = 0;
             api.srup_get_timesteps(transformer.c_str(), SRUP_TIMESTEPS_BAKED, nullptr, 0, &count);
             std::vector<float> baked(size_t(std::max(0, count)));
             if (baked.empty() || api.srup_get_timesteps(transformer.c_str(), SRUP_TIMESTEPS_BAKED, baked.data(), count, &count) != SRUP_OK) return 0;
             for (float t : baked)
-                if (std::abs(t - kSecondTimestep) < 1e-5f) return t;
+                if (std::abs(t - wanted) < 1e-5f) return t;
             return 0;
         }
     }
 
     std::shared_ptr<EngineJob> MakeSecondPass(std::shared_ptr<EngineJob> const& first, std::wstring const& transformer,
                                               std::shared_ptr<ImagePyramid>* view, EngineError& error, EngineJob const* like,
-                                              std::shared_ptr<RedrawLayer const> redrawn)
+                                              std::shared_ptr<RedrawLayer const> redrawn, SecondPass const& pass)
     {
         EngineApi const& api = first->Api();
         try
@@ -83,10 +83,10 @@ namespace srup_app
             api.srup_job_settings_init(&js);
             error = CaptureError(api, api.srup_job_get_settings(first->Get(), &js));
             if (!error.Ok()) return {};
-            js.scale = 4;
+            js.scale = pass.scale;
             js.creativity = 0;
             js.upscale_adapter[0] = 0; // a painted photo has its colours by now
-            js.timestep = SecondTimestep(api, transformer);
+            js.timestep = BakedOrNone(api, transformer, pass.timestep);
             if (like) js.tiling = like->Grid().tiling;
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             std::vector<uint8_t> rgb;
@@ -97,8 +97,10 @@ namespace srup_app
             {
                 rgb.resize(size_t(w) * h * 3);
                 std::shared_ptr<ImagePyramid> shown = view ? EmptyView(w, h) : nullptr;
-                error = ComposeFloat(*first, none, BlurReach(kBetweenBlur), [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
-                    BlurRows(image, top, h, y0, y1, kBetweenBlur, rgb);
+                error = ComposeFloat(*first, none, pass.blur > 0 ? BlurReach(pass.blur) : 0, [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
+                    if (pass.blur > 0) BlurRows(image, top, h, y0, y1, pass.blur, rgb);
+                    else
+                        for (int32_t y = y0; y < y1; ++y) std::transform(image.Row(y - top), image.Row(y - top) + size_t(w) * 3, rgb.begin() + size_t(y) * w * 3, [](float v) { return ToByte(v); });
                     for (int32_t y = y0; shown && y < y1; ++y)
                         ViewRow(shown->levels[0].Row(uint32_t(y)), w, [s = image.Row(y - top)](size_t i) { return ToByte(s[i]); });
                 });
@@ -110,7 +112,7 @@ namespace srup_app
                 error = ComposeResult(*first, none, rgb);
                 if (!error.Ok()) return {};
                 if (view) *view = ViewOf(rgb, w, h);
-                rgb = BlurRgb8(rgb, w, h, kBetweenBlur);
+                if (pass.blur > 0) rgb = BlurRgb8(rgb, w, h, pass.blur);
             }
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
             std::vector<uint8_t>().swap(rgb);

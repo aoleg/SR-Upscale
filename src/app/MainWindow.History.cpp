@@ -19,17 +19,19 @@ namespace winrt::SRUpscale::implementation
 
     SettingsStep MainWindow::CurrentStep() const
     {
-        SettingsStep now = OwnStep();
+        SettingsStep now = OwnStep(m_current);
         if (Ctx().settings.advanced) return now;
         UpscaleOptions const own = std::exchange(now.options, {});
         TakeSimpleOptions(now.options, own);
         return now;
     }
 
-    SettingsStep MainWindow::OwnStep() const
+    SettingsStep MainWindow::OwnStep(uint64_t photo) const
     {
         auto const& s = Ctx().settings;
-        return {s.options, s.overlap, s.tiling, s.model, s.vaePrecision, s.fastVae, s.flashAttention, s.int8Attention, s.int8Fused};
+        SettingsStep now{s.options, s.overlap, s.tiling, s.model, s.vaePrecision, s.fastVae, s.flashAttention, s.int8Attention, s.int8Fused};
+        now.options.resize.keep = KeepOf(photo);
+        return now;
     }
 
     bool MainWindow::StepsHere()
@@ -125,7 +127,11 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::ApplyStep(SettingsStep const step)
     {
         auto& s = Ctx().settings;
-        if (s.advanced) s.options = step.options;
+        if (s.advanced)
+        {
+            s.options = step.options;
+            SetKeep(m_current, std::exchange(s.options.resize.keep, 0.0));
+        }
         else TakeSimpleOptions(s.options, step.options);
         if (!s.showFidelity) s.options.fidelity = 0; // hidden since
         s.overlap = step.overlap;
@@ -253,6 +259,7 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::TakeMoving()
     {
         if (m_touchHost) TakeTypedValue();
+        TakeTypedKeep();
         SettleMoving();
     }
 

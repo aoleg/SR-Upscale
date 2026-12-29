@@ -200,7 +200,7 @@ namespace winrt::SRUpscale::implementation
     {
         ItemWork& w = m_work[id];
         EngineError none;
-        auto const planned = EngineJob::Planned(w.first, none, w.job.get());
+        auto const planned = EngineJob::Planned(w.first, none, w.job.get(), w.pass.scale);
         if (!planned) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);

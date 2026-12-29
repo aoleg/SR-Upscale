@@ -191,6 +191,7 @@ namespace winrt::SRUpscale::implementation
 
         if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
         CheckScaleForModel();
+        if (Ctx().settings.options.resize.mode == ResizeMode::TrueSize) UpdateSizesText(); // not with every model
         UpdateColorUi(); // a colour adapter runs on the 4B model only
         UpdateModelUi();
         // Video rows name their job's model as the list does, and estimate with the chosen one.
@@ -254,6 +255,7 @@ namespace winrt::SRUpscale::implementation
             CancelRedraws(false);
         }
         UpdateColorUi(); // a colour adapter runs on the 4B model only
+        RenewTrueSize();
         SwitchVersion(m_current); // what the model chosen now had made of the picture is there again
         // Switching is an unload and a load (UI design 10.1).
         if (!m_ejected && LoadsByItself()) LoadSelectedModel();

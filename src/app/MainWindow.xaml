@@ -486,6 +486,7 @@
                                                 <ComboBoxItem x:Uid="ResizeLongestSide" />
                                                 <ComboBoxItem x:Uid="ResizeShortestSide" />
                                                 <ComboBoxItem x:Uid="ResizeAuto" />
+                                                <ComboBoxItem x:Uid="ResizeTrueSize" />
                                             </ComboBox>
                                             <TextBlock x:Name="ResizeAutoSummary" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -493,6 +494,8 @@
                                                        SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
                                             <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
                                                        SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
+                                            <NumberBox x:Name="TrueSizeKeepBox" x:Uid="TrueSizeKeepBox" Minimum="5" Maximum="100" SmallChange="1" LargeChange="5" Visibility="Collapsed"
+                                                       SpinButtonPlacementMode="Compact" ValueChanged="OnTrueSizeKeepChanged" />
                                             <ComboBox x:Name="ResizeFitCombo" x:Uid="ResizeFitCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
                                                 <ComboBoxItem x:Uid="FitProportional" />
                                                 <ComboBoxItem x:Uid="FitStretch" />
