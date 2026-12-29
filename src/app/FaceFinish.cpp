@@ -134,7 +134,8 @@ namespace srup_app
         }
 
         // The strength of a band where it is calm: the root of the mean square around each pixel, 7 x 7, of which `share` of those in `at` have less.
-        double Calm(std::vector<float> const& band, int32_t w, int32_t h, PixelRect const& at, double share)
+        // `only`: which of these count, row by row.
+        double Calm(std::vector<float> const& band, int32_t w, int32_t h, PixelRect const& at, double share, std::vector<bool> const* only = nullptr)
         {
             constexpr int32_t kHalf = 3;
             auto const mirror = [](int32_t i, int32_t n) {
@@ -166,7 +167,7 @@ namespace srup_app
                 for (int32_t x = 0; x < at.w; ++x)
                 {
                     sum += column[size_t(x) + 2 * kHalf];
-                    mean.push_back(float(double(sum) / 49 / (1 << 28)));
+                    if (!only || (*only)[size_t(y) * at.w + x]) mean.push_back(float(double(sum) / 49 / (1 << 28)));
                     sum -= column[size_t(x)];
                 }
             }
@@ -192,8 +193,12 @@ namespace srup_app
             return out;
         }
 
-        // How much of each band of the noise a head needs to have the grain of what is around it
-        void FillGrain(LayFit& fit, std::vector<Head> const& heads, int32_t scale, PixelSize size, PlainPart const& plain, PixelRect const& part)
+        // The soft edge of a head: from here to there from the middle of its ellipse, in half axes
+        constexpr double kRingFrom = 0.8, kRingTo = 1.1;
+        constexpr double kRingCalm = 0.3; // which part of it is taken for calm. With less the edge gets too much: the noise is least at its outer side, what is mixed at the inner one
+
+        // How much of each band of the noise a head needs to have the grain of what is around it. `edges`: and how much its soft edge, to have what was there
+        void FillGrain(LayFit& fit, std::vector<Head> const& heads, int32_t scale, PixelSize size, PlainPart const& plain, PixelRect const& part, bool edges)
         {
             FloatImage before;
             before.w = part.w, before.h = part.h;
@@ -234,6 +239,46 @@ namespace srup_app
                         if (rule.careful && b > 0) gain[b] = std::min(gain[b], gain[b - 1]);
                     }
                 fit.grain.push_back(gain);
+            }
+            if (!edges) return;
+            // What mixing old and new grain leaves to be filled
+            std::vector<float> weight(size_t(part.w) * part.h);
+            auto const away = [&](LayMask const& m, int32_t x, int32_t y) { return std::hypot((part.x + x + 0.5 - m.cx) / m.rx, (part.y + y + 0.5 - m.cy) / m.ry); };
+            auto const box = [&](LayMask const& m, double far) {
+                return Within(int32_t(std::floor(m.cx - far * m.rx)) - part.x, int32_t(std::floor(m.cy - far * m.ry)) - part.y, int32_t(std::ceil(m.cx + far * m.rx)) - part.x,
+                              int32_t(std::ceil(m.cy + far * m.ry)) - part.y, all);
+            };
+            for (LayMask const& m : fit.masks)
+            {
+                PixelRect const b = box(m, m.none);
+                for (int32_t y = b.y; y < b.y + b.h; ++y)
+                    for (int32_t x = b.x; x < b.x + b.w; ++x) weight[size_t(y) * part.w + x] += float(std::clamp((m.none - away(m, x, y)) / (m.none - m.full), 0.0, 1.0));
+            }
+            for (size_t i = 0; i < weight.size(); ++i)
+            {
+                float const w = std::min(weight[i], 1.0f), lacks = std::sqrt(w * (2 - w));
+                for (auto& band : noise) band[i] *= lacks;
+            }
+            for (LayMask const& m : fit.masks)
+            {
+                std::array<float, kGrainBands> gain{};
+                PixelRect const b = box(m, kRingTo);
+                std::vector<bool> ring;
+                for (int32_t y = b.y; y < b.y + b.h; ++y)
+                    for (int32_t x = b.x; x < b.x + b.w; ++x)
+                    {
+                        double const d = away(m, x, y);
+                        ring.push_back(d > kRingFrom && d < kRingTo);
+                    }
+                if (std::count(ring.begin(), ring.end(), true) >= 64)
+                    for (size_t k = 0; k < kGrainBands; ++k)
+                    {
+                        double const p = Calm(had[k], part.w, part.h, b, kRingCalm, &ring), now = Calm(has[k], part.w, part.h, b, kRingCalm, &ring),
+                                     n = Calm(noise[k], part.w, part.h, b, kRingCalm, &ring);
+                        if (p > now && n > 0) gain[k] = float(std::sqrt(p * p - now * now) / n);
+                        if (k > 0) gain[k] = std::min(gain[k], gain[k - 1]);
+                    }
+                fit.edgeGrain.push_back(gain);
             }
         }
 
@@ -390,7 +435,7 @@ namespace srup_app
             }
         }
         LayFit fit = FitWindow(*window, under, plain.stride);
-        if (steps.grain && heads.size() == fit.masks.size()) FillGrain(fit, heads, scale, size, plain, FinishPart(place, scale, size));
+        if (steps.grain && heads.size() == fit.masks.size()) FillGrain(fit, heads, scale, size, plain, FinishPart(place, scale, size), !steps.whole);
         return fit;
     }
 }

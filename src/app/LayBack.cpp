@@ -164,8 +164,8 @@ namespace srup_app
 
         struct RowScratch
         {
-            std::vector<float> sum, change, mine, tones, pixels, whole, wholeChange, soft, parts, most, one;
-            std::vector<float const*> gain;
+            std::vector<float> sum, change, mine, tones, pixels, whole, wholeChange, soft, parts, most, one, far, edge, edges;
+            std::vector<size_t> gain; // which mask's, and 1 more; 0: none
         };
     }
 
@@ -473,6 +473,7 @@ namespace srup_app
                     bool anyWhole = false, anyDeep = false, any = false;
                     for (Part const* p : here) anyDeep |= p->fit->deep;
                     if (anyDeep) std::memset(s.parts.data(), 0, n * sizeof(float));
+                    bool anyEdge = false; // grain for the soft edges, which waits for the weights of all
                     for (Part const* p : here)
                     {
                         if (y < p->seen.y || y >= Bottom(p->seen)) continue;
@@ -510,24 +511,35 @@ namespace srup_app
                             }
                         }
                         any = true;
+                        bool const edged = !f.grain.empty() && f.edgeGrain.size() == f.grain.size();
+                        if (edged && !anyEdge) s.edges.assign(n, 0.0f), anyEdge = true;
+                        if (edged) s.edge.assign(size_t(wide), 0.0f);
                         if (!f.grain.empty()) // onto the drawing itself, so that it goes with its weight
                         {
                             std::vector<float>&most = s.most, &one = s.one;
                             most.assign(size_t(wide) + 4, 0.0f);
-                            s.gain.assign(size_t(wide), nullptr);
+                            s.gain.assign(size_t(wide), 0);
+                            if (edged) s.far.assign(size_t(wide), 0.0f);
                             for (auto const& [m, b] : p->masks)
                             {
                                 if (y < b.y || y >= Bottom(b)) continue;
                                 one.assign(size_t(b.w) + 4, 0.0f);
                                 AddMask(*m, y, b.x, Right(b), one.data());
-                                float const* const gain = f.grain[size_t(m - f.masks.data())].data();
+                                double const dy = m->plane ? 0 : (y + 0.5 - m->cy) / m->ry;
                                 for (int32_t i = 0; i < b.w; ++i)
-                                    if (size_t const at = size_t(b.x + i - from); one[size_t(i)] > most[at]) most[at] = one[size_t(i)], s.gain[at] = gain;
+                                    if (size_t const at = size_t(b.x + i - from); one[size_t(i)] > most[at])
+                                    {
+                                        most[at] = one[size_t(i)], s.gain[at] = size_t(m - f.masks.data()) + 1;
+                                        if (!edged) continue;
+                                        double const dx = m->plane ? 0 : (b.x + i + 0.5 - m->cx) / m->rx;
+                                        s.far[at] = float((std::sqrt(dx * dx + dy * dy) - kEdgeFrom) / (kEdgeTo - kEdgeFrom)); // 0: inside, 1: the edge
+                                    }
                             }
                             for (int32_t i = 0; i < wide; ++i)
                             {
-                                float const* const gain = s.gain[size_t(i)];
-                                if (!gain) continue;
+                                size_t const which = s.gain[size_t(i)];
+                                if (!which) continue;
+                                float const* const gain = f.grain[which - 1].data();
                                 float* const by = pixels + size_t(i) * 3;
                                 float const* const plain = normal + size_t(i) * 3;
                                 float const light = 0.299f * (plain[0] + by[0]) + 0.587f * (plain[1] + by[1]) + 0.114f * (plain[2] + by[2]);
@@ -535,6 +547,13 @@ namespace srup_app
                                 float more = 0;
                                 for (size_t b = 0; b < kGrainBands; ++b) more += gain[b] * GrainNoise(b, from + i, y);
                                 more *= fade;
+                                if (float const out = edged ? std::clamp(s.far[size_t(i)], 0.0f, 1.0f) : 0; out > 0)
+                                {
+                                    float ring = 0;
+                                    for (size_t b = 0; b < kGrainBands; ++b) ring += f.edgeGrain[which - 1][b] * GrainNoise(b, from + i, y);
+                                    s.edge[size_t(i)] = out * ring * fade;
+                                    more *= 1 - out;
+                                }
                                 by[0] += more, by[1] += more, by[2] += more;
                             }
                         }
@@ -549,6 +568,8 @@ namespace srup_app
                                 sum[i] += v;
                                 change[3 * i] += v * by[3 * i], change[3 * i + 1] += v * by[3 * i + 1], change[3 * i + 2] += v * by[3 * i + 2];
                             }
+                            if (edged)
+                                for (int32_t i = 0; i < x1 - x0; ++i) s.edges[size_t(x0 - seen.x + i)] += mine[i] * s.edge[size_t(x0 - from + i)];
                         };
                         if (maskFrom < maskTo)
                         {
@@ -585,6 +606,15 @@ namespace srup_app
                             if (!(s.parts[i] > 0) || s.parts[i] == s.sum[i]) continue;
                             float const share = s.sum[i] / s.parts[i];
                             s.change[3 * i] *= share, s.change[3 * i + 1] *= share, s.change[3 * i + 2] *= share;
+                            if (anyEdge) s.edges[i] *= share;
+                        }
+                    if (anyEdge) // of the weight w, which it has by now, it becomes sqrt(2 w - w * w): that is what w parts new and 1 - w parts old grain lack
+                        for (size_t i = 0; i < n; ++i)
+                        {
+                            float const w = std::min(s.sum[i], 1.0f);
+                            if (!(w > 0) || s.edges[i] == 0) continue;
+                            float const more = s.edges[i] * std::sqrt((2 - w) / w);
+                            s.change[3 * i] += more, s.change[3 * i + 1] += more, s.change[3 * i + 2] += more;
                         }
                     if (anyWhole) // together they are one place more, below the masks, whose weight falls towards their common edge
                     {

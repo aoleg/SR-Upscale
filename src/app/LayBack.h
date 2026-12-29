@@ -68,7 +68,12 @@ namespace srup_app
         std::vector<float> tones; // w * h * 3; empty: none
         std::vector<std::array<float, kGrainBands>> grain; // for each mask, how much of each band is added under it to the lightness, less toward black and
                                                            // white; where masks overlap, that of the one with the most weight. Empty: none
+        // The same for the soft edge of an ellipse. `grain` goes with the drawing's weight and ends where this begins, between kEdgeFrom and kEdgeTo from the
+        // middle (in half axes). This one goes onto the mix of all windows, so much more of it where old and new are mixed as their grain loses: two halves
+        // of other grain are weaker than either. Empty: `grain` alone, everywhere
+        std::vector<std::array<float, kGrainBands>> edgeGrain;
     };
+    inline constexpr double kEdgeFrom = 0.6, kEdgeTo = 0.8;
     LayFit FitWindow(LayWindow const& window, float const* normal, size_t stride);
 
     struct LayOptions
