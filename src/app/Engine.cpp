@@ -1044,6 +1044,7 @@ namespace srup_app
         uint8_t const* const px = m_api.srup_image_rgb8(fields.drawn.get());
         std::vector<uint8_t> bytes(px, px + size_t(pw) * ph * 3);
         MergePictures(m_api.srup_image_rgb8(before.drawn.get()), bytes.data(), pw, ph, around, w, h);
+        TakeColorOut(bytes.data(), pw, ph, laid.gray, w, h);
         fields.drawn = EngineImageFromPixels(m_api, pw, ph, SRUP_FORMAT_RGB8, bytes.data(), size_t(pw) * 3, e);
         lap(5);
         fields.strokesTook = took;

@@ -56,6 +56,7 @@ namespace srup_app
     {
         std::vector<float> planes; // a*, then b*. Told to stop: empty
         std::vector<float> mask;   // where they are not `plain`, 0..1
+        std::vector<float> gray;   // where a gray stroke has the last word, 0..1
     };
     LaidInOrder LayInOrder(float const* plain, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
                     std::vector<PieceArea> const& areas, StopAsked const& stop = {});
@@ -67,4 +68,6 @@ namespace srup_app
     void MergePlanes(float const* before, float* after, std::vector<float> const& mask);
     // The same for pictures of w x h, interleaved RGB of 8 bits, on which the mask of mw x mh is stretched.
     void MergePictures(uint8_t const* before, uint8_t* after, int32_t w, int32_t h, std::vector<float> const& mask, int32_t mw, int32_t mh);
+    // Such a picture loses its color as far as the mask says; how light it is stays. A look that draws the photo anew gives a gray thing colors again.
+    void TakeColorOut(uint8_t* picture, int32_t w, int32_t h, std::vector<float> const& mask, int32_t mw, int32_t mh);
 }

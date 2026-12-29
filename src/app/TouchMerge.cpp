@@ -747,7 +747,7 @@ namespace srup_app
         for (size_t i = 0; i < pieces.size(); ++i)
             if (!taken[i].empty()) order.push_back(i);
         std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return pieces[p].turn < pieces[q].turn; });
-        LaidInOrder out{std::vector<float>(plain, plain + 2 * n), std::vector<float>(n)};
+        LaidInOrder out{std::vector<float>(plain, plain + 2 * n), std::vector<float>(n), std::vector<float>(n)};
         std::vector<float> most(n); // of the gray ones of one turn
         for (size_t k = 0; k < order.size(); ++k)
         {
@@ -759,12 +759,13 @@ namespace srup_app
                 std::vector<float> to(with, with + 2 * n);
                 MergePlanes(out.planes.data(), to.data(), m);
                 out.planes = std::move(to);
+                for (size_t i = 0; i < n; ++i) out.gray[i] *= 1 - m[i];
                 continue;
             }
             for (size_t i = 0; i < n; ++i) most[i] = std::max(most[i], m[i]);
             if (k + 1 < order.size() && pieces[order[k + 1]].gray && pieces[order[k + 1]].turn == p.turn) continue;
             for (size_t i = 0; i < n; ++i)
-                if (most[i] > 0) out.planes[i] *= 1 - most[i], out.planes[n + i] *= 1 - most[i];
+                if (most[i] > 0) out.planes[i] *= 1 - most[i], out.planes[n + i] *= 1 - most[i], out.gray[i] = std::max(out.gray[i], most[i]);
             std::fill(most.begin(), most.end(), 0.0f);
         }
         return out;
@@ -799,6 +800,27 @@ namespace srup_app
                 if (m >= 1) continue;
                 for (size_t i = row + size_t(x) * 3, end = i + 3; i < end; ++i)
                     after[i] = m <= 0 ? before[i] : uint8_t(std::clamp(before[i] + (float(after[i]) - before[i]) * m + 0.5f, 0.0f, 255.0f));
+            }
+        });
+    }
+
+    void TakeColorOut(uint8_t* picture, int32_t w, int32_t h, std::vector<float> const& mask, int32_t mw, int32_t mh)
+    {
+        std::array<float, 256> light; // of a value of sRGB
+        for (size_t v = 0; v < light.size(); ++v)
+        {
+            float const c = v / 255.0f;
+            light[v] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+        ForEach<None>(size_t(h), [&](size_t y, None&) {
+            uint8_t* px = picture + y * w * 3;
+            for (int32_t x = 0; x < w; ++x, px += 3)
+            {
+                float const m = std::min(At(mask.data(), mw, mh, (x + 0.5) * mw / w - 0.5, (double(y) + 0.5) * mh / h - 0.5), 1.0f);
+                if (m <= 0 || (px[0] == px[1] && px[1] == px[2])) continue;
+                float const Y = 0.2126f * light[px[0]] + 0.7152f * light[px[1]] + 0.0722f * light[px[2]];
+                float const gray = 255 * (Y <= 0.0031308f ? 12.92f * Y : 1.055f * std::pow(Y, 1 / 2.4f) - 0.055f);
+                for (size_t c = 0; c < 3; ++c) px[c] = uint8_t(std::clamp(px[c] + (gray - px[c]) * m + 0.5f, 0.0f, 255.0f));
             }
         });
     }
