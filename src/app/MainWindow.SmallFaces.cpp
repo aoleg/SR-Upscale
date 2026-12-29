@@ -14,7 +14,7 @@ using namespace srup_app;
 
 namespace winrt::SRUpscale::implementation
 {
-    // Off and dimmed, with the reason, while a video is shown or where it cannot be done; the setting is kept. Else the line says what it costs.
+    // Off and dimmed, with the reason, while a video is shown or where it cannot be done; the setting is kept. All in the tooltip, first why it is off.
     void MainWindow::UpdateSmallFacesUi()
     {
         bool const was = m_loading;
@@ -36,9 +36,13 @@ namespace winrt::SRUpscale::implementation
         }
         SmallFacesSwitch().IsEnabled(off.empty());
         SmallFacesSwitch().IsOn(off.empty() && Ctx().settings.options.smallFaces);
-        hstring const note = off.empty() ? Str(L"SmallFacesNoteTime") : off;
-        if (SmallFacesNote().Text() != note) SmallFacesNote().Text(note);
-        SmallFacesNote().Visibility(Visibility::Visible);
+        hstring const what = Str(L"SmallFacesTip"), tip = off.empty() ? what + L" " + Str(L"SmallFacesNoteTime") : off + L" " + what;
+        if (tip != m_smallFacesTip)
+        {
+            m_smallFacesTip = tip;
+            Controls::ToolTipService::SetToolTip(SmallFacesRow(), box_value(tip)); // the row's: a switch that is off limits shows none
+            Automation::AutomationProperties::SetHelpText(SmallFacesSwitch(), tip);
+        }
         m_loading = was;
     }
 

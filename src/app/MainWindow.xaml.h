@@ -1100,6 +1100,7 @@ namespace winrt::SRUpscale::implementation
         mutable std::optional<SelectionFound> m_selectionModel; // Fill; empty until its folder is looked at (SelectionModelFile)
         std::vector<std::string> m_colorModelIds;             // the Color model list's ids by index ("" for a heading, "?..." for a download)
         std::wstring m_colorListKey;                          // what the list holds now (UpdateColorUi)
+        winrt::hstring m_smallFacesTip;
         std::wstring m_colorModelTip; // of the closed list: what the chosen entry is
         bool m_colorListOpen = false;                         // dropped down, or closed by the choice being handled
         std::string m_missingColor;                           // the last id set that is not installed: its row stays
