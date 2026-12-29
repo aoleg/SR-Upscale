@@ -707,11 +707,6 @@
   <data name="ResizeBackSwitch.OnContent" xml:space="preserve"><value>On</value></data>
   <data name="ResizeBackSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Saves and copies the result at the original's pixel dimensions. Not with Auto (training buckets).</value></data>
   <data name="ResizeBackSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Resize back to original size</value></data>
-  <data name="SaveAutoSwitch.OffContent" xml:space="preserve"><value>Off</value></data>
-  <data name="SaveAutoSwitch.OnContent" xml:space="preserve"><value>On</value></data>
-  <data name="SaveAutoSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save automatically</value></data>
-  <data name="SaveAutomaticallyLabel.Text" xml:space="preserve"><value>Save automatically</value></data>
-  <data name="SaveAutoRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save each result when it is done, as set in Settings &gt; Output. Off: use Save as.</value></data>
   <data name="Scale1Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 1x</value></data>
   <data name="Scale16Button.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Scale 16x</value></data>
   <data name="Scale16Button.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>4x, then 4x again. Needs much time and memory: a 1024 x 1024 picture becomes 16384 x 16384. Turns off when you open other pictures.</value></data>

@@ -238,6 +238,10 @@ namespace winrt::SRUpscale::implementation
                                                  : std::wstring(StrF(L"StatusCopiesLeftOut", {std::to_wstring(plan.copies.size())}));
         bool const replacing = !m_running && !append;
         auto added = m_queue.Add(std::move(plan), !replacing);
+#if SRUP_WINDOW_TESTS
+        if (GetEnvironmentVariableW(L"SRUP_TEST_PASTED", nullptr, 0)) // as if they had been pasted: a test leaves the user's clipboard alone
+            for (uint64_t id : added) m_pastedPaths.insert(m_queue.Find(id)->path);
+#endif
         for (uint64_t id : added)
             if (QueueItem* item = m_queue.Find(id); item && m_pastedPaths.count(item->path)) item->pasted = true;
         if (replacing)

@@ -262,7 +262,6 @@ namespace winrt::SRUpscale::implementation
         VideoQualityCombo().SelectedIndex(static_cast<int32_t>(s.video.quality));
         ParallelBox().Value(s.filesInParallel);
         ResizeBackSwitch().IsOn(o.resizeBack);
-        SaveAutoSwitch().IsOn(s.saveAutomatically);
         m_loading = false;
         UpdateScaleButtons();
         SyncValueControls();
@@ -1038,11 +1037,6 @@ namespace winrt::SRUpscale::implementation
         Ctx().settings.options.resizeBack = ResizeBackSwitch().IsOn();
         UpdateSizesText();
         NoteStep();
-    }
-
-    void MainWindow::OnSaveAutoToggled(IInspectable const&, RoutedEventArgs const&)
-    {
-        if (!m_loading) Ctx().settings.saveAutomatically = SaveAutoSwitch().IsOn();
     }
 
     // ---- settings dialog ---------------------------------------------------------------------------------------

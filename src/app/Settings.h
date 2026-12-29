@@ -160,7 +160,6 @@ namespace srup_app
         std::wstring model; // the selected checkpoint's full path
         UpscaleOptions options;
         int32_t filesInParallel = 2; // 1..8
-        bool saveAutomatically = true;
         bool resizeExpanded = false;
         // The options pane's groups (PaneGroups.h): open or closed as last left; at the first start Stills open.
         bool stillsOpen = true;

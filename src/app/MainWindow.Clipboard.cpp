@@ -172,7 +172,7 @@ namespace winrt::SRUpscale::implementation
     }
 
     // A picture on the clipboard (a screenshot, a copied image) becomes a PNG in this session's temporary folder and
-    // is queued like a file; its result is not saved automatically, so Save as decides where it goes.
+    // is queued like a file; its result goes to the output folder or to Pictures (ResultPathFor).
     fire_and_forget MainWindow::PastePicture(DataPackageView content)
     {
         auto weak = get_weak();

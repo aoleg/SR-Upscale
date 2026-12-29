@@ -810,7 +810,7 @@ namespace winrt::SRUpscale::implementation
         // that would land in a source tree stops the run before anything happens.
         std::wstring treeNotice;
         m_treeSources.reset();
-        if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && Ctx().settings.saveAutomatically)
+        if (Ctx().settings.outputLocation == OutputLocation::TreeCopy)
         {
             if (!PlanTreeCopyRun(ids, treeNotice)) return;
             if (ids.empty())
@@ -957,13 +957,32 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
+    // Where the results of pasted pictures go; empty: Windows does not say.
+    static std::wstring PicturesFolder()
+    {
+#if SRUP_WINDOW_TESTS
+        wchar_t test[MAX_PATH]{};
+        if (DWORD const n = GetEnvironmentVariableW(L"SRUP_TEST_PICTURES", test, MAX_PATH); n && n < MAX_PATH) return test;
+#endif
+        PWSTR pictures = nullptr;
+        std::wstring const folder = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures)) ? pictures : L"";
+        CoTaskMemFree(pictures);
+        return folder;
+    }
+
     // Where an automatic save goes: the copy of the folder tree (not numbered), or beside the image or in the
-    // output folder (numbered, never over an existing file).
+    // output folder (numbered, never over an existing file). A pasted picture has only a temporary folder of its own, so its result goes to Pictures
+    // unless an output folder is set; empty: there is none.
     std::wstring MainWindow::ResultPathFor(QueueItem const& item, std::set<std::wstring>& reserved) const
     {
         auto const& s = Ctx().settings;
         if (s.outputLocation == OutputLocation::TreeCopy && !item.pasted)
             if (std::wstring target = TreeCopyTarget(item, s); !target.empty()) return target;
+        if (item.pasted)
+        {
+            Settings const there = SettingsForPasted(s, PicturesFolder());
+            return there.outputFolder.empty() ? std::wstring() : OutputPathFor(item, there, FileExists, reserved);
+        }
         return OutputPathFor(item, s, FileExists, reserved);
     }
 
@@ -1397,7 +1416,7 @@ namespace winrt::SRUpscale::implementation
         int64_t const longest = std::max<int64_t>(saved.w, saved.h);
         OutputFormat const format = Ctx().settings.outputFormat;
         int64_t const most = format == OutputFormat::Webp ? 16383 : format == OutputFormat::Jpeg ? 65535 : longest;
-        if (longest > most && Ctx().settings.saveAutomatically && item && !item->pasted)
+        if (longest > most && item)
             return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
                                                     std::to_wstring(saved.h)}));
 
@@ -1720,7 +1739,7 @@ namespace winrt::SRUpscale::implementation
         auto const work = m_work.find(id);
         bool const begun = std::string_view(status) != "skipped" && work != m_work.end() && work->second.begunSimple;
         UpscaleOptions const o = begun ? *work->second.begunSimple ? SimpleOptions(s.options) : s.options : InEffect();
-        if (o.resize.mode != ResizeMode::Auto || s.outputLocation != OutputLocation::TreeCopy || !s.saveAutomatically) return;
+        if (o.resize.mode != ResizeMode::Auto || s.outputLocation != OutputLocation::TreeCopy) return;
         QueueItem const* item = m_queue.Find(id);
         if (!item || item->pasted || item->viewOnly) return;
         std::wstring const copyRoot = TreeCopyRootFor(SourceRootOf(*item), s);
@@ -1853,7 +1872,6 @@ namespace winrt::SRUpscale::implementation
     void MainWindow::UpdateRunProgress()
     {
         if (!m_running) return;
-        bool const autoSave = Ctx().settings.saveAutomatically;
         std::vector<ProgressFile> files;
         files.reserve(m_runIds.size());
         for (uint64_t id : m_runIds)
@@ -1863,7 +1881,7 @@ namespace winrt::SRUpscale::implementation
             ProgressFile f;
             f.tiles = item->tileCount;
             f.tilesDone = item->tileDone;
-            f.writes = autoSave && !item->pasted;
+            f.writes = true;
             // A colour adapter's steps count as tiles: each takes about as long.
             if (int32_t const steps = f.tiles > 0 ? ColorSteps(id) : 0; steps > 0)
             {
@@ -2005,9 +2023,8 @@ namespace winrt::SRUpscale::implementation
         // A colour adapter's steps, each about as long as a tile.
         if (int32_t const steps = ColorSteps(m_current, first.tile_count ? &first : &grid); steps > 0) left += steps - ColorStepsDone(m_current, steps);
         double const spt = SecondsPerTile(grid, first);
-        // Saved automatically: the write after the last tile is part of the wait.
-        QueueItem const* shown = m_queue.Find(m_current);
-        double const write = s.saveAutomatically && shown && !shown->pasted ? SecondsPerWrite() : 0.0;
+        // The write after the last tile is part of the wait.
+        double const write = m_queue.Find(m_current) ? SecondsPerWrite() : 0.0;
         std::wstring const count = tiles == 1 && grid.tiling == SRUP_TILING_WHOLE ? std::wstring(Str(L"TileCountOnePass"))
                                    : tiles == 1 ? std::wstring(Str(L"TileCountOne")) : std::wstring(StrF(L"TileCount", {std::to_wstring(tiles)}));
         std::wstring text = left <= 0 ? std::wstring(StrF(L"RunEstimateDone", {count}))
@@ -2072,13 +2089,14 @@ namespace winrt::SRUpscale::implementation
     // ---- the result --------------------------------------------------------------------------------------------
 
     // The result, composed with the operations, written in the format set in Settings (a PNG with its record) with the
-    // source's metadata on a worker thread (UI design 6). With saving automatically off the file waits for Save as.
+    // source's metadata on a worker thread (UI design 6).
     bool MainWindow::SaveResult(uint64_t id)
     {
         QueueItem* item = m_queue.Find(id);
         if (!item) return false;
         ItemWork& w = m_work[id];
-        if (!Ctx().settings.saveAutomatically || item->pasted)
+        std::wstring path = ResultPathFor(*item, m_reserved);
+        if (path.empty()) // a pasted picture, and Windows names no folder for it: it waits for Save as
         {
             item->state = ItemState::Finished;
             item->resultKey = w.key;
@@ -2091,7 +2109,6 @@ namespace winrt::SRUpscale::implementation
             UpdateUpscaleUi();
             return false;
         }
-        std::wstring path = ResultPathFor(*item, m_reserved);
         // In the copy of the folder tree a photo is upscaled again only for another touch-up. The result there stays, and the names of the others are theirs.
         if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted && FileExists(path))
             path = FreeResultName(path, [&](std::wstring const& name) {
@@ -2501,16 +2518,9 @@ namespace winrt::SRUpscale::implementation
         std::wstring const automatic = ResultPathFor(*item, none);
         std::wstring suggested = FileNameOf(automatic);
         auto& s = Ctx().settings;
-        // The last folder chosen; before that, where the result would be saved automatically. A pasted picture has
-        // only a temporary folder of its own, so it starts in Pictures unless an output folder is set.
+        // The last folder chosen; before that, where Upscale saves the result.
         std::wstring folder = s.lastSaveFolder;
-        if (folder.empty() && (!item->pasted || s.outputLocation == OutputLocation::Folder)) folder = std::filesystem::path(automatic).parent_path().wstring();
-        if (folder.empty())
-        {
-            PWSTR pictures = nullptr;
-            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures))) folder = pictures;
-            CoTaskMemFree(pictures);
-        }
+        if (folder.empty()) folder = std::filesystem::path(automatic).parent_path().wstring();
         // The three types (in the order of OutputFormat), the one set in Settings selected; the extension of the chosen
         // name decides what is written.
         std::vector<FileFilter> const filters = {{std::wstring(Str(L"FilterPng")), L"*.png"},

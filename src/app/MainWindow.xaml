@@ -528,14 +528,6 @@
                                                    SpinButtonPlacementMode="Inline" ValueChanged="OnParallelChanged" />
                                     </Grid>
                                 </StackPanel>
-                                <Grid x:Uid="SaveAutoRow" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Uid="SaveAutomaticallyLabel" VerticalAlignment="Center" />
-                                    <ToggleSwitch x:Name="SaveAutoSwitch" x:Uid="SaveAutoSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSaveAutoToggled" />
-                                </Grid>
                             </StackPanel>
                         </Expander>
                     </StackPanel>

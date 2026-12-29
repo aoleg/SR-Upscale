@@ -230,6 +230,14 @@ namespace srup_app
         }
     }
 
+    Settings SettingsForPasted(Settings settings, std::wstring const& pictures)
+    {
+        if (settings.outputLocation == OutputLocation::Folder && !settings.outputFolder.empty()) return settings;
+        settings.outputLocation = OutputLocation::Folder;
+        settings.outputFolder = pictures;
+        return settings;
+    }
+
     std::wstring FreeResultName(std::wstring const& path, std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved)
     {
         size_t const dot = path.find_last_of(L'.'), slash = path.find_last_of(L"\\/");

@@ -352,7 +352,6 @@ namespace srup_app
         ki("bucket_slider", s.options.buckets.slider);
         ki("bucket_creativity", s.options.buckets.creativity);
         ki("files_in_parallel", s.filesInParallel);
-        kb("save_automatically", s.saveAutomatically);
         kw("models_folder", s.modelsFolder);
         kw("vae_folder", s.vaeFolder);
         kb("vae_folder_manual", s.vaeFolderManual);
@@ -474,7 +473,6 @@ namespace srup_app
             else if (key == "bucket_slider" && ParseInt(v, i)) s.options.buckets.slider = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
             else if (key == "bucket_creativity" && ParseInt(v, i)) s.options.buckets.creativity = static_cast<int32_t>(std::clamp<int64_t>(i, -1, 99));
             else if (key == "files_in_parallel" && ParseInt(v, i)) s.filesInParallel = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 99));
-            else if (key == "save_automatically") b(s.saveAutomatically);
             else if (key == "models_folder") s.modelsFolder = FromUtf8(v);
             else if (key == "vae_folder") s.vaeFolder = FromUtf8(v);
             else if (key == "vae_folder_manual") b(s.vaeFolderManual);
