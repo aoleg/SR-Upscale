@@ -1,7 +1,7 @@
 # Restoration
 
 > [!NOTE]
-> Tones and colors work in SR Upscale 0.4.1 and later, [blurred prints](#blurred-prints) in 0.4.2 and later, and [small faces](#small-faces) take 0.5.0. The signals come with the program: [get it](https://github.com/aoleg/SR-Upscale/releases), and turn on **Advanced** in the top row to see the controls. Some photos will come out wrong, so look before you keep the result. The LoRAs and the small networks are how I got here; the program used them up to version 0.4.0.
+> Tones and colors work in SR Upscale 0.4.1 and later, [blurred prints](#blurred-prints) in 0.4.2 and later, and [small faces](#small-faces) in 0.5.0 and later, though the way described here comes with the version after 0.5.1. The signals come with the program: [get it](https://github.com/aoleg/SR-Upscale/releases), and turn on **Advanced** in the top row to see the controls. Some photos will come out wrong, so look before you keep the result. The LoRAs and the small networks are how I got here; the program used them up to version 0.4.0.
 
 SR Upscale can repair four things in old photos besides their resolution: tones that were lost to clipping, colors that faded or took on a tint, prints that are blurred, and faces that are too small. All of it is done by the upscaler itself, Kandinsky ImageSR 2.0, mostly with a small adapter to tell it what to do. This page is about how that works, and about what I tried before. If your photo is black and white and you want it in color, that's [the other page](COLORIZE.md).
 
@@ -137,25 +137,30 @@ Nobody's nose changes because you've painted a helmet. That was not a given. The
 
 ## Small faces
 
-Every group photo has a back row. The model draws a face beautifully if the face is large enough, and makes a mess of it if it isn't. I shrank some good portraits to find out where that starts. At 2x, a head of 40 pixels, hair included, is fine. At 28, it's so-so. At 20, it's a potato. At 4x, 20 pixels are fine. See the pattern? It's not about the photo. It's about how large the head is when the model gets to draw it, and 80 pixels is the least it needs.
+Every group photo has a back row. The model draws a face beautifully if the face is large enough, and makes a mess of it if it isn't. I shrank some good portraits to find out where that starts. At 2x, a head of 40 pixels, hair included, is fine. At 28, it's so-so. At 20, it's a potato. It's not about the photo. It's about how large the head is when the model gets to draw it.
 
-So enlarge the small ones first:
+Now take a school yard in the 1970s. The photo is 867 pixels wide, and most of the heads in front of the building are 11 to 17 pixels high. There are no faces in it, just spots where the faces should be. The upscaler does what it can, and you get the column in the middle: two pairs of eyes, or none. On the right, the same upscale with Small face fix:
 
-1. **Find them.** That's one more small network, [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), 230 KB. It gets the photo at three times its size, so that the back row has a chance. Now and then, it takes a flower on the wallpaper for a face. No harm done, it stays a flower.
-2. **Cut them out.** Not one by one: a window holds as many as fit.
-3. **Draw each window again,** at twice its size to begin with, and then at 4x. Now the heads are large enough.
+![A school yard full of people, from the 1970s, whole and in three crops: in the photo, the faces are a few blurred pixels; upscaled, they are garbled; with Small face fix, they are whole faces, though some bouquets have become paddles](img/restore-12.jpg)
+
+So how do you draw a face from nothing? In two goes:
+
+1. **Find them.** That's one more small network, [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), 230 KB. It gets the photo at three times its size, so that the back row has a chance. Now and then, it takes a flower on the wallpaper for a face. Mostly, it stays a flower.
+2. **Cut them out,** but not from the photo. From the finished upscale, at 4x. If you want 2x, the app makes a 4x upscale on the side, only where the faces are. A window holds as many of them as fit.
+3. **Draw each window again,** at twice its size. Now the heads are large enough. How freely the model draws is fixed, wherever Creativity is.
 4. **Look once more.** The new drawing is clearer than the photo, so the finder goes over it again and gets a few that it has missed.
-5. **Only the heads go back,** reduced to the size of the result, with a soft edge. Everything around them stays as it was, and so do the broad light and the colors.
+5. **Make them fit.** The new face is sharper than everything around it, and a sharp face on a soft body looks like a sticker. So it's softened until it matches the upscale, and then it gets the grain of the picture. It's never sharpened.
+6. **Only the heads go back,** reduced to the size of the result, with a soft edge. Everything around them stays as it was, and so do the broad light and the colors.
 
-![How Small face fix works: a small network finds the small faces in a group photo; windows with these faces are cut out, enlarged and drawn again; only the heads are laid back into the normal upscale; below, faces before and after](img/restore-10.jpg)
+![How Small face fix works: a small network finds the small faces in a group photo; a window with these faces is cut from the 4x upscale, enlarged and drawn again; the new heads are made as soft as the upscale and get its grain, and only they are laid back; below, two faces without the fix, with it, and in the larger original](img/restore-10.jpg)
+
+Up to 0.5.1, I cut the faces from the photo. Makes sense, doesn't it? The photo is the real thing. Except that the model had to guess a whole face from a dozen pixels in one go, and I got staring eyes, double lines and patches. At 4x, it was hardly ever better than doing nothing, so the fix only worked at 2x. The upscale already has a face. It's a bad one, but it's a start, and the second time around, the model cleans it up. Same model, nothing to download. And now it works at 4x, too.
 
 **Crowds are different.** In a blurred crowd, the finder sees one person in five. Draw only those again, and you get a patchwork: a few good faces among the potatoes. So where many people stand close together, the app takes the finder's weakest guesses, too, and draws the crowd again as a whole: heads, shoulders, and what's between them. If the crowd is out of focus, it comes out softer than before. That's how it was in the photo.
 
-It's called Small face fix, and it's on by default for photos at 2x, with the 4B model. A few faces take less than a second, a group a second or two, and a dense crowd five or more. If there are no small faces, all it costs is the search, and you won't notice. Faces that are out of focus stay as they are: a sharp face on a soft body looks like a sticker.
+It's called Small face fix, and it's on by default for photos, at 2x and up, with the 4B model. A few faces take about a second. The school yard has more than 400, and it took 11 seconds on an RTX 5090, or 8 at 4x, where the upscale is there anyway. If there are no small faces, all it costs is the search, and you won't notice. Faces that are out of focus stay as they are.
 
-Why not at 4x? I tried. At 4x, the model gets every head twice as large to begin with, and most of them come out as well as they ever will. Drawn again, they were different, but hardly ever better. So the fix leaves 4x alone.
-
-A new face is a guess, of course. Under a dozen pixels, there's nothing left to go by, and the best it can do is a face that doesn't scare anybody.
+A new face is a guess, of course. The two up there came out close, because there was something left to start from. In the school yard, there wasn't. If your grandmother is in that crowd, she's still standing where she stood, but that's not her face. And it's not just the faces. In crop B, the children brought flowers, and now they are holding paddles. The photographer at the right edge had sunglasses, and got a cap instead. Look before you keep it, and if you don't like what you see, turn it off.
 
 ## Where it gives up
 
