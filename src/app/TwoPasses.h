@@ -7,6 +7,7 @@
 // Plain C++ over the engine's thread-safe calls; runs on worker threads.
 #pragma once
 
+#include "Blur.h"
 #include "Engine.h"
 #include "ImageDecode.h"
 
@@ -19,13 +20,6 @@ namespace srup_app
 {
     constexpr double kBetweenBlur = 1.0;      // sigma in pixels of the first result
     constexpr float kSecondTimestep = 0.134f; // of the second pass, whatever Creativity says: a little below 0's (0.17)
-
-    // A Gaussian blur of an 8-bit RGB picture, mirrored at its edges.
-    std::vector<uint8_t> BlurRgb8(std::vector<uint8_t> const& rgb, int32_t width, int32_t height, double sigma);
-    // The same of a float picture `height` rows high, rounded only here: its rows y0..y1, for which `image`, whose first row is `top`,
-    // has BlurReach more above and below where there are any. `out`: the whole blurred picture's.
-    int32_t BlurReach(double sigma);
-    void BlurRows(FloatImage const& image, int32_t top, int32_t height, int32_t y0, int32_t y1, double sigma, std::vector<uint8_t>& out);
 
     // The second pass's job, for a first pass that has every tile. `transformer`: the model's file; one without
     // kSecondTimestep takes Creativity 0. `view`, when given, gets the first result as the viewer shows it. Of an edited photo
