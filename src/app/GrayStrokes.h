@@ -3,7 +3,7 @@
 // (Adapters::GrayHelper), colors it with all gray ones. One that was trained for it (FindsGray) leaves all in the tone that is not painted; any other gives
 // things their colors, and is asked for the photo without strokes, too, which is kept. Where the answer is another than that, on the thing that a stroke is
 // on, is what the stroke is for: that loses its color (LayInOrder in TouchMerge.h). Those of a color lie on the photo as it is, as ever.
-//   For a trial. Plain C++. Memory that is not there: std::bad_alloc.
+//   Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
 #include <vector>
