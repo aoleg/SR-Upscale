@@ -458,33 +458,38 @@ namespace winrt::SRUpscale::implementation
         ColorInputRow().Visibility(kind == ColorKind::Painter && !greyOnly ? Visibility::Visible : Visibility::Collapsed);
         ColorInputCombo().IsEnabled(on);
         UpdateTreatAs();
-        // One line on the look, on what the entry is for, and why it is off; or that the colour step is off for want of the file.
-        std::wstring note;
-        auto const add = [&note](hstring const& text) {
-            if (!note.empty() && !text.empty()) note += L" ";
-            note += text;
+        // The line below is for what is the matter alone: why the entry is off, or that its file is missing. What the entry is, its tooltip says.
+        std::wstring note, tip;
+        auto const add = [](std::wstring& to, hstring const& text) {
+            if (!to.empty() && !text.empty()) to += L" ";
+            to += text;
         };
-        if (on && kind == ColorKind::Painter)
+        if (kind == ColorKind::Painter)
         {
-            add(to_hstring(adapter->info.description));
-            if (greyOnly) add(Str(L"StyleNoteGrey"));
-            if (!gpu) add(Str(L"ToneNoteNoGpu"));
-            else if (adapter->info.variant != model) add(Str(L"AdapterNoteFlash"));
+            add(tip, to_hstring(adapter->info.description));
+            if (greyOnly) add(tip, Str(L"StyleNoteGrey"));
+            if (on && !gpu) add(note, Str(L"ToneNoteNoGpu"));
+            else if (on && adapter->info.variant != model) add(note, Str(L"AdapterNoteFlash"));
         }
-        else if (on && kind == ColorKind::Adapter)
+        else if (kind == ColorKind::Adapter)
         {
-            add(to_hstring(adapter->info.description));
-            add(Str(flash ? L"AdapterNoteFlash" : L"AdapterNote"));
+            add(tip, to_hstring(adapter->info.description));
+            if (on && flash) add(note, Str(L"AdapterNoteFlash"));
         }
-        else if (on && kind == ColorKind::Restorer) add(Str(flash ? L"RestorerNoteFlash" : L"AdapterNote"));
-        else if (on && kind == ColorKind::Colorizer)
+        else if (on && kind == ColorKind::Restorer && flash) add(note, Str(L"RestorerNoteFlash"));
+        else if (kind == ColorKind::Colorizer)
         {
             ColorizerText const* const text = FindColorizerText(o.colorModel);
-            add(text ? Str(text->look) : to_hstring(m_colorizers->Find(o.colorModel)->description));
+            add(tip, text ? Str(text->look) : to_hstring(m_colorizers->Find(o.colorModel)->description));
         }
-        else if (on && kind == ColorKind::Missing) add(StrF(L"ColorModelMissingNote", {MissingColorName(o.colorModel)}));
+        else if (on && kind == ColorKind::Missing) add(note, StrF(L"ColorModelMissingNote", {MissingColorName(o.colorModel)}));
         ColorModelNote().Text(note);
         ColorModelNote().Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        if (tip != m_colorModelTip) // (without one that of the row shows)
+        {
+            m_colorModelTip = tip;
+            ToolTipService::SetToolTip(ColorModelCombo(), tip.empty() ? nullptr : box_value(hstring(tip)));
+        }
         m_loading = was;
         UpdateToneUi();
     }
