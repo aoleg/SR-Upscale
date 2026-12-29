@@ -226,6 +226,7 @@ namespace winrt::SRUpscale::implementation
         UpdateScaleButtons();
         // Shown as the result of these settings only when nothing but them has made it.
         bool const more = NeedsAdvanced(r);
+        m_restoreOffer = more ? id : 0;
         bool const same = !more && !UnevenTiles(r, OneTile(r)) && TilingOf(r, s.tiling, OneTile(r)) == s.tiling &&
                           (!r.hasOverlap || std::abs(SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05) - s.overlap) < 1e-6) &&
                           (r.vaePrecision == "fp16") == (s.vaePrecision == VaePrecision::Fp16);
@@ -256,6 +257,16 @@ namespace winrt::SRUpscale::implementation
         actions.push_back({Str(L"UseAsSourceButton"), [this, id] { UseAsSource(id); }});
         ShowMessageActions(hstring(text), more || !modelNote.empty() ? InfoBarSeverity::Warning : InfoBarSeverity::Success, std::move(actions));
         m_restoreShown = true;
+    }
+
+    // Advanced was turned on with a picture there that was opened without it: what it still has is offered, whichever button was pressed.
+    void MainWindow::OfferTheRest()
+    {
+        auto const found = m_dropped.find(m_restoreOffer);
+        if (found == m_dropped.end() || found->second.applied || !m_queue.Find(m_restoreOffer)) return void(m_restoreOffer = 0);
+        ShowMessageActions(StrF(L"MsgResultRest", {FileNameOnly(found->second.path)}), InfoBarSeverity::Informational,
+                           {{Str(L"ApplySettingsButton"), [this, id = m_restoreOffer] { ApplyOfferedSettings(id); }}});
+        m_restoreShown = true; // it closes when Advanced is turned off again
     }
 
     void MainWindow::ApplyDroppedSettings(uint64_t id, std::optional<SettingsStep> const& undoTo)

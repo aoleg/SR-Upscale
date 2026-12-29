@@ -87,6 +87,7 @@ namespace winrt::SRUpscale::implementation
         UpdateRunEstimate();
         UpdateUpscaleUi();
         RequestPreview();
+        if (on) OfferTheRest();
     }
 
     EditSteps& MainWindow::Steps() { return Ctx().settings.advanced ? m_steps : m_simpleSteps; }

@@ -573,6 +573,7 @@ namespace winrt::SRUpscale::implementation
         void ShowAsNow(uint64_t id); // a file that was begun the other way is done: it is shown as the button says
         void SetAdvanced(bool on);
         void TakeSimpleSettings(uint64_t id);
+        void OfferTheRest();
         srup_app::UpscaleOptions StillOptions(uint64_t id) const;
         bool Twice(uint64_t id) const { return StillOptions(id).twice; }
         static bool FirstWaits(Version const& v) { return v.first && v.job && v.job->IsPlanned(); }
@@ -1495,6 +1496,7 @@ namespace winrt::SRUpscale::implementation
         std::optional<srup_app::SettingsStep> m_restoreUndo;
         uint64_t m_restoreUndoOf = 0; // the photo whose Keep is in it
         bool m_restoreShown = false; // the message on screen is the one with this Undo
+        uint64_t m_restoreOffer = 0; // opened with Advanced off, it has more settings, or a touch-up: offered when Advanced is turned on (0 = none)
         std::shared_ptr<srup_app::ImagePyramid> m_after; // the viewer's "after" side of the current file
         std::shared_ptr<std::atomic<uint64_t>> m_afterGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<srup_app::ColorStats> m_afterStats = std::make_shared<srup_app::ColorStats>();
