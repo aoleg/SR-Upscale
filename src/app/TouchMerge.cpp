@@ -6,6 +6,7 @@
 #include <limits>
 #include <utility>
 
+#include "GrayStrokes.h" // kToneA
 #include "TouchUp.h" // kFillSide, FillMap
 
 namespace srup_app
@@ -298,6 +299,76 @@ namespace srup_app
                 if (beside[i]) counts[i] = near[i] && (edge[i] || beyond[label[i]] < 40 * c.k * c.k);
         }
 
+        // For each pixel the mean, or the largest, of the square of 2 r + 1 around it, as far as that is in the picture.
+        template <class Fold> std::vector<float> Square(std::vector<float> const& of, Size s, int32_t r, Fold fold)
+        {
+            std::vector<float> mid(s.N()), out(s.N());
+            for (int32_t y = 0; y < s.h; ++y)
+                for (int32_t x = 0; x < s.w; ++x) mid[size_t(y) * s.w + x] = fold(of.data() + size_t(y) * s.w, 1, std::max(x - r, 0), std::min(x + r, s.w - 1));
+            for (int32_t y = 0; y < s.h; ++y)
+                for (int32_t x = 0; x < s.w; ++x) out[size_t(y) * s.w + x] = fold(mid.data() + x, s.w, std::max(y - r, 0), std::min(y + r, s.h - 1));
+            return out;
+        }
+        float MeanOf(float const* v, int32_t step, int32_t from, int32_t to)
+        {
+            float sum = 0;
+            for (int32_t i = from; i <= to; ++i) sum += v[size_t(i) * step];
+            return sum / float(to - from + 1);
+        }
+        float MostOf(float const* v, int32_t step, int32_t from, int32_t to)
+        {
+            float most = v[size_t(from) * step];
+            for (int32_t i = from + 1; i <= to; ++i) most = std::max(most, v[size_t(i) * step]);
+            return most;
+        }
+        float Soft(float v, float lo, float hi)
+        {
+            float const x = std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f);
+            return x * x * (3 - 2 * x);
+        }
+
+        // How much of each pixel goes gray with one piece. `d`: how far its color moved, or, `alone`, how far it is from the tone.
+        std::vector<float> GrayFor(std::vector<float> const& d, bool alone, PaintedPiece const& piece, PieceArea const& area, Size s)
+        {
+            size_t const n = s.N();
+            std::vector<float> under;
+            for (size_t i = 0; i < n; ++i)
+                if (piece[i]) under.push_back(d[i]);
+            if (under.empty()) return std::vector<float>(n);
+            float const M = std::max(8.0f, Median(under));
+            std::vector<float> in(n, 1.0f);
+            bool known = false;
+            if (area.size() == size_t(kFillSide) * kFillSide)
+            {
+                std::vector<float> votes(area.size());
+                for (size_t i = 0; i < votes.size(); ++i) votes[i] = float(std::popcount(uint32_t(area[i]))) / float(PiecePoints().size());
+                std::vector<float> thing(n);
+                size_t on = 0;
+                for (int32_t y = 0; y < s.h; ++y)
+                    for (int32_t x = 0; x < s.w; ++x)
+                    {
+                        size_t const i = size_t(y) * s.w + x;
+                        thing[i] = At(votes.data(), kFillSide, kFillSide, (x + 0.5) * kFillSide / s.w - 0.5, (y + 0.5) * kFillSide / s.h - 0.5) > 0.34f;
+                        on += piece[i] && thing[i] > 0;
+                    }
+                known = on > 0.3 * under.size(); // else it is about something else
+                if (known) in = Square(thing, s, 2, MeanOf);
+            }
+            // (Without it nothing ends at the edge of the thing but the change itself.)
+            float const lo = (known ? 0.20f : 0.35f) + (alone ? 0.10f : 0), hi = (known ? 0.40f : 0.60f) + (alone ? 0.30f : 0), least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
+            std::vector<float> out(n);
+            Mask seen(n);
+            for (size_t i = 0; i < n; ++i) out[i] = Soft(d[i] / M, lo, hi) * Soft(d[i], least, all) * in[i], seen[i] = out[i] > 0.3f;
+            std::vector<int32_t> label;
+            std::vector<uint8_t> touched(size_t(Label(seen, s, label)));
+            for (size_t i = 0; i < n; ++i) touched[label[i]] |= piece[i];
+            std::vector<float> own(n);
+            for (size_t i = 0; i < n; ++i) own[i] = label[i] && touched[label[i]] ? 1.0f : 0.0f;
+            own = Square(own, s, 2, MostOf);
+            for (size_t i = 0; i < n; ++i) out[i] *= own[i];
+            return out;
+        }
+
         // The part of the picture that is taken for one piece.
         Mask TakenFor(Change const& c, PaintedPiece const& piece, PieceArea const& area, StopAsked const& stop)
         {
@@ -554,14 +625,15 @@ namespace srup_app
         return out;
     }
 
-    std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
-                                 StopAsked const& stop)
+    namespace
+    {
+    // How the picture changed with these pieces.
+    Change ChangeOf(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop)
     {
         Change c;
         c.s = {w, h};
         c.k = std::max(w, h) / 1024.0;
         size_t const n = c.s.N();
-        if (pieces.empty()) return std::vector<float>(n);
         c.da.resize(n), c.db.resize(n), c.d.resize(n);
         c.oa.assign(before, before + n), c.ob.assign(before + n, before + 2 * n);
         for (size_t i = 0; i < n; ++i) c.da[i] = after[i] - before[i], c.db[i] = after[n + i] - before[n + i];
@@ -606,6 +678,16 @@ namespace srup_app
         std::array<std::vector<float>*, 4> const planes{&c.da, &c.db, &c.oa, &c.ob};
         ForEach<None>(planes.size(), [&](size_t i, None&) { Smooth(planes[i]->data(), c.s, 2 * c.k); }, stop);
         for (size_t i = 0; i < n; ++i) c.d[i] = std::hypot(c.da[i], c.db[i]);
+        return c;
+    }
+    }
+
+    std::vector<float> MergeMask(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas,
+                                 StopAsked const& stop)
+    {
+        size_t const n = Size{w, h}.N();
+        if (pieces.empty()) return std::vector<float>(n);
+        Change const c = ChangeOf(before, after, w, h, pieces, areas, stop);
         if (Stopped(stop)) return {};
 
         std::vector<Mask> taken(pieces.size());
@@ -615,6 +697,89 @@ namespace srup_app
         for (Mask const& m : taken)
             for (size_t i = 0; i < m.size(); ++i) all[i] |= m[i];
         return Faded(all, c.s);
+    }
+
+    LaidInOrder LayInOrder(float const* plain, float const* colored, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
+                           std::vector<PieceArea> const& areas, StopAsked const& stop)
+    {
+        Size const s{w, h};
+        size_t const n = s.N();
+        auto const area = [&](size_t i) { return i < areas.size() ? areas[i] : PieceArea(); };
+        std::vector<size_t> grays, colors;
+        for (size_t i = 0; i < pieces.size(); ++i) (pieces[i].gray ? grays : colors).push_back(i);
+
+        // Whether pieces[later] lies on what an earlier one of the other kind took: a fifth of it is enough.
+        auto const on = [&](size_t later, std::vector<float> const& took) {
+            size_t all = 0, there = 0;
+            for (size_t i = 0; i < n; ++i)
+                if (pieces[later].covers[i]) ++all, there += took[i] > 0.5f;
+            return there * 5 >= all;
+        };
+        std::vector<std::vector<float>> taken(pieces.size()); // for each piece; of those in color of one turn together, at the first of them
+        if (!grays.empty())
+        {
+            std::vector<float> d(n);
+            for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - (without ? without[i] : kToneA), with[n + i] - (without ? without[n + i] : kToneB));
+            d = Square(d, s, 1, MeanOf);
+            ForEach<None>(grays.size(), [&](size_t i, None&) { taken[grays[i]] = GrayFor(d, !without, pieces[grays[i]].covers, area(grays[i]), s); }, stop);
+            if (Stopped(stop)) return {};
+        }
+        if (!colors.empty())
+        {
+            std::vector<PaintedPiece> covers;
+            std::vector<PieceArea> things;
+            for (size_t const i : colors) covers.push_back(pieces[i].covers), things.push_back(area(i));
+            Change const c = ChangeOf(plain, colored, w, h, covers, things, stop);
+            if (Stopped(stop)) return {};
+            std::vector<Mask> masks(colors.size());
+            ForEach<None>(colors.size(), [&](size_t i, None&) { masks[i] = TakenFor(c, covers[i], things[i], stop); }, stop);
+            if (Stopped(stop)) return {};
+            for (size_t k = 0; k < colors.size(); ++k)
+                for (size_t const g : grays)
+                    if (pieces[g].turn < pieces[colors[k]].turn && !masks[k].empty() && !on(colors[k], taken[g]))
+                        for (size_t i = 0; i < n; ++i) masks[k][i] &= taken[g][i] <= 0.5f;
+            for (size_t k = 0; k < colors.size(); ++k)
+            {
+                if (masks[k].empty()) continue; // it is with an earlier one
+                for (size_t j = k + 1; j < colors.size(); ++j)
+                {
+                    if (pieces[colors[j]].turn != pieces[colors[k]].turn) continue;
+                    for (size_t i = 0; i < n; ++i) masks[k][i] |= masks[j][i];
+                    masks[j].clear();
+                }
+                taken[colors[k]] = Faded(masks[k], s);
+                for (size_t const g : grays)
+                    if (pieces[g].turn > pieces[colors[k]].turn && !on(g, taken[colors[k]]))
+                        for (size_t i = 0; i < n; ++i) taken[g][i] *= 1 - taken[colors[k]][i];
+            }
+        }
+
+        std::vector<size_t> order;
+        for (size_t i = 0; i < pieces.size(); ++i)
+            if (!taken[i].empty()) order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](size_t p, size_t q) { return pieces[p].turn < pieces[q].turn; });
+        LaidInOrder out{std::vector<float>(plain, plain + 2 * n), std::vector<float>(n), std::vector<float>(n)};
+        std::vector<float> most(n); // of the gray ones of one turn
+        for (size_t k = 0; k < order.size(); ++k)
+        {
+            LaidPiece const& p = pieces[order[k]];
+            std::vector<float> const& m = taken[order[k]];
+            for (size_t i = 0; i < n; ++i) out.mask[i] = std::max(out.mask[i], m[i]);
+            if (!p.gray)
+            {
+                std::vector<float> to(colored, colored + 2 * n);
+                MergePlanes(out.planes.data(), to.data(), m);
+                out.planes = std::move(to);
+                for (size_t i = 0; i < n; ++i) out.gray[i] *= 1 - m[i];
+                continue;
+            }
+            for (size_t i = 0; i < n; ++i) most[i] = std::max(most[i], m[i]);
+            if (k + 1 < order.size() && pieces[order[k + 1]].gray && pieces[order[k + 1]].turn == p.turn) continue;
+            for (size_t i = 0; i < n; ++i)
+                if (most[i] > 0) out.planes[i] *= 1 - most[i], out.planes[n + i] *= 1 - most[i], out.gray[i] = std::max(out.gray[i], most[i]);
+            std::fill(most.begin(), most.end(), 0.0f);
+        }
+        return out;
     }
 
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h)
@@ -646,6 +811,27 @@ namespace srup_app
                 if (m >= 1) continue;
                 for (size_t i = row + size_t(x) * 3, end = i + 3; i < end; ++i)
                     after[i] = m <= 0 ? before[i] : uint8_t(std::clamp(before[i] + (float(after[i]) - before[i]) * m + 0.5f, 0.0f, 255.0f));
+            }
+        });
+    }
+
+    void TakeColorOut(uint8_t* picture, int32_t w, int32_t h, std::vector<float> const& mask, int32_t mw, int32_t mh)
+    {
+        std::array<float, 256> light; // of a value of sRGB
+        for (size_t v = 0; v < light.size(); ++v)
+        {
+            float const c = v / 255.0f;
+            light[v] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+        ForEach<None>(size_t(h), [&](size_t y, None&) {
+            uint8_t* px = picture + y * w * 3;
+            for (int32_t x = 0; x < w; ++x, px += 3)
+            {
+                float const m = std::min(At(mask.data(), mw, mh, (x + 0.5) * mw / w - 0.5, (double(y) + 0.5) * mh / h - 0.5), 1.0f);
+                if (m <= 0 || (px[0] == px[1] && px[1] == px[2])) continue;
+                float const Y = 0.2126f * light[px[0]] + 0.7152f * light[px[1]] + 0.0722f * light[px[2]];
+                float const gray = 255 * (Y <= 0.0031308f ? 12.92f * Y : 1.055f * std::pow(Y, 1 / 2.4f) - 0.055f);
+                for (size_t c = 0; c < 3; ++c) px[c] = uint8_t(std::clamp(px[c] + (gray - px[c]) * m + 0.5f, 0.0f, 255.0f));
             }
         });
     }

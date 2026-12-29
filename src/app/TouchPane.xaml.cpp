@@ -234,7 +234,7 @@ namespace winrt::SRUpscale::implementation
         if (strength)
         {
             m_grayAsked = false;
-            if (m_host) m_host->TouchValues().OfferGray(state.strength, m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
+            if (m_host) m_host->TouchValues().OfferGray(GrayOffered(), m_beforeGray.value_or(m_swatches.size() > 1 ? m_swatches[1].color : HintPresets()[1].color));
         }
         if (palette || strength) ShowColors();
         if (state.fill && std::exchange(m_fillWaits, false)) ChooseTool(ViewTool::Fill, false);
