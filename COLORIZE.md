@@ -204,7 +204,7 @@ Same idea, but there's more at stake: these colors are real, and the model must 
 
 1. **A gray copy** goes to the model, small, with your line on it. The line gets thinner and paler on the way; more about that below.
 2. **The model colors it twice:** once with the line, once without.
-3. **The app compares the two.** Whatever moved toward your color, up to the nearest edge, is the shirt. No network here, just the difference.
+3. **The app compares the two.** Whatever moved toward your color is probably the shirt. The network that does [Fill](#fill-one-click) has a look, too, and says where the shirt ends. Without it, a red stroke on a bag could get you a red coat.
 4. **Only the shirt goes on the photo,** in the color you picked. If the model was shy about it, the rest of the color is added. Everything else in those two pictures goes in the bin.
 5. **The upscale draws it.** Only the tiles that have changed are made again.
 
