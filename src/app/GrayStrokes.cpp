@@ -61,10 +61,35 @@ namespace srup_app
         // (By the colors they have: two grays of the user's own are two colors there.)
         std::vector<TouchActionPtr> list = StrokesOnGrey(actions, place.photo, stop);
         std::erase_if(list, [](TouchActionPtr const& a) { return !(HasColor(a->tool) && a->strength > 0) && a->tool != TouchTool::Eraser; });
-        auto const is = [](TouchActionPtr const& a) { return HasColor(a->tool) && Gray(*a); };
-        if (std::any_of(list.begin(), list.end(), is))
+        // How far gray ones are seen among them.
+        bool seen = false;
+        out.gray.assign(n, 0.0f);
+        if (std::any_of(list.begin(), list.end(), [](TouchActionPtr const& a) { return HasColor(a->tool) && Gray(*a); }))
+            Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{int16_t(kGrayMark * 100), 0} : Ab{}; }), place, stop), [&](size_t i, float const* c) {
+                out.gray[i] = std::clamp(c[0] / kGrayMark, 0.0f, 1.0f);
+                seen = seen || out.gray[i] >= kSeen;
+            });
+        if (Stopped(stop)) return {};
+        if (!seen) // the way there always was
         {
-            // One that the Eraser has taken away, or that is beside the picture, must not part those before it from those after it.
+            out.gray.clear();
+            out.colors = PaintedColors(actions, place, stop);
+            if (Stopped(stop) || out.colors.empty()) return {};
+            out.turns.push_back({false, out.colors});
+            out.list = std::move(list);
+            return out;
+        }
+        // Together on the photo as it is: gray ones cover the others and are no color there.
+        seen = false;
+        out.colors.assign(2 * n, 0.0f);
+        Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{} : Ab{a.a, a.b}; }), place, stop), [&](size_t i, float const* c) {
+            out.colors[i] = c[0], out.colors[n + i] = c[1];
+            seen = seen || std::hypot(c[0], c[1]) >= kSeenColor;
+        });
+        if (!seen) out.colors.clear();
+
+        // One that the Eraser has taken away, or that is beside the picture, must not part those before it from those after it.
+        {
             std::vector<uint8_t> none(list.size());
             for (size_t i = 0; i < list.size() && !Stopped(stop); ++i)
             {
@@ -74,34 +99,10 @@ namespace srup_app
                 none[i] = 1;
                 Each(Drawn(alone, place, stop), [&](size_t, float const* c) { none[i] &= c[2] < kSeen; });
             }
+            if (Stopped(stop)) return {};
             size_t i = 0;
             std::erase_if(list, [&](TouchActionPtr const&) { return none[i++] != 0; });
         }
-        if (Stopped(stop)) return {};
-
-        if (std::none_of(list.begin(), list.end(), is)) // the way there always was
-        {
-            out.colors = PaintedColors(actions, place, stop);
-            if (Stopped(stop) || out.colors.empty()) return {};
-            out.turns.push_back({false, out.colors});
-            out.list = std::move(list);
-            return out;
-        }
-        // Together on the photo as it is: gray ones cover the others and are no color there. And how far the gray ones are seen among them.
-        bool seen = false;
-        out.colors.assign(2 * n, 0.0f), out.gray.assign(n, 0.0f);
-        Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{} : Ab{a.a, a.b}; }), place, stop), [&](size_t i, float const* c) {
-            out.colors[i] = c[0], out.colors[n + i] = c[1];
-            seen = seen || std::hypot(c[0], c[1]) >= kSeenColor;
-        });
-        if (!seen) out.colors.clear();
-        seen = false;
-        Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{int16_t(kGrayMark * 100), 0} : Ab{}; }), place, stop), [&](size_t i, float const* c) {
-            out.gray[i] = std::clamp(c[0] / kGrayMark, 0.0f, 1.0f);
-            seen = seen || out.gray[i] >= kSeen;
-        });
-        if (!seen) out.gray.clear();
-
         std::vector<size_t> turn(list.size()); // of each stroke
         std::vector<bool> grays;               // of each turn
         for (size_t i = 0; i < list.size(); ++i)
