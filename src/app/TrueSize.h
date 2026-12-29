@@ -17,7 +17,7 @@ namespace srup_app
     struct TrueSizeTuning
     {
         double blur2 = 1.0;          // before a second pass at 2x: sigma in pixels of the first result
-        float timestep2 = 0.207f;    // of that pass (0.2 is not in the INT8 file)
+        float timestep2 = 0.17f;     // of that pass (one that is in the INT8 file): the fine detail comes out as strong as in a sharp photo
         double blur4 = 1.0;          // before a second pass at 4x
         float timestep4 = 0.134f;    // of that pass
         double limit = 0.6;          // a measured share of this or more: the photo is sharp enough and stays as it is
