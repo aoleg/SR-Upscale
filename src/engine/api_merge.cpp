@@ -14,8 +14,6 @@
 
 namespace srup {
 
-namespace {
-
 // Rounded to the nearest, a tie to the even one, as the card does it; for the values of a tile, -1..1.
 uint16_t f32_to_f16(float v) {
     const float a = std::fabs(v);
@@ -25,6 +23,8 @@ uint16_t f32_to_f16(float v) {
     const float m = std::frexp(a, &e);  // 0.5..1
     return static_cast<uint16_t>(sign + ((e + 13) << 10) + std::lrint(m * 2048.0f));  // m's own leading 1 adds 1 to the exponent
 }
+
+namespace {
 
 bool same_tile(const Tile& a, const Tile& b) { return a.out.x == b.out.x && a.out.y == b.out.y && a.out.w == b.out.w && a.out.h == b.out.h; }
 
@@ -63,7 +63,7 @@ bool mask_touches(const std::vector<float>& mask, const MaskPart& p) {
 void Job::keep_outside(std::shared_ptr<Job> before, std::vector<float> mask, int w, int h) {
     if (done() > 0 || outside_) throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_job_keep_outside: the job has tiles or was given another already");
     const Grid &a = grid_, &b = before->grid_;
-    bool same = !before->outside_ && a.tiling == b.tiling && a.W == b.W && a.H == b.H && a.scale == b.scale && a.count() == b.count() && timestep() == before->timestep() &&
+    bool same = !before->outside_ && a.tiling == b.tiling && a.W == b.W && a.H == b.H && a.scale == b.scale && a.shrink == b.shrink && a.count() == b.count() && timestep() == before->timestep() &&
                 set_.own_tones == before->set_.own_tones && set_.attention == before->set_.attention && set_.exact_input == before->set_.exact_input && set_.seed == before->set_.seed &&
                 std::string(set_.upscale_adapter) == before->set_.upscale_adapter && signal_share == before->signal_share && signal_light == before->signal_light;
     for (int i = 0; same && i < a.count(); ++i) same = same_tile(a.tiles[i], b.tiles[i]);

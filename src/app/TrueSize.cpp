@@ -342,6 +342,16 @@ namespace srup_app
         return p;
     }
 
+    std::string FirstPassJson(TrueSizeFirst const& first)
+    {
+        // The tiles as the engine's own record names them.
+        char const* const tiling = first.tiling == SRUP_TILING_WHOLE ? "whole" : first.tiling == SRUP_TILING_GRID1024 ? "grid1024" : first.tiling == SRUP_TILING_FITTED ? "fitted-896-1152" : "fitted-area-2";
+        char buf[64];
+        if (first.timestep > 0) std::snprintf(buf, sizeof buf, ", \"t\": %.6g", first.timestep);
+        else std::snprintf(buf, sizeof buf, ", \"creativity\": %d", first.creativity);
+        return std::string("{\"scale\": 4") + buf + ", \"tiling\": \"" + tiling + "\"" + (first.adapter.empty() ? "" : ", \"adapter\": \"" + first.adapter + "\"") + "}";
+    }
+
     std::string TrueSizeJson(TrueSizePlan const& p, TrueSizeMeasure const& m, int32_t scale, bool byHand, TrueSizeFirst const& first, float secondTimestep)
     {
         auto const text = [](char const* format, auto... values) {
@@ -349,16 +359,10 @@ namespace srup_app
             std::snprintf(buf, sizeof buf, format, values...);
             return std::string(buf);
         };
-        // The tiles as the engine's own record names them.
-        char const* const tiling = first.tiling == SRUP_TILING_WHOLE ? "whole" : first.tiling == SRUP_TILING_GRID1024 ? "grid1024" : first.tiling == SRUP_TILING_FITTED ? "fitted-896-1152" : "fitted-area-2";
         std::string j = text("\"true_size\": {\"scale\": %d, \"keep\": %.6g, \"by_hand\": %s", scale, p.share, byHand ? "true" : "false");
         if (byHand && p.raised) j += text(", \"asked\": %.6g", p.asked);
         if (m.edges > 0) j += text(", \"measured\": %.5g, \"edges\": %d", m.share, m.edges);
-        j += text(", \"input\": [%u, %u], \"first\": {\"scale\": 4", p.input.w, p.input.h);
-        j += first.timestep > 0 ? text(", \"t\": %.6g", first.timestep) : text(", \"creativity\": %d", first.creativity);
-        j += text(", \"tiling\": \"%s\"", tiling);
-        if (!first.adapter.empty()) j += ", \"adapter\": \"" + first.adapter + "\"";
-        j += "}";
+        j += text(", \"input\": [%u, %u], \"first\": ", p.input.w, p.input.h) + FirstPassJson(first);
         if (p.second) j += text(", \"second\": {\"scale\": %d, \"blur\": %.4g, \"t\": %.6g}", p.second, p.blur, secondTimestep);
         return j + text(", \"result\": [%u, %u]}", p.result.w, p.result.h);
     }

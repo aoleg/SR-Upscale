@@ -177,16 +177,29 @@ Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling) {
     return g;
 }
 
-std::shared_ptr<const Grid> shared_grid(int W, int H, int scale, double overlap, Tiling tiling) {
-    using Key = std::tuple<int, int, int, double, Tiling>;
+Grid shrunk_grid(const Grid& from) {
+    Grid g = from;
+    const int by = g.scale;
+    for (Tile& t : g.tiles) {
+        t.out = {t.out.x / by, t.out.y / by, t.out.w / by, t.out.h / by};
+        t.top /= by, t.bottom /= by, t.left /= by, t.right /= by;
+    }
+    g.tile_w /= by, g.tile_h /= by;
+    g.scale = 1, g.shrink = by;
+    g.outW = g.W, g.outH = g.H;
+    return g;
+}
+
+std::shared_ptr<const Grid> shared_grid(int W, int H, int scale, double overlap, Tiling tiling, int shrink) {
+    using Key = std::tuple<int, int, int, double, Tiling, int>;
     static std::mutex m;
     static std::vector<std::pair<Key, std::shared_ptr<const Grid>>> kept;  // the latest first
     constexpr size_t kKept = 4;
-    const Key key{W, H, scale, overlap, tiling};
+    const Key key{W, H, scale, overlap, tiling, shrink};
     std::lock_guard lk(m);
     auto it = std::find_if(kept.begin(), kept.end(), [&](const auto& k) { return k.first == key; });
     if (it == kept.end()) {
-        auto g = std::make_shared<const Grid>(make_grid(W, H, scale, overlap, tiling));
+        auto g = std::make_shared<const Grid>(shrink > 1 ? shrunk_grid(make_grid(W, H, shrink, overlap, tiling)) : make_grid(W, H, scale, overlap, tiling));
         if (kept.size() == kKept) kept.pop_back();
         it = kept.insert(kept.begin(), {key, std::move(g)});
     }

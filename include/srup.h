@@ -61,7 +61,8 @@ extern "C" {
                                  the steps on finished colors no longer cut their results to 0..1 (srup_color_apply);
                               14: soft parts, on finished pictures and without a model (srup_card_create): how blurred a picture is
                                  (srup_soft_blur), where a 4x result is much sharper than the 2x one (srup_soft_compare), and the 2x pixels
-                                 laid over it there (srup_soft_apply) */
+                                 laid over it there (srup_soft_apply);
+                                 pictures worked on finer than they are wanted (srup_job_create_finer) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -251,6 +252,8 @@ typedef struct srup_grid {
                                         SRUP_TILING_AREA: srup_grid_tile); 1024 x 1024 with grid1024 */
     srup_tiling tiling;              /* the plan; srup_grid_tile and srup_grid_order_nearest recompute it from here */
     int64_t tile_pixels;             /* output pixels of all tiles together: the work (API version 10) */
+    int32_t shrink; /* 1; or that of srup_grid_compute_finer (API version 14): the model has every tile so many times larger, and tile_pixels
+                       counts them so */
 } srup_grid;
 
 #define SRUP_BORDER_TOP 0x1u
@@ -380,6 +383,13 @@ SRUP_API void srup_job_settings_init(srup_job_settings* s);
 typedef struct srup_job srup_job;
 /* Copies the image (planar float32, padded). The grid follows from the image size, scale, overlap and tiling. */
 SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_settings* settings, srup_job** out);
+/* A finished picture drawn once more, finer than it is wanted (API version 14): the model has it at width * shrink x height * shrink (shrink 2 or 4),
+   resized from `image` (bicubic, any size), and each of its tiles is reduced to its part of width x height (Lanczos) when it is made. The job is
+   then one of a result of width x height at scale 1: its grid and its tiles, 6 bytes for a pixel, have that size. Neither the enlarged picture nor
+   its tiles are ever in memory as a whole; the job shares the image, which may be destroyed. settings: scale 1, a timestep of the model's, SRUP_TILING_AREA, no adapter.
+   Not with Flash, and without SRUP_LAYER_BICUBIC. srup_grid_compute_finer: its tile plan. */
+SRUP_API srup_status srup_job_create_finer(const srup_image* image, const srup_job_settings* settings, int32_t width, int32_t height, int32_t shrink, srup_job** out);
+SRUP_API srup_status srup_grid_compute_finer(int32_t width, int32_t height, int32_t shrink, double overlap, srup_grid* out);
 SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
 SRUP_API srup_status srup_job_get_grid(const srup_job* job, srup_grid* out);
 SRUP_API srup_status srup_job_get_settings(const srup_job* job, srup_job_settings* out);

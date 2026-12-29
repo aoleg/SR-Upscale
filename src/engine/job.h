@@ -13,6 +13,7 @@
 
 #include "color_hold.h"
 #include "common.h"
+#include "finer.h"
 #include "hint_hold.h"
 #include "merge_tile.h"
 #include "srup.h"
@@ -56,10 +57,20 @@ class Job {
 public:
     Job(const uint8_t* rgb, int W, int H, const srup_job_settings& s);
 
+    // srup_job_create_finer.
+    Job(std::shared_ptr<const RgbImage> from, int W, int H, int shrink, const srup_job_settings& s);
+
     const Grid& grid() const { return grid_; }
+    const FinerPicture* finer() const { return finer_.get(); }
+    const Grid& work() const { return finer_ ? finer_->work() : grid_; }  // the tiles as the model has them
+    // The model's input for a tile: planar [3, h, w] of its size in work(), 0..1.
+    void input_tile(int i, float* out) const;
+    // What is stored of a tile that the model made in the size of work(): with finer(), reduced, and with the tile of the job before outside the mask.
+    std::unique_ptr<uint16_t[]> finished(int i, std::unique_ptr<uint16_t[]> px, bool f16) const;
+    bool evened_before() const { return finer_ && grid_.count() > 1 && !set_.own_tones; }  // as evens_tones, before the tiles were reduced
     const srup_job_settings& settings() const { return set_; }
     float timestep() const;  // that its tiles are made with: the settings' own, or that of creativity
-    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY)
+    const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY); with finer(): empty
 
     bool has(int i) const;
     int done() const { return done_.load(); }
@@ -140,8 +151,12 @@ private:
     void blend_out(const srup_blend_options& o, const Rect& r, bool wavelet, CancelFlag cancel,
                    const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const;
 
+    void plan_blend();  // the weights and the seams, of grid_
+
     Grid grid_;
     srup_job_settings set_{};
+    std::unique_ptr<const FinerPicture> finer_;
+    int band_ = 0;  // the blend's
     std::vector<float> padded_;
     // The blend weight of a tile is the product of two profiles, one along each axis; tiles share them.
     struct Profile {

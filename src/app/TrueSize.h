@@ -76,5 +76,6 @@ namespace srup_app
         srup_tiling tiling = SRUP_TILING_AREA;
         std::string adapter;
     };
+    std::string FirstPassJson(TrueSizeFirst const& first); // {...}
     std::string TrueSizeJson(TrueSizePlan const& plan, TrueSizeMeasure const& measure, int32_t scale, bool byHand, TrueSizeFirst const& first, float secondTimestep);
 }

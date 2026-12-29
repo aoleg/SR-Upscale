@@ -13,7 +13,8 @@
 #include "srup.h"
 
 struct srup_image {
-    srup::RgbImage img;
+    std::shared_ptr<srup::RgbImage> own = std::make_shared<srup::RgbImage>();  // a job may keep it (srup_job_create_finer)
+    srup::RgbImage& img = *own;
     std::string sha256;
     srup::SourceMetadata meta;  // from the file's bytes (srup_image_load only)
     std::filesystem::path path;  // the same
