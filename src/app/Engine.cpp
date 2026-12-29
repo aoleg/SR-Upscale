@@ -1008,7 +1008,7 @@ namespace srup_app
             bool const own = request.grayBy.empty();
             std::wstring const& by = own ? request.adapter : request.grayBy;
             srup_adapter_info const& info = own ? request.info : request.grayInfo;
-            if (grays->without.empty())
+            if (!FindsGray(info.id) && grays->without.empty())
                 if (e = answer(by, info, TonedPlanes({}, n, info.strokes_shown), grays->without); !e.Ok()) return e;
             if (grays->with.empty() || grays->covered != strokes.gray)
             {
@@ -1032,7 +1032,7 @@ namespace srup_app
         if (e = ThingsOnWorker(request, pieces, w, h, areas, stop); !e.Ok()) return e;
         lap(2);
         for (size_t i = 0; i < pieces.size(); ++i) lie[i].covers = std::move(pieces[i]);
-        LaidInOrder const laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.data(), grays->with.data(), w, h, lie, areas, stop);
+        LaidInOrder const laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.empty() ? nullptr : grays->without.data(), grays->with.data(), w, h, lie, areas, stop);
         if (laid.planes.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
         std::vector<float> const& mask = laid.mask;
         lap(3);

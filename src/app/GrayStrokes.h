@@ -1,7 +1,8 @@
 // Gray strokes and fills on a photo that is colored from black and white. The model is shown a stroke as a thin color, and of gray on a gray photo there is
 // nothing to see. So for them the whole photo gets one tone, a violet, and a stroke takes the tone away. A signal, for all looks the same one
-// (Adapters::GrayHelper), colors it twice, without strokes, which is kept, and with all gray ones. Where the two answers differ, on the thing that a stroke
-// is on, is what the stroke is for: that loses its color (LayInOrder in TouchMerge.h). Those of a color lie on the photo as it is, as ever.
+// (Adapters::GrayHelper), colors it with all gray ones. One that was trained for it (FindsGray) leaves all in the tone that is not painted; any other gives
+// things their colors, and is asked for the photo without strokes, too, which is kept. Where the answer is another than that, on the thing that a stroke is
+// on, is what the stroke is for: that loses its color (LayInOrder in TouchMerge.h). Those of a color lie on the photo as it is, as ever.
 //   For a trial. Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
@@ -32,6 +33,7 @@ namespace srup_app
     inline constexpr size_t kMostTurns = 32; // of more the earliest are taken together, gray over colors
     SeenStrokes SeenStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
+    inline constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
     // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone, without it where gray strokes cover it (SeenStrokes::gray, or
     // none). `shown`: the share of a color that the engine lays on (srup_adapter_info::strokes_shown); the tone is there whole.
     std::vector<float> TonedPlanes(std::vector<float> const& gray, size_t n, float shown);

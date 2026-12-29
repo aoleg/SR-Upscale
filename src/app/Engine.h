@@ -276,7 +276,7 @@ namespace srup_app
             std::vector<float> painted, painting;    // the strokes of a color that were on it last, and the colors that the model gave for them
         };
         // The same for its gray strokes (GrayStrokes.h), whatever look it has: the colors that the signal which finds their things gives for the photo in the
-        // tone, without strokes; the gray ones that were on it last; and the colors with those.
+        // tone, without strokes (one that was trained for it is not asked: FindsGray); the gray ones that were on it last; and the colors with those.
         struct GrayPasses
         {
             std::vector<float> without, covered, with;

@@ -84,7 +84,7 @@ namespace srup_app
     Adapters::Entry const* Adapters::GrayHelper(Entry const& look) const
     {
         for (char const* const id : {"signal-gray-1", "signal-modern-2"})
-            if (Entry const* const e = Find(id); e && e->Paints() && e->info.variant == look.info.variant) return e;
+            if (Entry const* const e = Find(id); e && e->Paints() && e->info.variant == look.info.variant && GetFileAttributesW(e->path.c_str()) != INVALID_FILE_ATTRIBUTES) return e; // (it may be deleted while the program runs)
         return &look;
     }
 

@@ -13,7 +13,6 @@ namespace srup_app
 {
     namespace
     {
-        constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
 
         using Ab = std::array<int16_t, 2>;
         bool Gray(TouchAction const& a) { return IsGray({a.a, a.b}); }

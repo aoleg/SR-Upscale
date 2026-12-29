@@ -6,6 +6,7 @@
 #include <limits>
 #include <utility>
 
+#include "GrayStrokes.h" // kToneA
 #include "TouchUp.h" // kFillSide, FillMap
 
 namespace srup_app
@@ -326,8 +327,8 @@ namespace srup_app
             return x * x * (3 - 2 * x);
         }
 
-        // How much of each pixel goes gray with one piece. `d`: how far its color moved.
-        std::vector<float> GrayFor(std::vector<float> const& d, PaintedPiece const& piece, PieceArea const& area, Size s)
+        // How much of each pixel goes gray with one piece. `d`: how far its color moved, or, `alone`, how far it is from the tone.
+        std::vector<float> GrayFor(std::vector<float> const& d, bool alone, PaintedPiece const& piece, PieceArea const& area, Size s)
         {
             size_t const n = s.N();
             std::vector<float> under;
@@ -354,7 +355,7 @@ namespace srup_app
                 if (known) in = Square(thing, s, 2, MeanOf);
             }
             // (Without it nothing ends at the edge of the thing but the change itself.)
-            float const lo = known ? 0.20f : 0.35f, hi = known ? 0.40f : 0.60f, least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
+            float const lo = (known ? 0.20f : 0.35f) + (alone ? 0.10f : 0), hi = (known ? 0.40f : 0.60f) + (alone ? 0.30f : 0), least = known ? 2.0f : 4.0f, all = known ? 5.0f : 8.0f;
             std::vector<float> out(n);
             Mask seen(n);
             for (size_t i = 0; i < n; ++i) out[i] = Soft(d[i] / M, lo, hi) * Soft(d[i], least, all) * in[i], seen[i] = out[i] > 0.3f;
@@ -718,9 +719,9 @@ namespace srup_app
         if (!grays.empty())
         {
             std::vector<float> d(n);
-            for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - without[i], with[n + i] - without[n + i]);
+            for (size_t i = 0; i < n; ++i) d[i] = std::hypot(with[i] - (without ? without[i] : kToneA), with[n + i] - (without ? without[n + i] : kToneB));
             d = Square(d, s, 1, MeanOf);
-            ForEach<None>(grays.size(), [&](size_t i, None&) { taken[grays[i]] = GrayFor(d, pieces[grays[i]].covers, area(grays[i]), s); }, stop);
+            ForEach<None>(grays.size(), [&](size_t i, None&) { taken[grays[i]] = GrayFor(d, !without, pieces[grays[i]].covers, area(grays[i]), s); }, stop);
             if (Stopped(stop)) return {};
         }
         if (!colors.empty())
