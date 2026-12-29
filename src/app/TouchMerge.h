@@ -74,7 +74,9 @@ namespace srup_app
     };
     // The pieces of one that is in several places, each of which is about a thing of its own; those past `most` stay one.
     std::vector<PaintedPiece> ApartPieces(PaintedPiece const& piece, int32_t w, int32_t h, size_t most);
-    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop = {});
+    // `photo`: its red, green and blue, 0..1, pixel by pixel, w x h: the outlines follow its edges; without it they are the network's, a little wider.
+    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop = {},
+                    std::vector<float> const& photo = {});
 
     // The mask for what is drawn with the merged planes: 1 wherever that mask is above 0, and fading outside of it.
     std::vector<float> AroundMask(std::vector<float> const& mask, int32_t w, int32_t h);

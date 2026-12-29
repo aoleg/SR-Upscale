@@ -1170,7 +1170,10 @@ namespace srup_app
         for (size_t i = 0, k = 0; i < pieces.size(); ++i)
             if (!pieces[i].filled && k < said.size()) areas[i] = std::move(said[k++]);
         fields.thingsMissed = request.finder && !request.things.empty() && std::any_of(pieces.begin(), pieces.end(), [&](LayerPiece const& p) { return !p.filled && areas[size_t(&p - pieces.data())].empty(); });
-        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop)) return CaptureError(m_api, SRUP_CANCELLED);
+        std::vector<uint8_t> const small = ResizeRgb8(m_api.srup_image_rgb8(request.picture.get()), w, h, {0, 0, double(w), double(h)}, fields.width, fields.height);
+        std::vector<float> photo(small.size());
+        std::transform(small.begin(), small.end(), photo.begin(), [](uint8_t v) { return v / 255.0f; });
+        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop, photo)) return CaptureError(m_api, SRUP_CANCELLED);
         lap(3);
         return e;
     }

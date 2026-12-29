@@ -812,6 +812,95 @@ namespace srup_app
     }
     }
 
+    namespace
+    {
+    // The mean of the square of 2 r + 1 around each pixel, as far as that is in the picture.
+    void BoxMean(std::vector<float>& v, Size s, int32_t r)
+    {
+        std::vector<float> mid(s.N());
+        for (int32_t y = 0; y < s.h; ++y)
+        {
+            float const* const from = v.data() + size_t(y) * s.w;
+            double sum = 0;
+            for (int32_t x = 0; x < std::min(r, s.w); ++x) sum += from[x];
+            for (int32_t x = 0; x < s.w; ++x)
+            {
+                if (x + r < s.w) sum += from[x + r];
+                if (x - r > 0) sum -= from[x - r - 1];
+                mid[size_t(y) * s.w + x] = float(sum / (std::min(x + r, s.w - 1) - std::max(x - r, 0) + 1));
+            }
+        }
+        std::vector<double> sums(size_t(s.w));
+        auto const add = [&](int32_t y, double sign) {
+            for (int32_t x = 0; x < s.w; ++x) sums[x] += sign * mid[size_t(y) * s.w + x];
+        };
+        for (int32_t y = 0; y < std::min(r, s.h); ++y) add(y, 1);
+        for (int32_t y = 0; y < s.h; ++y)
+        {
+            if (y + r < s.h) add(y + r, 1);
+            if (y - r > 0) add(y - r - 1, -1);
+            double const n = std::min(y + r, s.h - 1) - std::max(y - r, 0) + 1;
+            for (int32_t x = 0; x < s.w; ++x) v[size_t(y) * s.w + x] = float(sums[x] / n);
+        }
+    }
+
+    // A rough mask, with its outline where the photo has an edge near by: a guided filter with the photo's colors (He et al.), its result made steeper.
+    // Farther from the outline than its reach it is the mask. Laid into `out` where that is less.
+    void LayAlongEdges(Mask const& thing, std::vector<float> const& photo, Size s, int32_t r, std::vector<float>& out)
+    {
+        int32_t x0 = s.w, y0 = s.h, x1 = -1, y1 = -1;
+        for (int32_t y = 0; y < s.h; ++y)
+            for (int32_t x = 0; x < s.w; ++x)
+                if (thing[size_t(y) * s.w + x]) x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        if (x1 < 0) return;
+        x0 = std::max(x0 - 3 * r, 0), y0 = std::max(y0 - 3 * r, 0), x1 = std::min(x1 + 3 * r + 1, s.w), y1 = std::min(y1 + 3 * r + 1, s.h);
+        Size const part{x1 - x0, y1 - y0};
+        size_t const n = part.N();
+        // 0..2: the photo; 3: the mask; 4..9: rr rg rb gg gb bb; 10..12: each color times the mask.
+        std::array<std::vector<float>, 13> v;
+        std::array<std::vector<float>, 3> rgb;
+        Mask in(n);
+        for (auto& plane : v) plane.resize(n);
+        for (int32_t y = 0; y < part.h; ++y)
+            for (int32_t x = 0; x < part.w; ++x)
+            {
+                size_t const i = size_t(y) * part.w + x, at = size_t(y + y0) * s.w + x + x0;
+                float const *const c = &photo[3 * at], m = thing[at] ? 1.0f : 0.0f;
+                in[i] = thing[at];
+                v[0][i] = c[0], v[1][i] = c[1], v[2][i] = c[2], v[3][i] = m;
+                v[4][i] = c[0] * c[0], v[5][i] = c[0] * c[1], v[6][i] = c[0] * c[2], v[7][i] = c[1] * c[1], v[8][i] = c[1] * c[2], v[9][i] = c[2] * c[2];
+                v[10][i] = c[0] * m, v[11][i] = c[1] * m, v[12][i] = c[2] * m;
+            }
+        for (size_t k = 0; k < 3; ++k) rgb[k] = v[k];
+        ForEach<None>(v.size(), [&](size_t k, None&) { BoxMean(v[k], part, r); });
+        for (size_t i = 0; i < n; ++i)
+        {
+            constexpr double kEven = 1e-4;
+            double const R = v[0][i], G = v[1][i], B = v[2][i], m = v[3][i];
+            double const rr = v[4][i] - R * R + kEven, rg = v[5][i] - R * G, rb = v[6][i] - R * B, gg = v[7][i] - G * G + kEven, gb = v[8][i] - G * B, bb = v[9][i] - B * B + kEven;
+            double const p = v[10][i] - R * m, q = v[11][i] - G * m, t = v[12][i] - B * m;
+            double const a = gg * bb - gb * gb, b = rb * gb - rg * bb, c = rg * gb - rb * gg, d = rr * bb - rb * rb, e = rg * rb - rr * gb, f = rr * gg - rg * rg;
+            double const by = 1 / std::max(rr * a + rg * b + rb * c, 1e-18);
+            double const ar = (a * p + b * q + c * t) * by, ag = (b * p + d * q + e * t) * by, ab = (c * p + e * q + f * t) * by;
+            v[0][i] = float(ar), v[1][i] = float(ag), v[2][i] = float(ab), v[3][i] = float(m - ar * R - ag * G - ab * B);
+        }
+        ForEach<None>(4, [&](size_t k, None&) { BoxMean(v[k], part, r); });
+        std::vector<float> const outside = Distance2(in, part);
+        for (uint8_t& one : in) one = !one;
+        std::vector<float> const inside = Distance2(in, part);
+        float const far2 = float(r) * float(r);
+        for (int32_t y = 0; y < part.h; ++y)
+            for (int32_t x = 0; x < part.w; ++x)
+            {
+                size_t const i = size_t(y) * part.w + x;
+                float const said = v[0][i] * rgb[0][i] + v[1][i] * rgb[1][i] + v[2][i] * rgb[2][i] + v[3][i];
+                float const m = outside[i] > far2 ? 0.0f : inside[i] > far2 ? 1.0f : std::clamp((said - 0.3f) / 0.4f, 0.0f, 1.0f);
+                float& to = out[size_t(y + y0) * s.w + x + x0];
+                to = std::max(to, m);
+            }
+    }
+    }
+
     std::vector<PaintedPiece> ApartPieces(PaintedPiece const& piece, int32_t w, int32_t h, size_t most)
     {
         std::vector<int32_t> label;
@@ -823,7 +912,8 @@ namespace srup_app
         return out;
     }
 
-    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop)
+    bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop,
+                    std::vector<float> const& photo)
     {
         constexpr size_t kArea = size_t(kFillSide) * kFillSide, kSizes = 3;
         Change c;
@@ -833,6 +923,8 @@ namespace srup_app
         if (!n || layer.size() < 3 * n || pieces.empty()) return true;
         float const* const weight = layer.data() + 2 * n;
         Mask reach(n);
+        bool const seen = photo.size() == 3 * n;
+        std::vector<float> along(n);
         for (size_t p = 0; p < pieces.size(); ++p)
         {
             if (Stopped(stop)) return false;
@@ -840,9 +932,10 @@ namespace srup_app
             size_t const all = size_t(std::count_if(own.begin(), own.end(), [](uint8_t v) { return v != 0; }));
             if (!all) continue;
             Mask thing(own.begin(), own.end());
-            if (!pieces[p].filled)
+            bool known = pieces[p].filled;
+            if (!known)
             {
-                bool known = p < areas.size() && areas[p].size() == kSizes * kArea;
+                known = p < areas.size() && areas[p].size() == kSizes * kArea;
                 if (known)
                 {
                     std::array<PieceArea, kSizes> of;
@@ -876,11 +969,19 @@ namespace srup_app
                     for (size_t k = 0; k < n; ++k) thing[k] |= label[k] && touched[label[k]];
                 }
             }
+            if (known && seen)
+            {
+                LayAlongEdges(thing, photo, c.s, c.Px(8), along);
+                for (size_t k = 0; k < n; ++k)
+                    if (own[k]) along[k] = 1;
+                continue;
+            }
             // (The network's outline is a little rough; the layer's own is the finer one.)
             Grow(thing, c.s, c.Px(3));
             for (size_t k = 0; k < n; ++k) reach[k] |= thing[k];
         }
-        std::vector<float> const m = Faded(reach, c.s);
+        std::vector<float> m = Faded(reach, c.s);
+        for (size_t k = 0; k < n; ++k) m[k] = std::max(m[k], along[k]);
         for (size_t plane = 0; plane < 3; ++plane)
             for (size_t k = 0; k < n; ++k)
                 if (m[k] < 1) layer[plane * n + k] *= m[k];
