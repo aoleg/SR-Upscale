@@ -273,7 +273,13 @@ namespace srup_app
             std::shared_ptr<srup_selection_photo> seen;
             std::wstring seenBy;
             std::map<PiecePoints, PieceArea> things; // and what it said, for the pieces that were painted last
-            std::vector<float> toned;                // the colors that the model gives for the photo in the tone of GrayStrokes.h, without strokes
+            std::vector<float> painted, painting;    // the strokes of a color that were on it last, and the colors that the model gave for them
+        };
+        // The same for its gray strokes (GrayStrokes.h), whatever look it has: the colors that the signal which finds their things gives for the photo in the
+        // tone, without strokes; the gray ones that were on it last; and the colors with those.
+        struct GrayPasses
+        {
+            std::vector<float> without, covered, with;
         };
         struct FieldsRequest
         {
@@ -302,6 +308,9 @@ namespace srup_app
             bool lines = false;
             PendingFields before;                  // then: the pass without them, when it has been made or is under way,
             std::shared_ptr<Unpainted> unpainted;  // where it is kept,
+            std::wstring grayBy;                   // the file of the signal that finds what gray strokes are on,
+            srup_adapter_info grayInfo{};
+            std::shared_ptr<GrayPasses> grays;     // and what is kept of that; null: nothing
             std::shared_ptr<ObjectFinder> finder;  // and who says what thing a stroke is on, with the network
             std::wstring things;                   // in this file; "": there is none
             std::function<void(int32_t done, int32_t total)> step;

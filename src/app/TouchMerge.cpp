@@ -626,9 +626,8 @@ namespace srup_app
 
     namespace
     {
-    // How the picture changed with these pieces. `aside`: what changed for another reason, 0 or 1; or empty.
-    Change ChangeOf(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas, Mask const& aside,
-                    StopAsked const& stop)
+    // How the picture changed with these pieces.
+    Change ChangeOf(float const* before, float const* after, int32_t w, int32_t h, std::vector<PaintedPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop)
     {
         Change c;
         c.s = {w, h};
@@ -647,7 +646,7 @@ namespace srup_app
             {
                 std::vector<float> const away = Distance2(strokes, c.s);
                 float const from = float(100 * c.k * 100 * c.k);
-                for (size_t i = 0; i < n; ++i) rest[i] = away[i] > from && (aside.empty() || !aside[i]);
+                for (size_t i = 0; i < n; ++i) rest[i] = away[i] > from;
             }
             for (PieceArea const& area : areas)
                 if (area.size() == size_t(kFillSide) * kFillSide)
@@ -687,7 +686,7 @@ namespace srup_app
     {
         size_t const n = Size{w, h}.N();
         if (pieces.empty()) return std::vector<float>(n);
-        Change const c = ChangeOf(before, after, w, h, pieces, areas, {}, stop);
+        Change const c = ChangeOf(before, after, w, h, pieces, areas, stop);
         if (Stopped(stop)) return {};
 
         std::vector<Mask> taken(pieces.size());
@@ -699,8 +698,8 @@ namespace srup_app
         return Faded(all, c.s);
     }
 
-    LaidInOrder LayInOrder(float const* plain, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces, std::vector<PieceArea> const& areas,
-                    StopAsked const& stop)
+    LaidInOrder LayInOrder(float const* plain, float const* colored, float const* without, float const* with, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
+                           std::vector<PieceArea> const& areas, StopAsked const& stop)
     {
         Size const s{w, h};
         size_t const n = s.N();
@@ -722,10 +721,7 @@ namespace srup_app
             std::vector<PaintedPiece> covers;
             std::vector<PieceArea> things;
             for (size_t const i : colors) covers.push_back(pieces[i].covers), things.push_back(area(i));
-            Mask aside(grays.empty() ? 0 : n);
-            for (size_t const g : grays)
-                for (size_t i = 0; i < n; ++i) aside[i] |= taken[g][i] > 0 || pieces[g].covers[i];
-            Change const c = ChangeOf(without, with, w, h, covers, things, aside, stop);
+            Change const c = ChangeOf(plain, colored, w, h, covers, things, stop);
             if (Stopped(stop)) return {};
             std::vector<Mask> masks(colors.size());
             ForEach<None>(colors.size(), [&](size_t i, None&) { masks[i] = TakenFor(c, covers[i], things[i], stop); }, stop);
@@ -756,7 +752,7 @@ namespace srup_app
             for (size_t i = 0; i < n; ++i) out.mask[i] = std::max(out.mask[i], m[i]);
             if (!p.gray)
             {
-                std::vector<float> to(with, with + 2 * n);
+                std::vector<float> to(colored, colored + 2 * n);
                 MergePlanes(out.planes.data(), to.data(), m);
                 out.planes = std::move(to);
                 for (size_t i = 0; i < n; ++i) out.gray[i] *= 1 - m[i];

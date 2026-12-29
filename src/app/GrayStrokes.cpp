@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 
+#include "StrokeWishes.h"
 #include "StrokesOnGrey.h"
 #include "TouchPanel.h" // IsGray
 
@@ -12,7 +13,6 @@ namespace srup_app
     namespace
     {
         constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
-        constexpr float kShown = 0.3f;             // of the color of a stroke
 
         using Ab = std::array<int16_t, 2>;
         bool Gray(TouchAction const& a) { return IsGray({a.a, a.b}); }
@@ -71,10 +71,10 @@ namespace srup_app
         }
     }
 
-    TonedStrokes TonedStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
+    SeenStrokes SeenStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
     {
-        constexpr float kSeen = 0.01f;
-        TonedStrokes out;
+        constexpr float kSeen = 0.01f, kSeenColor = 0.5f; // CIELAB, as in PaintedColors
+        SeenStrokes out;
         size_t const n = size_t(place.input.w) * place.input.h;
         // (By the colors they have: two grays of the user's own are two colors there.)
         std::vector<TouchActionPtr> list = StrokesOnGrey(actions, place.photo, stop);
@@ -96,20 +96,24 @@ namespace srup_app
                     break;
                 }
 
-        out.covered.assign(n, 0.0f), out.colors.assign(2 * n, 0.0f);
-        bool seen = false;
-        Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{} : Ab{a.a, a.b}; }), place, stop), [&](size_t i, float const* c) {
-            out.covered[i] = std::clamp(c[2], 0.0f, 1.0f), out.colors[i] = c[0], out.colors[n + i] = c[1];
-            seen = seen || c[2] >= kSeen;
-        });
-        if (!seen || Stopped(stop)) return {};
-        if (grays.size() == 1 && !grays[0])
+        if (std::none_of(grays.begin(), grays.end(), [](bool g) { return g; })) // the way there always was
+        {
+            out.colors = PaintedColors(actions, place, stop);
             out.turns.push_back({false, out.colors});
+        }
         else
         {
+            // Together on the photo as it is: gray ones cover the others and are no color there.
+            out.colors.assign(2 * n, 0.0f);
+            bool seen = false;
+            Each(Drawn(Recolored(list, [](TouchAction const& a, size_t) { return Gray(a) ? Ab{} : Ab{a.a, a.b}; }), place, stop), [&](size_t i, float const* c) {
+                out.colors[i] = c[0], out.colors[n + i] = c[1];
+                seen = seen || std::hypot(c[0], c[1]) >= kSeenColor;
+            });
+            if (!seen) out.colors.clear();
             // What is seen of those of turns [from, to): all the others cover them as they do, and are nothing by themselves.
             auto const add = [&](size_t from, size_t to, bool gray) {
-                TonedStrokes::Turn t{gray, std::vector<float>(2 * n)};
+                SeenStrokes::Turn t{gray, std::vector<float>(2 * n)};
                 auto const color = [&](TouchAction const& a, size_t i) {
                     if (turn[i] < from || turn[i] >= to || Gray(a) != gray) return Ab{};
                     return gray ? Ab{int16_t(kGrayMark * 100), 0} : Ab{a.a, a.b};
@@ -121,21 +125,29 @@ namespace srup_app
             if (first) add(0, first, false), add(0, first, true);
             for (size_t t = first; t < grays.size() && !Stopped(stop); ++t) add(t, t + 1, grays[t]);
         }
+        for (SeenStrokes::Turn const& t : out.turns)
+        {
+            if (!t.gray) continue;
+            if (out.gray.empty()) out.gray.assign(n, 0.0f);
+            for (size_t i = 0; i < n; ++i) out.gray[i] += t.planes[i] / kGrayMark;
+        }
+        for (float& v : out.gray) v = std::clamp(v, 0.0f, 1.0f);
+        if (std::none_of(out.gray.begin(), out.gray.end(), [](float v) { return v >= kSeen; })) out.gray.clear();
+        if (Stopped(stop) || !out.Any()) return {};
+        std::erase_if(out.turns, [&](SeenStrokes::Turn const& t) { return (t.gray ? out.gray : out.colors).empty(); }); // the model is not asked about those
         out.list = std::move(list);
-        if (Stopped(stop)) return {};
         return out;
     }
 
-    std::vector<float> TonedPlanes(TonedStrokes const& strokes, size_t n, float shown)
+    std::vector<float> TonedPlanes(std::vector<float> const& gray, size_t n, float shown)
     {
         float const share = shown > 0 ? shown : 1; // as the engine has it
         std::vector<float> planes(2 * n);
         for (size_t i = 0; i < n; ++i)
         {
-            bool const any = !strokes.covered.empty();
-            float const left = any ? 1 - strokes.covered[i] : 1.0f;
-            planes[i] = (kToneA * left + (any ? kShown * strokes.colors[i] : 0)) / share;
-            planes[n + i] = (kToneB * left + (any ? kShown * strokes.colors[n + i] : 0)) / share;
+            float const left = gray.empty() ? 1.0f : 1 - gray[i];
+            planes[i] = kToneA * left / share;
+            planes[n + i] = kToneB * left / share;
         }
         return planes;
     }

@@ -438,6 +438,9 @@ namespace winrt::SRUpscale::implementation
             std::string unpaintedKey;     // and of one that is colored from black and white, its whole coloring without them (Engine::Unpainted):
             srup_app::EngineImage unpaintedOf; // for this input
             std::shared_ptr<srup_app::Engine::Unpainted> unpainted;
+            std::string graysKey;                 // the same for its gray strokes, whatever look it has
+            srup_app::EngineImage graysOf;
+            std::shared_ptr<srup_app::Engine::GrayPasses> grays;
             srup_app::EngineImage source; // the file as the engine read it (hash, metadata)
             std::shared_ptr<std::vector<uint8_t> const> alpha; // and, in Auto, its transparency, when it has any (PhotoSource)
             std::shared_ptr<Healing> healing;
