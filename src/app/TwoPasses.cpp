@@ -1,6 +1,7 @@
 #include "TwoPasses.h"
 
 #include "Compose.h"
+#include "Ultra.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,7 +116,7 @@ namespace srup_app
             js.scale = pass.scale;
             js.creativity = 0;
             js.upscale_adapter[0] = 0; // a painted photo has its colours by now
-            js.timestep = BakedOrNone(api, transformer, pass.timestep);
+            js.timestep = pass.shrink ? UltraTimestep(api.srup_get_timesteps) : BakedOrNone(api, transformer, pass.timestep);
             if (like) js.tiling = like->Grid().tiling;
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             int32_t seen = 1;

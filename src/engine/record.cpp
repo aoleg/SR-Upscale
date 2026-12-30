@@ -722,7 +722,7 @@ srup_status srup_job_record(const srup_job* job, const srup_record_extra* xin, s
         if (const ColorHold* h = J.held())
             j += ", \"hold_colors\": {\"sigma\": " + num(h->sigma()) + ", \"gain\": " + numf(h->gain()) + "}";
         if (J.finer()) j += ", \"worked_at\": {\"width\": " + std::to_string(J.work().outW) + ", \"height\": " + std::to_string(J.work().outH) + "}";
-        if (J.evens_tones() || J.evened_before()) j += ", \"even_tones\": {\"sigma\": " + num(kToneSigma) + "}";
+        if (J.evens_tones()) j += ", \"even_tones\": {\"sigma\": " + num(kToneSigma) + "}";
         j += "},\n";
         j += "  \"model\": {\"name\": " + q(b.transformer_name) + ", \"kind\": \"transformer\", \"generation\": \"" +
              (b.transformer.generation == SRUP_GEN_A ? "A" : "B") + "\", \"variant\": \"" +

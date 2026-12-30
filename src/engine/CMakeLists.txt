@@ -48,6 +48,7 @@ add_library(srup_engine STATIC
     area_plan.cpp
     seam_texture.cpp
     tile_tones.cpp
+    match_tile.cpp
     wavelet.cpp
     api_memory.cpp
     api_query.cpp

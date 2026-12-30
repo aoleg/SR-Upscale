@@ -17,6 +17,7 @@
 #include "ForEach.h"  // StopAsked
 #include "ImageOps.h" // FloatImage
 #include "TouchUp.h"  // PixelRect
+#include "../engine/grain_noise.h"
 
 namespace srup_app
 {
@@ -32,8 +33,8 @@ namespace srup_app
 
     // Grain for what is laid back: noise in bands of fineness, each what is between two of these blurs (the first one from the picture itself), in pixels of the
     // result. It depends on the pixel's place in the result alone, so that any piece, window or run has the same.
-    inline constexpr size_t kGrainBands = 3;
-    inline constexpr double kGrainBlurs[kGrainBands] = {0.7, 1.4, 2.8};
+    using srup::kGrainBands;
+    using srup::kGrainBlurs;
     float GrainNoise(size_t band, int32_t x, int32_t y);
     // A Gauss filter over `channels` values for each of w x h pixels, up to four sigma; beyond the edge the picture is mirrored. `acrossOrder`, `downOrder`: 0, or 2 for the
     // second derivative that way.

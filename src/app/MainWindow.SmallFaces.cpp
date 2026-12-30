@@ -74,10 +74,12 @@ namespace winrt::SRUpscale::implementation
         return item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && SmallFacesHere(id) && RedrawWorks();
     }
 
-    // Whether they are rebuilt at the scale of its job. Else only those of a saved picture that was opened again.
+    // Whether they are rebuilt at the scale of its job. Else only those of a saved picture that was opened again. Never for Ultra upscale, which does the same
+    // to the whole picture.
     bool MainWindow::SmallFacesHere(uint64_t id)
     {
         auto const it = m_work.find(id);
+        if (it != m_work.end() && it->second.job ? IsUltra(it->second) : InEffect(id).ultra) return false;
         return FacesAt(it != m_work.end() && it->second.job ? AskedScale(it->second) : JobScale(id)) || SmallFacesOfRecord(id);
     }
 

@@ -525,7 +525,7 @@ namespace winrt::SRUpscale::implementation
         srup_app::InputPlan PlanFor(uint64_t id, srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // PlanInput with what is known of the photo
         int32_t SecondScale(uint64_t id) const; // of the file's second pass, 0 for none
         std::string TrueSizeRecord(uint64_t id, Version const& v, srup_app::OutputSettings const& out) const;
-        std::wstring UltraPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKeyBase
+        static std::wstring ChainText(srup_app::TrueSizePlan const& p); // of ChainPart
         double KeepOf(uint64_t id) const;
         void SetKeep(uint64_t id, double percent);
         void ShowTrueSize(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // the switch, what it says, and the box

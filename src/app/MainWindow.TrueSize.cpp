@@ -202,7 +202,8 @@ namespace winrt::SRUpscale::implementation
         if (o.resize.mode != ResizeMode::TrueSize || (!measure && keep <= 0)) plan = PlanInput(source, o);
         else
         {
-            TrueSizePlan const sized = PlanTrueSize(source, o.scale, measure.value_or(TrueSizeMeasure{}), keep / 100, {}, TrueSizeAim(source, o.scale, o.output));
+            UpscaleOptions const passes = o.ultra ? BeforeUltra(o) : o;
+            TrueSizePlan const sized = PlanTrueSize(source, passes.scale, measure.value_or(TrueSizeMeasure{}), keep / 100, {}, TrueSizeAim(source, passes.scale, passes.output));
             plan = PlanInput(source, o, {}, &sized);
             if (sized.Active() && o.output.Numbered() && !o.ultra) plan.result = Least(Upscaled(source, o.scale), sized.made); // what is shown: only the file is smaller
         }
@@ -210,43 +211,33 @@ namespace winrt::SRUpscale::implementation
         {
             UltraPlan const ultra = PlanUltra(plan.input, o.scale, plan.sized);
             plan.scale = 4;
-            plan.modelOutput = plan.result = ultra.result;
+            plan.modelOutput = ultra.result;
+            plan.result = Least(Upscaled(plan.sized.Active() ? source : plan.input, o.scale), ultra.result);
             plan.shrink = ultra.shrink;
         }
         return plan;
     }
 
     // The passes themselves, not the size that is asked of them: with another size that takes the same ones the upscale stays.
-    std::wstring MainWindow::ChainPart(uint64_t id, UpscaleOptions const& o) const
+    std::wstring MainWindow::ChainPart(uint64_t id, UpscaleOptions const& asked) const
     {
+        UpscaleOptions const o = asked.ultra ? BeforeUltra(asked) : asked;
         auto const known = m_sizeById.find(id);
         auto const measure = MeasureOf(id);
         if (known == m_sizeById.end() || (!measure && o.resize.keep <= 0)) return L"|c?";
-        TrueSizePlan const p = PlanTrueSize(known->second, o.scale, measure.value_or(TrueSizeMeasure{}), o.resize.keep / 100, {}, TrueSizeAim(known->second, o.scale, o.output));
-        return p.Active() ? L"|c" + std::to_wstring(p.input.w) + L"x" + std::to_wstring(p.input.h) + L"x" + std::to_wstring(p.second) : std::wstring(L"|c");
+        return ChainText(PlanTrueSize(known->second, o.scale, measure.value_or(TrueSizeMeasure{}), o.resize.keep / 100, {}, TrueSizeAim(known->second, o.scale, o.output)));
     }
 
     std::wstring MainWindow::Chained(std::wstring key, uint64_t id, UpscaleOptions const& o) const
     {
         size_t const at = o.resize.mode == ResizeMode::TrueSize ? key.find(L"|c?") : std::wstring::npos;
-        if (at == std::wstring::npos) return key;
-        if (o.ultra && (key.ends_with(L"|ultra") || key.ends_with(L"|ultra faces"))) key += UltraPart(id, o);
-        return key.replace(at, 3, ChainPart(id, o));
+        return at == std::wstring::npos ? key : key.replace(at, 3, ChainPart(id, o));
     }
 
     // The same for the file of a result that was opened before its photo was measured.
     void MainWindow::ChainResult(uint64_t id)
     {
         if (QueueItem* const item = m_queue.Find(id); item && item->resultKey.find(L"|c?") != std::wstring::npos) item->resultKey = Chained(item->resultKey, id, InEffect(id));
-    }
-
-    // Its last pass goes by the size that is saved, where the passes before are True size's.
-    std::wstring MainWindow::UltraPart(uint64_t id, UpscaleOptions const& o) const
-    {
-        auto const known = m_sizeById.find(id);
-        if (o.resize.mode != ResizeMode::TrueSize || known == m_sizeById.end()) return {};
-        InputPlan const plan = PlanFor(id, known->second, o);
-        return plan.sized.Active() ? L" " + std::to_wstring(plan.result.w) + L"x" + std::to_wstring(plan.result.h) : std::wstring();
     }
 
     int32_t MainWindow::SecondScale(uint64_t id) const

@@ -384,11 +384,12 @@ SRUP_API void srup_job_settings_init(srup_job_settings* s);
 typedef struct srup_job srup_job;
 /* Copies the image (planar float32, padded). The grid follows from the image size, scale, overlap and tiling. */
 SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_settings* settings, srup_job** out);
-/* A finished picture drawn once more, finer than it is wanted (API version 15): the model has it at width * shrink x height * shrink (shrink 2 or 4),
-   resized from `image` (bicubic, any size), and each of its tiles is reduced to its part of width x height (Lanczos) when it is made. The job is
-   then one of a result of width x height at scale 1: its grid and its tiles, 6 bytes for a pixel, have that size. Neither the enlarged picture nor
-   its tiles are ever in memory as a whole; the job shares the image, which may be destroyed. settings: scale 1, a timestep of the model's, SRUP_TILING_AREA, no adapter.
-   Not with Flash, and without SRUP_LAYER_BICUBIC. srup_grid_compute_finer: its tile plan. */
+/* A finished picture drawn once more (API version 15): the model has `image` at twice its size (bicubic), and each of its tiles is at once reduced to
+   the picture's own size (Lanczos), matched to the picture there, in its broad tones, its softness and its grain, and reduced to its part of
+   width x height. The picture is shrink / 2 times that; shrink: 2, 4 or 8. The job is then one of a result of width x height at scale 1: its grid and
+   its tiles, 7 bytes for a pixel, have that size. The grain is kept beside the tiles, to be added after whatever is done to the picture:
+   SRUP_LAYER_GRAIN. Neither the enlarged picture nor its tiles are ever in memory as a whole; the job shares the image, which may be destroyed. settings:
+   scale 1, a timestep of the model's, SRUP_TILING_AREA, no adapter. Not with Flash, and without SRUP_LAYER_BICUBIC. srup_grid_compute_finer: its tile plan. */
 SRUP_API srup_status srup_job_create_finer(const srup_image* image, const srup_job_settings* settings, int32_t width, int32_t height, int32_t shrink, srup_job** out);
 SRUP_API srup_status srup_grid_compute_finer(int32_t width, int32_t height, int32_t shrink, double overlap, srup_grid* out);
 SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
@@ -408,7 +409,8 @@ typedef enum srup_blend_mode {
 } srup_blend_mode;
 typedef enum srup_layer {
     SRUP_LAYER_MODEL = 0,  /* the upscaled tiles */
-    SRUP_LAYER_BICUBIC = 1 /* the per-tile bicubic inputs, blended with the same windows (for Fidelity) */
+    SRUP_LAYER_BICUBIC = 1, /* the per-tile bicubic inputs, blended with the same windows (for Fidelity) */
+    SRUP_LAYER_GRAIN = 2   /* of srup_job_create_finer: what is to be added to the finished picture, as r = g = b around 0; SRUP_FORMAT_RGB_F32 */
 } srup_layer;
 
 typedef struct srup_blend_options {

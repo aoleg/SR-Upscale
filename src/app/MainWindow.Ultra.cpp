@@ -23,7 +23,6 @@ namespace winrt::SRUpscale::implementation
         size_t const last = IsUltra(v) ? v.base.rfind(L"|ultra") : std::wstring::npos; // (JobKeyBase)
         if (last == std::wstring::npos) return v.base;
         std::wstring base = v.base.substr(0, last);
-        if (v.sized.Active()) return base;
         size_t const scale = base.find(L'|'), next = scale == std::wstring::npos ? scale : base.find(L'|', scale + 1);
         if (next != std::wstring::npos) base.replace(scale, next - scale, L"|4");
         return base;
@@ -122,12 +121,7 @@ namespace winrt::SRUpscale::implementation
         std::optional<double> least;
         if (auto const work = m_work.find(m_current); work != m_work.end())
         {
-            std::vector<std::wstring> begins{JobKey(m_current, plain)};
-            if (plain.resize.mode != ResizeMode::TrueSize)
-            {
-                plain.scale = 4;
-                begins.push_back(JobKey(m_current, plain));
-            }
+            std::wstring const begins = JobKey(m_current, BeforeUltra(plain));
             auto const look = [&](Version const& v) {
                 if (!v.job) return;
                 double s = 0;
@@ -135,7 +129,7 @@ namespace winrt::SRUpscale::implementation
                 else
                 {
                     Version made = v;
-                    if (std::find(begins.begin(), begins.end(), v.key) == begins.end() || !Convert(made, with, key, base)) return;
+                    if (v.key != begins || !Convert(made, with, key, base)) return;
                     s = SecondsToCome(made);
                 }
                 least = std::min(least.value_or(s), s);
@@ -157,7 +151,7 @@ namespace winrt::SRUpscale::implementation
             if (plan.second) add(Upscaled(plan.input, 4), plan.second);
             srup_grid g{};
             g.size = sizeof(g);
-            if (Ctx().engine.srup_grid_compute_finer(int32_t(plan.result.w), int32_t(plan.result.h), plan.shrink, Ctx().settings.overlap, &g) == SRUP_OK)
+            if (Ctx().engine.srup_grid_compute_finer(int32_t(plan.modelOutput.w), int32_t(plan.modelOutput.h), plan.shrink, Ctx().settings.overlap, &g) == SRUP_OK)
                 least = least.value_or(0) + UltraSeconds(g, g.tile_count);
         }
         return least ? *least + SecondsPerWrite() : 0;

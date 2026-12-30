@@ -27,7 +27,7 @@ namespace srup_app
         int32_t scale = 4;
         double blur = kBetweenBlur;
         float timestep = kSecondTimestep;
-        int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; `scale` is not used then
+        int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; `scale`, `blur` and `timestep` are not used then
         PixelSize result;
     };
 

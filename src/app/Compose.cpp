@@ -2,6 +2,7 @@
 
 #include "Knots.h"
 #include "RedrawLayer.h"
+#include "Ultra.h"
 
 #include <windows.h>
 
@@ -42,6 +43,14 @@ namespace srup_app
             o.coverage = coverage;
             o.coverage_stride = coverage ? size_t(region.width) : 0;
             return job.Blend(o, cancel);
+        }
+
+        // What Ultra's last pass has kept beside its picture, to be laid on it after everything else (`grain` stays empty for all others).
+        EngineError GrainOf(EngineJob const& job, srup_rect const& area, srup_blend_mode mode, std::vector<float>& grain, srup_cancel* cancel)
+        {
+            if (!job.IsFiner()) return {};
+            grain.assign(size_t(area.width) * area.height * 3, 0.0f);
+            return BlendInto(job, area, mode, SRUP_LAYER_GRAIN, SRUP_FORMAT_RGB_F32, grain.data(), size_t(area.width) * 12, nullptr, cancel);
         }
 
         // The upscale with what has been redrawn of it, before any operation.
@@ -163,7 +172,7 @@ namespace srup_app
             size_t const n = size_t(region.width) * region.height;
             bgra.assign(n * 4, 0);
             std::vector<uint8_t> coverage(n, 0);
-            if (post.IsIdentity())
+            if (post.IsIdentity() && !job.IsFiner())
             {
                 EngineError e = ModelInto(job, post, region, SRUP_BLEND_PARTIAL, SRUP_FORMAT_BGRA8, bgra.data(), size_t(region.width) * 4, coverage.data(),
                                           cancel);
@@ -191,6 +200,10 @@ namespace srup_app
                 }
                 FloatImage before;
                 ApplyOperations(post, model, bicubic, plain ? &before : nullptr, {area.x, area.y, g.output_width, g.output_height});
+                std::vector<float> grain;
+                if (e = GrainOf(job, area, SRUP_BLEND_PARTIAL, grain, cancel); !e.Ok()) return e;
+                if (!grain.empty()) LayGrain(model, grain);
+                if (!grain.empty() && plain) LayGrain(before, grain);
                 if (plain) plain->assign(n * 4, 0);
                 for (int32_t y = 0; y < region.height; ++y)
                 {
@@ -286,11 +299,14 @@ namespace srup_app
                     if (e = OriginalInto(job, area, SRUP_BLEND_PARTIAL, bicubic, nullptr); !e.Ok()) return e;
                     FillUncovered(bicubic, coverage);
                 }
+                std::vector<float> grain;
+                if (e = GrainOf(job, area, SRUP_BLEND_PARTIAL, grain, nullptr); !e.Ok()) return e;
                 for (size_t k = 0; k < posts.size(); ++k)
                 {
                     if (Stopped(stop)) return {};
                     FloatImage image = k + 1 < posts.size() ? model : std::move(model);
                     ApplyOperations(posts[k], image, bicubic, nullptr, {area.x, area.y, g.output_width, g.output_height});
+                    if (!grain.empty()) LayGrain(image, grain);
                     ParallelFor(int32_t(y1 - y0), [&](int32_t from, int32_t to) {
                         for (size_t y = y0 + size_t(from); y < y0 + size_t(to); ++y)
                             for (size_t x = x0; x < x1; ++x)
@@ -430,7 +446,7 @@ namespace srup_app
     {
         PostOptions const post = PostOf(job, given);
         srup_grid const& g = job.Grid();
-        int32_t const seams = g.tiling == SRUP_TILING_AREA ? 4 : 0; // a tile changes so much around itself (srup_job_blend)
+        int32_t const seams = job.IsFiner() ? 20 : g.tiling == SRUP_TILING_AREA ? 4 : 0; // a tile changes so much around itself (srup_job_blend; the seams of Ultra's last pass are narrow)
         srup_rect const affected = Clip(Grow(changed, seams + (post.IsIdentity() ? 0 : OperationsMargin(post))), g.output_width, g.output_height);
         out = {};
         if (affected.width <= 0 || affected.height <= 0) return {};
@@ -702,6 +718,9 @@ namespace srup_app
                     if (!e.Ok()) return e;
                 }
                 ApplyOperations(post, model, bicubic, nullptr, {area.x, area.y, g.output_width, g.output_height});
+                std::vector<float> grain;
+                if (e = GrainOf(job, area, SRUP_BLEND_FINAL, grain, cancel); !e.Ok()) return e;
+                if (!grain.empty()) LayGrain(model, grain);
                 band(y0, y1, model, area.y);
                 return e;
             };
@@ -827,7 +846,7 @@ namespace srup_app
         size_t const rowBytes = size_t(g.output_width) * 3;
         rgb.assign(rowBytes * g.output_height, 0);
         srup_rect const whole{0, 0, g.output_width, g.output_height};
-        if (post.IsIdentity()) return ModelInto(job, post, whole, SRUP_BLEND_FINAL, SRUP_FORMAT_RGB8, rgb.data(), rowBytes, nullptr, cancel);
+        if (post.IsIdentity() && !job.IsFiner()) return ModelInto(job, post, whole, SRUP_BLEND_FINAL, SRUP_FORMAT_RGB8, rgb.data(), rowBytes, nullptr, cancel);
         return ComposeBands(
             job, post,
             [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {

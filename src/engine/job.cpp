@@ -197,7 +197,7 @@ void Job::input_tile(int i, float* out) const {
 
 std::unique_ptr<uint16_t[]> Job::finished(int i, std::unique_ptr<uint16_t[]> px, bool f16) const {
     if (!finer_) return px;
-    px = finer_->reduced(i, px.get(), f16, evened_before());
+    px = finer_->finished(i, px.get(), f16);
     if (outside_) mix(i, px.get(), f16);
     return px;
 }
@@ -374,8 +374,10 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "coverage stride too small");
     if (o.mode != SRUP_BLEND_FINAL && o.mode != SRUP_BLEND_PARTIAL)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown blend mode");
-    if (o.layer != SRUP_LAYER_MODEL && o.layer != SRUP_LAYER_BICUBIC)
+    if (o.layer != SRUP_LAYER_MODEL && o.layer != SRUP_LAYER_BICUBIC && o.layer != SRUP_LAYER_GRAIN)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown layer");
+    if (o.layer == SRUP_LAYER_GRAIN && (!finer_ || o.format != SRUP_FORMAT_RGB_F32))
+        throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "SRUP_LAYER_GRAIN is for a job of srup_job_create_finer, in SRUP_FORMAT_RGB_F32");
     if (finer_ && o.layer == SRUP_LAYER_BICUBIC) throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this job has no bicubic layer (srup_job_create_finer)");
     const bool partial = o.mode == SRUP_BLEND_PARTIAL;
     const bool bicubic = o.layer == SRUP_LAYER_BICUBIC;
@@ -397,7 +399,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         for (int i = 0; i < g.count(); ++i)
             if (const Rect c = common(g.output_rect(i), reads); c.w > 0 && c.h > 0 && !has(i)) wavelet = false;
     }
-    if (bicubic || (!hold_ && !hints_)) return blend_out(o, r, wavelet, cancel, {});
+    if (bicubic || o.layer == SRUP_LAYER_GRAIN || (!hold_ && !hints_)) return blend_out(o, r, wavelet, cancel, {});
 
     std::vector<Rect> tiles(g.count());
     for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);
@@ -451,7 +453,7 @@ void Job::blend_out(const srup_blend_options& o, const Rect& r, bool wavelet, Ca
         }
     };
     if (wavelet) blend_wavelet(r, false, cancel, out);
-    else blend_rows(r, o.mode == SRUP_BLEND_PARTIAL, o.layer == SRUP_LAYER_BICUBIC, cancel, out);
+    else blend_rows(r, o.mode == SRUP_BLEND_PARTIAL, o.layer == SRUP_LAYER_BICUBIC, cancel, out, o.layer != SRUP_LAYER_GRAIN, o.layer == SRUP_LAYER_GRAIN);
 }
 
 // Flash's final blend, and a partial one with every tile present: in bands of output rows, the blend of the band grown
@@ -548,7 +550,7 @@ void Job::blend_seam(const Rect& r, const std::vector<int>& tiles, const std::ve
     raise_texture(sum, all, r, wanted, rgb);
 }
 
-void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink, bool texture) const {
+void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink, bool texture, bool grain) const {
     const Grid& g = grid_;
     // Area's weights add up to 1 where every tile is there, and are 0 over much of an overlap; the grids' are divided by
     // their sum, and every tile takes part in it with whatever weight it has.
@@ -629,6 +631,7 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
             const size_t n = g.pixels(idx), row_off = static_cast<size_t>(ty) * t.w;
             const uint16_t* st = bicubic ? nullptr : stored[idx];
             const float* bt = bicubic ? bic.find(idx)->second.data() : nullptr;
+            const int8_t* gt = grain ? FinerPicture::grain(st, n) : nullptr;
             if (!even.empty()) light.resize(std::max(0, xb - xa)), even[idx]->row(ty, xa - t.x, xb - xa, light.data());
             for (int x = xa; x < xb; ++x) {
                 const int tx = x - t.x;
@@ -636,7 +639,8 @@ void Job::blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cance
                 const float wgt = hy * hx;
                 const size_t e = row_off + tx;
                 float v[3];
-                for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
+                if (grain) v[0] = v[1] = v[2] = static_cast<float>(gt[e]) * kKeptGrainStep;
+                else for (int c = 0; c < 3; ++c) v[c] = bicubic ? bt[c * n + e] : tile_value(st[c * n + e], f16);
                 if (!even.empty())
                     for (float& u : v) u = std::clamp(u + light[x - xa], 0.0f, 1.0f);
                 const int j = x - r.x;

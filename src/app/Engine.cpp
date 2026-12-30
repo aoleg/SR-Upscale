@@ -298,7 +298,7 @@ namespace srup_app
         srup_tile_info info{};
         info.size = sizeof(info);
         if (m_api.srup_grid_tile(&m_grid, index, 0, &info) != SRUP_OK) return 0;
-        return uint64_t(info.output.width) * uint64_t(info.output.height) * 6;
+        return uint64_t(info.output.width) * uint64_t(info.output.height) * (IsFiner() ? 7 : 6); // (its grain)
     }
 
     EngineError EngineJob::Blend(srup_blend_options const& options, srup_cancel* cancel) const

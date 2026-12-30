@@ -15,6 +15,7 @@
 #include "common.h"
 #include "finer.h"
 #include "hint_hold.h"
+#include "match_tile.h"
 #include "merge_tile.h"
 #include "srup.h"
 #include "tile_tones.h"
@@ -65,16 +66,15 @@ public:
     const Grid& work() const { return finer_ ? finer_->work() : grid_; }  // the tiles as the model has them
     // The model's input for a tile: planar [3, h, w] of its size in work(), 0..1.
     void input_tile(int i, float* out) const;
-    // What is stored of a tile that the model made in the size of work(): with finer(), reduced, and with the tile of the job before outside the mask.
+    // What is stored of a tile that the model made in the size of work(): with finer(), matched and reduced, and with the tile of the job before outside the mask.
     std::unique_ptr<uint16_t[]> finished(int i, std::unique_ptr<uint16_t[]> px, bool f16) const;
-    bool evened_before() const { return finer_ && grid_.count() > 1 && !set_.own_tones; }  // as evens_tones, before the tiles were reduced
     const srup_job_settings& settings() const { return set_; }
     float timestep() const;  // that its tiles are made with: the settings' own, or that of creativity
     const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY); with finer(): empty
 
     bool has(int i) const;
     int done() const { return done_.load(); }
-    // The tile's stored pixels (BF16 planar [3, h, w] of its own size, clamp(v, -1, 1)), or null. Stable once stored.
+    // The tile's stored pixels (BF16 planar [3, h, w] of its own size, clamp(v, -1, 1); with finer(), its grain after them), or null. Stable once stored.
     const uint16_t* tile(int i) const;
     void store(int i, TilePixels t);
     TilePixels pixels(int i) const;  // tile(i), and it stays
@@ -134,8 +134,9 @@ private:
     // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
     // texture: at the seams of Tiling::Area it gets its strength back (seam_texture.h), where every tile that takes is there.
     using RowSink = std::function<void(int y, const float* rgb, const uint8_t* any)>;
+    // grain: of finer(), in the place of the tiles, the same for r, g and b.
     void blend_rows(const Rect& r, bool partial, bool bicubic, CancelFlag cancel, const RowSink& sink,
-                    bool texture = true) const;
+                    bool texture = true, bool grain = false) const;
     void need_tiles(const Rect& r) const;  // SRUP_E_TILES_MISSING unless every tile that covers r is there
     // The seams' part of it: the pixels of r, interleaved, of the tiles in `tiles` that are stored.
     void blend_seam(const Rect& r, const std::vector<int>& tiles, const std::vector<const uint16_t*>& stored, bool f16,

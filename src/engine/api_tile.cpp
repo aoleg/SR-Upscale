@@ -41,7 +41,7 @@ std::string make_key(const Job& job, int i) {
     if (const FinerPicture* f = job.finer()) {
         const RgbImage& from = f->from();
         const Rect r = f->reads(i);
-        for (const int v : {f->shrink(), from.width, from.height, static_cast<int>(job.evened_before()), r.x, r.y, r.w, r.h}) put(v);
+        for (const int v : {f->shrink(), from.width, from.height, r.x, r.y, r.w, r.h}) put(v);
         for (int y = r.y; y < r.y + r.h; ++y) h.update(from.rgb.data() + (static_cast<size_t>(y) * from.width + r.x) * 3, static_cast<size_t>(r.w) * 3);
     } else for (int c = 0; c < 3; ++c)
         for (int y = in.y; y < in.y + in.h; ++y)

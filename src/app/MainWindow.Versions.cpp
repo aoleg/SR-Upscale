@@ -44,7 +44,7 @@ namespace winrt::SRUpscale::implementation
         }
 
         // So many tiles of a plan, each taken for as large as they are on average.
-        uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return g.tile_count > 0 ? uint64_t(g.tile_pixels) / uint64_t(std::max(1, g.shrink) * std::max(1, g.shrink)) * 6 / uint64_t(g.tile_count) * uint64_t(tiles) : 0; }
+        uint64_t TileBytes(srup_grid const& g, int32_t tiles) { return g.tile_count > 0 ? uint64_t(g.tile_pixels) / uint64_t(std::max(1, g.shrink) * std::max(1, g.shrink)) * (g.shrink > 1 ? 7 : 6) / uint64_t(g.tile_count) * uint64_t(tiles) : 0; }
 
         // The result that Ultra's last pass is made of, which it holds.
         uint64_t PictureBytes(srup_grid const& g) { return uint64_t(g.output_width) * uint64_t(g.output_height) * 3; }
@@ -89,19 +89,25 @@ namespace winrt::SRUpscale::implementation
         return true;
     }
 
-    // 16x is made of the 4x upscale with the same settings: one goes on where the other is. So is Ultra upscale, or of both passes of True size. `to`: what
-    // `v` is to be an upscale of.
+    std::wstring MainWindow::ChainText(TrueSizePlan const& p)
+    {
+        return p.Active() ? L"|c" + std::to_wstring(p.input.w) + L"x" + std::to_wstring(p.input.h) + L"x" + std::to_wstring(p.second) : std::wstring(L"|c");
+    }
+
+    // 16x is made of the 4x upscale with the same settings: one goes on where the other is. So is Ultra upscale at any scale, or of both passes of True size
+    // at 4x. `to`: what `v` is to be an upscale of.
     bool MainWindow::Convert(Version& v, UpscaleOptions const& to, std::wstring const& key, std::wstring const& base)
     {
         if (!v.job) return false;
         bool const ultra = IsUltra(v), reduced = v.sized.Active();
         if (to.ultra != ultra)
         {
+            // (what is asked for in pixels can make True size take other passes than these)
+            if (reduced && base.find(ChainText(v.sized)) == std::wstring::npos) return false;
             if (to.ultra)
             {
-                if (reduced ? v.options.scale != to.scale : v.first || v.job->Grid().scale != 4) return false;
+                if (reduced ? v.options.scale != 4 : v.first || v.job->Grid().scale != 4) return false;
                 UpscaleOptions const was = std::exchange(v.options, to);
-                if (reduced) v.sized.result = TrueSizeResult(v.sized, to.scale, to.output.Numbered() ? to.output : OutputSettings{}); // the last pass is drawn at twice that
                 std::shared_ptr<EngineJob> const second = v.first ? v.job : nullptr, secondBefore = v.first ? v.before : nullptr;
                 v.middleBefore = secondBefore;
                 EngineError e;
@@ -120,7 +126,7 @@ namespace winrt::SRUpscale::implementation
             }
             else
             {
-                if (reduced ? v.options.scale != to.scale : to.scale != 4 || to.twice) return false;
+                if (to.scale != 4 || to.twice) return false;
                 v.job = v.middle ? std::exchange(v.middle, nullptr) : std::exchange(v.first, nullptr);
                 v.before = std::exchange(v.middleBefore, nullptr);
                 v.firstView = nullptr;
@@ -181,20 +187,16 @@ namespace winrt::SRUpscale::implementation
         UpscaleOptions const asked = StillOptions(id);
         std::vector<UpscaleOptions> pairs;
         auto const pair = [&](bool twice, bool ultra, int32_t scale) {
-            UpscaleOptions o = asked;
+            UpscaleOptions o = asked.ultra ? BeforeUltra(asked) : asked;
             o.twice = twice, o.ultra = ultra, o.scale = scale;
             pairs.push_back(o);
         };
         bool const whole = asked.resize.mode != ResizeMode::Auto && asked.resize.mode != ResizeMode::TrueSize;
-        if (asked.ultra)
-        {
-            pair(false, false, asked.scale);
-            if (whole && asked.scale != 4) pair(false, false, 4);
-        }
+        if (asked.ultra) pair(false, false, 4);
         else
         {
             if (asked.twice || (asked.scale == 4 && whole)) pair(!asked.twice, false, 4);
-            if (!asked.twice && asked.resize.mode != ResizeMode::Auto) pair(false, true, asked.scale);
+            if (!asked.twice && asked.scale == 4 && asked.resize.mode != ResizeMode::Auto) pair(false, true, 4);
         }
         std::wstring const base = JobKeyBase(id);
         TouchStatePtr const touch = TouchOf(id);
@@ -248,10 +250,10 @@ namespace winrt::SRUpscale::implementation
         for (UpscaleOptions const& pairOf : pairs)
         {
             auto other = keptAs(JobKey(id, pairOf), JobKeyBase(id, pairOf));
-            // An Ultra for another output size has the same passes before its last one.
-            if (other == w.kept.end() && pairOf.ultra && asked.resize.mode == ResizeMode::TrueSize)
+            // An Ultra at another scale has the same passes before its last one.
+            if (other == w.kept.end() && pairOf.ultra)
             {
-                auto const newest = std::find_if(w.kept.rbegin(), w.kept.rend(), [&](Version const& v) { return IsUltra(v) && v.sized.Active() && SameTouch(v.touch, touch) && FirstBase(v) == base; });
+                auto const newest = std::find_if(w.kept.rbegin(), w.kept.rend(), [&](Version const& v) { return IsUltra(v) && SameTouch(v.touch, touch) && FirstBase(v) == base; });
                 if (newest != w.kept.rend()) other = std::prev(newest.base());
             }
             if (other == w.kept.end()) continue;
@@ -280,8 +282,8 @@ namespace winrt::SRUpscale::implementation
                 std::erase_if(v.parts, [&](auto const& p) { return v.chroma.count(p.first) > 0; });
                 if (!v.soft && FirstJob(v) == FirstJob(*other)) v.soft = other->soft;
             }
-            // The one taken has all of it. (Not of the 4x upscale beside an Ultra at another scale: that one is wanted for itself.)
-            bool const has = asked.ultra ? pairOf.scale == asked.scale : asked.twice || (other->job->IsPlanned() && !other->before && (!other->middle || other->middle->IsPlanned()));
+            // The one taken has all of it. (Not of the 4x upscale beside an Ultra: that one is wanted for itself, with its small faces.)
+            bool const has = asked.ultra ? false : asked.twice || (other->job->IsPlanned() && !other->before && (!other->middle || other->middle->IsPlanned()));
             if (SameTouch(v.touch, other->touch) && has) w.kept.erase(other);
         }
         if (back)

@@ -174,7 +174,7 @@ namespace winrt::SRUpscale::implementation
             g = {};
             g.size = sizeof(g);
             return Ctx().engine.srup_grid_compute_finer &&
-                   Ctx().engine.srup_grid_compute_finer(int32_t(plan.result.w), int32_t(plan.result.h), plan.shrink, Ctx().settings.overlap, &g) == SRUP_OK;
+                   Ctx().engine.srup_grid_compute_finer(int32_t(plan.modelOutput.w), int32_t(plan.modelOutput.h), plan.shrink, Ctx().settings.overlap, &g) == SRUP_OK;
         }
     }
 
@@ -275,7 +275,7 @@ namespace winrt::SRUpscale::implementation
             for (QueueItem const& item : m_queue.Items())
                 if (item.id == id && item.kind == ItemKind::Video) k += L"|video " + std::to_wstring(int(item.video.mode)) + L"|" + m_loadedModel;
         }
-        if (o.ultra) k += (o.smallFaces ? L"|ultra faces" : L"|ultra") + UltraPart(id, o); // the last entry (FirstBase). The faces are in its tiles
+        if (o.ultra) k += L"|ultra"; // the last entry (FirstBase)
         return k;
     }
 
@@ -523,7 +523,8 @@ namespace winrt::SRUpscale::implementation
                     if (known || MeasureInto(source, sized->measure, error))
                     {
                         if (known) sized->measure = *known;
-                        sized->plan = PlanTrueSize(size, options.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, options.scale, options.output));
+                        UpscaleOptions const passes = options.ultra ? BeforeUltra(options) : options;
+                        sized->plan = PlanTrueSize(size, passes.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, passes.scale, passes.output));
                         in = sized->plan.input;
                         if (sized->plan.Active()) js.scale = 4; // the first pass
                     }
@@ -1356,7 +1357,7 @@ namespace winrt::SRUpscale::implementation
         if (IsUltra(w) && !toMiddle)
         {
             srup_grid const& g = w.job->Grid();
-            pass = {1, 0, kUltraTimestep, g.shrink, {uint32_t(g.output_width), uint32_t(g.output_height)}};
+            pass = {1, 0, 0, g.shrink, {uint32_t(g.output_width), uint32_t(g.output_height)}};
         }
         bool const sameLayer = !ofFirst || w.secondOf == w.redrawn;
         bool const colors = !(w.painted && w.painted->without); // else a black-and-white photo, whose strokes are in the look's colors
@@ -2313,7 +2314,7 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const lines = LinesBy(id);
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.sized.Active() || IsUltra(w) ? nullptr : w.first.get(), sizeJson,
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
-                                                SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr),
+                                                IsUltra(w) ? std::string() : SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr),
                                                 TrueSizeRecord(id, w, o.output) + (IsUltra(w) ? (w.sized.Active() ? ", " : "") + UltraRecord(w) : std::string()));
         // Its other metadata says what AI did to it: soft parts are nothing that was drawn. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
         // black-and-white when it has no color of its own.

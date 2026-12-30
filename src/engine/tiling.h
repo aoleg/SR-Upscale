@@ -76,6 +76,9 @@ int fitted_min_overlap(double overlap);
 
 // Throws std::invalid_argument on a bad size, scale or overlap.
 Grid make_grid(int W, int H, int scale, double overlap, Tiling tiling);
+// That of a picture worked on `by` times larger, with Tiling::Area (finer.h): 2, 4 or 8, and the same tiles whichever it is, so that a smaller result is
+// the larger one made smaller.
+Grid finer_grid(int W, int H, int by, double overlap);
 // A grid of Tiling::Area seen at the size of its input: scale 1, and every tile smaller by what the scale was (finer.h).
 Grid shrunk_grid(const Grid& g);
 // The same, shared: the last few plans are kept, for callers that ask about one tile after the other. Thread-safe.

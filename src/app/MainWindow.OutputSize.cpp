@@ -81,7 +81,7 @@ namespace winrt::SRUpscale::implementation
     PixelSize MainWindow::SavedSize(InputPlan const& plan, PixelSize source, UpscaleOptions const& o)
     {
         if (plan.automatic || o.output.mode == OutputMode::Upscaled) return {};
-        if (plan.sized.Active()) return TrueSizeResult(plan.sized, o.scale, o.output);
+        if (plan.sized.Active()) return Least(TrueSizeResult(plan.sized, o.scale, o.output), plan.modelOutput);
         return o.output.mode == OutputMode::Original ? OriginalSize(source, o.resize) : OutputOf(source, o.resize, o.output, plan.input, o.twice ? 16 : o.scale);
     }
 

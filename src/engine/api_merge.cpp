@@ -80,10 +80,14 @@ void Job::mix(int i, uint16_t* px, bool f16) const {
     const std::vector<float> mask = cut_mask(outside_->mask, p);
     const size_t n = static_cast<size_t>(p.tile_w) * p.tile_h;
     auto value = [f16](uint16_t b) { return f16 ? f16_to_f32(b) : bf16_to_f32(b); };
+    auto* const grain = finer_ ? reinterpret_cast<int8_t*>(px + 3 * n) : nullptr;
+    const int8_t* const grain_was = finer_ ? FinerPicture::grain(was.get(), n) : nullptr;
     parallel_strided(p.tile_h, static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)), [&](int y) {
         for (int x = 0; x < p.tile_w; ++x) {
             const float w = mask_weight(p, mask.data(), x, y);
             if (w >= 1.0f) continue;
+            if (const size_t k = static_cast<size_t>(y) * p.tile_w + x; grain)
+                grain[k] = static_cast<int8_t>(std::lrint(grain_was[k] + static_cast<float>(grain[k] - grain_was[k]) * std::max(w, 0.0f)));
             for (size_t k = static_cast<size_t>(y) * p.tile_w + x, c = 0; c < 3; ++c, k += n) {
                 if (w <= 0.0f) {
                     px[k] = was[k];

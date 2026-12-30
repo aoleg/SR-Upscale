@@ -319,6 +319,7 @@ namespace srup_app
         if (JsonValue const* ultra = root.Path({"options", "ultra"}); ultra && ultra->type == JsonValue::Type::Object)
         {
             r.ultra = true;
+            r.ultraRecipe = int32_t(IntIn(NumberOr(ultra->Find("recipe"), 1), 1, 99));
             o.scale = int32_t(IntIn(NumberOr(ultra->Find("scale"), 4), INT32_MIN, INT32_MAX));
             if (JsonValue const* first = ultra->Find("first"); first && first->type == JsonValue::Type::Object)
             {
@@ -471,8 +472,9 @@ namespace srup_app
     {
         if (r.trueInput.w == 0 || !(r.trueShare > 0)) return false;
         // The chain goes by the share and the scale alone. One that was measured must also be one that is reduced at all.
-        bool const aimed = r.truePhoto.w && r.truePhoto.h && r.trueAim.w && r.trueAim.h;
-        TrueSizePlan const now = PlanTrueSize(aimed ? r.truePhoto : PixelSize{1000, 1000}, r.options.scale, {}, r.trueShare, {}, aimed ? r.trueAim : PixelSize{});
+        bool const ultra = r.ultra && r.ultraRecipe > 1; // its passes are those of 4x
+        bool const aimed = !ultra && r.truePhoto.w && r.truePhoto.h && r.trueAim.w && r.trueAim.h;
+        TrueSizePlan const now = PlanTrueSize(aimed ? r.truePhoto : PixelSize{1000, 1000}, ultra ? 4 : r.options.scale, {}, r.trueShare, {}, aimed ? r.trueAim : PixelSize{});
         bool const kept = r.options.resize.keep <= 0 && r.trueShare >= TrueSizeTuning{}.limit;
         return kept || r.trueFirstTimestep > 0 || now.second != r.trueSecond || std::abs(now.blur - r.trueBlur) > 1e-3 || std::abs(now.timestep - r.trueTimestep) > 1e-3 || std::abs(now.share - r.trueShare) > 1e-4;
     }

@@ -12,7 +12,7 @@ namespace {
 
 void check(int32_t width, int32_t height, int32_t shrink, const char* who) {
     if (width < 1 || height < 1) throw ApiError(SRUP_E_INVALID_ARGUMENT, std::string(who) + ": the result's size is missing");
-    if (shrink != 2 && shrink != 4) throw ApiError(SRUP_E_INVALID_ARGUMENT, std::string(who) + ": shrink must be 2 or 4");
+    if (shrink != 2 && shrink != 4 && shrink != 8) throw ApiError(SRUP_E_INVALID_ARGUMENT, std::string(who) + ": shrink must be 2, 4 or 8");
 }
 
 }  // namespace
@@ -33,6 +33,8 @@ srup_status srup_job_create_finer(const srup_image* image, const srup_job_settin
         if (!image || !size_ok(settings) || !out) throw ApiError(SRUP_E_INVALID_ARGUMENT, "image, settings or out is null");
         *out = nullptr;
         check(width, height, shrink, "srup_job_create_finer");
+        if (image->own->width != static_cast<int64_t>(width) * (shrink / 2) || image->own->height != static_cast<int64_t>(height) * (shrink / 2))
+            throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_job_create_finer: the picture is not shrink / 2 times the result");
         srup_job_settings s;
         srup_job_settings_init(&s);
         s = read_struct(settings, s);

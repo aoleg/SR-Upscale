@@ -331,8 +331,8 @@ namespace winrt::SRUpscale::implementation
         if (!r.options.output.Numbered() || r.options.output.mode == OutputMode::Area) s.options.output.pixels = before.output.pixels;
         if (s.options.trueSize && before.resize.mode != ResizeMode::Auto) s.options.resize = before.resize;
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
-        // Where no small faces are rebuilt (1x): that the picture has none says nothing of the switch.
-        if (!FacesAt(r.ultra && r.trueInput.w == 0 ? r.options.scale : r.FirstScale()) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
+        // Where no small faces are rebuilt (1x, Ultra upscale): that the picture has none says nothing of the switch.
+        if ((r.ultra || !FacesAt(r.FirstScale())) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
         // Colours by a method of an earlier version, which this one does not have: said, with nothing to download. The step is off
         // then, and the entry chosen before stays, as it does for a result without colours.
         std::wstring methodNote;
