@@ -8,6 +8,7 @@
 
 #include "grain_noise.h"
 #include "parallel.h"
+#include "regular_lines.h"
 
 #pragma fp_contract(off)
 
@@ -217,6 +218,14 @@ void match_tile(const std::vector<float>& picture, std::vector<float>& made, int
         }
         const float* l = light.data() + static_cast<size_t>(y) * w;
         for (int x = 0; x < w; ++x) d[x] *= std::clamp(std::min(l[x], 1.0f - l[x]) / kFade, 0.0f, 1.0f);
+    });
+
+    Plane shown(n);  // with its grain
+    for (size_t i = 0; i < n; ++i) shown[i] = light[i] + grain[i];
+    const Plane lines = without_lines(was, shown, w, h);
+    each(3, [&](int c) {
+        float* u = made.data() + c * n;
+        for (size_t i = 0; i < n; ++i) u[i] += lines[i];
     });
 }
 

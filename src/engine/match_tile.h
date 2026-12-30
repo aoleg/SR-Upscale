@@ -1,5 +1,5 @@
 // What the last pass of a picture has drawn (finer.h), matched to the picture that it was drawn from, so that it keeps that one's look: its broad
-// tones, how soft it is and its grain. P: the picture, U: what was drawn, at the same size; all lengths in pixels of it, brightness 0..1.
+// tones, how soft it is and its grain, and no faint lines that only the drawing has. P: the picture, U: what was drawn, at the same size; all lengths in pixels of it, brightness 0..1.
 //
 //   tones     U + blur(P - U, 10), each channel
 //   softness  detail = the standard deviation of the Laplacian of Gaussian (sigma 1) of the lightness in a square of 81, at every 8th pixel. There the
@@ -7,6 +7,7 @@
 //   grain     lightness only, in the bands of grain_noise.h: how strong one is, is the root of its mean square in 7 x 7, of which the 0.2 quantile over a
 //             square of 99. What is missing of P's is added as noise, less over the last 30 of 255 levels toward black and white. It is kept
 //             apart from the picture: sharpened with it, it would get coarse.
+//   lines     lightness only: faint regular ones that U with its grain has and P has not are held back in the picture, not in the grain (regular_lines.h).
 //
 // All of it is worked out inside the tile, mirrored at its edges; what two neighbors differ by, the blend hides.
 #pragma once

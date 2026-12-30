@@ -1,4 +1,5 @@
 #include "FaceFinish.h"
+#include "../engine/waves.h"
 
 #include <algorithm>
 #include <array>
@@ -212,53 +213,8 @@ namespace srup_app
 
         // ---- Lines that only the drawing has: grain that runs in rows becomes dashes in the upscale, and lines in the drawing
 
-        struct Wave
-        {
-            float re, im;
-        };
-        class Waves // of a square with n x n values, n a power of two
-        {
-        public:
-            explicit Waves(size_t n) : m_n(n), m_turn(n / 2), m_from(n)
-            {
-                for (size_t i = 0; i < n / 2; ++i)
-                {
-                    double const a = -2 * 3.14159265358979323846 * double(i) / double(n);
-                    m_turn[i] = {float(std::cos(a)), float(std::sin(a))};
-                }
-                for (size_t i = 1; i < n; ++i) m_from[i] = m_from[i / 2] / 2 + (i % 2 ? n / 2 : 0);
-            }
-            // Rows, then columns. `back`: to values, n * n times too large.
-            void Turn(std::vector<Wave>& a, bool back) const
-            {
-                for (int pass = 0; pass < 2; ++pass)
-                {
-                    for (size_t y = 0; y < m_n; ++y) Line(a.data() + y * m_n, back);
-                    for (size_t y = 0; y < m_n; ++y)
-                        for (size_t x = 0; x < y; ++x) std::swap(a[y * m_n + x], a[x * m_n + y]);
-                }
-            }
-
-        private:
-            void Line(Wave* a, bool back) const
-            {
-                for (size_t i = 0; i < m_n; ++i)
-                    if (m_from[i] > i) std::swap(a[i], a[m_from[i]]);
-                for (size_t half = 1; half < m_n; half *= 2)
-                    for (size_t at = 0; at < m_n; at += 2 * half)
-                        for (size_t i = 0; i < half; ++i)
-                        {
-                            Wave const t = m_turn[i * (m_n / 2 / half)];
-                            float const im = back ? -t.im : t.im;
-                            Wave &p = a[at + i], &q = a[at + i + half];
-                            Wave const v{q.re * t.re - q.im * im, q.re * im + q.im * t.re};
-                            q = {p.re - v.re, p.im - v.im}, p = {p.re + v.re, p.im + v.im};
-                        }
-            }
-            size_t m_n;
-            std::vector<Wave> m_turn;
-            std::vector<size_t> m_from;
-        };
+        using srup::Wave;
+        using srup::Waves;
 
         constexpr int kRings = 4, kWays = 12;
         using WayTable = std::array<std::array<double, kWays>, kRings>;
@@ -299,7 +255,7 @@ namespace srup_app
                     float const v = float(hann(x, w) * hann(y, h));
                     a[size_t(y) * n + x] = {(both[i] - broad[i]) * v, (both[i + 1] - broad[i + 1]) * v};
                 }
-            Waves(n).Turn(a, false);
+            Waves(n).turn(a, false);
             WayTable drawn{}, plain{}, count{};
             for (size_t y = 0; y < n; ++y)
                 for (size_t x = 0; x <= n / 2; ++x) // (the others are the same once more)
@@ -359,7 +315,7 @@ namespace srup_app
                         float const* const p = px.data() + (size_t(mirror(int32_t(y) - reach, h)) * w + size_t(mirror(int32_t(x) - reach, w))) * 3;
                         a[y * n + x] = {p[c], c ? 0 : p[1]};
                     }
-                waves.Turn(a, false);
+                waves.turn(a, false);
                 for (size_t y = 0; y < n; ++y)
                     for (size_t x = 0; x < n; ++x)
                     {
@@ -367,7 +323,7 @@ namespace srup_app
                         float const f = (at(x, y) + at((n - x) % n, (n - y) % n)) / 2 / (float(n) * float(n)); // the same for both signs: so the colors stay apart
                         a[y * n + x].re *= f, a[y * n + x].im *= f;
                     }
-                waves.Turn(a, true);
+                waves.turn(a, true);
                 for (int32_t y = 0; y < h; ++y)
                     for (int32_t x = 0; x < w; ++x)
                     {
