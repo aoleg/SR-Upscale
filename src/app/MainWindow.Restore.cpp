@@ -5,6 +5,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "OutputSize.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -214,6 +215,11 @@ namespace winrt::SRUpscale::implementation
             s.options.creativity = r.options.creativity;
             s.options.twice = r.options.twice;
             if (!r.options.twice) s.options.scale = r.options.scale; // 16x: what it goes back to stays
+            OutputSettings const was = std::exchange(s.options.output, r.options.output);
+            if (r.options.output.mode != OutputMode::Area) s.options.output.area = was.area;
+            if (!r.options.output.Numbered() || r.options.output.mode == OutputMode::Area) s.options.output.pixels = was.pixels;
+            s.options.scaleAuto = false; // the scale that was used
+            s.options.trueSize = r.options.trueSize;
         }
         LoadOptionsToUi();
         std::wstring modelNote;
@@ -228,11 +234,11 @@ namespace winrt::SRUpscale::implementation
         // Shown as the result of these settings only when nothing but them has made it.
         bool const more = NeedsAdvanced(r);
         m_restoreOffer = more ? id : 0;
-        bool const same = !more && !UnevenTiles(r, OneTile(r)) && TilingOf(r, s.tiling, OneTile(r)) == s.tiling &&
+        bool const otherChain = !more && OtherTrueSize(r), same = !more && !otherChain && !UnevenTiles(r, OneTile(r)) && TilingOf(r, s.tiling, OneTile(r)) == s.tiling &&
                           (!r.hasOverlap || std::abs(SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05) - s.overlap) < 1e-6) &&
                           (r.vaePrecision == "fp16") == (s.vaePrecision == VaePrecision::Fp16);
         // (Else the key stays: a new row has none, and one that was here before fits its file again with Advanced on.)
-        if (QueueItem* item = m_queue.Find(id); same && item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path)) item->resultKey = JobKey(id);
+        if (QueueItem* item = m_queue.Find(id); same && item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path)) item->resultKey = JobKey(id), item->resultOutput = s.options.output;
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();
@@ -244,6 +250,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultSimpleAlone" : L"MsgResultSimple", {FileNameOnly(d.path)})) + modelNote;
+        if (otherChain) text += Str(L"MsgTrueSizeOther");
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         if (more)
         {
@@ -314,9 +321,15 @@ namespace winrt::SRUpscale::implementation
             s.options.creativity = before.creativity;
             s.options.sharpen = before.sharpen;
             s.options.sharpenMethod = before.sharpenMethod;
-            s.options.resizeBack = before.resizeBack;
+            s.options.output = before.output;
+            s.options.scaleAuto = before.scaleAuto;
+            s.options.trueSize = before.trueSize;
         }
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
+        // The number of the other kind of size stays; and of Input size what True size leaves out, for when it is switched off.
+        if (r.options.output.mode != OutputMode::Area) s.options.output.area = before.output.area;
+        if (!r.options.output.Numbered() || r.options.output.mode == OutputMode::Area) s.options.output.pixels = before.output.pixels;
+        if (s.options.trueSize && before.resize.mode != ResizeMode::Auto) s.options.resize = before.resize;
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
         // Where no small faces are rebuilt (1x): that the picture has none says nothing of the switch.
         if (!FacesAt(r.ultra && r.trueInput.w == 0 ? r.options.scale : r.FirstScale()) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
@@ -434,7 +447,7 @@ namespace winrt::SRUpscale::implementation
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now, or
         // when its tiles were joined as they came: those made now would not go with the file's.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven && !otherChain ? JobKey(id) : std::wstring();
+            item->resultOutput = s.options.output, item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven && !otherChain ? JobKey(id) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();

@@ -154,7 +154,10 @@ namespace winrt::SRUpscale::implementation
         void OnResizeExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
         void OnResizeCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
         void OnParallelChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
-        void OnResizeBackToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTrueSizeToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnScaleAutoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnOutputNumberPicked(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnOutputNumberTyped(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
         void OnUpscaleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
         // Viewer, messages, queue
@@ -515,21 +518,37 @@ namespace winrt::SRUpscale::implementation
         };
         static bool MeasureInto(srup_app::EngineImage const& photo, srup_app::TrueSizeMeasure& measure, srup_app::EngineError& error); // on a worker thread
         // The options with this photo's own Keep, or without True size where it is not used: 16x, a video, Flash, a signal that draws photos anew.
-        srup_app::UpscaleOptions WithTrueSize(uint64_t id, srup_app::UpscaleOptions o) const;
+        srup_app::UpscaleOptions WithTrueSize(uint64_t id, srup_app::UpscaleOptions o, bool simple) const;
         winrt::hstring TrueSizeOff(uint64_t id, srup_app::UpscaleOptions const& o) const; // why it is not; empty: it is
         std::optional<srup_app::TrueSizeMeasure> MeasureOf(uint64_t id) const;
         srup_app::InputPlan PlanFor(uint64_t id, srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // PlanInput with what is known of the photo
         int32_t SecondScale(uint64_t id) const; // of the file's second pass, 0 for none
-        static srup_app::PixelSize SavedSize(Version const& v, srup_app::PixelSize back); // what the model's output is reduced to at the end; 0: it is not. `back`: Resize back
-        std::string TrueSizeRecord(uint64_t id, Version const& v) const;
+        std::string TrueSizeRecord(uint64_t id, Version const& v, srup_app::OutputSettings const& out) const;
+        std::wstring UltraPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKeyBase
         double KeepOf(uint64_t id) const;
         void SetKeep(uint64_t id, double percent);
-        bool ShowTrueSize(srup_app::QueueItem const* item, srup_app::InputPlan const& plan); // the line and the box; false: the mode is another
+        void ShowTrueSize(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // the switch, what it says, and the box
+        bool WantsMeasure(uint64_t id) const; // on, or it may help
+        std::wstring ChainPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKeyBase: the passes of True size
+        void ChainResult(uint64_t id);
+        std::wstring Chained(std::wstring key, uint64_t id, srup_app::UpscaleOptions const& o) const; // ... put in once they are known
         void MeasureLater(uint64_t id, bool soon = false); // where no job is to come that would
         void MeasureRun(bool anew);                        // the files of the run that wait
         void TakeMeasure(uint64_t id, std::wstring const& path, srup_app::TrueSizeMeasure const& measure);
         void RenewTrueSize(); // its texts, the Keep box and the viewer's shape, after a change of anything it depends on
         void TakeTypedKeep();
+
+        // Output size and Auto of Scale (MainWindow.OutputSize.cpp; OutputSize.h).
+        srup_app::UpscaleOptions Asked(bool simple) const; // the settings, with what Advanced hides or without, and 16x off with Auto
+        srup_app::UpscaleOptions Resolved(uint64_t id, srup_app::UpscaleOptions o, bool simple) const; // Asked, as it is for this photo
+        int32_t ScaleFor(srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // what Auto picks
+        void ReadSizeFirst(uint64_t id, std::function<void(bool)> then); // and then PrepareJob
+        static srup_app::PixelSize SavedSize(ItemWork const& w, srup_app::OutputSettings const& out); // what the model's output is reduced to at the end; 0: it is not
+        static srup_app::PixelSize SavedSize(srup_app::InputPlan const& plan, srup_app::PixelSize source, srup_app::UpscaleOptions const& o); // the same before there is any
+        void UpdateOutputUi();
+        void ShowOutput(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // whether the size is reached, and what Auto picks
+        void SetOutputNumber(double n);
+        void TakeTypedOutput();
         void ForgetSize(uint64_t id);
         void ForgetSizes();
         double ShownOfResult() const { return m_shownReduction / m_resultReduction; } // the reduction as the user sees it
@@ -1225,6 +1244,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<uint64_t> m_answersKept; // the photos with a TouchResult::answer, the newest last
         std::unordered_map<uint64_t, TouchResult> m_touchResults;
         std::unordered_map<uint64_t, TouchWritten> m_touchWriting; // by the number of the write
+        std::unordered_map<uint64_t, srup_app::OutputSettings> m_outputWriting; // the same
         bool TouchToRun(srup_app::QueueItem const& item) const;
         bool TouchDiffers(srup_app::QueueItem const& item) const; // the same, whatever the Advanced button says
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.

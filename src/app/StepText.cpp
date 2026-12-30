@@ -16,7 +16,7 @@ namespace srup_app
             L"StepWarmth", L"StepTint", L"StepReset", L"StepTouch",
             L"StepModel", L"StepScale", L"StepCreativity", L"StepFidelity", L"StepSharpen", L"StepSharpenMethod", L"StepColorFix", L"StepRestoreColors",
             L"StepColorModel", L"StepColors", L"StepKeepTone", L"StepAutoContrast", L"StepFilmGrain", L"StepSkinTones", L"StepSmallFaces", L"StepRecoverTones",
-            L"StepToneHighlights", L"StepToneShadows", L"StepResize", L"StepSeed", L"StepSettings"};
+            L"StepToneHighlights", L"StepToneShadows", L"StepResize", L"StepOutputSize", L"StepTrueSize", L"StepSeed", L"StepSettings"};
         static_assert(std::size(kKeys) == size_t(StepName::Count));
         size_t const n = size_t(name);
         return n == 0 || n >= std::size(kKeys) ? std::wstring() : std::wstring(Str(kKeys[n]));

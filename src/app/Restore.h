@@ -70,6 +70,7 @@ namespace srup_app
         PixelSize trueInput;
         int32_t trueSecond = 0;
         double trueShare = 0, trueBlur = 0, trueTimestep = 0; // of the reduction, and of the second pass
+        PixelSize truePhoto, trueAim;                         // the photo's size and the one asked for, where one was
         double trueFirstTimestep = 0;                         // of the first one, where it was no Creativity (the command line's --t)
         bool ultra = false;                      // made with Ultra upscale: the options are those of the upscale without it
         int32_t FirstScale() const { return options.twice || ultra || trueInput.w > 0 ? 4 : options.scale; } // of the pass the photo itself went through

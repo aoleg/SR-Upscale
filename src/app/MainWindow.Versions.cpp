@@ -6,6 +6,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "OutputSize.h"
 #include "MemoryCheck.h"
 #include "Progress.h"
 #include "Ultra.h"
@@ -100,6 +101,7 @@ namespace winrt::SRUpscale::implementation
             {
                 if (reduced ? v.options.scale != to.scale : v.first || v.job->Grid().scale != 4) return false;
                 UpscaleOptions const was = std::exchange(v.options, to);
+                if (reduced) v.sized.result = TrueSizeResult(v.sized, to.scale, to.output.Numbered() ? to.output : OutputSettings{}); // the last pass is drawn at twice that
                 std::shared_ptr<EngineJob> const second = v.first ? v.job : nullptr, secondBefore = v.first ? v.before : nullptr;
                 v.middleBefore = secondBefore;
                 EngineError e;
@@ -245,7 +247,13 @@ namespace winrt::SRUpscale::implementation
         }
         for (UpscaleOptions const& pairOf : pairs)
         {
-            auto const other = keptAs(JobKey(id, pairOf), JobKeyBase(id, pairOf));
+            auto other = keptAs(JobKey(id, pairOf), JobKeyBase(id, pairOf));
+            // An Ultra for another output size has the same passes before its last one.
+            if (other == w.kept.end() && pairOf.ultra && asked.resize.mode == ResizeMode::TrueSize)
+            {
+                auto const newest = std::find_if(w.kept.rbegin(), w.kept.rend(), [&](Version const& v) { return IsUltra(v) && v.sized.Active() && SameTouch(v.touch, touch) && FirstBase(v) == base; });
+                if (newest != w.kept.rend()) other = std::prev(newest.base());
+            }
             if (other == w.kept.end()) continue;
             // (between Ultra and an upscale whose passes are not its own nothing goes over)
             Version made = *other;
@@ -310,7 +318,7 @@ namespace winrt::SRUpscale::implementation
                 item->tileCount = TileCount(w);
                 item->tileDone = TilesHeld(w);
             }
-            if (w.automatic || Ctx().settings.options.resize.mode == ResizeMode::TrueSize) UpdateSizesText();
+            if (w.automatic || Ctx().settings.options.trueSize) UpdateSizesText();
         }
         // The colours being made for the version before stop where they are (Version::parts); a pass is the input's and goes on.
         StopColoring([id, job = FirstJob(w)](ColorRun const& c) { return c.item == id && !c.pass && c.job != job; });

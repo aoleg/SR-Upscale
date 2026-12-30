@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -81,6 +82,7 @@ namespace srup_app
         int32_t tileCount = 0;
         std::wstring error;
         std::wstring outputPath;
+        std::optional<OutputSettings> resultOutput; // the size its file was saved with, when that is known
         std::wstring resultKey;  // the job settings the finished result was made with (MainWindow::JobKey)
         bool viewOnly = false;
         bool doneEarlier = false; // copy of the folder tree: its result was already there at the start of the run (TreeCopy.h)

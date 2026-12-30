@@ -116,7 +116,7 @@ namespace srup_app
             each(each, fields...);
             if (other) name = name == StepName::None ? n : StepName::Settings;
         };
-        row(StepName::Scale, a.scale, b.scale, a.twice, b.twice);
+        row(StepName::Scale, a.scale, b.scale, a.twice, b.twice, a.scaleAuto, b.scaleAuto);
         row(StepName::Creativity, a.creativity, b.creativity, a.buckets.creativity, b.buckets.creativity);
         row(StepName::Fidelity, a.fidelity, b.fidelity);
         row(StepName::Sharpen, a.sharpen, b.sharpen);
@@ -133,7 +133,9 @@ namespace srup_app
         row(StepName::RecoverTones, a.tone, b.tone);
         row(StepName::ToneHighlights, a.toneHighlights, b.toneHighlights);
         row(StepName::ToneShadows, a.toneShadows, b.toneShadows);
-        row(StepName::Resize, a.resize, b.resize, a.resizeBack, b.resizeBack);
+        if (a.resize.keep != b.resize.keep || a.trueSize != b.trueSize) row(StepName::TrueSize, a.trueSize, b.trueSize, a.resize.keep, b.resize.keep);
+        row(StepName::Resize, a.resize, b.resize);
+        row(StepName::OutputSize, a.output, b.output);
         row(StepName::Seed, a.seed, b.seed);
         return rest == to && name != StepName::None ? name : StepName::Settings; // something without a row, also one that is new here
     }

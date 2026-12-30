@@ -4,6 +4,7 @@
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"
+#include "OutputSize.h"
 
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -71,12 +72,8 @@ namespace winrt::SRUpscale::implementation
             auto job = it->second.job;
             PostOptions post = PostFor(m_current, true);
             SkinWork const skin = SkinFor(m_current);
-            // As it would be saved: at the original's size with Resize back to original size.
-            PixelSize back{};
-            if (EngineImage const& source = it->second.source; source && InEffect(m_current).resizeBack)
-                back = OriginalSize({uint32_t(Ctx().engine.srup_image_width(source.get())), uint32_t(Ctx().engine.srup_image_height(source.get()))},
-                                    it->second.options.resize);
-            back = SavedSize(it->second, back);
+            // As it would be saved: at the output size.
+            PixelSize const back = SavedSize(it->second, InEffect(m_current).output);
             uint64_t const id = m_current;
             RunStatusText().Text(Str(L"CopyStatus"));
             auto dispatcher = DispatcherQueue();
@@ -151,7 +148,7 @@ namespace winrt::SRUpscale::implementation
         // A saved result that matches the settings, or a dropped result shown on its own: the file itself.
         std::wstring path;
         if (item->viewOnly) path = item->path;
-        else if (item->state == ItemState::Saved && item->resultKey == JobKey()) path = item->outputPath;
+        else if (item->state == ItemState::Saved && item->resultKey == JobKey() && (!item->resultOutput || item->resultOutput->SameAs(InEffect().output))) path = item->outputPath;
         if (path.empty())
         {
             ShowMessage(Str(L"MsgNothingToCopy"), InfoBarSeverity::Informational);

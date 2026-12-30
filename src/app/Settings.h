@@ -20,6 +20,7 @@ namespace srup_app
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
     // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
+    // TrueSize: in effect only (MainWindow::InEffect); the setting is UpscaleOptions::trueSize.
     enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6, TrueSize = 7 };
     enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
     enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
@@ -45,6 +46,19 @@ namespace srup_app
         bool valid = false;
         int32_t x = 0, y = 0, width = 0, height = 0; // physical pixels, outer window rectangle
         bool maximized = false;
+    };
+
+    // "Output size" (OutputSize.h): how large a result is saved. Original: "Same as original".
+    enum class OutputMode { Upscaled = 0, Original = 1, LongestSide = 2, ShortestSide = 3, Width = 4, Height = 5, Area = 6 };
+    struct OutputSettings
+    {
+        OutputMode mode = OutputMode::Upscaled;
+        int32_t pixels = 1920; // of a side
+        int32_t area = 1024;   // of Area: as many pixels as a square with this side
+        bool SameAs(OutputSettings const& o) const { return mode == o.mode && (!Numbered() || Number() == o.Number()); }
+        bool Numbered() const { return mode >= OutputMode::LongestSide; }
+        int32_t Number() const { return mode == OutputMode::Area ? area : pixels; }
+        bool operator==(OutputSettings const&) const = default;
     };
 
     // The pre-resize settings (AGSoft's set, UI design section 3.3).
@@ -115,14 +129,16 @@ namespace srup_app
         std::string toneModel;   // the tone adapter a result was made with, from its record; not a setting: the latest version here is used
         double toneHighlights = 1.0, toneShadows = 1.0; // 0..1.5, step 0.05
         ResizeSettings resize;
-        bool resizeBack = false; // the finished result reduced to the original's size before it is saved; not in Auto (Sizes.h)
+        OutputSettings output;   // the last step, after Sharpen; not in Auto (training buckets)
+        bool scaleAuto = false;  // Auto of Scale, with a size that has a number: MainWindow::InEffect puts each photo's own into `scale`
+        bool trueSize = false;   // True size (TrueSize.h): `resize` is not used then
         BucketSettings buckets; // with resize.mode Auto
         bool operator==(UpscaleOptions const&) const = default;
     };
-    // The same without what the Advanced button hides: an upscale by model, scale and Creativity alone. What only says how one of these steps is
+    // The same without what the Advanced button hides: an upscale by model, scale, Creativity and size alone. What only says how one of these steps is
     // done stays as it is, for with the step off it does nothing; so this is what switching each of them off by hand gives.
     UpscaleOptions SimpleOptions(UpscaleOptions o);
-    // The ones that are on screen then, for the steps of undo: scale, 16x, Creativity, and the seed.
+    // The ones that are on screen then, for the steps of undo: scale, 16x, Creativity, the sizes, and the seed.
     void TakeSimpleOptions(UpscaleOptions& to, UpscaleOptions const& from);
 
     // Settings > Video (video plan, section 5, work package V5). How an upscaled video is encoded; the output mode (HD,
