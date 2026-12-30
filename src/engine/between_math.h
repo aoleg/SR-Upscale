@@ -209,7 +209,7 @@ struct Take {
     int places, rows, top;  // of the map: its size, and the first row that is here
     int which;
     SOFT_BOTH float operator()(int x, int y) const {
-        const int a = x / kPlace, b = y / kPlace, a1 = a + 1 < places ? a + 1 : a, b1 = b + 1 < rows ? b + 1 : b;
+        const int a = x / kPlace, b = y / kPlace, a1 = a + 1 < places ? a + 1 : a, b1 = y % kPlace && b + 1 < rows ? b + 1 : b;  // the next one may not be here when nothing is taken of it
         const float *r0 = map + static_cast<size_t>(b - top) * places, *r1 = map + static_cast<size_t>(b1 - top) * places;
         const float tx = mul(static_cast<float>(x % kPlace), 0.125f), ty = mul(static_cast<float>(y % kPlace), 0.125f);
         const float blur = between(between(r0[a], r0[a1], tx), between(r1[a], r1[a1], tx), ty);

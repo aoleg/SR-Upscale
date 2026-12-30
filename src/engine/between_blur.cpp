@@ -52,7 +52,7 @@ struct Strip {
     Rows blurred;              // pixels that the blur itself reaches
     Strip(int from_, int count_, int photo_h) : from(from_), count(count_) {
         const int h = 4 * photo_h, places = (photo_h + 1) / 2;
-        map = {from / kPlace, std::min(places - 1, (from + count - 1) / kPlace + 1)};
+        map = {from / kPlace, std::min(places - 1, (from + count + kPlace - 2) / kPlace)};  // (a row at a place takes nothing of the next one)
         raw = map.more(reach_of(kMapSigma), places);
         spread = Rows{raw.from * kPlace, raw.to * kPlace}.more(kSquare, h);
         filtered = spread.more(kMostReach, h);
