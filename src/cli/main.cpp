@@ -1913,12 +1913,17 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             r.t_colorize_apply = sa.seconds();
         }
         r.made_W = W, r.made_H = H;
-        if (last) reduce_result(fres, W, H, p.saved), res.rgb.resize(fres.size());  // after all that is done to the upscale
-        if (colors || reduced || last)
+        const bool plain = last && !colors && !p.sized;  // made smaller from 8 bits, as the app does it
+        if (last && !plain) reduce_result(fres, W, H, p.saved), res.rgb.resize(fres.size());  // after all that is done to the upscale
+        if ((colors || reduced || last) && !plain)
             for (size_t i = 0; i < fres.size(); ++i)
                 res.rgb[i] = static_cast<uint8_t>(std::min(std::max(fres[i] * 255.0f + 0.5f, 0.0f), 255.0f));
         else  // as the engine makes them, so that every pixel beside the rebuilt faces is what it is without them
             for (size_t i = 0; i < fres.size(); ++i) res.rgb[i] = to_u8(fres[i]);
+        if (plain) {
+            res.rgb = srup_app::ResizeRgb8(res.rgb.data(), W, H, {0, 0, static_cast<double>(W), static_cast<double>(H)}, static_cast<int32_t>(p.saved.w), static_cast<int32_t>(p.saved.h));
+            W = static_cast<int>(p.saved.w), H = static_cast<int>(p.saved.h);
+        }
     } else {
         bo.format = SRUP_FORMAT_RGB8;
         bo.pixels = res.rgb.data();
