@@ -162,6 +162,9 @@ EXPORTS
     srup_soft_compare
     srup_soft_layer_init
     srup_soft_apply
+    srup_color_match
+    srup_lighter_destroy
+    srup_lighter_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json

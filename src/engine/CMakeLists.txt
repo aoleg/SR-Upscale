@@ -83,6 +83,8 @@ add_library(srup_engine STATIC
     api_card.cpp
     soft_mix.cpp
     soft_kernels.cu
+    color_match.cpp
+    match_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp
