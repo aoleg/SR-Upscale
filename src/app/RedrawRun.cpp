@@ -502,7 +502,8 @@ namespace srup_app
                     return {};
                 }, [this, work, task] {
                     if (task->picture) return Draw(work, task);
-                    if (task->again || !task->made->haze || work->request.places[task->place].found) return Drawn(work, task);
+                    // (what is cut from the upscale has no plain drawing: with Clear a place out of focus gets the one that there is)
+                    if (Place const& place = work->request.places[task->place]; task->again || !task->made->haze || place.found || place.upscaled) return Drawn(work, task);
                     task->again = true;
                     task->steps = kPlainTile;
                     task->pass = 0;
