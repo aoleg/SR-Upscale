@@ -21,7 +21,7 @@ using namespace match;
 namespace {
 
 // The numbers of the correction. Lengths are for planes with a long side of 512.
-constexpr double kShare = 0.8, kMostMoved = 15.0;       // of the way to the picked color; at most, in Lab units
+constexpr double kShare = 0.8, kMostMoved = 25.0;       // of the way to the picked color; at most, in Lab units
 constexpr double kWeak = 8.0;                           // an answer below it is corrected less
 constexpr double kNear = 0.03;                          // of the long side: where a thing is measured, around the stroke
 constexpr double kLightShare = 0.5, kMostLight = 10.0;  // the same two for L*

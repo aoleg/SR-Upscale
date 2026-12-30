@@ -1506,7 +1506,7 @@ SRUP_API srup_status srup_soft_apply(srup_card* c, const srup_soft_layer* layer,
 /* ---- color match (API version 15) -------------------------------------------------------------------------------- */
 
 /* A model colors a black-and-white photo with strokes on it, and what a stroke is on gets about the picked color. These functions move it closer: each
-   painted piece is measured near its stroke and shifted 80 % of the way, at most 15 Lab units; its lightness goes half of the way, at most 10. What did
+   painted piece is measured near its stroke and shifted 80 % of the way, at most 25 Lab units; its lightness goes half of the way, at most 10. What did
    not follow the stroke, such as white letters, stays, and so do the light and the shadow in a thing.
    Colors are CIELAB (D65), L* 0..100. Planes have width x height values, row by row, the longer side at most 4096. */
 
