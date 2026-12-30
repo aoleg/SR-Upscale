@@ -114,6 +114,7 @@ namespace srup_app
     {
         to.scale = from.scale;
         to.twice = from.twice;
+        to.evenBlur = from.evenBlur;
         to.creativity = from.creativity;
         to.output = from.output;
         to.scaleAuto = from.scaleAuto;

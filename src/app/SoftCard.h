@@ -1,5 +1,6 @@
 // The graphics card for the soft parts (SoftParts.h), beside the upscaler: how blurred a photo is and where its 4x upscale is too sharp (Blur, Compare), and
-// the 2x pixels laid over it there (Apply); and for the colors of strokes (ColorMatch.h: Match, Lighten). It holds one handle on a card and one on the processor. It calls the engine by its plain names: the
+// the 2x pixels laid over it there (Apply); for the colors of strokes (ColorMatch.h: Match, Lighten); and for the blur between two
+// passes (TwoPasses.h: Between). It holds one handle on a card and one on the processor. It calls the engine by its plain names: the
 // application forwards them (EngineBridge.cpp), the command line links them. No WinRT. One for the application, one for a picture on the command line.
 //
 // The one who measures is a worker thread, one at a time. The others are for any thread but the one that draws, and never wait for a measurement, nor for an
@@ -49,6 +50,9 @@ namespace srup_app
         EngineError Match(float const* rgb, float const* before, float const* after, int32_t w, int32_t h, std::vector<srup_match_layer> const& layers, std::vector<srup_match_piece>& pieces,
                           std::vector<float>& planes, std::vector<float>& covered, std::vector<float>& gray, srup_lighter*& made);
         EngineError Lighten(srup_lighter const& by, float* rgb, int32_t w, int32_t h, int32_t x, int32_t y, int32_t fullWidth, int32_t fullHeight);
+
+        // As srup_between_blur. When the card fails, a processor does the same, and `byProcessor` says so.
+        EngineError Between(srup_between const& between, srup_cancel* cancel, bool& byProcessor);
 
         void Release(); // takes the handle off the card; what runs on it ends first
         // The same, then `fn` (the release of the devices), with no Open in between. `used`: the devices it was on since the last time.

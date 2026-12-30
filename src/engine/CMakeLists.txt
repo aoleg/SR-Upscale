@@ -87,6 +87,8 @@ add_library(srup_engine STATIC
     soft_kernels.cu
     color_match.cpp
     match_kernels.cu
+    between_blur.cpp
+    between_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp

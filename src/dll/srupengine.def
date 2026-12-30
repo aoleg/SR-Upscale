@@ -165,6 +165,8 @@ EXPORTS
     srup_color_match
     srup_lighter_destroy
     srup_lighter_apply
+    srup_between_init
+    srup_between_blur
     srup_record_extra_init
     srup_job_record
     srup_record_json

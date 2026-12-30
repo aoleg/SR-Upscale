@@ -1,4 +1,4 @@
-// C interface of what works on finished pictures without a model (srup.h, "soft parts", "color match"; soft_mix.h, color_match.h).
+// C interface of what works on finished pictures without a model (srup.h, "soft parts", "color match", "the blur between two passes"; soft_mix.h, color_match.h, between_blur.h).
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "api_internal.h"
+#include "between_blur.h"
 #include "color_match.h"
 #include "device.h"
 #include "soft_mix.h"
@@ -19,6 +20,7 @@ struct srup_card {
     std::mutex laying;                     // apply, which must not wait for those
     std::mutex matching;                   // the color match
     std::mutex lightening;                 // the lightness, which must not wait for that
+    std::mutex between;                    // the blur between two passes
     std::unique_ptr<srup::MatchCard> match; // from the first match on; with both of these held it changes
     std::atomic<bool> lost{false};         // the device: every later call says so at once
     std::mutex door;                       // the calls that have begun: srup_card_destroy waits for those that wait for a lock above, too
@@ -274,6 +276,41 @@ srup_status srup_lighter_apply(srup_card* c, const srup_lighter* l, float* rgb, 
             }
         lighten(l->by, part, done);
         if (c->lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost; the processor has done the rest");
+        return SRUP_OK;
+    });
+}
+
+void srup_between_init(srup_between* b) {
+    if (!b) return;
+    *b = {};
+    b->size = sizeof(*b);
+    b->format = SRUP_FORMAT_RGB8;
+}
+
+srup_status srup_between_blur(srup_card* c, const srup_between* between, srup_cancel* cancel) {
+    return api_guard([&] {
+        constexpr const char* wrong = "srup_between_blur: bad argument";
+        if (!c || !size_ok(between)) bad(wrong);
+        srup_between defaults;
+        srup_between_init(&defaults);
+        const srup_between a = read_struct(between, defaults);
+        if (!a.photo || !a.first || !a.out || a.width < 1 || a.height < 1 || a.width > kMostSide / 4 || a.height > kMostSide / 4) bad(wrong);
+        if (a.format != SRUP_FORMAT_RGB8 && a.format != SRUP_FORMAT_RGB_F32) bad(wrong);
+        const int32_t whole = 4 * a.height;
+        if (a.y < 0 || a.count < 1 || a.count > whole - a.y || a.top < 0 || a.rows < 1 || a.rows > whole - a.top) bad(wrong);
+        if (a.top > std::max(0, a.y - kBetweenReach) || a.top + a.rows < std::min(whole, a.y + a.count + kBetweenReach))
+            bad("srup_between_blur: the rows of the first result do not reach round those to be made");
+        BetweenBlur b;
+        b.photo = a.photo, b.photo_w = a.width, b.photo_h = a.height;
+        if (a.format == SRUP_FORMAT_RGB8) b.bytes = static_cast<const uint8_t*>(a.first);
+        else b.floats = static_cast<const float*>(a.first);
+        b.top = a.top, b.rows = a.rows, b.from = a.y, b.count = a.count, b.out = a.out, b.map = a.map;
+        const std::atomic<int>* const flag = cancel ? &cancel->flag : nullptr;
+        const Inside inside(*c);
+        if (c->card)
+            on_device(*c, c->between, [&](SoftCard& card) { between_blur_on(card.device(), b, flag, static_cast<size_t>(a.most_bytes)); });
+        else
+            between_blur(b, flag);
         return SRUP_OK;
     });
 }

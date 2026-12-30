@@ -147,6 +147,17 @@ namespace srup_app
         return processor ? SoftError(srup_lighter_apply(processor, &by, rgb, w, h, 0, x, y, fullWidth, fullHeight)) : e;
     }
 
+    EngineError SoftCard::Between(srup_between const& between, srup_cancel* cancel, bool& byProcessor)
+    {
+        byProcessor = false;
+        if (Use const use(*this); use.Card())
+            if (EngineError const e = Measured(srup_between_blur(use.Card(), &between, cancel)); e.Ok() || e.Cancelled()) return e;
+        byProcessor = true;
+        EngineError e;
+        srup_card* const processor = Processor(e);
+        return processor ? SoftError(srup_between_blur(processor, &between, cancel)) : e;
+    }
+
     EngineError SoftCard::Here(std::function<srup_status(srup_card*)> const& fn)
     {
         if (Use const use(*this); use.Card())

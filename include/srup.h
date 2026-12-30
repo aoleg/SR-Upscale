@@ -63,7 +63,8 @@ extern "C" {
                                  (srup_soft_blur), where a 4x result is much sharper than the 2x one (srup_soft_compare), and the 2x pixels
                                  laid over it there (srup_soft_apply);
                               15: pictures worked on finer than they are wanted (srup_job_create_finer, srup_grid.shrink);
-                                 a painted color closer to the picked one (srup_color_match, srup_lighter_apply) */
+                                 a painted color closer to the picked one (srup_color_match, srup_lighter_apply);
+                                 a blur between two passes that follows the photo (srup_between_blur) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -1544,6 +1545,28 @@ SRUP_API void srup_lighter_destroy(srup_lighter* l);
    SRUP_E_DEVICE_LOST then says that the card was lost, and all is done. After any other failure part of the rows may have changed. */
 SRUP_API srup_status srup_lighter_apply(srup_card* c, const srup_lighter* l, float* rgb, int32_t width, int32_t height, int64_t stride, int32_t x, int32_t y,
                                         int32_t full_width, int32_t full_height);
+
+/* ---- the blur between two passes (API version 15) ---------------------------------------------------------------- */
+
+/* A 4x result that goes through a second pass is blurred before, so that this one does not sharpen what the first one made up: by 1.0 pixels where the photo
+   is sharp, up to 1.5 where it is soft or has little detail. How sharp both are is measured around each 8th pixel of the result. */
+typedef struct srup_between {
+    uint32_t size;
+    const uint8_t* photo; /* the picture that the first pass got: RGB, rows without a gap */
+    int32_t width, height;
+    const void* first;    /* rows of its result, 4 * width wide, before any other step, without a gap: SRUP_FORMAT_RGB8 or _RGB_F32 (cut to 0..1) */
+    srup_pixel_format format;
+    int32_t top, rows;    /* which of them: at least 122 more than are to be made on either side, cut at the picture */
+    int32_t y, count;     /* the rows to be made */
+    uint8_t* out;         /* 12 * width bytes for each */
+    float* map;           /* NULL, or ceil(width / 2) values for each row from y to y + count that is a multiple of 8: the blur there */
+    uint64_t most_bytes;  /* working memory on the card; 0: up to about 384 MB. It takes less where there is less */
+} srup_between;
+SRUP_API void srup_between_init(srup_between* b);
+/* Any rows give those of the whole, and every device the same bits. Any thread, never the one that draws; one at a time on a card, and it waits for an upscaler
+   that is just taking its memory. SRUP_E_DEVICE_OUT_OF_MEMORY: no room even for a few rows; a handle on the processor does the same. After a failure and
+   SRUP_CANCELLED `out` and `map` may hold a part. */
+SRUP_API srup_status srup_between_blur(srup_card* c, const srup_between* b, srup_cancel* cancel);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

@@ -107,4 +107,6 @@ extern "C"
     {
         return Api().srup_lighter_apply(c, l, rgb, width, height, stride, x, y, full_width, full_height);
     }
+    void srup_between_init(srup_between* b) { Api().srup_between_init(b); }
+    srup_status srup_between_blur(srup_card* c, const srup_between* b, srup_cancel* cancel) { return Api().srup_between_blur(c, b, cancel); }
 }

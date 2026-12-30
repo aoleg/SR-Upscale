@@ -110,7 +110,7 @@ namespace winrt::SRUpscale::implementation
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
         std::string OptionsJson(UpscaleOptions const& o, PixelSize input, InputPlan const* plan, std::string const& toneJson,
-                                std::string const& colorJson, std::string const& colorizeJson, PixelSize back, EngineJob const* first, std::string const& sizeJson, std::string const& touchJson,
+                                std::string const& colorJson, std::string const& colorizeJson, PixelSize back, EngineJob const* first, bool evenBlur, std::string const& sizeJson, std::string const& touchJson,
                                 std::string const& facesJson, std::string const& sizedJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
@@ -126,6 +126,7 @@ namespace winrt::SRUpscale::implementation
                             (sizeJson.empty() ? std::string() : ", " + sizeJson) +
                             // 16x: what came before the upscale the record tells of (its "upscale" has the second pass)
                             (first ? ", \"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(o.creativity) + ", \"blur\": " + Number(kBetweenBlur) +
+                                         (first && !evenBlur ? ", \"blur_follows_photo\": true" : "") +
                                          ", \"tiling\": \"" + TilingRecordName(first->Grid().tiling) + "\"" +
                                          (first->UpscaleAdapter().empty() ? std::string() : ", \"adapter\": \"" + first->UpscaleAdapter() + "\"") + "}"
                                    : std::string()) +
@@ -241,7 +242,7 @@ namespace winrt::SRUpscale::implementation
         bool const same = video || (s.tiling == Tiling::FittedTiles && !(model && model->info.variant == SRUP_VARIANT_FLASH));
         Tiling const tiling = same ? Tiling::Fitted : s.tiling;
         // Auto: the scale comes from each picture's placement and the mode has its own Creativity.
-        std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.twice && !video ? 16 : o.scale)) + L"|" +
+        std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.twice && !video ? 16 : o.scale)) + (o.evenBlur && !video ? L" even|" : L"|") +
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|" +
                          std::to_wstring(int(r.mode)) + L"|v" + std::to_wstring(int(s.vaePrecision));
@@ -1359,23 +1360,30 @@ namespace winrt::SRUpscale::implementation
             srup_grid const& g = w.job->Grid();
             pass = {1, 0, 0, g.shrink, {uint32_t(g.output_width), uint32_t(g.output_height)}};
         }
+        else if (w.options.twice && !w.sized.Active()) pass.follows = !w.options.evenBlur;
+        BetweenOn on;
+        on.card = m_softCard;
+        if (m_modelState == ModelState::Loaded) on.device = ColorizeDevice(), on.releases = m_softCard ? m_softCard->Releases() : 0; // (else it does not go onto a card for this)
+        on.said = std::make_shared<std::string>();
+        srup_cancel* stop = nullptr;
+        if (Ctx().engine.srup_cancel_create(&stop) == SRUP_OK) on.stop = {stop, Ctx().engine.srup_cancel_destroy};
         bool const sameLayer = !ofFirst || w.secondOf == w.redrawn;
         bool const colors = !(w.painted && w.painted->without); // else a black-and-white photo, whose strokes are in the look's colors
         if (then) making->waiters.push_back(std::move(then));
-        w.second = making;
+        w.second = {making.get(), [making, stop = on.stop, request = Ctx().engine.srup_cancel_request](Healing*) { if (stop) request(stop.get()); }}; // nobody waits for it: it stops
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::shared_ptr<Healing> making,
-           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings, bool sameLayer, bool colors, SecondPass pass) -> fire_and_forget {
+           std::wstring transformer, bool shown, std::shared_ptr<EngineJob> before, std::shared_ptr<TileStore> undo, std::wstring settings, bool sameLayer, bool colors, SecondPass pass, BetweenOn on) -> fire_and_forget {
             co_await resume_background();
             EngineError e;
             std::shared_ptr<ImagePyramid> view;
-            std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn, pass);
+            std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn, pass, on);
             if (job && sameLayer) KeepSecondOutside(*job, *making->job, before, colors);
             TileStore::Taken const taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
-            dispatcher.TryEnqueue([weak, id, making, job, view, taken, e] {
-                if (auto self = weak.get()) self->OnSecondMade(id, making, job, view, taken, e);
+            dispatcher.TryEnqueue([weak, id, making, job, view, taken, e, said = on.said] {
+                if (auto self = weak.get()) self->TouchNote("between the passes: " + *said), self->OnSecondMade(id, making, job, view, taken, e);
             });
         }(get_weak(), DispatcherQueue(), id, making, Ctx().settings.model, id == m_current, toMiddle ? w.middleBefore : w.before, id == m_current ? m_undoTiles : std::make_shared<TileStore>(),
-          SecondTiles(toMiddle ? FirstBase(w) : w.base), sameLayer || (colors && SameWish(w.secondOf.get(), w.redrawn.get())), colors, pass);
+          SecondTiles(toMiddle ? FirstBase(w) : w.base), sameLayer || (colors && SameWish(w.secondOf.get(), w.redrawn.get())), colors, pass, std::move(on));
     }
 
     void MainWindow::OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<EngineJob> const& job,
@@ -2312,7 +2320,7 @@ namespace winrt::SRUpscale::implementation
         auto const facesFound = SmallFacesOf(id, false);
         SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         Adapters::Entry const* const lines = LinesBy(id);
-        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.sized.Active() || IsUltra(w) ? nullptr : w.first.get(), sizeJson,
+        std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.sized.Active() || IsUltra(w) ? nullptr : w.first.get(), w.options.evenBlur, sizeJson,
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
                                                 IsUltra(w) ? std::string() : SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr),
                                                 TrueSizeRecord(id, w, o.output) + (IsUltra(w) ? (w.sized.Active() ? ", " : "") + UltraRecord(w) : std::string()));

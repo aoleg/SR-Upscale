@@ -110,6 +110,7 @@ namespace srup_app
         int32_t scale = 2;       // 1, 2 or 4
         bool ultra = false;      // Ultra upscale (Ultra.h). No setting: the window says when an upscale is one (MainWindow::InEffect)
         bool twice = false;      // 16x: 4x, and that result 4x again (TwoPasses.h). Not kept: `scale` holds the choice it goes back to
+        bool evenBlur = false;   // 16x as it was made before its blur followed the photo: for a picture opened again. Not kept either
         int32_t creativity = 4;  // 0..8
         int64_t seed = 42;       // -1 = new random seed per upscale
         double fidelity = 0.0;   // 0..1, step 0.05; 0 while its slider is hidden (Settings::showFidelity)

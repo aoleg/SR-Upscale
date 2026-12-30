@@ -282,6 +282,8 @@ namespace srup_app
         if (JsonValue const* first = root.Path({"options", "first_pass"}); first && first->type == JsonValue::Type::Object)
         {
             o.twice = true;
+            JsonValue const* const follows = first->Find("blur_follows_photo");
+            o.evenBlur = !(follows && follows->type == JsonValue::Type::Bool && follows->boolean);
             o.creativity = int32_t(IntIn(NumberOr(first->Find("creativity"), o.creativity), INT32_MIN, INT32_MAX));
         }
         o.seed = IntIn(NumberOr(root.Path({"upscale", "seed"}), double(o.seed)), -1, INT64_MAX);
