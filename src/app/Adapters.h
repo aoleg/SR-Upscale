@@ -106,8 +106,8 @@ namespace srup_app
     // The signal that has taken the place of the shipped signal `id`; "" when none has. An update leaves the old file on the disk: it is not listed
     // when the new one is there (Scan), and never offered as a download.
     std::string_view ReplacedBy(std::string_view id);
-    // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both by
-    // name, the versions of a look in their order.
+    // What the list shows of the adapters here: the colour signals, one entry for each id, then the styles, one for each file. Both in the
+    // order of NameBefore.
     std::vector<ColorChoice> ColorChoices(std::vector<Adapters::Entry> const& entries);
     // The choice of a new installation: the latest version of the first look that colours; "" with no entry.
     std::string FirstColorChoice(std::vector<ColorChoice> const& choices);
@@ -115,6 +115,7 @@ namespace srup_app
     std::string InstalledVersion(std::vector<Adapters::Entry> const& entries, std::string const& id);
     // " (4B)", " (2B)".
     char const* ModelMark(int32_t variant);
-    // Whether look `a` (name and id) comes before `b` in such a list.
-    bool LookBefore(std::string const& nameA, std::string const& idA, std::string const& nameB, std::string const& idB);
+    // Whether `a` comes before `b` in a list the user sees: alphabetically by the name shown there, never by id or file name (owner's rule).
+    // Numbers count as numbers: 9 before 10. The ids decide only between two names that are the same.
+    bool NameBefore(std::wstring const& nameA, std::string const& idA, std::wstring const& nameB, std::string const& idB);
 }

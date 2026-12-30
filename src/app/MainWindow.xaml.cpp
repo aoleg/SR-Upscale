@@ -379,7 +379,13 @@ namespace winrt::SRUpscale::implementation
                 if (std::exchange(heading, false)) rows.push_back({Str(L"GroupStyles"), std::string(), false});
                 rows.push_back({to_hstring(c.name), c.id, gpu && c.RunsOn(model), false, to_hstring(c.description)});
             }
-            if (missing && (style ? !m_missingColor.starts_with("signal-") : m_missingColor.starts_with("signal-"))) rows.push_back({lostRow, m_missingColor, false});
+            if (missing && style != m_missingColor.starts_with("signal-")) // in its place by name, too
+            {
+                auto const first = style ? std::find_if(rows.begin(), rows.end(), [](Row const& r) { return r.id.empty(); }) : rows.begin();
+                rows.insert(std::find_if(first == rows.end() ? first : first + (style ? 1 : 0), rows.end(),
+                                         [&](Row const& r) { return NameBefore(std::wstring(lostRow), m_missingColor, std::wstring(r.text), r.id); }),
+                            Row{lostRow, m_missingColor, false});
+            }
         }
         if (m_adapters && choices.empty()) rows.push_back({Str(L"ColorDownloadKandinsky"), kDownloadAdapters, gpu});
         if constexpr (kOldColor)

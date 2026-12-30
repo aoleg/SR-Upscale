@@ -1,6 +1,7 @@
 #include "Adapters.h"
 
 #include <windows.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 
@@ -129,15 +130,9 @@ namespace srup_app
 
     char const* ModelMark(int32_t variant) { return variant == SRUP_VARIANT_FLASH ? " (2B)" : " (4B)"; }
 
-    bool LookBefore(std::string const& nameA, std::string const& idA, std::string const& nameB, std::string const& idB)
+    bool NameBefore(std::wstring const& nameA, std::string const& idA, std::wstring const& nameB, std::string const& idB)
     {
-        auto const look = [](std::string const& name) { // without the number that ends it
-            size_t n = name.size();
-            while (n && name[n - 1] >= '0' && name[n - 1] <= '9') --n;
-            while (n && name[n - 1] == ' ') --n;
-            return n ? name.substr(0, n) : name;
-        };
-        int const order = _stricmp(look(nameA).c_str(), look(nameB).c_str());
+        int const order = StrCmpLogicalW(nameA.c_str(), nameB.c_str());
         return order ? order < 0 : LaterVersion(idB, idA);
     }
 
@@ -151,11 +146,11 @@ namespace srup_app
             if (e.Signal() && same != out.end()) same->variant = 0; // for the other model too
             else out.push_back({e.info.id, e.info.name, e.info.description, e.info.variant, !e.Signal(), e.GreyOnly(), RedrawsPhoto(e.info)});
         }
-        std::sort(out.begin(), out.end(), [](ColorChoice const& a, ColorChoice const& b) {
-            return a.style != b.style ? b.style : LookBefore(a.name, a.id, b.name, b.id);
-        });
         for (auto& c : out)
             if (c.variant) c.name += ModelMark(c.variant);
+        std::sort(out.begin(), out.end(), [](ColorChoice const& a, ColorChoice const& b) {
+            return a.style != b.style ? b.style : NameBefore(FromUtf8(a.name), a.id, FromUtf8(b.name), b.id);
+        });
         return out;
     }
 
@@ -179,8 +174,8 @@ namespace srup_app
     {
         if (choices.empty()) return {};
         ColorChoice const* first = nullptr;
-        for (ColorChoice const& c : choices) // sorted: later ones of the same look are later versions
-            if (!c.redraws && (!first || LookOf(c.id) == LookOf(first->id))) first = &c;
+        for (ColorChoice const& c : choices)
+            if (!c.redraws && (!first || (LookOf(c.id) == LookOf(first->id) && LaterVersion(c.id, first->id)))) first = &c;
         return first ? first->id : choices.front().id;
     }
 }
