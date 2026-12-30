@@ -564,8 +564,13 @@ namespace winrt::SRUpscale::implementation
         return static_cast<size_t>(std::count_if(m_queue.Items().begin(), m_queue.Items().end(), [this](QueueItem const& q) {
             auto const it = m_work.find(q.id);
             bool const done = q.state == ItemState::Finished || q.state == ItemState::Failed; // the latter: when it could not be written
-            if (!done || it == m_work.end()) return false;
+            if (it == m_work.end()) return false;
             auto const whole = [](Version const& v) { return v.job && v.job->TilesDone() == v.job->Grid().tile_count; };
+            // The row is that of the upscale without Ultra: whether that one has a file says nothing of this one.
+            auto const ultra = m_ultraUnsaved.find(q.id);
+            auto const lost = [&](Version const& v) { return v.key == ultra->second && whole(v); };
+            if (ultra != m_ultraUnsaved.end() && (lost(it->second) || std::any_of(it->second.kept.begin(), it->second.kept.end(), lost))) return true;
+            if (!done) return false;
             return whole(it->second) || std::any_of(it->second.kept.begin(), it->second.kept.end(), whole);
         }));
     }

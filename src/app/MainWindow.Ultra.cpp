@@ -52,13 +52,27 @@ namespace winrt::SRUpscale::implementation
         if (item && item->kind == ItemKind::Video) return Str(L"TrueSizeOffVideo");
         if (!item || item->viewOnly || !m_image) return Str(L"UltraOffPhoto");
         if (m_running || m_videoRunning || item->state == ItemState::Saving) return Str(L"UltraOffRunning");
+        return UltraBarred(m_current);
+    }
+
+    hstring MainWindow::UltraBarred(uint64_t id, bool byModel) const
+    {
         ModelFile const* const model = SelectedModel();
         if (!m_engine || !model || m_catalog.vae.path.empty()) return Str(L"UltraOffModel");
         if (model->info.variant == SRUP_VARIANT_FLASH || !SupportsScale(model->info, 4) || !SupportsScale(model->info, 2)) return Str(L"TrueSizeOffFlash");
-        UpscaleOptions const o = InEffect(m_current);
+        if (byModel) return {};
+        UpscaleOptions const o = InEffect(id);
         if (o.resize.mode == ResizeMode::Auto) return Str(L"UltraOffAuto");
         if (o.twice) return Str(L"TrueSizeOff16x");
         return {};
+    }
+
+    // Never another upscale under its name. What is computed already has the settings it was begun with, and goes on whatever they are now.
+    bool MainWindow::UltraBroken(bool byModel)
+    {
+        if (!m_running || !m_ultraRun || m_ultraMade || UltraBarred(m_ultraRun, byModel).empty()) return false;
+        CancelRun();
+        return true;
     }
 
     void MainWindow::UpdateUltraUi()
@@ -233,7 +247,7 @@ namespace winrt::SRUpscale::implementation
         SyncAfter();
     }
 
-    void MainWindow::UltraWritten(uint64_t id, std::wstring const& path, EngineError const& e)
+    void MainWindow::UltraWritten(uint64_t id, std::wstring const& path, std::wstring const& key, EngineError const& e)
     {
         bool const ofRun = m_runWrites.erase(id) > 0;
         if (ofRun) m_pipeline.Written(id);
@@ -245,6 +259,7 @@ namespace winrt::SRUpscale::implementation
         if (QueueItem* const item = m_queue.Find(id); item && m_ultraRun == id) item->state = e.Ok() ? ItemState::Saved : ItemState::Failed; // until the run ends (EndUltra)
         if (e.Ok())
         {
+            m_ultraUnsaved.erase(id);
             auto const work = m_work.find(id);
             std::wstring text(StrF(L"MsgSavedAs", {path}));
             bool const faces = work != m_work.end() && work->second.faces.failed && WantsSmallFaces(id);
@@ -255,6 +270,7 @@ namespace winrt::SRUpscale::implementation
         }
         else if (!e.Cancelled())
         {
+            m_ultraUnsaved[id] = key;
             size_t const cut = path.find_last_of(L"\\/");
             ShowMessage(StrF(L"MsgSaveFailed", {cut == std::wstring::npos ? path : path.substr(cut + 1), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
         }

@@ -145,6 +145,7 @@ namespace winrt::SRUpscale::implementation
             return j + "}}";
         }
 
+        bool UltraKey(std::wstring const& key) { return key.find(L"|ultra") != std::wstring::npos; } // (JobKeyBase)
         bool FileExists(std::wstring const& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
         std::wstring Duration(double seconds)
@@ -1073,7 +1074,7 @@ namespace winrt::SRUpscale::implementation
     // the GPU is free, ends the run when every file is upscaled and written. Called whenever one of those changes.
     void MainWindow::PumpRun()
     {
-        if (!m_running || m_closing) return;
+        if (!m_running || m_closing || UltraBroken()) return;
         for (auto const& step : m_pipeline.Pump(size_t(std::max(1, Ctx().settings.filesInParallel))))
         {
             if (!m_running) return;
@@ -1111,6 +1112,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::PrepareAhead(uint64_t id)
     {
+        if (UltraBroken()) return;
         QueueItem* item = m_queue.Find(id);
         if (!item)
         {
@@ -1145,6 +1147,8 @@ namespace winrt::SRUpscale::implementation
                         item->state = ItemState::Failed;
                         item->error = self->m_work[id].error;
                         self->AppendReport(id, "failed", item->error);
+                        if (self->m_ultraRun == id && !item->error.empty()) // its row says nothing of it
+                            self->ShowMessage(StrF(L"MsgUltraFailed", {item->error}), InfoBarSeverity::Error);
                     }
                     self->RefreshRow(id);
                 }
@@ -1188,6 +1192,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::RunItem(uint64_t id)
     {
+        if (UltraBroken(true)) return;
         m_runItem = id;
         if (id != m_current) DropVersions(); // a file added since the run began
         QueueItem* item = m_queue.Find(id);
@@ -2174,9 +2179,18 @@ namespace winrt::SRUpscale::implementation
         if (!item) return false;
         ItemWork& w = m_work[id];
         bool const ultra = m_ultraRun == id;
-        if (ultra) m_ultraMade = true, m_ultraDone[id].insert(w.key); // it is shown from now on, for these settings
+        if (ultra)
+        {
+            m_ultraMade = true;
+            m_ultraDone[id].insert(w.key); // it is shown from now on, for these settings
+        }
         std::wstring path = ResultPathFor(*item, m_reserved, ultra);
-        if (path.empty() && ultra) return false; // as below
+        if (path.empty() && ultra) // as below
+        {
+            m_ultraUnsaved[id] = w.key;
+            ShowMessage(Str(L"QueueStateFinished"), InfoBarSeverity::Informational);
+            return false;
+        }
         if (path.empty()) // a pasted picture, and Windows names no folder for it: it waits for Save as
         {
             item->state = ItemState::Finished;
@@ -2193,7 +2207,7 @@ namespace winrt::SRUpscale::implementation
         // In the copy of the folder tree a photo is upscaled again only for another touch-up. The result there stays, and the names of the others are theirs.
         if (Ctx().settings.outputLocation == OutputLocation::TreeCopy && !item->pasted && (ultra || FileExists(path)))
             path = FreeResultName(path, [&](std::wstring const& name) {
-                return FileExists(name) || std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [&](QueueItem const& other) {
+                return FileExists(name) || StemInFolderOf(item->path, name) || std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [&](QueueItem const& other) {
                            return other.kind == ItemKind::Picture && !other.viewOnly && !other.pasted && SamePath(TreeCopyTarget(other, Ctx().settings), name);
                        });
             }, m_reserved);
@@ -2477,7 +2491,7 @@ namespace winrt::SRUpscale::implementation
         if (m_ultraWrites.erase(pendingId)) // the row is that of the upscale without it
         {
             if (item && e.Ok() && !written.empty() && written.mapped().touch) m_touchResults[id].written = written.mapped().touch, m_touchResults[id].writtenPath = path;
-            return UltraWritten(id, path, e);
+            return UltraWritten(id, path, key, e);
         }
         bool const faces = WantsSmallFaces(id); // (as it was begun: the state below ends that)
         bool const soft = SoftFailed(id);
@@ -2490,7 +2504,7 @@ namespace winrt::SRUpscale::implementation
             if (SamePath(result.openedPath, path)) result.opened = nullptr;
             if (result.last || !TouchKept(id) || SamePath(result.writtenPath, path)) result.written = result.last, result.writtenPath = path;
             // `saved` is of the file that the row points to: Save as may have written another one.
-            if (!saveAs || item->state == ItemState::Finished || (item->state == ItemState::Saved && SamePath(item->outputPath, path)))
+            if (!saveAs || (item->state == ItemState::Finished && !UltraKey(key)) || (item->state == ItemState::Saved && SamePath(item->outputPath, path)))
             {
                 result.saved = result.last;
                 result.inside = written.mapped().inside;
@@ -2499,8 +2513,11 @@ namespace winrt::SRUpscale::implementation
         }
         auto work = m_work.find(id);
         bool const uncolored = e.Ok() && work != m_work.end() && work->second.colorizeFailed;
+        bool const ofUltra = saveAs && UltraKey(key);
         if (saveAs)
         {
+            if (ofUltra && e.Ok())
+                if (auto const lost = m_ultraUnsaved.find(id); lost != m_ultraUnsaved.end() && lost->second == key) m_ultraUnsaved.erase(lost);
             if (uncolored)
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"MsgColorizeFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok() && work != m_work.end() && work->second.faces.failed && faces)
@@ -2509,7 +2526,7 @@ namespace winrt::SRUpscale::implementation
                 ShowMessage(hstring(std::wstring(StrF(L"MsgSavedAs", {path})) + L". " + std::wstring(Str(L"SoftFacesFailed"))), InfoBarSeverity::Warning);
             else if (e.Ok()) ShowMessage(StrF(L"MsgSavedAs", {path}), InfoBarSeverity::Success);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
-            if (item && e.Ok() && (item->state == ItemState::Finished || item->state == ItemState::Failed))
+            if (item && e.Ok() && !ofUltra && (item->state == ItemState::Finished || item->state == ItemState::Failed)) // (the row is that of the upscale without it)
             {
                 item->state = ItemState::Saved;
                 item->resultKey = key; // it may have got strokes since it was finished

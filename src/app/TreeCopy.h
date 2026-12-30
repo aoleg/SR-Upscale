@@ -34,6 +34,9 @@ namespace srup_app
     // the name matches the sidecars. Empty when the copy root is.
     std::wstring TreeCopyTarget(QueueItem const& item, Settings const& settings);
 
+    // Whether a file beside `source` has the name of `result`, whatever its extension: added to the queue later, that one's own result would be `result`.
+    bool StemInFolderOf(std::wstring const& source, std::wstring const& result);
+
     enum class TreeCopyProblem
     {
         None,

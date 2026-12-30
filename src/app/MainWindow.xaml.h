@@ -595,11 +595,13 @@ namespace winrt::SRUpscale::implementation
         static std::wstring FirstBase(Version const& v); // its `base`, as an upscale without Ultra has it that has the same first pass
         bool UltraOn(uint64_t id, srup_app::UpscaleOptions const& o) const; // whether the upscale of this file is one now: under way, or finished and shown
         winrt::hstring UltraOff() const;   // why there can be none of the photo shown; empty: there can
+        winrt::hstring UltraBarred(uint64_t id, bool byModel = false) const; // the part of it that the settings decide, or of these only the model
+        bool UltraBroken(bool byModel = false); // the one under way cannot go on with the settings chosen meanwhile: it was stopped
         void UpdateUltraUi();
         winrt::fire_and_forget AskForUltra();
         void StartUltra();
         void EndUltra();                   // its run is over: the photo's row is as it was
-        void UltraWritten(uint64_t id, std::wstring const& path, srup_app::EngineError const& e);
+        void UltraWritten(uint64_t id, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e);
         double UltraSeconds(srup_grid const& g, int32_t tiles) const; // so many tiles of a pass, from what was measured; 0: nothing was
         double SecondsToCome(Version const& v) const;
         double UltraEstimate();            // of all that is still to be made for the photo shown, with the file
@@ -615,6 +617,7 @@ namespace winrt::SRUpscale::implementation
         } m_ultraRow;
         std::unordered_map<uint64_t, std::set<std::wstring>> m_ultraDone; // the finished ones to be shown, by Version::key
         std::set<uint64_t> m_ultraWrites;  // of m_writesPending
+        std::unordered_map<uint64_t, std::wstring> m_ultraUnsaved; // finished, and no file has it (UnsavedHere): Version::key
         winrt::hstring m_ultraTip;
         void MakeSecond(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
         void OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<srup_app::EngineJob> const& job,
