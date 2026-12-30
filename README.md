@@ -150,7 +150,7 @@ It's a model, so it doesn't always listen. Sometimes the color spills onto the n
 
 A *signal* is a small change to the settings of the 4B model: 896,000 numbers, 1.8 MB. The model itself stays as it is, and nothing runs beside it. The program comes with nine of them, in `res\signals`:
 
-- **Modern colors 4, Vintage colors 4 and Slide film colors 4** paint the photo (Restore colors). They follow your strokes. The files kept their names, so that a new version replaces the old one: Modern colors 4 is `signal-modern-2.safetensors`.
+- **Modern colors 5, Vintage colors 5 and Slide film colors 5** paint the photo (Restore colors). They follow your strokes. The files kept their names, so that a new version replaces the old one: Modern colors 5 is `signal-modern-2.safetensors`.
 - **Blurry prints 4 and Black and white 2** redraw it (Restore colors, too). Blurry prints is twice the size: it has a second set of numbers just for letters and badges.
 - **Tones 2** says where the photo should be darker or lighter (Recover tones).
 - **Color strokes 3** gives a thing in the photo the color of your stroke on it ([Touch-up](#touch-up)). You don't choose it; the program does.
