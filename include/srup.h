@@ -1529,7 +1529,7 @@ typedef struct srup_match_piece {
 } srup_match_piece;
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;
-/* rgb: the photo, interleaved, 0..1. before, after: a*, then b*, of the coloring without the strokes and with them.
+/* rgb: the photo, interleaved, 0..1; its lightness is that of the mean of the three, as srup_paint_apply sees it. before, after: a*, then b*, of the coloring without the strokes and with them.
    planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is; gray: where a gray one is the
    last; both width x height. lighter: NULL when no lightness changes; else srup_lighter_destroy it. Any thread but the one that draws; it waits as
    srup_soft_blur does. Nothing is written unless it returns SRUP_OK. */
@@ -1538,7 +1538,7 @@ SRUP_API srup_status srup_color_match(srup_card* c, const float* rgb, const floa
                                       float* covered, float* gray, srup_lighter** lighter);
 SRUP_API void srup_lighter_destroy(srup_lighter* l);
 /* rgb: a part of the photo, sRGB 0..1, width x height at x, y of full_width x full_height, in place; stride in floats, 0: rows without a gap. The photo may
-   have any size. What no piece reaches keeps every bit. It never waits for an upscaler. If the card fails on the way, the processor does the rest;
+   have any size, and is toned or gray: the mean of the three gets lighter or darker, and a tint stays. What no piece reaches keeps every bit. It never waits for an upscaler. If the card fails on the way, the processor does the rest;
    SRUP_E_DEVICE_LOST then says that the card was lost, and all is done. After any other failure part of the rows may have changed. */
 SRUP_API srup_status srup_lighter_apply(srup_card* c, const srup_lighter* l, float* rgb, int32_t width, int32_t height, int64_t stride, int32_t x, int32_t y,
                                         int32_t full_width, int32_t full_height);

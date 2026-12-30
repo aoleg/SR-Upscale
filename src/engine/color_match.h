@@ -54,6 +54,7 @@ public:
     explicit MatchCard(int device);  // the thread's current device
     ~MatchCard();
     MatchMade match(const MatchPlanes& in, const std::vector<MatchLayer>& layers, std::vector<MatchPiece>& pieces);
+    // Two threads may be in these two at the same time, one in each.
     // done: the rows that are finished, all of them unless it throws. Those before it have changed, the others not. It takes no memory on the card but what the
     // last match left there for it, and never waits for an upscaler; false: that is not enough, and nothing is done.
     bool lighten(const Lighter& by, const LightPart& part, int& done);

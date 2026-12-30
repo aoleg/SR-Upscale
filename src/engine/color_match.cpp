@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -325,19 +326,28 @@ static size_t bytes_of(const Lighter& by) { return by.cells.size() * sizeof(floa
 
 struct MatchCard::Impl {
     static constexpr size_t kFloats = 3u << 20;  // a megapixel at once
-    cudaStream_t s = nullptr;
-    DeviceBuffer there;     // for lighten: such a piece, and the largest cells so far
-    float* here = nullptr;  // pinned; both from the first match on that makes something lighter
+    cudaStream_t s = nullptr, own = nullptr;  // of match, of lighten
+    std::mutex lightening;                    // for these two, which are of lighten
+    DeviceBuffer there;                       // such a piece, and the largest cells so far
+    float* here = nullptr;                    // pinned; both from the first match on that makes something lighter
     long long noted = 0;
 };
 
-MatchCard::MatchCard(int device) : device_(device), impl_(std::make_unique<Impl>()) { SRUP_CUDA(cudaStreamCreateWithFlags(&impl_->s, cudaStreamNonBlocking)); }
+MatchCard::MatchCard(int device) : device_(device), impl_(std::make_unique<Impl>()) {
+    SRUP_CUDA(cudaStreamCreateWithFlags(&impl_->s, cudaStreamNonBlocking));
+    try {
+        SRUP_CUDA(cudaStreamCreateWithFlags(&impl_->own, cudaStreamNonBlocking));
+    } catch (...) {
+        cudaStreamDestroy(impl_->s);
+        throw;
+    }
+}
 
 MatchCard::~MatchCard() {
-    cudaStreamSynchronize(impl_->s);
+    cudaStreamSynchronize(impl_->s), cudaStreamSynchronize(impl_->own);
     impl_->there.free();
     if (impl_->here) cudaFreeHost(impl_->here);
-    cudaStreamDestroy(impl_->s);
+    cudaStreamDestroy(impl_->s), cudaStreamDestroy(impl_->own);
     add_other_bytes(device_, -impl_->noted);
 }
 
@@ -350,10 +360,19 @@ MatchMade MatchCard::match(const MatchPlanes& in, const std::vector<MatchLayer>&
     });
     if (r.lighter.pieces.empty()) return r;
     try {
-        if (!m.here) SRUP_CUDA(cudaMallocHost(reinterpret_cast<void**>(&m.here), Impl::kFloats * sizeof(float)));
+        // Only this function changes them: it may read them without the lock, and waits for memory without it.
+        if (!m.here) {
+            float* made = nullptr;
+            SRUP_CUDA(cudaMallocHost(reinterpret_cast<void**>(&made), Impl::kFloats * sizeof(float)));
+            const std::lock_guard<std::mutex> lock(m.lightening);
+            m.here = made;
+        }
         const size_t bytes = Impl::kFloats * sizeof(float) + bytes_of(r.lighter);
         if (m.there.bytes() < bytes) {
-            with_room(device_, m.s, [&] { m.there.ensure(bytes); });
+            DeviceBuffer larger;
+            with_room(device_, m.s, [&] { larger.alloc(bytes); });
+            const std::lock_guard<std::mutex> lock(m.lightening);
+            m.there = std::move(larger);
         }
     } catch (const DeviceOutOfMemory&) {  // the processor lightens then
         cudaGetLastError();
@@ -370,17 +389,18 @@ bool MatchCard::lighten(const Lighter& by, const LightPart& part, int& done) {
     if (b.x1 <= b.x0 || b.y1 <= b.y0) return true;
     done = b.y0;
     Impl& m = *impl_;
+    const std::lock_guard<std::mutex> lock(m.lightening);
     if (!m.here || m.there.bytes() < Impl::kFloats * sizeof(float) + bytes_of(by)) return false;
     const size_t row = static_cast<size_t>(b.x1 - b.x0) * 3;
     const int rows = std::max(1, static_cast<int>(std::min<size_t>(Impl::kFloats / row, b.y1 - b.y0)));
     SRUP_REQUIRE(row <= Impl::kFloats, "color match: a picture too wide");
-    SRUP_CUDA(cudaStreamSynchronize(m.s));  // after a call that failed half way nothing may still use `here`
+    SRUP_CUDA(cudaStreamSynchronize(m.own));  // after a call that failed half way nothing may still use `here`
     {
         const size_t cells = by.cells.size() * sizeof(float), pieces = by.pieces.size() * sizeof(LightPiece);
         char* const all = m.there.as<char>() + Impl::kFloats * sizeof(float);
-        SRUP_CUDA(cudaMemcpyAsync(all, by.cells.data(), cells, cudaMemcpyHostToDevice, m.s));
-        SRUP_CUDA(cudaMemcpyAsync(all + cells, by.pieces.data(), pieces, cudaMemcpyHostToDevice, m.s));
-        SRUP_CUDA(cudaStreamSynchronize(m.s));
+        SRUP_CUDA(cudaMemcpyAsync(all, by.cells.data(), cells, cudaMemcpyHostToDevice, m.own));
+        SRUP_CUDA(cudaMemcpyAsync(all + cells, by.pieces.data(), pieces, cudaMemcpyHostToDevice, m.own));
+        SRUP_CUDA(cudaStreamSynchronize(m.own));
         Lighten l = step_of(by, part);
         l.rgb = m.there.as<float>(), l.stride = row, l.left += b.x0, l.cells = reinterpret_cast<const float*>(all), l.pieces = reinterpret_cast<const LightPiece*>(all + cells);
         while (done < b.y1) {
@@ -399,10 +419,10 @@ bool MatchCard::lighten(const Lighter& by, const LightPart& part, int& done) {
             };
             copy(false);
             l.top = part.top + done;
-            SRUP_CUDA(cudaMemcpyAsync(l.rgb, m.here, row * count * sizeof(float), cudaMemcpyHostToDevice, m.s));
-            run(l, b.x1 - b.x0, count, m.s);
-            SRUP_CUDA(cudaMemcpyAsync(m.here, l.rgb, row * count * sizeof(float), cudaMemcpyDeviceToHost, m.s));
-            SRUP_CUDA(cudaStreamSynchronize(m.s));
+            SRUP_CUDA(cudaMemcpyAsync(l.rgb, m.here, row * count * sizeof(float), cudaMemcpyHostToDevice, m.own));
+            run(l, b.x1 - b.x0, count, m.own);
+            SRUP_CUDA(cudaMemcpyAsync(m.here, l.rgb, row * count * sizeof(float), cudaMemcpyDeviceToHost, m.own));
+            SRUP_CUDA(cudaStreamSynchronize(m.own));
             copy(true);
             done += count;
         }

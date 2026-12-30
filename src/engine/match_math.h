@@ -49,14 +49,16 @@ MATCH_BOTH float steeper(float m) { return within((m - 0.15f) / 0.7f, 0.0f, 1.0f
 
 // ---- planes -----------------------------------------------------------------------------------------------------------------------------------
 
+// What the colors will be laid on: srup_paint_apply takes the mean of the three first, so the tint of a print is no lightness.
+MATCH_BOTH float mean_of(const float* p) { return within((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f); }
+
 struct Light {  // of an sRGB picture
     const float* rgb;
     float* out;
     int w;
     MATCH_BOTH void operator()(int x, int y) const {
         const size_t i = static_cast<size_t>(y) * w + x;
-        const float* const p = rgb + 3 * i;
-        out[i] = light_of(0.212671f * to_linear(p[0]) + 0.715160f * to_linear(p[1]) + 0.072169f * to_linear(p[2]));
+        out[i] = light_of(to_linear(mean_of(rgb + 3 * i)));
     }
 };
 
@@ -318,7 +320,7 @@ struct Lighten {
     MATCH_BOTH void operator()(int x, int y) const {
         const float u = (left + x + 0.5f) * fx - 0.5f, v = (top + y + 0.5f) * fy - 0.5f;
         float* const p = rgb + static_cast<size_t>(y) * stride + 3 * static_cast<size_t>(x);
-        float was = -1.0f, now = 0.0f, lum = 0.0f, lin[3] = {0.0f, 0.0f, 0.0f};
+        float was = -1.0f, now = 0.0f, mean = 0.0f;
         const int x0 = static_cast<int>(floorf(u)), y0 = static_cast<int>(floorf(v));
         const float tx = u - x0, ty = v - y0;
         for (int k = 0; k < count; ++k) {
@@ -333,17 +335,16 @@ struct Lighten {
             }
             if (!(s[2] > 0.0f)) continue;
             if (was < 0.0f) {
-                for (int i = 0; i < 3; ++i) lin[i] = to_linear(within(p[i], 0.0f, 1.0f));
-                lum = 0.212671f * lin[0] + 0.715160f * lin[1] + 0.072169f * lin[2];
-                now = was = within(light_of(lum), 0.0f, 100.0f);
+                mean = mean_of(p);
+                now = was = within(light_of(to_linear(mean)), 0.0f, 100.0f);
             }
             // The mask by how light the photo is, not by what an earlier piece made of it.
             const float m = steeper(within(s[0] * was + s[1], 0.0f, 1.0f)) * s[2];
             if (m > 0.0f) now += (curved(now, q.gamma) - now) * m;
         }
         if (was < 0.0f || now == was) return;
-        const float to = y_of(now);
-        for (int i = 0; i < 3; ++i) p[i] = within(to_srgb(lum > 1e-6f ? lin[i] * (to / lum) : to), 0.0f, 1.0f);
+        const float to = within(to_srgb(y_of(now)), 0.0f, 1.0f);
+        for (int i = 0; i < 3; ++i) p[i] = mean > 1e-4f ? p[i] * (to / mean) : to;  // the tint stays, and the mean is what was wanted
     }
 };
 

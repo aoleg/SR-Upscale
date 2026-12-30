@@ -947,35 +947,6 @@ namespace srup_app
                                                                   seen.size(), token));
     }
 
-    namespace
-    {
-        // Which stroke or fill of this color was the last on a piece; 0 when none can be told.
-        size_t LastStrokeOn(std::vector<TouchActionPtr> const& list, PlaneColor color, int16_t light, TouchPlace const& place, PaintedPiece const& piece)
-        {
-            int32_t const w = int32_t(place.input.w), h = int32_t(place.input.h);
-            double const kx = w / place.region.w, ky = h / place.region.h;
-            for (size_t k = list.size(); k-- > 0;)
-            {
-                TouchAction const& s = *list[k];
-                if (!HasColor(s.tool) || s.light != light || !(PlaneColor{s.a / 100.0f, s.b / 100.0f} == color)) continue;
-                double fromX = 0, fromY = 0;
-                for (size_t i = 0; i < s.points->size(); ++i)
-                {
-                    double const x = ((*s.points)[i].x / 4.0 - place.region.x) * kx, y = ((*s.points)[i].y / 4.0 - place.region.y) * ky;
-                    if (i == 0) fromX = x, fromY = y;
-                    int32_t const steps = 1 + int32_t(std::min(std::hypot(x - fromX, y - fromY), 1e5));
-                    for (int32_t q = 0; q <= steps; ++q)
-                    {
-                        double const px = std::floor(fromX + (x - fromX) * q / steps), py = std::floor(fromY + (y - fromY) * q / steps);
-                        if (px >= 0 && py >= 0 && px < w && py < h && piece[size_t(py) * w + size_t(px)]) return k;
-                    }
-                    fromX = x, fromY = y;
-                }
-            }
-            return 0;
-        }
-    }
-
     // A photo colored from black and white, with strokes on it: colored without them, which is kept for the next stroke, and with them. Of the second
     // only the painted thing is taken over, its colors and, of one that is drawn anew, its drawing; all the rest is the first, as it was.
     EngineError Engine::LinesOnWorker(FieldsRequest const& request, srup_cancel* token, AdapterFields& fields)
@@ -1085,6 +1056,7 @@ namespace srup_app
         for (TouchActionPtr const& a : strokes.list)
             if (auto const c = std::find(colors.begin(), colors.end(), PlaneColor{a->a / 100.0f, a->b / 100.0f}); HasColor(a->tool) && c != colors.end())
                 if (auto& of = lights[size_t(c - colors.begin())]; std::find(of.begin(), of.end(), a->light) == of.end()) of.push_back(a->light), match = match || a->light >= 0;
+        LastStroke const last_on(strokes.list, place, stop);
         std::vector<PaintedPiece> pieces;
         std::vector<LaidPiece> lie;
         std::vector<PickedColor> picked;
@@ -1099,7 +1071,7 @@ namespace srup_app
                 auto const add = [&](PaintedPiece&& p, int16_t light) {
                     PickedColor const c = g ? PickedColor{} : PickedColor{colors[which[k]].a, colors[which[k]].b, light < 0 ? -1.0f : light / 100.0f};
                     // Of two that are on one thing the one that was painted last wins.
-                    size_t const last = match && !g ? LastStrokeOn(strokes.list, colors[which[k]], light, place, p) : 0;
+                    size_t const last = match && !g ? last_on(int16_t(std::lround(colors[which[k]].a * 100)), int16_t(std::lround(colors[which[k]].b * 100)), light, p) : 0;
                     size_t at = pieces.size();
                     for (; at > begins && lasts[at - 1 - begins] > last; --at) {}
                     lasts.insert(lasts.begin() + ptrdiff_t(at - begins), last);
@@ -1151,7 +1123,6 @@ namespace srup_app
                 if (request.tone.valid())
                     if (Fields const tone = request.tone.get()) HealInFull(m_api, tone, photo, w, h);
                 if (e = TouchTones(m_api, request, photo, w, h); !e.Ok()) return e;
-                for (size_t i = 0; request.grey && i < photo.size(); i += 3) photo[i] = photo[i + 1] = photo[i + 2] = (photo[i] + photo[i + 1] + photo[i + 2]) / 3.0f;
                 Cut(photo);
                 kept->photo = std::move(photo);
             }

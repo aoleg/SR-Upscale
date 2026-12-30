@@ -18,7 +18,8 @@ struct srup_card {
     std::mutex seeing;                     // blur and compare; the growth gate is waited for with it held
     std::mutex laying;                     // apply, which must not wait for those
     std::mutex matching;                   // the color match
-    std::unique_ptr<srup::MatchCard> match; // from its first call on
+    std::mutex lightening;                 // the lightness, which must not wait for that
+    std::unique_ptr<srup::MatchCard> match; // from the first match on; with both of these held it changes
     std::atomic<bool> lost{false};         // the device: every later call says so at once
     std::mutex door;                       // the calls that have begun: srup_card_destroy waits for those that wait for a lock above, too
     std::condition_variable empty;
@@ -233,7 +234,11 @@ srup_status srup_color_match(srup_card* c, const float* rgb, const float* before
         MatchMade r;
         if (c->card)
             on_device(*c, c->matching, [&](SoftCard& card) {
-                if (!c->match) c->match = std::make_unique<MatchCard>(card.device());
+                if (!c->match) {
+                    auto made = std::make_unique<MatchCard>(card.device());
+                    const std::lock_guard<std::mutex> lock(c->lightening);
+                    c->match = std::move(made);
+                }
                 r = c->match->match(in, l, p);
             });
         else
@@ -261,9 +266,8 @@ srup_status srup_lighter_apply(srup_card* c, const srup_lighter* l, float* rgb, 
         const Inside inside(*c);
         int done = 0;
         if (c->card) try {
-                on_device(*c, c->matching, [&](SoftCard& card) {
-                    if (!c->match) c->match = std::make_unique<MatchCard>(card.device());
-                    c->match->lighten(l->by, part, done);
+                on_device(*c, c->lightening, [&](SoftCard&) {
+                    if (c->match) c->match->lighten(l->by, part, done);
                 });
             } catch (const std::exception&) {  // a lost card is noted
                 cudaGetLastError();
