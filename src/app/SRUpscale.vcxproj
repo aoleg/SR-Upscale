@@ -257,6 +257,7 @@
     <ClInclude Include="RedrawVeil.h" />
     <ClInclude Include="TouchPaneMath.h" />
     <ClInclude Include="ColorMix.h" />
+    <ClInclude Include="DropRules.h" />
     <ClInclude Include="PaneLayout.h" />
     <ClInclude Include="StepText.h" />
     <ClInclude Include="EditSteps.h" />

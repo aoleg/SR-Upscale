@@ -46,6 +46,8 @@
   <data name="AfterButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Click to swap the sides. Hold B to see only the original. Right-click the picture to see only the upscale.</value></data>
   <data name="AfterButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Swaps the sides.</value></data>
   <data name="AppTitle" xml:space="preserve"><value>SR Upscale</value></data>
+  <data name="AlwaysOnTopButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Always on top</value></data>
+  <data name="AlwaysOnTopButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Always on top</value></data>
   <data name="ApplySettingsButton" xml:space="preserve"><value>Apply settings</value></data>
   <data name="AutoDetail" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="AutoDetailTier" xml:space="preserve"><value>{0} at tier {1}, {2}</value></data>
@@ -222,6 +224,7 @@
   <data name="DropCaptionOpen" xml:space="preserve"><value>Open</value></data>
   <data name="EjectButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Eject model</value></data>
   <data name="EjectButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Unload the model and free graphics and system memory</value></data>
+  <data name="EmptyHintAdministrator" xml:space="preserve"><value>Running as administrator: Windows blocks dropping files here. Use Open.</value></data>
   <data name="EmptyHintText" xml:space="preserve"><value>Drop images, videos or folders here, or use Open.</value></data>
   <data name="EngineMissingMessage" xml:space="preserve"><value>srupengine.dll is not in the program folder. Copy the whole SR Upscale folder again.</value></data>
   <data name="EngineMissingTitle" xml:space="preserve"><value>Engine not found</value></data>

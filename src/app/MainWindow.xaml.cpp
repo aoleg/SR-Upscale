@@ -5,6 +5,7 @@
 #endif
 
 #include "AppContext.h"
+#include "DropRules.h"
 #include "ImageInfo.h"
 #include "Looks.h"
 #include "SettingsDialog.xaml.h"
@@ -60,6 +61,7 @@ namespace winrt::SRUpscale::implementation
         SetupWindow();
         LoadOptionsToUi();
         ApplyTheme(Ctx().settings.theme);
+        ApplyAlwaysOnTop();
         RefreshModelList();
         RestorePlacement();
         StartEngine();
@@ -90,7 +92,7 @@ namespace winrt::SRUpscale::implementation
             if (!AgreedToLoseUnsaved() || !MayClose()) e.Cancel(true);
         });
         RootGrid().ActualThemeChanged([this](auto const&, auto const&) { ColorTitleBar(); }); // with "System", Windows changes it
-        EmptyHint().Text(Str(L"EmptyHintText"));
+        EmptyHint().Text(Str(RunsAboveOthers() ? L"EmptyHintAdministrator" : L"EmptyHintText"));
         m_extensions = DecodableExtensions();
         m_rows = single_threaded_observable_vector<IInspectable>();
         QueueList().ItemsSource(m_rows);
@@ -232,6 +234,21 @@ namespace winrt::SRUpscale::implementation
         Theme t = tag == L"1" ? Theme::Dark : tag == L"2" ? Theme::Light : Theme::System;
         Ctx().settings.theme = t;
         ApplyTheme(t);
+        Ctx().Save();
+    }
+
+    // The pin: the window stays in front of the other programs' windows, so that files can be dragged here from a maximized one.
+    void MainWindow::ApplyAlwaysOnTop()
+    {
+        bool const on = Ctx().settings.alwaysOnTop;
+        if (auto presenter = m_appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) presenter.IsAlwaysOnTop(on);
+        AlwaysOnTopButton().IsChecked(on);
+    }
+
+    void MainWindow::OnAlwaysOnTopClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        Ctx().settings.alwaysOnTop = unbox_value_or<bool>(AlwaysOnTopButton().IsChecked(), false);
+        ApplyAlwaysOnTop();
         Ctx().Save();
     }
 

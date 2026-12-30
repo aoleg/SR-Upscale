@@ -173,6 +173,7 @@ namespace srup_app
     {
         // Main window
         Theme theme = Theme::System;
+        bool alwaysOnTop = false; // the pin in the top row
         Look look = Look::Standard;
         Accent accent = Accent::Windows;
         std::wstring model; // the selected checkpoint's full path
