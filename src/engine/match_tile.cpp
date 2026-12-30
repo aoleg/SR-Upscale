@@ -1,232 +1,355 @@
 #include "match_tile.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <functional>
-#include <thread>
+#include <memory>
 
+#include "device.h"
+#include "finish_tile.h"
 #include "grain_noise.h"
-#include "parallel.h"
 #include "regular_lines.h"
+#include "step_ways.h"
 
 #pragma fp_contract(off)
 
 namespace srup {
 
+using namespace finer_steps;
+using ways::filter_of;
+
 namespace {
 
-constexpr double kTones = 10, kDetailKept = 0.92, kBlurStep = 0.2, kSoftSmooth = 2, kGrainSmooth = 1, kGrainQuantile = 0.2;
-constexpr int kBlurs = 9;  // 0 to 1.6
-constexpr int kDetailSide = 81, kPlace = 8, kBandSide = 7, kCalmPlaces = 13;  // (99 pixels)
-constexpr float kFade = 30.0f / 255.0f;
+constexpr double kTones = 10, kBlurStep = 0.2, kSoftSmooth = 2, kGrainSmooth = 1;
+constexpr int kDetailReach = 40, kBandReach = 3;  // squares of 81 and of 7
+static_assert(kBands == static_cast<int>(kGrainBands) && kNoise == kNoiseSide);
 
-using Plane = std::vector<float>;
+size_t up(size_t n, size_t to = 256) { return (n + to - 1) / to * to; }
 
-template <typename F>
-void each(int n, F&& fn) {
-    parallel_strided(n, static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)), fn);
-}
-
-int mirrored(int i, int n) {
-    while (i < 0 || i >= n) i = i < 0 ? -1 - i : 2 * n - 1 - i;
-    return i;
-}
-
-// One value for each kPlace pixels each way, from the first pixel on.
-struct Places {
-    int w = 0, h = 0;
-    Plane v;
-    Places(int tile_w, int tile_h) : w((tile_w + kPlace - 1) / kPlace), h((tile_h + kPlace - 1) / kPlace), v(static_cast<size_t>(w) * h) {}
+// Things of several types one after the other, to be copied in one piece.
+struct Pack {
+    std::vector<char> bytes;
+    template <typename T>
+    size_t add(const T* p, size_t n) {
+        const size_t at = up(bytes.size(), 16);
+        bytes.resize(at + n * sizeof(T));
+        std::memcpy(bytes.data() + at, p, n * sizeof(T));
+        return at;
+    }
+    template <typename T>
+    size_t add(const std::vector<T>& v) { return add(v.data(), v.size()); }
 };
 
-// The mean of of(value) in the square of `side` around each place.
-template <typename Of>
-std::vector<double> means(const Plane& from, int w, int h, int side, const Places& at, Of&& of) {
-    const int r = side / 2;
-    std::vector<double> rows(static_cast<size_t>(h) * at.w), sums(static_cast<size_t>(w) + 2 * r + 1), out(at.v.size());
-    for (int y = 0; y < h; ++y) {
-        const float* s = from.data() + static_cast<size_t>(y) * w;
-        for (int x = 0; x < w + 2 * r; ++x) sums[x + 1] = sums[x] + of(static_cast<double>(s[mirrored(x - r, w)]));
-        for (int x = 0; x < at.w; ++x) rows[static_cast<size_t>(y) * at.w + x] = sums[x * kPlace + side] - sums[x * kPlace];
-    }
-    std::vector<double> down(static_cast<size_t>(h) + 2 * r + 1);
-    for (int x = 0; x < at.w; ++x) {
-        for (int y = 0; y < h + 2 * r; ++y) down[y + 1] = down[y] + rows[static_cast<size_t>(mirrored(y - r, h)) * at.w + x];
-        for (int y = 0; y < at.h; ++y) out[static_cast<size_t>(y) * at.w + x] = (down[y * kPlace + side] - down[y * kPlace]) / (static_cast<double>(side) * side);
-    }
-    return out;
-}
-
-Plane lightness(const Plane& rgb, size_t n) {
-    Plane l(n);
-    const float *r = rgb.data(), *g = r + n, *b = g + n;
-    for (size_t i = 0; i < n; ++i) l[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i];
-    return l;
-}
-
-// Of a picture blurred by `blur`.
-Places detail(const Plane& light, int w, int h, double blur) {
-    const double sigma = std::sqrt(1 + blur * blur);
-    Plane log = gauss_filtered(light, w, h, sigma, 1, 2, 0);
-    const Plane down = gauss_filtered(light, w, h, sigma, 1, 0, 2);
-    for (size_t i = 0; i < log.size(); ++i) log[i] += down[i];
-    Places d(w, h);
-    const std::vector<double> mean = means(log, w, h, kDetailSide, d, [](double v) { return v; }), square = means(log, w, h, kDetailSide, d, [](double v) { return v * v; });
-    for (size_t i = 0; i < d.v.size(); ++i) d.v[i] = static_cast<float>(std::sqrt(std::max(0.0, square[i] - mean[i] * mean[i])));
-    return d;
-}
-
-// How strong a band is where it is calm.
-Places calm(const Plane& band, int w, int h) {
-    Places out(w, h);
-    std::vector<double> square = means(band, w, h, kBandSide, out, [](double v) { return v * v; });
-    std::vector<double> around(kCalmPlaces * kCalmPlaces);
-    for (int y = 0; y < out.h; ++y)
-        for (int x = 0; x < out.w; ++x) {
-            size_t n = 0;
-            for (int j = -kCalmPlaces / 2; j <= kCalmPlaces / 2; ++j)
-                for (int i = -kCalmPlaces / 2; i <= kCalmPlaces / 2; ++i) around[n++] = square[static_cast<size_t>(mirrored(y + j, out.h)) * out.w + mirrored(x + i, out.w)];
-            const auto nth = around.begin() + static_cast<ptrdiff_t>(kGrainQuantile * static_cast<double>(n));
-            std::nth_element(around.begin(), nth, around.end());
-            out.v[static_cast<size_t>(y) * out.w + x] = static_cast<float>(std::sqrt(std::max(0.0, *nth)));
-        }
-    return out;
-}
-
 // That of plain noise.
-const std::array<float, kGrainBands>& noise_strength() {
-    static const std::array<float, kGrainBands> strength = [] {
-        std::array<float, kGrainBands> s{};
-        for (size_t b = 0; b < kGrainBands; ++b) {
-            std::vector<double> root;
-            for (int y = 0; y < kNoiseSide; y += 2)
-                for (int x = 0; x < kNoiseSide; x += 2) {
-                    double sum = 0;
-                    for (int j = 0; j < kBandSide; ++j)
-                        for (int i = 0; i < kBandSide; ++i) sum += static_cast<double>(grain_noise(b, x + i, y + j)) * grain_noise(b, x + i, y + j);
-                    root.push_back(std::sqrt(sum / (kBandSide * kBandSide)));
-                }
-            const auto nth = root.begin() + static_cast<ptrdiff_t>(kGrainQuantile * static_cast<double>(root.size()));
-            std::nth_element(root.begin(), nth, root.end());
-            s[b] = static_cast<float>(*nth);
+float noise_strength(size_t b) {
+    std::vector<double> root;
+    constexpr int side = 2 * kBandReach + 1;
+    for (int y = 0; y < kNoise; y += 2)
+        for (int x = 0; x < kNoise; x += 2) {
+            double sum = 0;
+            for (int j = 0; j < side; ++j)
+                for (int i = 0; i < side; ++i) sum += static_cast<double>(grain_noise(b, x + i, y + j)) * grain_noise(b, x + i, y + j);
+            root.push_back(std::sqrt(sum / (side * side)));
         }
-        return s;
-    }();
-    return strength;
+    const auto nth = root.begin() + static_cast<ptrdiff_t>(0.2 * static_cast<double>(root.size()));
+    std::nth_element(root.begin(), nth, root.end());
+    return static_cast<float>(*nth);
 }
 
-// Row y of the pixels, evenly between the places.
-void row_of(const Places& p, int y, int w, float* out) {
-    const int y0 = y / kPlace, y1 = std::min(y0 + 1, p.h - 1);
-    const float fy = static_cast<float>(y % kPlace) / kPlace;
-    const float *a = p.v.data() + static_cast<size_t>(y0) * p.w, *b = p.v.data() + static_cast<size_t>(y1) * p.w;
-    for (int x = 0; x < w; ++x) {
-        const int x0 = x / kPlace, x1 = std::min(x0 + 1, p.w - 1);
-        const float fx = static_cast<float>(x % kPlace) / kPlace;
-        const float top = a[x0] + (a[x1] - a[x0]) * fx, bottom = b[x0] + (b[x1] - b[x0]) * fx;
-        out[x] = top + (bottom - top) * fy;
+// What is the same for every tile.
+struct Fixed {
+    Pack pack;
+    size_t noise, window, turn, from, ring, list, starts, rank, part;
+    float plain[kBands];
+    Fixed() {
+        std::vector<float> all;
+        for (const std::vector<float>& band : noise_bands()) all.insert(all.end(), band.begin(), band.end());
+        for (int b = 0; b < kBands; ++b) plain[b] = noise_strength(static_cast<size_t>(b));
+        noise = pack.add(all);
+        float w[kSide];
+        Wave t[kSide / 2];
+        std::vector<int> order(kSide);
+        constexpr double pi = 3.14159265358979323846;
+        for (int i = 0; i < kSide; ++i) w[i] = static_cast<float>(std::sqrt(0.5 - 0.5 * std::cos(2 * pi * (i + 0.5) / kSide)));
+        for (int i = 0; i < kSide / 2; ++i) t[i] = {static_cast<float>(std::cos(-2 * pi * i / kSide)), static_cast<float>(std::sin(-2 * pi * i / kSide))};
+        for (int i = 1; i < kSide; ++i) order[i] = order[i / 2] / 2 + (i % 2 ? kSide / 2 : 0);
+        window = pack.add(w, kSide), turn = pack.add(t, kSide / 2), from = pack.add(order);
+        constexpr double kFrom = 0.09, kTo = 0.48, kWide = 0.039, kStrong = 0.8;
+        std::vector<int> of(static_cast<size_t>(kSide) * kHalf, -1), places, first(1), ranks;
+        std::vector<float> parts;
+        for (int y = 0; y < kSide; ++y)
+            for (int x = 0; x < kHalf; ++x) {
+                const double fy = (y < kSide / 2 ? y : y - kSide) / static_cast<double>(kSide), fx = x / static_cast<double>(kSide), f = std::sqrt(fx * fx + fy * fy);
+                if (f >= kFrom && f < kTo) of[static_cast<size_t>(y) * kHalf + x] = std::min(static_cast<int>((f - kFrom) / kWide), kRings - 1);
+            }
+        for (int r = 0; r < kRings; ++r) {
+            for (int i = 0; i < static_cast<int>(of.size()); ++i)
+                if (of[i] == r) places.push_back(i);
+            const int many = static_cast<int>(places.size()) - first.back();
+            SRUP_REQUIRE(many > 1 && many <= kMostInRing, "a ring of frequencies does not fit");
+            const double at = kStrong * (many - 1);
+            ranks.push_back(static_cast<int>(at)), parts.push_back(static_cast<float>(at - std::floor(at)));
+            first.push_back(static_cast<int>(places.size()));
+        }
+        ring = pack.add(of), list = pack.add(places), starts = pack.add(first), rank = pack.add(ranks), part = pack.add(parts);
     }
+    template <typename T>
+    static const T* at(const char* base, size_t offset) { return reinterpret_cast<const T*>(base + offset); }
+};
+const Fixed& fixed() {
+    static const Fixed f;
+    return f;
 }
+
+// The working memory for a tile of w x h.
+struct Room {
+    static constexpr int kSpare = 6;
+    int w, h, places, rows, across, squares;
+    size_t plane, cells;
+    float *p[3], *u[3], *was, *light, *grain, *some[kSpare], *cell, *a, *b, *qa, *qb;
+    Wave *z, *held;
+    size_t bytes;
+    Room(char* base, int w_, int h_)
+        : w(w_), h(h_), places((w + kPlace - 1) / kPlace), rows((h + kPlace - 1) / kPlace), across((w - 1) / kStep + 2), squares(across * ((h - 1) / kStep + 2)),
+          plane(up(static_cast<size_t>(w) * h, 64)), cells(static_cast<size_t>(places) * rows) {
+        size_t at = 0;
+        const auto take = [&](size_t values) {
+            float* const to = reinterpret_cast<float*>(base + at);
+            at += up(values * sizeof(float));
+            return to;
+        };
+        float* const planes = take(plane * (9 + kSpare));  // (`some` lie one after the other)
+        for (int c = 0; c < 3; ++c) p[c] = planes + c * plane, u[c] = planes + (3 + c) * plane;
+        was = planes + 6 * plane, light = planes + 7 * plane, grain = planes + 8 * plane;
+        for (int i = 0; i < kSpare; ++i) some[i] = planes + (9 + i) * plane;
+        cell = take(kCellPlanes * cells);
+        z = reinterpret_cast<Wave*>(take(2 * kSquare * squares)), held = reinterpret_cast<Wave*>(take(2 * kSquare * squares));
+        const size_t half = static_cast<size_t>(kSide) * kHalf * squares, q = static_cast<size_t>(kRings) * squares;
+        a = take(half), b = take(half), qa = take(q), qb = take(q);
+        bytes = at;
+    }
+    static constexpr int kCellPlanes = kBlurs + 1 + 3 + 2 * kBands;
+    size_t square_rows() const { return static_cast<size_t>(kSide) * squares; }
+};
+
+template <typename Way>
+void filtered(Way& way, double sigma, const float* in, float* between_, float* out, int w, int h) {
+    const Filter f = filter_of(sigma);
+    way.each(FilterAcross{f, in, between_, w}, w, h);
+    way.each(FilterDown{f, between_, out, w, h}, w, h);
+}
+
+template <typename Way>
+void turned(Way& way, Wave* z, const Wave* turn, int rows, bool back) {
+    for (const bool down : {false, true})
+        for (int half = 1; half < kSide; half *= 2) way.each(Turn{z, turn, half, down, back}, kSide / 2, rows);
+}
+
+// regular_lines.h: what is to be added to V.
+template <typename Way>
+void lines_with(Way& way, const char* tables, const Room& r, const float* P, const float* V, float* out) {
+    const Fixed& f = fixed();
+    const float* const window = f.at<float>(tables, f.window);
+    const Wave* const turn = f.at<Wave>(tables, f.turn);
+    const int *const from = f.at<int>(tables, f.from), *const list = f.at<int>(tables, f.list), *const starts = f.at<int>(tables, f.starts), *const rank = f.at<int>(tables, f.rank);
+    const float* const part = f.at<float>(tables, f.part);
+    const int rows = static_cast<int>(r.square_rows());
+    way.each(Gather{P, V, window, from, r.z, {r.across}, r.w, r.h}, kSide, rows);
+    turned(way, r.z, turn, rows, false);
+    way.each(Amplitudes{r.z, r.a, r.b}, kHalf, rows);
+    way.rings(r.a, list, starts, rank, part, r.qa, r.squares);
+    way.rings(r.b, list, starts, rank, part, r.qb, r.squares);
+    way.zero(r.held, sizeof(Wave) * kSquare * r.squares);
+    way.each(Hold{r.z, r.a, r.b, r.qa, r.qb, f.at<int>(tables, f.ring), from, r.held}, kHalf, rows);
+    turned(way, r.held, turn, rows, true);
+    way.each(Join{r.held, window, out, r.w, r.across}, r.w, r.h);
+}
+
+// match_tile.h: r.p, r.u in, r.u and r.grain out. The planes of r change places.
+template <typename Way>
+void match_with(Way& way, const char* tables, Room& r, int left, int top) {
+    const Fixed& f = fixed();
+    const int w = r.w, h = r.h, places = r.places, rows = r.rows;
+    auto& some = r.some;
+    for (int c = 0; c < 3; ++c) {
+        way.each(Less{r.p[c], r.u[c], some[0], w}, w, h);
+        filtered(way, kTones, some[0], some[1], some[2], w, h);
+        way.each(More{r.u[c], some[2], r.u[c], w}, w, h);
+    }
+    way.each(Light{r.p[0], r.p[1], r.p[2], r.was, w}, w, h);
+    way.each(Light{r.u[0], r.u[1], r.u[2], r.light, w}, w, h);
+
+    float *const want = r.cell, *const has = want + r.cells, *const one = has + kBlurs * r.cells, *const two = one + r.cells, *const blur = two + r.cells;
+    const auto detail = [&](const float* light, double by, float* out) {
+        const between_passes::Half k = ways::half_of(std::sqrt(1 + by * by), 1);
+        constexpr float share = 1.0f / ((2 * kDetailReach + 1) * (2 * kDetailReach + 1));
+        way.each(between_passes::Across{k, light, some[0], some[1], w}, w, h);
+        way.each(between_passes::Down{k, some[0], some[1], some[2], w, h, 0, 0}, w, h);
+        way.each(between_passes::Sums{some[2], some[3], some[4], w, places, kPlace, kDetailReach}, places, h);
+        way.each(Around{some[3], some[4], out, places, kDetailReach, h, share}, places, rows);
+    };
+    detail(r.was, 0, want);
+    for (int k = 0; k < kBlurs; ++k) detail(r.light, k * kBlurStep, has + k * r.cells);
+    way.each(LeastBlur{want, has, one, places, r.cells}, places, rows);
+    filtered(way, kSoftSmooth, one, two, blur, places, rows);
+    const Even even{blur, places, rows};
+    if (const float most = way.largest(blur, r.cells, static_cast<float>(kBlurs - 1)); most > 0) {
+        const int steps = static_cast<int>(std::ceil(most));
+        for (int c = 0; c < 3; ++c) {
+            for (int k = 0; k < steps; ++k) {
+                filtered(way, (k + 1) * kBlurStep, r.u[c], some[2], some[1], w, h);
+                way.each(Soften{even, k ? some[0] : r.u[c], some[1], some[3], w, k, steps - 1}, w, h);
+                std::swap(some[0], some[1]);
+            }
+            std::swap(r.u[c], some[3]);
+        }
+        way.each(Light{r.u[0], r.u[1], r.u[2], r.light, w}, w, h);
+    }
+
+    float *const theirs = r.cell, *const mine = theirs + kBands * r.cells, *const square = mine + kBands * r.cells, *const missing = square + r.cells, *const mid = missing + r.cells;
+    static_assert(2 * kBands + 3 <= Room::kCellPlanes);
+    for (const bool own : {false, true}) {
+        const float* finer = own ? r.light : r.was;
+        for (int b = 0; b < kBands; ++b) {
+            float* const broad = some[b % 2];
+            constexpr float share = 1.0f / ((2 * kBandReach + 1) * (2 * kBandReach + 1));
+            filtered(way, kGrainBlurs[b], own ? r.light : r.was, some[2], broad, w, h);
+            way.each(Less{finer, broad, some[3], w}, w, h);
+            way.each(between_passes::Sums{some[3], some[4], some[5], w, places, kPlace, kBandReach}, places, h);
+            way.each(Around{nullptr, some[5], square, places, kBandReach, h, share}, places, rows);
+            way.each(Calm{square, (own ? mine : theirs) + b * r.cells, places, rows}, places, rows);
+            finer = broad;
+        }
+    }
+    Grain g{{}, f.at<float>(tables, f.noise), r.light, r.grain, w, left, top};
+    for (int b = 0; b < kBands; ++b) {
+        float* const strength = theirs + b * r.cells;
+        way.each(Missing{strength, mine + b * r.cells, missing, places, f.plain[b]}, places, rows);
+        filtered(way, kGrainSmooth, missing, mid, strength, places, rows);
+        g.strength[b] = {strength, places, rows};
+    }
+    way.each(g, w, h);
+
+    way.each(More{r.light, r.grain, some[0], w}, w, h);  // with its grain
+    lines_with(way, tables, r, r.was, some[0], some[1]);
+    for (int c = 0; c < 3; ++c) way.each(More{r.u[c], some[1], r.u[c], w}, w, h);
+}
+
+// `n` values of a side made smaller.
+struct Side {
+    size_t first, count, weight;
+    int width;
+    Side(Pack& to, const std::vector<ReduceTaps>& r) : width(0) {
+        for (const ReduceTaps& t : r) width = std::max(width, static_cast<int>(t.w.size()));
+        std::vector<int> a, n;
+        std::vector<float> k(r.size() * width);
+        for (size_t i = 0; i < r.size(); ++i) a.push_back(r[i].first), n.push_back(static_cast<int>(r[i].w.size())), std::copy(r[i].w.begin(), r[i].w.end(), k.begin() + static_cast<ptrdiff_t>(i * width));
+        first = to.add(a), count = to.add(n), weight = to.add(k);
+    }
+    Taps at(const char* base) const { return {Fixed::at<int>(base, first), Fixed::at<int>(base, count), Fixed::at<float>(base, weight), width}; }
+};
+
+// What a tile needs beside what was drawn.
+struct Inputs {
+    const FinerTile& t;
+    Pack pack;
+    size_t rgb;
+    Side across, down, less_across, less_down;
+    explicit Inputs(const FinerTile& tile)
+        : t(tile), rgb(pack.add(t.rgb)), across(pack, t.across), down(pack, t.down), less_across(pack, t.less_across), less_down(pack, t.less_down) {}
+};
+
+template <typename Way>
+void finish_with(Way& way, const char* tables, const Inputs& in, const char* here, Room& r, const uint16_t* made, bool f16, uint16_t* kept) {
+    const int w = r.w, h = r.h, W = 2 * w, H = 2 * h;
+    for (int c = 0; c < 3; ++c) {
+        way.each(LessAcross<Made>{{made + static_cast<size_t>(c) * W * H, f16}, in.across.at(here), r.some[0], W, w}, w, H);
+        way.each(LessDown{r.some[0], in.down.at(here), r.u[c], w}, w, h);
+        way.each(Clip{r.u[c], w}, w, h);
+    }
+    way.each(Bytes3{Fixed::at<uint8_t>(here, in.rgb), r.p[0], r.p[1], r.p[2], w}, w, h);
+    match_with(way, tables, r, in.t.x, in.t.y);
+    const float* last[4] = {r.u[0], r.u[1], r.u[2], r.grain};
+    const int by = in.t.by, lw = w / by, lh = h / by;
+    const size_t m = static_cast<size_t>(lw) * lh;
+    if (by > 1)
+        for (int i = 0; i < 4; ++i) {
+            float* const out = r.some[1] + i * m;
+            way.each(LessAcross<Plain>{{last[i]}, in.less_across.at(here), r.some[0], w, lw}, lw, h);
+            way.each(LessDown{r.some[0], in.less_down.at(here), out, lw}, lw, lh);
+            last[i] = out;
+        }
+    way.each(Keep{last[0], last[1], last[2], last[3], kept, lw, m, kKeptGrainStep, f16}, lw, lh);
+}
+
+std::unique_ptr<char[]> room_of(size_t bytes) { return std::unique_ptr<char[]>(new char[bytes]); }
 
 }  // namespace
 
 void match_tile(const std::vector<float>& picture, std::vector<float>& made, int w, int h, int left, int top, std::vector<float>& grain) {
+    const auto base = room_of(Room(nullptr, w, h).bytes);
+    Room r(base.get(), w, h);
     const size_t n = static_cast<size_t>(w) * h;
-    each(3, [&](int c) {
-        float* u = made.data() + c * n;
-        const float* p = picture.data() + c * n;
-        Plane d(n);
-        for (size_t i = 0; i < n; ++i) d[i] = p[i] - u[i];
-        d = gauss_filtered(d, w, h, kTones, 1, 0, 0);
-        for (size_t i = 0; i < n; ++i) u[i] += d[i];
-    });
+    for (int c = 0; c < 3; ++c) std::copy_n(picture.data() + c * n, n, r.p[c]), std::copy_n(made.data() + c * n, n, r.u[c]);
+    ways::OnProcessor way;
+    match_with(way, fixed().pack.bytes.data(), r, left, top);
+    for (int c = 0; c < 3; ++c) std::copy_n(r.u[c], n, made.data() + c * n);
+    grain.assign(r.grain, r.grain + n);
+}
 
-    // What P has, and U at each blur.
-    const Plane was = lightness(picture, n), now = lightness(made, n);
-    std::vector<Places> had(kBlurs + 1, Places(w, h));
-    std::array<Plane, kGrainBands> broad;
-    each(kBlurs + 1 + static_cast<int>(kGrainBands), [&](int k) {
-        if (k == 0) had[0] = detail(was, w, h, 0);
-        else if (k <= kBlurs) had[k] = detail(now, w, h, (k - 1) * kBlurStep);
-        else broad[k - kBlurs - 1] = gauss_filtered(was, w, h, kGrainBlurs[k - kBlurs - 1], 1, 0, 0);
-    });
-    Places blur(w, h);
-    for (size_t i = 0; i < blur.v.size(); ++i) {
-        const double want = kDetailKept * had[0].v[i];
-        double before = had[1].v[i];
-        if (before <= want) continue;
-        blur.v[i] = kBlurs - 1;  // in steps
-        for (int k = 1; k < kBlurs; ++k) {
-            const double here = std::min<double>(before, had[k + 1].v[i]);
-            if (here <= want) {
-                blur.v[i] = static_cast<float>(k - 1 + std::clamp((before - want) / std::max(before - here, 1e-9), 0.0, 1.0));
-                break;
-            }
-            before = here;
-        }
-    }
-    blur.v = gauss_filtered(blur.v, blur.w, blur.h, kSoftSmooth, 1, 0, 0);
-    if (const float most = *std::max_element(blur.v.begin(), blur.v.end()); most > 0) {
-        const int steps = std::min(kBlurs - 1, static_cast<int>(std::ceil(most)));
-        std::vector<Plane> blurred(static_cast<size_t>(3) * steps);
-        each(3 * steps, [&](int k) {
-            const size_t c = static_cast<size_t>(k) % 3 * n;
-            blurred[k] = gauss_filtered(Plane(made.begin() + c, made.begin() + c + n), w, h, (k / 3 + 1) * kBlurStep, 1, 0, 0);
-        });
-        each(h, [&](int y) {
-            Plane at(w);
-            row_of(blur, y, w, at.data());
-            for (int x = 0; x < w; ++x) {
-                const int k = std::min(static_cast<int>(at[x]), steps - 1);
-                const float f = std::min(at[x] - static_cast<float>(k), 1.0f);
-                const size_t i = static_cast<size_t>(y) * w + x;
-                for (int c = 0; c < 3; ++c) {
-                    float& u = made[c * n + i];
-                    const float a = k ? blurred[3 * (k - 1) + c][i] : u, b = blurred[3 * k + c][i];
-                    u = a + (b - a) * f;
-                }
-            }
-        });
-    }
+std::vector<float> without_lines(const std::vector<float>& P, const std::vector<float>& V, int w, int h) {
+    const auto base = room_of(Room(nullptr, w, h).bytes);
+    const Room r(base.get(), w, h);
+    std::vector<float> out(static_cast<size_t>(w) * h);
+    ways::OnProcessor way;
+    lines_with(way, fixed().pack.bytes.data(), r, P.data(), V.data(), out.data());
+    return out;
+}
 
-    const Plane light = lightness(made, n);
-    std::array<Plane, kGrainBands> mine;
-    each(static_cast<int>(kGrainBands), [&](int b) { mine[b] = gauss_filtered(light, w, h, kGrainBlurs[b], 1, 0, 0); });
-    std::vector<Places> strength(kGrainBands, Places(w, h)), theirs(kGrainBands, Places(w, h));
-    each(2 * static_cast<int>(kGrainBands), [&](int k) {
-        const int b = k / 2;
-        const Plane &from = k % 2 ? light : was, &to = k % 2 ? mine[b] : broad[b], &finer = b == 0 ? from : k % 2 ? mine[b - 1] : broad[b - 1];
-        Plane band(n);
-        for (size_t i = 0; i < n; ++i) band[i] = finer[i] - to[i];
-        (k % 2 ? strength : theirs)[b] = calm(band, w, h);
-    });
-    for (size_t b = 0; b < kGrainBands; ++b) {
-        for (size_t i = 0; i < strength[b].v.size(); ++i) {
-            const float p = theirs[b].v[i], m = strength[b].v[i];
-            strength[b].v[i] = std::sqrt(std::max(0.0f, p * p - m * m)) / noise_strength()[b];
-        }
-        strength[b].v = gauss_filtered(strength[b].v, strength[b].w, strength[b].h, kGrainSmooth, 1, 0, 0);
-    }
-    grain.assign(n, 0.0f);
-    each(h, [&](int y) {
-        Plane s(w);
-        float* d = grain.data() + static_cast<size_t>(y) * w;
-        for (size_t b = 0; b < kGrainBands; ++b) {
-            row_of(strength[b], y, w, s.data());
-            for (int x = 0; x < w; ++x) d[x] += s[x] * grain_noise(b, left + x, top + y);
-        }
-        const float* l = light.data() + static_cast<size_t>(y) * w;
-        for (int x = 0; x < w; ++x) d[x] *= std::clamp(std::min(l[x], 1.0f - l[x]) / kFade, 0.0f, 1.0f);
-    });
+void finish_tile(const FinerTile& t, const uint16_t* made, bool f16, uint16_t* kept) {
+    const Inputs in(t);
+    const auto base = room_of(Room(nullptr, t.w, t.h).bytes);
+    Room r(base.get(), t.w, t.h);
+    ways::OnProcessor way;
+    finish_with(way, fixed().pack.bytes.data(), in, in.pack.bytes.data(), r, made, f16, kept);
+}
 
-    Plane shown(n);  // with its grain
-    for (size_t i = 0; i < n; ++i) shown[i] = light[i] + grain[i];
-    const Plane lines = without_lines(was, shown, w, h);
-    each(3, [&](int c) {
-        float* u = made.data() + c * n;
-        for (size_t i = 0; i < n; ++i) u[i] += lines[i];
-    });
+// ---- on the card -------------------------------------------------------------------------------------------------------------------------------
+
+FinisherOnCard::~FinisherOnCard() { free(); }
+
+void FinisherOnCard::free() {
+    tables_.free();
+    for (int k = 0; k < 2; ++k) {
+        if (up_[k]) cudaFreeHost(up_[k]);
+        up_[k] = nullptr, up_bytes_[k] = 0;
+    }
+}
+
+size_t FinisherOnCard::table_bytes() { return sizeof(float) * kBands * kNoise * kNoise + (size_t{256} << 10); }
+
+void FinisherOnCard::finish(const FinerTile& t, const uint16_t* made, bool f16, uint16_t* kept, int k, SharedArena& arena, cudaStream_t s) {
+    ways::OnCard way{s};
+    const std::vector<char>& all = fixed().pack.bytes;
+    if (!tables_) {
+        DeviceBuffer to(all.size());
+        SRUP_CUDA(cudaMemcpyAsync(to.get(), all.data(), all.size(), cudaMemcpyHostToDevice, s));
+        SRUP_CUDA(cudaStreamSynchronize(s));
+        tables_ = std::move(to);
+    }
+    const Inputs in(t);
+    const size_t bytes = in.pack.bytes.size();
+    if (up_bytes_[k] < bytes) {
+        if (up_[k]) SRUP_CUDA(cudaFreeHost(up_[k]));
+        up_[k] = nullptr, up_bytes_[k] = 0;
+        SRUP_CUDA(cudaMallocHost(&up_[k], bytes));
+        up_bytes_[k] = bytes;
+    }
+    std::memcpy(up_[k], in.pack.bytes.data(), bytes);
+    const ArenaLease lease(arena, up(bytes) + Room(nullptr, t.w, t.h).bytes, s);
+    char* const base = lease.base();
+    way.up(base, up_[k], bytes);
+    Room r(base + up(bytes), t.w, t.h);
+    finish_with(way, tables_.as<char>(), in, base, r, made, f16, kept);
 }
 
 }  // namespace srup

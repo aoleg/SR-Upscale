@@ -6,8 +6,7 @@
 
 #include "area_plan.h"
 #include "common.h"
-#include "match_tile.h"
-#include "merge_tile.h"
+#include "finish_tile.h"
 #include "parallel.h"
 
 #pragma fp_contract(off)
@@ -22,12 +21,8 @@ void rows(int n, F&& fn) {
 }
 
 // The weights of a reduction for the pixels of one side of a tile: n pixels of the result, the first at `at` of its `size`.
-struct Reduce {
-    int first = 0;
-    std::vector<float> w;
-};
-std::vector<Reduce> reduce_windows(int at, int n, int size, int by) {
-    std::vector<Reduce> r(n);
+std::vector<ReduceTaps> reduce_windows(int at, int n, int size, int by) {
+    std::vector<ReduceTaps> r(n);
     for (int i = 0; i < n; ++i) {
         // in pixels of the tile; those beyond the picture's edge do not count for a pixel inside
         const bool inside = at + i >= 0 && at + i < size;
@@ -41,39 +36,6 @@ std::vector<Reduce> reduce_windows(int at, int n, int size, int by) {
         for (const double v : w) r[i].w.push_back(static_cast<float>(v / sum));
     }
     return r;
-}
-
-// `planes` pictures of w x h, one after the other, each made `by` times smaller (Lanczos). row(c, y, v): a row of one of them. to: where the first pixel of
-// what comes out lies, and the size of the whole of that.
-template <typename Row>
-std::vector<float> reduced(int planes, int w, int h, int by, const Rect& to, Row&& row) {
-    const int W = w / by, H = h / by;
-    const std::vector<Reduce> across = reduce_windows(to.x, W, to.w, by), down = reduce_windows(to.y, H, to.h, by);
-    std::vector<float> mid(static_cast<size_t>(planes) * W * h), out(static_cast<size_t>(planes) * W * H);
-    rows(h, [&](int y) {
-        std::vector<float> v(w);
-        for (int c = 0; c < planes; ++c) {
-            row(c, y, v.data());
-            float* d = mid.data() + (static_cast<size_t>(c) * h + y) * W;
-            for (int x = 0; x < W; ++x) {
-                const float* p = v.data() + across[x].first;
-                float sum = 0;
-                for (const float k : across[x].w) sum += *p++ * k;
-                d[x] = sum;
-            }
-        }
-    });
-    rows(H, [&](int y) {
-        for (int c = 0; c < planes; ++c) {
-            float* d = out.data() + (static_cast<size_t>(c) * H + y) * W;
-            for (size_t j = 0; j < down[y].w.size(); ++j) {
-                const float* p = mid.data() + (static_cast<size_t>(c) * h + down[y].first + j) * W;
-                const float k = down[y].w[j];
-                for (int x = 0; x < W; ++x) d[x] += p[x] * k;
-            }
-        }
-    });
-    return out;
 }
 
 }  // namespace
@@ -157,56 +119,32 @@ void FinerPicture::tile(int i, float* out) const {
     });
 }
 
-std::vector<float> FinerPicture::part(const Rect& at) const {
-    const size_t n = static_cast<size_t>(at.w) * at.h;
-    std::vector<float> out(3 * n);
-    const auto place = [](int i, int size) {
-        while (i < 0 || i >= size) i = i < 0 ? -1 - i : 2 * size - 1 - i;
-        return i;
+FinerTile FinerPicture::to_finish(int i) const {
+    const Rect& o = work_.output_rect(i);
+    const int by = shrink_ / 2;
+    FinerTile t{o.x / 2, o.y / 2, o.w / 2, o.h / 2, by};
+    t.across = reduce_windows(t.x, t.w, from_->width, 2), t.down = reduce_windows(t.y, t.h, from_->height, 2);
+    if (by > 1) t.less_across = reduce_windows(o.x / shrink_, t.w / by, work_.W, by), t.less_down = reduce_windows(o.y / shrink_, t.h / by, work_.H, by);
+    const auto place = [](int k, int size) {
+        while (k < 0 || k >= size) k = k < 0 ? -1 - k : 2 * size - 1 - k;
+        return k;
     };
-    rows(at.h, [&](int y) {
-        const uint8_t* s = from_->rgb.data() + static_cast<size_t>(place(at.y + y, from_->height)) * from_->width * 3;
-        for (int x = 0; x < at.w; ++x) {
-            const uint8_t* p = s + static_cast<size_t>(place(at.x + x, from_->width)) * 3;
-            for (int c = 0; c < 3; ++c) out[c * n + static_cast<size_t>(y) * at.w + x] = static_cast<float>(p[c]) / 255.0f;
-        }
-    });
-    return out;
+    t.rgb.resize(static_cast<size_t>(t.w) * t.h * 3);
+    for (int y = 0; y < t.h; ++y) {
+        const uint8_t* const s = from_->rgb.data() + static_cast<size_t>(place(t.y + y, from_->height)) * from_->width * 3;
+        uint8_t* const d = t.rgb.data() + static_cast<size_t>(y) * t.w * 3;
+        const int inside = std::max(0, std::min(t.x + t.w, from_->width) - std::max(t.x, 0)), first = std::max(0, -t.x);
+        if (inside > 0) std::copy_n(s + static_cast<size_t>(t.x + first) * 3, static_cast<size_t>(inside) * 3, d + static_cast<size_t>(first) * 3);
+        for (int x = 0; x < t.w; ++x)
+            if (inside <= 0 || x < first || x >= first + inside) std::copy_n(s + static_cast<size_t>(place(t.x + x, from_->width)) * 3, 3, d + static_cast<size_t>(x) * 3);
+    }
+    return t;
 }
 
 std::unique_ptr<uint16_t[]> FinerPicture::finished(int i, const uint16_t* made, bool f16) const {
-    const Rect& o = work_.output_rect(i);
-    const size_t n = static_cast<size_t>(o.w) * o.h;
-    const Rect at{o.x / 2, o.y / 2, o.w / 2, o.h / 2};  // of the picture
-    std::vector<float> drawn = reduced(3, o.w, o.h, 2, {at.x, at.y, from_->width, from_->height}, [&](int c, int y, float* v) {
-        const uint16_t* s = made + c * n + static_cast<size_t>(y) * o.w;
-        for (int x = 0; x < o.w; ++x) v[x] = ((f16 ? f16_to_f32(s[x]) : bf16_to_f32(s[x])) + 1.0f) * 0.5f;
-    });
-    for (float& v : drawn) v = std::clamp(v, 0.0f, 1.0f);
-    std::vector<float> grain;
-    match_tile(part(at), drawn, at.w, at.h, at.x, at.y, grain);
-    int w = at.w, h = at.h;
-    if (const int by = shrink_ / 2; by > 1) {
-        const Rect to{o.x / shrink_, o.y / shrink_, work_.W, work_.H};
-        const size_t m = static_cast<size_t>(w) * h;
-        const auto less = [&](const std::vector<float>& from, int planes) {
-            return reduced(planes, w, h, by, to, [&](int c, int y, float* v) { std::copy_n(from.data() + c * m + static_cast<size_t>(y) * w, w, v); });
-        };
-        drawn = less(drawn, 3), grain = less(grain, 1);
-        w /= by, h /= by;
-    }
-    const size_t m = static_cast<size_t>(w) * h;
-    auto out = std::make_unique<uint16_t[]>(stored(m));
-    auto* const kept = reinterpret_cast<int8_t*>(out.get() + 3 * m);
-    rows(h, [&](int y) {
-        for (size_t k = static_cast<size_t>(y) * w; k < static_cast<size_t>(y + 1) * w; ++k) {
-            for (int c = 0; c < 3; ++c) {
-                const float v = std::clamp(drawn[c * m + k], 0.0f, 1.0f) * 2.0f - 1.0f;
-                out[c * m + k] = f16 ? f32_to_f16(v) : f32_to_bf16(v);
-            }
-            kept[k] = static_cast<int8_t>(std::clamp(std::lrint(grain[k] / kKeptGrainStep), -127L, 127L));
-        }
-    });
+    const FinerTile t = to_finish(i);
+    auto out = std::make_unique<uint16_t[]>(stored(t.kept()));
+    finish_tile(t, made, f16, out.get());
     return out;
 }
 

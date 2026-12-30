@@ -67,7 +67,7 @@ public:
     // The model's input for a tile: planar [3, h, w] of its size in work(), 0..1.
     void input_tile(int i, float* out) const;
     // What is stored of a tile that the model made in the size of work(): with finer(), matched and reduced, and with the tile of the job before outside the mask.
-    std::unique_ptr<uint16_t[]> finished(int i, std::unique_ptr<uint16_t[]> px, bool f16) const;
+    std::unique_ptr<uint16_t[]> finished(int i, std::unique_ptr<uint16_t[]> px, bool f16, bool matched = false) const;
     const srup_job_settings& settings() const { return set_; }
     float timestep() const;  // that its tiles are made with: the settings' own, or that of creativity
     const std::vector<float>& padded() const { return padded_; }  // planar [3, Hp, Wp], v / 255, the picture at (padX, padY); with finer(): empty

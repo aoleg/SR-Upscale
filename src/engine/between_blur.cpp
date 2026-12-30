@@ -2,15 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <memory>
-#include <thread>
 #include <vector>
 
-#include "between_kernels.h"
 #include "common.h"
 #include "device.h"
-#include "parallel.h"
+#include "step_ways.h"
 #include "with_room.h"
 
 #pragma fp_contract(off)
@@ -18,23 +15,15 @@
 namespace srup {
 
 using namespace between_passes;
+using ways::half_of;
+using ways::OnCard;
+using ways::OnProcessor;
+using ways::reach_of;
 
 namespace {
 
 constexpr int kSquare = 40, kPhotoSquare = 20;  // reach of the squares: 81 pixels of the first result, 41 of the photo
 constexpr double kMapSigma = 2.0;               // places
-
-int reach_of(double sigma) { return static_cast<int>(4.0 * sigma + 0.5); }
-Half half_of(double sigma, double factor = 0) {
-    Half k{};
-    k.reach = reach_of(sigma);
-    SRUP_REQUIRE(k.reach <= kMostReach, "the blur between two passes: a filter too wide");
-    double v[kMostReach + 1], sum = 0;
-    for (int i = 0; i <= k.reach; ++i) v[i] = std::exp(-0.5 * i * i / (sigma * sigma)), sum += i ? 2 * v[i] : v[i];
-    const double s2 = sigma * sigma;
-    for (int i = 0; i <= k.reach; ++i) k.g[i] = static_cast<float>(v[i] / sum), k.d[i] = static_cast<float>(v[i] / sum * (i * i / (s2 * s2) - 1 / s2) * factor);
-    return k;
-}
 
 // Rows from..to (the last one too) of a picture: those that something needs, cut at the picture. (What is mirrored lies among them.)
 struct Rows {
@@ -78,67 +67,6 @@ Sizes sizes_of(const Strip& s, int photo_w, size_t value) {
     r.cells = up(kPlanes * places * s.raw.count() * f);
     return r;
 }
-
-struct OnCard {
-    cudaStream_t s;
-    template <typename Step>
-    void each(const Step& step, int w, int h) { run(step, w, h, s); }
-    void up(void* to, const void* from, size_t bytes) { SRUP_CUDA(cudaMemcpyAsync(to, from, bytes, cudaMemcpyHostToDevice, s)); }
-    void down(void* to, const void* from, size_t bytes) {
-        SRUP_CUDA(cudaMemcpyAsync(to, from, bytes, cudaMemcpyDeviceToHost, s));
-        SRUP_CUDA(cudaStreamSynchronize(s));
-    }
-    void zero(float* p, size_t n) { SRUP_CUDA(cudaMemsetAsync(p, 0, n * sizeof(float), s)); }
-};
-
-struct OnProcessor {
-    static int threads() { return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 16); }
-    template <typename Row>
-    void rows(int h, Row&& row) { parallel_strided(h, h < 16 ? 1 : threads(), row); }
-    template <typename Step>
-    void each(const Step& step, int w, int h) {
-        rows(h, [&](int y) {
-            for (int x = 0; x < w; ++x) step(x, y);
-        });
-    }
-    // The sums of two of the steps for a whole row, a filter's value at a time.
-    void each(const Across& t, int w, int h) {
-        rows(h, [&](int y) {
-            const int r = t.k.reach;
-            const std::unique_ptr<float[]> room(new float[static_cast<size_t>(w) + 2 * r]);
-            float* const row = room.get() + r;
-            std::copy_n(t.in + static_cast<size_t>(y) * w, w, row);
-            for (int i = 1; i <= r; ++i) row[-i] = row[mirrored(-i, w)], row[w - 1 + i] = row[mirrored(w - 1 + i, w)];
-            float* const __restrict a = t.g + static_cast<size_t>(y) * w;
-            float* const __restrict b = t.d + static_cast<size_t>(y) * w;
-            for (int x = 0; x < w; ++x) a[x] = mul(t.k.g[0], row[x]), b[x] = mul(t.k.d[0], row[x]);
-            for (int i = 1; i <= r; ++i) {
-                const float g = t.k.g[i], d = t.k.d[i];
-                const float *left = row - i, *right = row + i;
-                for (int x = 0; x < w; ++x) {
-                    const float two = add(left[x], right[x]);
-                    a[x] = add(a[x], mul(g, two)), b[x] = add(b[x], mul(d, two));
-                }
-            }
-        });
-    }
-    void each(const Down& t, int w, int h) {
-        rows(h, [&](int y) {
-            const int at = t.from + y;
-            float* const __restrict s = t.out + static_cast<size_t>(y) * w;
-            const float *g = t.row(t.g, at), *d = t.row(t.d, at);
-            for (int x = 0; x < w; ++x) s[x] = add(mul(t.k.d[0], g[x]), mul(t.k.g[0], d[x]));
-            for (int i = 1; i <= t.k.reach; ++i) {
-                const float kd = t.k.d[i], kg = t.k.g[i];
-                const float *g0 = t.row(t.g, at - i), *g1 = t.row(t.g, at + i), *d0 = t.row(t.d, at - i), *d1 = t.row(t.d, at + i);
-                for (int x = 0; x < w; ++x) s[x] = add(s[x], add(mul(kd, add(g0[x], g1[x])), mul(kg, add(d0[x], d1[x]))));
-            }
-        });
-    }
-    void up(void* to, const void* from, size_t bytes) { std::memcpy(to, from, bytes); }
-    void down(void* to, const void* from, size_t bytes) { std::memcpy(to, from, bytes); }
-    void zero(float* p, size_t n) { std::fill_n(p, n, 0.0f); }
-};
 
 // How sharp a picture is at the places `raw`, had it been blurred by `blur`. light: its rows `filtered`; work: three planes of them.
 template <typename Way>
@@ -195,7 +123,7 @@ void strip_with(Way& way, const BetweenBlur& b, const Strip& s, const Sizes& siz
     const double lo = (*least_ - 1.0) * 5, hi = (*most_ - 1.0) * 5;
 
     float *const across = work, *const sum = across + row * s.blurred.count();
-    way.zero(sum, row * s.count);
+    way.zero(sum, row * s.count * sizeof(float));
     const size_t skip = static_cast<size_t>(s.blurred.from - s.filtered.from) * row;
     for (int i = 0; i < kPictures; ++i) {
         if (i > hi + 1.01 || i < lo - 1.01) continue;  // nothing takes any of it

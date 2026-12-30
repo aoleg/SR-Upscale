@@ -39,6 +39,7 @@
 #if SRUP_OLD_COLOR
 #include "adapter_colorize.h"
 #endif
+#include "finish_tile.h"
 
 namespace srup {
 
@@ -73,6 +74,7 @@ struct EngineSlot {
     // On its way to d_mix of both, also pinned: a copy from other memory waits for all that its stream has to do.
     void* h_mix[2] = {nullptr, nullptr};
     size_t h_mix_bytes[2] = {0, 0};
+    FinisherOnCard finisher;  // for the tiles of a picture drawn once more
     void free_mix() {
         for (int k = 0; k < 2; ++k) {
             if (h_mix[k]) cudaFreeHost(h_mix[k]);
@@ -452,7 +454,7 @@ bool prepare_memory(srup_engine& e, EngineSlot& sl, const Job& job, srup_attenti
     const Grid& g = job.work();
     const bool fused = e.int8 == 1;
     const bool lora = tile_use(job) == AdapterUse::Tiles && e.upscale && e.upscale->info.form == AdapterForm::Lora;
-    const uint64_t extra = sl.ran ? 0 : run_extra_bytes(fused);
+    const uint64_t extra = (sl.ran ? 0 : run_extra_bytes(fused)) + (job.finer() ? FinisherOnCard::table_bytes() : 0);
     constexpr uint64_t kGrowth = 64 * (1ull << 20);  // below this, an allocation is not a growth worth checking
     auto held = [&] { return mem_stats(sl.device).current - sl.weights - other_bytes(sl.device); };
     bool pipe = pipeline && g.tiling != Tiling::Whole;
@@ -489,6 +491,7 @@ void free_scratch(EngineSlot& sl) {
     release_pipeline(sl);
     sl.up->transformer()->release_scratch();
     sl.up->vae()->release_scratch();
+    sl.finisher.free();
     if (sl.color_vae) sl.color_vae->release_scratch();
     sl.buf.free();
 }
@@ -690,6 +693,19 @@ void mix_outside(EngineSlot& sl, int k, const Job& job, int idx, cudaStream_t s)
     mix_tile(d, reinterpret_cast<const float*>(d + tile / 2), p, b.d_out.as<uint16_t>(), sl.up->vae()->precision() == VaePrecision::Fp16, s);
 }
 
+// The tile just decoded into buffers `k`, of a job that draws a picture once more: finished in place, on the card. False: there is no room, a processor is to do it.
+bool finish_on_card(EngineSlot& sl, int k, const Job& job, int idx, cudaStream_t s) {
+    if (!job.finer()) return false;
+    uint16_t* const px = (k == 0 ? sl.buf : sl.buf2).d_out.as<uint16_t>();
+    try {
+        sl.finisher.finish(job.finer()->to_finish(idx), px, sl.up->vae()->precision() == VaePrecision::Fp16, px, k, sl.up->vae()->arena(), s);
+        return true;
+    } catch (const DeviceOutOfMemory&) {
+        (void)cudaGetLastError();
+        return false;
+    }
+}
+
 // A whole picture through Flash: the one tile, through flash_upscale (after speedyrulz's fork, v0.2.5).
 std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t, srup_tile_result& res) {
     const Grid& g = job.grid();
@@ -732,11 +748,13 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
     sw.reset();
     e.up->vae()->decode(e.buf.d_corr.as<float>(), TH / 8, TW / 8, nullptr, s, e.buf.d_out.as<bf16>());
     mix_outside(e, 0, job, idx, s);
-    auto out = std::make_unique<uint16_t[]>(tile_elems);
-    SRUP_CUDA(cudaMemcpyAsync(out.get(), e.buf.d_out.get(), tile_elems * 2, cudaMemcpyDeviceToHost, s));
+    const bool finished = finish_on_card(e, 0, job, idx, s);
+    const size_t out_elems = finished ? FinerPicture::stored(job.grid().pixels(idx)) : tile_elems;
+    auto out = std::make_unique<uint16_t[]>(out_elems);
+    SRUP_CUDA(cudaMemcpyAsync(out.get(), e.buf.d_out.get(), out_elems * 2, cudaMemcpyDeviceToHost, s));
     SRUP_CUDA(cudaStreamSynchronize(s));
     res.decode_ms = 1e3 * sw.seconds();
-    return job.finished(idx, std::move(out), e.up->vae()->precision() == VaePrecision::Fp16);
+    return job.finished(idx, std::move(out), e.up->vae()->precision() == VaePrecision::Fp16, finished);
 }
 
 // The tile pipeline on one device: the transformer predicts a tile on one stream while the VAE, on another, decodes
@@ -766,6 +784,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
     // per tile in flight, by its sequence number n: buffers n % 2, events n % 3
     int index[3] = {-1, -1, -1};
     double bicubic_ms[3] = {};
+    bool finished[3] = {};  // on the card
     // the size of the tile n
     struct Size {
         int w, h;
@@ -778,6 +797,8 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         const size_t px = static_cast<size_t>(o.w) * o.h;
         return Size{o.w, o.h, 3 * px, 16 * (px / 64)};
     };
+    // the values that come from the card
+    auto kept = [&](long long n) { return finished[n % 3] ? FinerPicture::stored(g.pixels(index[n % 3] % count)) : size(n).elems; };
     auto encode = [&](long long n, int idx) {
         TileBuffers& b = *bufs[n % 2];
         cudaEvent_t* ev = sl.ev[n % 3];
@@ -809,7 +830,8 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         SRUP_CUDA(cudaEventRecord(ev[4], B));
         vae.decode(b.d_corr.as<float>(), z.h / 8, z.w / 8, nullptr, B, b.d_out.as<bf16>());
         mix_outside(sl, static_cast<int>(n % 2), of(n), index[n % 3] % count, B);  // (the job before's own tile has been collected)
-        SRUP_CUDA(cudaMemcpyAsync(sl.h_out[n % 2], b.d_out.get(), z.elems * 2, cudaMemcpyDeviceToHost, B));
+        finished[n % 3] = finish_on_card(sl, static_cast<int>(n % 2), of(n), index[n % 3] % count, B);
+        SRUP_CUDA(cudaMemcpyAsync(sl.h_out[n % 2], b.d_out.get(), kept(n) * 2, cudaMemcpyDeviceToHost, B));
         SRUP_CUDA(cudaEventRecord(ev[5], B));
     };
     auto collect = [&](long long n) {
@@ -824,10 +846,10 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         res.index = index[n % 3];
         res.bicubic_ms = bicubic_ms[n % 3];
         res.encode_ms = ms(ev[0], ev[1]), res.predict_ms = ms(ev[2], ev[3]), res.decode_ms = ms(ev[4], ev[5]);
-        const size_t elems = size(n).elems;
+        const size_t elems = kept(n);
         auto out = std::make_unique<uint16_t[]>(elems);
         std::memcpy(out.get(), sl.h_out[n % 2], elems * 2);
-        done(res, of(n).finished(index[n % 3] % count, std::move(out), vae.precision() == VaePrecision::Fp16));
+        done(res, of(n).finished(index[n % 3] % count, std::move(out), vae.precision() == VaePrecision::Fp16, finished[n % 3]));
     };
     // next() without the tiles in progress (n - 1 and n while tile n is predicted)
     auto take = [&](long long n) -> int {

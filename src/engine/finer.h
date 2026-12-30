@@ -16,6 +16,20 @@
 
 namespace srup {
 
+// Of which pixels of a side one of the smaller picture is made: from `first` on, by these weights.
+struct ReduceTaps {
+    int first = 0;
+    std::vector<float> w;
+};
+// What it takes to finish a tile (finish_tile.h): where it lies in the picture and its size there, that part of the picture (RGB, beyond its edge mirrored), and
+// the two reductions: from what the model made, twice that size, and to 1 / by of it.
+struct FinerTile {
+    int x, y, w, h, by;
+    std::vector<uint8_t> rgb;
+    std::vector<ReduceTaps> across, down, less_across, less_down;
+    size_t kept() const { return static_cast<size_t>(w / by) * (h / by); }  // pixels
+};
+
 class FinerPicture {
 public:
     // The result is width x height, and the picture shrink / 2 times that; shrink: 2, 4 or 8.
@@ -32,6 +46,7 @@ public:
     // What is kept of what the model made of it (planar, -1..1, FP16 or BF16): the same at the result's size, m pixels, then the grain for each of them,
     // one signed byte in steps of kKeptGrainStep: stored(m) values.
     std::unique_ptr<uint16_t[]> finished(int i, const uint16_t* made, bool f16) const;
+    FinerTile to_finish(int i) const;  // for finish_tile.h, which does that work
     static size_t stored(size_t m) { return 3 * m + (m + 1) / 2; }
     static const int8_t* grain(const uint16_t* kept, size_t m) { return reinterpret_cast<const int8_t*>(kept + 3 * m); }
 
@@ -42,7 +57,6 @@ private:
         int at(int i) const;                   // its pixel that lies at i, which may be outside: mirrored, as far as tiles reach
     };
     void span(const Axis& a, int from, int n, int& first, int& last) const;
-    std::vector<float> part(const Rect& at) const;  // of the picture, planar, 0..1; beyond its edge mirrored
 
     std::shared_ptr<const RgbImage> from_;
     int shrink_;

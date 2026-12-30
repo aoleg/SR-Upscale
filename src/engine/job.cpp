@@ -195,9 +195,9 @@ void Job::input_tile(int i, float* out) const {
     bicubic_tile(padded_.data(), grid_.Hp, grid_.Wp, in.y, in.x, in.w, in.h, o.w, o.h, out);
 }
 
-std::unique_ptr<uint16_t[]> Job::finished(int i, std::unique_ptr<uint16_t[]> px, bool f16) const {
+std::unique_ptr<uint16_t[]> Job::finished(int i, std::unique_ptr<uint16_t[]> px, bool f16, bool matched) const {
     if (!finer_) return px;
-    px = finer_->finished(i, px.get(), f16);
+    if (!matched) px = finer_->finished(i, px.get(), f16);
     if (outside_) mix(i, px.get(), f16);
     return px;
 }
