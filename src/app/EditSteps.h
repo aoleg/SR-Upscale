@@ -56,6 +56,7 @@ namespace srup_app
         std::optional<uint8_t> strength;
         std::optional<uint8_t> area; // of the last fill in the group, and
         std::shared_ptr<FillMap const> map; // what that is: without it the fill stays
+        int16_t light = -1;                 // with a color: TouchAction::light
     };
     // nullopt: nothing is held, or it is so already.
     std::optional<TouchUp> ChangeHeld(TouchUp const& now, HeldChange const& change);

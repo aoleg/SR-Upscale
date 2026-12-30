@@ -47,6 +47,7 @@ namespace srup_app
     PanelColor PanelColorOf(HintColor hint, double lightness); // L*, 0..100
     Hsv HsvOf(PanelColor const& color);
     Rgb8 RgbOf(PanelColor const& color);
+    int16_t PickedLight(PanelColor const& color); // L* in hundredths, for TouchAction::light; -1 for a gray, which has none
     std::wstring HexOf(Rgb8 color); // "#8B8556"
     // "#8B8556", "8b8556" and "#fa0", with blanks around it. nullopt: no color.
     std::optional<Rgb8> ParseHex(std::wstring_view text);

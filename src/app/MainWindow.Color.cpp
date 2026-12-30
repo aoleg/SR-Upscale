@@ -626,6 +626,7 @@ namespace winrt::SRUpscale::implementation
                 if (!w.grays || w.graysKey != grays || w.graysOf != w.overlayInput) // (that stays while the pixels do)
                     w.grays = std::make_shared<Engine::GrayPasses>(), w.graysKey = grays, w.graysOf = w.overlayInput;
                 request.grayBy = finder.path, request.grayInfo = finder.info, request.grays = w.grays;
+                request.card = m_softCard, request.releases = m_softCard ? m_softCard->Releases() : 0;
                 request.finder = m_objects;
                 request.things = w.job ? w.things : SelectionModelFile();
             }
@@ -682,6 +683,7 @@ namespace winrt::SRUpscale::implementation
                 if (auto const& t = fields->strokesTook; !fields->strokesBy.empty())
                     TouchNote("with strokes, ms: photo without them " + std::to_string(int(t[0])) + ", with them " + std::to_string(int(t[1])) + ", things " + std::to_string(int(t[2])) + ", mask " +
                               std::to_string(int(t[3])) + ", drawing " + std::to_string(int(t[4])) + ", laid together " + std::to_string(int(t[5])) + (fields->thingsMissed ? "; the network could not say what they are on" : ""));
+                if (!fields->matched.empty()) TouchNote("colors matched: " + fields->matched);
                 if (fields->info.kind == SRUP_ADAPTER_STROKES)
                     TouchNote("strokes, ms: the model " + std::to_string(int(fields->strokesTook[1])) + ", things " + std::to_string(int(fields->strokesTook[2])) + ", their edges " +
                               std::to_string(int(fields->strokesTook[3])) + (fields->thingsMissed ? "; the network could not say what they are on" : ""));
@@ -1229,7 +1231,7 @@ namespace winrt::SRUpscale::implementation
             }
             if (w.job && w.job->TilesDone() < w.job->Grid().tile_count) color.skin = w.skinStep;
             // Where the colors depend on the light, or on other colors, the sliders have to be below them: those that have settled.
-            if (!second && settled && !(settled->touch.tones == ToneSliders{}) && (color.Tones() || color.curve || color.restored || color.apply || color.skin.Active()))
+            if (!second && settled && !(settled->touch.tones == ToneSliders{}) && (color.Tones() || color.curve || color.lighter || color.restored || color.apply || color.skin.Active()))
                 touch.state = StateOf(TouchUp{settled->touch.tones, {}});
             if (second && w.touchPicture) color.hints = w.touchPicture->hints; // `place` tells it from that of another touch-up
             region = PlanInput({m_image->Width(), m_image->Height()}, o).region;

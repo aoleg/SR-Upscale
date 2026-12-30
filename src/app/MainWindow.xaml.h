@@ -1499,6 +1499,7 @@ namespace winrt::SRUpscale::implementation
             uint64_t ms = 0, item = 0;
             srup_app::ViewPoint at;
             srup_app::HintColor color;
+            int16_t light = -1;
             int32_t strength = 0, area = 0;
         };
         std::optional<FillPress> m_fillPress; // the last click, for the second one of a double-click

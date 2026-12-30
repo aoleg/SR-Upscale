@@ -32,6 +32,7 @@
 namespace srup_app
 {
     class ObjectFinder;
+    class SoftCard;
 
     // A decoded source image (srup_image_load or srup_image_from_pixels); immutable, usable from any thread.
     using EngineImage = std::shared_ptr<srup_image const>;
@@ -287,6 +288,7 @@ namespace srup_app
             std::shared_ptr<srup_selection_photo> seen;
             std::wstring seenBy;
             std::map<PiecePoints, PieceArea> things; // and what it said, for the pieces that were painted last
+            std::vector<float> photo;                // as light as the model saw it, 0..1, at the size of the colors
             std::vector<float> painted, painting;    // the strokes of a color that were on it last, and the colors that the model gave for them
         };
         // The same for its gray strokes (GrayStrokes.h), whatever look it has: the colors that the signal which finds their things gives for the photo in the
@@ -326,6 +328,8 @@ namespace srup_app
             std::wstring grayBy;                   // the file of the signal that finds what gray strokes are on,
             srup_adapter_info grayInfo{};
             std::shared_ptr<GrayPasses> grays;     // and what is kept of that; null: nothing
+            std::shared_ptr<SoftCard> card;        // lays the colors closer to those that were picked, on the first device unless `releases` (SoftCard::Releases)
+            uint64_t releases = 0;                 // is another by then; null: a processor does
             std::shared_ptr<ObjectFinder> finder;  // and who says what thing a stroke is on, with the network
             std::wstring things;                   // in this file; "": there is none
             std::function<void(int32_t done, int32_t total)> step;

@@ -175,7 +175,10 @@
     X(srup_soft_seen_init)                                                                                             \
     X(srup_soft_compare)                                                                                               \
     X(srup_soft_layer_init)                                                                                            \
-    X(srup_soft_apply)
+    X(srup_soft_apply)                                                                                           \
+    X(srup_color_match)                                                                                          \
+    X(srup_lighter_destroy)                                                                                      \
+    X(srup_lighter_apply)
 
 namespace srup_app
 {

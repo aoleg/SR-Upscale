@@ -43,7 +43,7 @@ namespace srup_app
                 Ab const to = color(*list[i], i);
                 if (list[i]->a == to[0] && list[i]->b == to[1]) continue;
                 TouchAction a = *list[i];
-                a.a = to[0], a.b = to[1];
+                a.a = to[0], a.b = to[1], a.light = -1;
                 list[i] = MakeAction(std::move(a));
             }
             return list;
@@ -146,6 +146,18 @@ namespace srup_app
         std::erase_if(out.turns, [&](SeenStrokes::Turn const& t) { return (t.gray ? out.gray : out.colors).empty(); }); // the model is not asked about those
         if (Stopped(stop) || !out.Any()) return {};
         out.list = std::move(list);
+        return out;
+    }
+
+    std::vector<std::vector<float>> SeenByLight(std::vector<TouchActionPtr> const& list, int16_t a, int16_t b, std::vector<int16_t> const& lights, TouchPlace const& place, StopAsked const& stop)
+    {
+        std::vector<std::vector<float>> out;
+        for (int16_t const light : lights)
+        {
+            std::vector<float>& v = out.emplace_back(size_t(place.input.w) * place.input.h);
+            auto const mark = [&](TouchAction const& s, size_t) { return s.a == a && s.b == b && s.light == light ? Ab{int16_t(kGrayMark * 100), 0} : Ab{}; };
+            Each(Drawn(Recolored(list, mark), place, stop), [&](size_t i, float const* c) { v[i] = c[0] / kGrayMark; });
+        }
         return out;
     }
 

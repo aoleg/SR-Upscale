@@ -33,6 +33,10 @@ namespace srup_app
     inline constexpr size_t kMostTurns = 32; // of more the earliest are taken together, gray over colors
     SeenStrokes SeenStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop = {});
 
+    // How far each of `lights` (TouchAction::light) is seen among the strokes with this color, 0..1 for each pixel: two picked colors may differ in nothing else.
+    std::vector<std::vector<float>> SeenByLight(std::vector<TouchActionPtr> const& list, int16_t a, int16_t b, std::vector<int16_t> const& lights, TouchPlace const& place,
+                                                StopAsked const& stop = {});
+
     inline constexpr float kToneA = 14, kToneB = -16; // CIELAB, a violet: few things have it
     // What srup_engine_paint_strokes is to be given for the photo of `n` pixels in the tone, without it where gray strokes cover it (SeenStrokes::gray, or
     // none). `shown`: the share of a color that the engine lays on (srup_adapter_info::strokes_shown); the tone is there whole.

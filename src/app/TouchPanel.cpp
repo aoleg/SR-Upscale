@@ -159,6 +159,15 @@ namespace srup_app
 
     Hsv HsvOf(PanelColor const& c) { return {c.hue / 100.0, c.saturation / 10000.0, c.value / 10000.0}; }
 
+    int16_t PickedLight(PanelColor const& c)
+    {
+        if (IsGray(c.hint)) return -1;
+        std::array<double, 3> const rgb = RgbOf(HsvOf(c));
+        double const y = 0.2126729 * ToLinear(rgb[0]) + 0.7151522 * ToLinear(rgb[1]) + 0.0721750 * ToLinear(rgb[2]);
+        double const l = y > 216.0 / 24389 ? 116 * std::cbrt(y) - 16 : 24389.0 / 27 * y;
+        return int16_t(std::clamp(std::lround(100 * l), 0L, 10000L));
+    }
+
     Rgb8 RgbOf(PanelColor const& c)
     {
         auto const [r, g, b] = RgbOf(HsvOf(c));
