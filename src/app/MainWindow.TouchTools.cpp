@@ -102,7 +102,7 @@ namespace winrt::SRUpscale::implementation
     {
         auto const w = m_work.find(m_current);
         bool const made = w != m_work.end() && w->second.job && w->second.base == JobKeyBase(m_current);
-        if (made) return FirstJob(w->second)->Grid().scale;
+        if (made) return AskedScale(w->second);
         UpscaleOptions const o = InEffect(m_current);
         if (o.resize.mode == ResizeMode::Auto) return 0;
         if (o.resize.mode == ResizeMode::TrueSize) // at 4x if it shrinks the photo, which the measure tells

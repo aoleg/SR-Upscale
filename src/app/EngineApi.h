@@ -25,6 +25,7 @@
     X(srup_identify_file)                                                                                              \
     X(srup_grid_compute)                                                                                               \
     X(srup_grid_compute_ex)                                                                                            \
+    X(srup_grid_compute_finer)                                                                                         \
     X(srup_get_timesteps)                                                                                              \
     X(srup_grid_tile)                                                                                                  \
     X(srup_grid_order_nearest)                                                                                         \
@@ -44,6 +45,7 @@
     X(srup_image_destroy)                                                                                              \
     X(srup_job_settings_init)                                                                                          \
     X(srup_job_create)                                                                                                 \
+    X(srup_job_create_finer)                                                                                           \
     X(srup_job_destroy)                                                                                                \
     X(srup_job_get_grid)                                                                                               \
     X(srup_job_get_settings)                                                                                           \

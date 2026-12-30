@@ -872,7 +872,7 @@ namespace winrt::SRUpscale::implementation
             });
         }(get_weak(), DispatcherQueue(), id, healing, w.source, w.input, w.options, w.measures, w.alpha,
           InputEdits{tones, w.options.toneHighlights, w.options.toneShadows, w.greyed, paint, paint ? PaintStrength(w, paint->info, w.options) : 1.0, w.touch, w.light, strokes, std::move(layers.drawn)},
-          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, w.base, unpainted);
+          w.touchPicture, tiles ? std::optional(tiles->info) : std::nullopt, inputStands, undo, keepTiling, FirstBase(w), unpainted);
     }
 
     void MainWindow::OnJobHealed(uint64_t id, std::shared_ptr<Healing> const& healing, std::shared_ptr<EngineJob> const& job, InputEdits const& edits,
@@ -890,9 +890,10 @@ namespace winrt::SRUpscale::implementation
             if (result.Ok())
             {
                 bool const otherInput = InputWaits(w);
-                if (otherInput && id == m_current) m_undoTiles->Replace(*healing->job, taken, w.base);
+                if (otherInput && id == m_current) m_undoTiles->Replace(*healing->job, taken, FirstBase(w));
                 if (id == m_current) m_touchLineJob = taken.before.empty() && taken.kept.empty() ? 0 : job->Id();
                 if (otherInput && w.first && !w.job->IsPlanned()) w.before = w.job;
+                if (otherInput && w.middle && !w.middle->IsPlanned()) w.middleBefore = w.middle;
                 TouchNote("the job is there: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, of " +
                           std::to_string(job->Grid().tile_count));
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
@@ -909,10 +910,11 @@ namespace winrt::SRUpscale::implementation
                 }
                 (w.first ? w.first : w.job) = job;
                 if (EngineError none; w.first && (w.job->IsPlanned() || otherInput)) // its tiles go by the first pass's, and it is made of that one's result
-                    if (auto const planned = EngineJob::Planned(job, none, w.before.get(), w.pass.scale))
+                    if (Version passes = w; PlanPasses(passes, job, none, w.before.get()))
                     {
-                        if (w.before && id == m_current) StepAfter(*w.job, *w.before, *planned, {}); // what is on screen waits for the second one
-                        w.job = planned;
+                        if (w.before && id == m_current) StepAfter(*w.job, *w.before, *passes.job, {}); // what is on screen waits for the second one
+                        w.job = passes.job;
+                        w.middle = passes.middle;
                         w.firstView = nullptr;
                         w.second = nullptr;
                         w.secondFailed = false;
@@ -1152,8 +1154,9 @@ namespace winrt::SRUpscale::implementation
         srup_grid const& g = it->second.job->Grid();
         if (it->second.first) // 16x: the rectangle is of the first pass's result
         {
-            int32_t const by = g.scale;
-            changed = {changed.x * by, changed.y * by, changed.width * by, changed.height * by};
+            double const by = double(g.output_width) / FirstJob(it->second)->Grid().output_width; // (Ultra upscale: less than 1)
+            int32_t const x0 = int32_t(std::floor(changed.x * by)), y0 = int32_t(std::floor(changed.y * by));
+            changed = {x0, y0, std::min(g.output_width, int32_t(std::ceil((changed.x + changed.width) * by))) - x0, std::min(g.output_height, int32_t(std::ceil((changed.y + changed.height) * by))) - y0};
         }
         // A step that goes on: what it had is on screen already, but for a tile that came as it was stopped.
         bool const whole = changed.width >= g.output_width && changed.height >= g.output_height;

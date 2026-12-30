@@ -179,6 +179,31 @@ namespace srup_app
         return error.Ok() ? job : nullptr;
     }
 
+    std::shared_ptr<EngineJob> EngineJob::CreateFiner(EngineApi const& api, EngineImage image, srup_job_settings settings, int32_t width, int32_t height, int32_t shrink,
+                                                      EngineError& error, std::shared_ptr<EngineJob> first)
+    {
+        std::shared_ptr<EngineJob> job(new EngineJob(api));
+        settings.scale = 1;
+        settings.tiling = SRUP_TILING_AREA;
+        settings.upscale_adapter[0] = 0;
+        error = CaptureError(api, api.srup_job_create_finer(image.get(), &settings, width, height, shrink, &job->m_job));
+        if (!error.Ok()) return {};
+        job->m_image = std::move(image);
+        job->m_first = std::move(first);
+        job->m_grid.size = sizeof(srup_grid);
+        error = CaptureError(api, api.srup_job_get_grid(job->m_job, &job->m_grid));
+        return error.Ok() ? job : nullptr;
+    }
+
+    std::shared_ptr<EngineJob> EngineJob::PlannedFiner(std::shared_ptr<EngineJob> const& first, int32_t width, int32_t height, int32_t shrink, EngineError& error)
+    {
+        std::shared_ptr<EngineJob> job(new EngineJob(first->m_api));
+        job->m_first = first;
+        job->m_grid.size = sizeof(srup_grid);
+        error = CaptureError(first->m_api, first->m_api.srup_grid_compute_finer(width, height, shrink, first->m_grid.overlap, &job->m_grid));
+        return error.Ok() ? job : nullptr;
+    }
+
     EngineError EngineJob::HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles, std::vector<float> const* held)
     {
         srup_color_hold hold{};

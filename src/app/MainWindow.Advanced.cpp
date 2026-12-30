@@ -22,7 +22,12 @@ namespace winrt::SRUpscale::implementation
         return item && (item->state == ItemState::Running || item->state == ItemState::Saving) ? !now : now;
     }
 
-    UpscaleOptions MainWindow::InEffect(uint64_t id) const { return WithTrueSize(id, Simple(id) ? SimpleOptions(Ctx().settings.options) : Ctx().settings.options); }
+    UpscaleOptions MainWindow::InEffect(uint64_t id) const
+    {
+        UpscaleOptions o = WithTrueSize(id, Simple(id) ? SimpleOptions(Ctx().settings.options) : Ctx().settings.options);
+        o.ultra = UltraOn(id, o);
+        return o;
+    }
 
     UpscaleOptions MainWindow::InEffect() const { return WithTrueSize(0, Ctx().settings.advanced ? Ctx().settings.options : SimpleOptions(Ctx().settings.options)); }
 

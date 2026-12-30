@@ -215,9 +215,9 @@ namespace srup_app
 
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
-                               std::wstring const& extension)
+                               std::wstring const& extension, std::wstring const& tail)
     {
-        std::wstring const base = OutputStemFor(item, settings);
+        std::wstring const base = OutputStemFor(item, settings) + tail;
         for (int n = 1;; ++n)
         {
             std::wstring full = NumberedResultName(base, n, extension.empty() ? std::wstring(OutputExtension(settings.outputFormat)) : extension);

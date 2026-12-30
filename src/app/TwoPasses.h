@@ -10,6 +10,7 @@
 #include "Blur.h"
 #include "Engine.h"
 #include "ImageDecode.h"
+#include "Sizes.h"
 
 #include <cstdint>
 #include <memory>
@@ -26,6 +27,8 @@ namespace srup_app
         int32_t scale = 4;
         double blur = kBetweenBlur;
         float timestep = kSecondTimestep;
+        int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; `scale` is not used then
+        PixelSize result;
     };
 
     // The second pass's job, for a first pass that has every tile. `transformer`: the model's file; one without

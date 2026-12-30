@@ -78,7 +78,7 @@ namespace winrt::SRUpscale::implementation
     bool MainWindow::SmallFacesHere(uint64_t id)
     {
         auto const it = m_work.find(id);
-        return FacesAt(it != m_work.end() && it->second.job ? FirstJob(it->second)->Grid().scale : JobScale(id)) || SmallFacesOfRecord(id);
+        return FacesAt(it != m_work.end() && it->second.job ? AskedScale(it->second) : JobScale(id)) || SmallFacesOfRecord(id);
     }
 
     // The faces that a saved picture was made with, when it was opened again and its photo has the same size and scale as then. Else, or for

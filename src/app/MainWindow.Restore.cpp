@@ -29,7 +29,7 @@ namespace winrt::SRUpscale::implementation
         // Whether the picture of the record (16x: that of its first pass) is a single tile of the plan fitted by area.
         bool OneTile(RecordSettings const& r)
         {
-            int32_t const scale = r.options.twice ? 4 : std::max(1, r.options.scale), by = r.options.twice ? 16 : scale;
+            int32_t const scale = r.options.twice || r.ultra ? 4 : std::max(1, r.options.scale), by = r.options.twice ? 16 : std::max(1, r.options.scale);
             srup_grid g{};
             g.size = sizeof(g);
             if (r.trueInput.w > 0)
@@ -319,7 +319,7 @@ namespace winrt::SRUpscale::implementation
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
         // Where no small faces are rebuilt (1x): that the picture has none says nothing of the switch.
-        if (!FacesAt(r.FirstScale()) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
+        if (!FacesAt(r.ultra && r.trueInput.w == 0 ? r.options.scale : r.FirstScale()) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
         // Colours by a method of an earlier version, which this one does not have: said, with nothing to download. The step is off
         // then, and the entry chosen before stays, as it does for a result without colours.
         std::wstring methodNote;

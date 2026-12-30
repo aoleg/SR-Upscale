@@ -775,8 +775,9 @@ namespace winrt::SRUpscale::implementation
         double const text = Windows::UI::ViewManagement::UISettings().TextScaleFactor();
         auto const give = [&](UIElement const& of, double width) { of.Visibility(BodyGrid().ActualWidth() < ToolbarWidth(width, text) ? Visibility::Collapsed : Visibility::Visible); };
         give(DownloadModelsText(), kFullToolbar);
-        give(TouchUpText(), kShortToolbar);
-        give(AdvancedText(), kLeastToolbar);
+        give(TouchUpText(), kMiddleToolbar);
+        give(AdvancedText(), kShortToolbar);
+        give(UltraText(), kLeastToolbar);
     }
 
     void MainWindow::OnSplitterPressed(IInspectable const& sender, Input::PointerRoutedEventArgs const& e)

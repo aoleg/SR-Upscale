@@ -101,6 +101,7 @@ namespace winrt::SRUpscale::implementation
         void OnOpenClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOpenFolderClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSaveAsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnUltraClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnAdvancedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -349,6 +350,9 @@ namespace winrt::SRUpscale::implementation
             srup_app::TrueSizePlan sized;                            // True size: what the photo was reduced to, if it was
             bool secondFailed = false;                               // the second job could not be made: not again by itself
             std::shared_ptr<srup_app::EngineJob> before;             // after a stroke, until the second job is made: the one before, for its tiles
+            // Ultra upscale (Ultra.h; MainWindow.Ultra.cpp): `job` is its last pass, made of `first`; or of `middle`, True size's own second pass (`pass`), which
+            // is planned, and has its `middleBefore`, as `job` is and has.
+            std::shared_ptr<srup_app::EngineJob> middle, middleBefore;
             // Recover tones comes before the upscale. The job is made for the adapter `toneId` ("": none); until that has made
             // its pass, `toned` is empty, and the job says only which tiles there will be: none is computed (JobWaits). Then
             // HealJob makes the job anew, of the photo as `input` shows it (PhotoEdits.h) with `toned` laid on as far as `options` say.
@@ -576,17 +580,49 @@ namespace winrt::SRUpscale::implementation
         srup_app::UpscaleOptions StillOptions(uint64_t id) const;
         bool Twice(uint64_t id) const { return StillOptions(id).twice; }
         static bool FirstWaits(Version const& v) { return v.first && v.job && v.job->IsPlanned(); }
+        // The job whose tiles come next, or are the last: with FirstWaits the one before the next that is only planned.
+        static std::shared_ptr<srup_app::EngineJob> const& NextJob(Version const& v) { return !FirstWaits(v) ? v.job : v.middle && !v.middle->IsPlanned() ? v.middle : v.first; }
+        static bool Whole(srup_app::EngineJob const& job) { return !job.IsPlanned() && job.TilesDone() == job.Grid().tile_count; }
         // The job whose result a colour adapter colours, and the one made of the picture itself: of 16x the first pass.
         static std::shared_ptr<srup_app::EngineJob> const& FirstJob(Version const& v) { return v.first ? v.first : v.job; }
-        static int32_t TileCount(Version const& v) { return v.job->Grid().tile_count + (v.first ? v.first->Grid().tile_count : 0); }
-        static int32_t TilesHeld(Version const& v) { return v.job->TilesDone() + (v.first ? v.first->TilesDone() : 0); }
+        static int32_t TileCount(Version const& v) { return v.job->Grid().tile_count + (v.first ? v.first->Grid().tile_count : 0) + (v.middle ? v.middle->Grid().tile_count : 0); }
+        static int32_t TilesHeld(Version const& v) { return v.job->TilesDone() + (v.first ? v.first->TilesDone() : 0) + (v.middle ? v.middle->TilesDone() : 0); }
+        // The passes after `first`, planned; false: `v` stays as it is. `like`: with the tiling of this one.
+        static bool PlanPasses(Version& v, std::shared_ptr<srup_app::EngineJob> const& first, srup_app::EngineError& error, srup_app::EngineJob const* like = nullptr);
+        // Ultra upscale (MainWindow.Ultra.cpp).
+        static bool IsUltra(Version const& v) { return v.job && v.job->IsFiner(); }
+        static int32_t AskedScale(Version const& v) { return IsUltra(v) && !v.sized.Active() ? v.options.scale : FirstJob(v)->Grid().scale; } // what is redrawn goes by it
+        static std::wstring FirstBase(Version const& v); // its `base`, as an upscale without Ultra has it that has the same first pass
+        bool UltraOn(uint64_t id, srup_app::UpscaleOptions const& o) const; // whether the upscale of this file is one now: under way, or finished and shown
+        winrt::hstring UltraOff() const;   // why there can be none of the photo shown; empty: there can
+        void UpdateUltraUi();
+        winrt::fire_and_forget AskForUltra();
+        void StartUltra();
+        void EndUltra();                   // its run is over: the photo's row is as it was
+        void UltraWritten(uint64_t id, std::wstring const& path, srup_app::EngineError const& e);
+        double UltraSeconds(srup_grid const& g, int32_t tiles) const; // so many tiles of a pass, from what was measured; 0: nothing was
+        double SecondsToCome(Version const& v) const;
+        double UltraEstimate();            // of all that is still to be made for the photo shown, with the file
+        std::string UltraRecord(Version const& v) const;
+        uint64_t m_ultraRun = 0;           // the photo, while one is under way
+        bool m_ultraAsked = false;         // the question is on screen
+        bool m_ultraMade = false;          // this one's picture is there
+        struct RowState                    // of the photo, before it
+        {
+            srup_app::ItemState state{};
+            std::wstring error;
+            bool doneEarlier = false;
+        } m_ultraRow;
+        std::unordered_map<uint64_t, std::set<std::wstring>> m_ultraDone; // the finished ones to be shown, by Version::key
+        std::set<uint64_t> m_ultraWrites;  // of m_writesPending
+        winrt::hstring m_ultraTip;
         void MakeSecond(uint64_t id, std::function<void(srup_app::EngineError const&)> then = {});
         void OnSecondMade(uint64_t id, std::shared_ptr<Healing> const& making, std::shared_ptr<srup_app::EngineJob> const& job,
                           std::shared_ptr<srup_app::ImagePyramid const> const& view, srup_app::TileStore::Taken const& taken, srup_app::EngineError const& e);
         void PreviewFirst(uint64_t id);
         void RunPreview(uint64_t id, std::shared_ptr<srup_app::EngineJob> job, std::vector<int32_t> wanted);
         bool RoomForSecond(uint64_t id);
-        std::vector<int32_t> TilesNearView(uint64_t id, srup_app::EngineJob const& job, int32_t of) const; // `of`: output pixels to one of the job's
+        std::vector<int32_t> TilesNearView(uint64_t id, srup_app::EngineJob const& job, double of) const; // `of`: output pixels to one of the job's
         srup_attention JobAttention() const;
         void PrepareJob(uint64_t id, std::function<void(bool)> then);
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
@@ -874,11 +910,13 @@ namespace winrt::SRUpscale::implementation
         static std::wstring AutoDetail(srup_app::InputPlan const& plan);
         void DropStaleJobs(bool keepDone = false); // keepDone: finished upscales of other files that are in no file yet stay
         void StartRun();
+        void BeginRun(std::vector<uint64_t> ids, std::wstring const& notice);
+        bool TreeCopyRefused(std::vector<uint64_t> const& ids); // and says why
         // Copy of the folder tree: refuses a run that would write inside a source tree (false, message shown), marks
         // the files whose result is already there as done and those with a taken result name as not upscaled, and
         // leaves in `ids` the files to upscale. `notice` gets what to tell about it.
         bool PlanTreeCopyRun(std::vector<uint64_t>& ids, std::wstring& notice);
-        std::wstring ResultPathFor(srup_app::QueueItem const& item, std::set<std::wstring>& reserved) const;
+        std::wstring ResultPathFor(srup_app::QueueItem const& item, std::set<std::wstring>& reserved, bool ultra = false) const;
         void CopySidecarsLater(std::vector<std::pair<uint64_t, std::vector<std::wstring>>> work);
         void ReportSidecars(uint64_t id, srup_app::SidecarCopy const& copy);
         void PumpRun();
@@ -913,6 +951,8 @@ namespace winrt::SRUpscale::implementation
         void OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, srup_app::EngineError const& e, bool saveAs,
                              srup_app::SidecarCopy const& sidecars);
         bool CanSaveCurrent() const;
+        static std::wstring DurationText(double seconds);
+        static double TileCost(srup_grid const& g); // of one of its tiles, against one of 1024 x 1024
         void SyncAfter();
         // keepShown: the old side stays until the new patches cover it; recolor: first the instant answer from
         // m_afterPlain (PostRecolor), then the exact patches.
@@ -1191,7 +1231,7 @@ namespace winrt::SRUpscale::implementation
         // Earlier versions of the picture shown (MainWindow.Versions.cpp).
         bool KeepsVersions(uint64_t id);
         bool SwitchVersion(uint64_t id);
-        static bool Convert(Version& v, bool twice, std::wstring const& key, std::wstring const& base); // 4x to 16x, or back
+        static bool Convert(Version& v, srup_app::UpscaleOptions const& to, std::wstring const& key, std::wstring const& base); // 4x to 16x or to Ultra, or back
         void DropVersions();
         void TrimVersions(uint64_t besides = 0);
         // The "after" side of a state of the settings, whole, as it was when the settings changed: shown again as it is.

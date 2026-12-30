@@ -94,6 +94,7 @@ namespace srup_app
     struct UpscaleOptions
     {
         int32_t scale = 2;       // 1, 2 or 4
+        bool ultra = false;      // Ultra upscale (Ultra.h). No setting: the window says when an upscale is one (MainWindow::InEffect)
         bool twice = false;      // 16x: 4x, and that result 4x again (TwoPasses.h). Not kept: `scale` holds the choice it goes back to
         int32_t creativity = 4;  // 0..8
         int64_t seed = 42;       // -1 = new random seed per upscale
@@ -236,6 +237,7 @@ namespace srup_app
     };
 
     inline constexpr bool kAdvancedAtFirstStart = false; // `advanced` when there is no settings file at all
+    inline constexpr std::string_view kUltraQuestion = "ultra_upscale"; // before an Ultra upscale, which takes long
     inline constexpr std::string_view kTouchLossQuestion = "lose_touch_ups"; // before touch-ups that are in no saved picture are gone
 
     // Serialisation. Unknown keys and malformed lines are ignored; missing keys keep their defaults.

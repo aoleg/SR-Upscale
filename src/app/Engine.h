@@ -82,6 +82,11 @@ namespace srup_app
         // The second pass until there is a first result to make it of: its grid, and no tile. `like`: with the tiling of this one.
         // `scale`: the second pass's; 4 for 16x.
         static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr, int32_t scale = 4);
+        // The last pass of Ultra upscale (Ultra.h; srup_job_create_finer): `image`, the result of `first`, drawn once more, `shrink` times finer than the
+        // `width` x `height` it comes out at. And its plan, until `first` has a result.
+        static std::shared_ptr<EngineJob> CreateFiner(EngineApi const& api, EngineImage image, srup_job_settings settings, int32_t width, int32_t height, int32_t shrink,
+                                                      EngineError& error, std::shared_ptr<EngineJob> first);
+        static std::shared_ptr<EngineJob> PlannedFiner(std::shared_ptr<EngineJob> const& first, int32_t width, int32_t height, int32_t shrink, EngineError& error);
         ~EngineJob();
         EngineJob(EngineJob const&) = delete;
         EngineJob& operator=(EngineJob const&) = delete;
@@ -89,6 +94,8 @@ namespace srup_app
         srup_job* Get() const { return m_job; } // nullptr while planned
         bool IsPlanned() const { return !m_job; }
         EngineJob const* First() const { return m_first.get(); }
+        EngineJob const& Original() const { return m_first ? m_first->Original() : *this; } // the one whose picture is the photo
+        bool IsFiner() const { return m_grid.shrink > 1; }
         EngineApi const& Api() const { return m_api; }
         srup_grid const& Grid() const { return m_grid; }
         EngineImage const& Image() const { return m_image; }

@@ -309,6 +309,17 @@ namespace srup_app
             if (JsonValue const* in = sized->Find("input"); in && in->type == JsonValue::Type::Array && in->items.size() == 2)
                 r.trueInput = {uint32_t(IntIn(NumberOr(&in->items[0], 0), 0, 1 << 20)), uint32_t(IntIn(NumberOr(&in->items[1], 0), 0, 1 << 20))};
         }
+        // Ultra upscale: "upscale" tells of its last pass. With True size the entry above has the first one's settings.
+        if (JsonValue const* ultra = root.Path({"options", "ultra"}); ultra && ultra->type == JsonValue::Type::Object)
+        {
+            r.ultra = true;
+            o.scale = int32_t(IntIn(NumberOr(ultra->Find("scale"), 4), INT32_MIN, INT32_MAX));
+            if (JsonValue const* first = ultra->Find("first"); first && first->type == JsonValue::Type::Object)
+            {
+                o.creativity = int32_t(IntIn(NumberOr(first->Find("creativity"), UpscaleOptions{}.creativity), INT32_MIN, INT32_MAX));
+                if (std::string const tiling = StringOr(first->Find("tiling")); !tiling.empty()) r.tilingName = tiling;
+            }
+        }
         // options.denoise (development builds only) is ignored: Denoise was dropped on 2026-12-17.
         r.touch = ReadTouchRecord(root.Find("options"));
         if (auto faces = ReadSmallFaces(root.Find("options"))) r.smallFaces = std::make_shared<SmallFaces const>(std::move(*faces));
@@ -446,7 +457,7 @@ namespace srup_app
     bool UnevenTiles(RecordSettings const& r, bool oneTile)
     {
         // (Of 16x the second pass has many, whatever the first one had. True size is younger than the photo's brightness: without the entry there was one tile.)
-        return !r.evenTones && r.trueInput.w == 0 && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
+        return !r.evenTones && !r.ultra && r.trueInput.w == 0 && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
     }
 
     bool OtherTrueSize(RecordSettings const& r)

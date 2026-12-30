@@ -130,10 +130,10 @@ namespace srup_app
     // "<stem>_<suffix><ext>" (".png", ".jpg" or ".webp", from the output format), then "_2", "_3", ...: never an existing file (`exists`) or a name already given to another
     // file of this run (`reserved`, which receives the returned path). A source named like a result ("<X>_<suffix>" or
     // "<X>_<suffix>_<n>", upscaled again) continues that numbering: the next free "<X>_<suffix>_<n>", not a second suffix.
-    // `extension` replaces the picture format's (".mp4" or ".mkv" for a video).
+    // `extension` replaces the picture format's (".mp4" or ".mkv" for a video); `tail` comes before the number (kUltraName).
     std::wstring OutputPathFor(QueueItem const& item, Settings const& settings,
                                std::function<bool(std::wstring const&)> const& exists, std::set<std::wstring>& reserved,
-                               std::wstring const& extension = {});
+                               std::wstring const& extension = {}, std::wstring const& tail = {});
     // For a pasted picture: into the output folder when one is set, else into `pictures`.
     Settings SettingsForPasted(Settings settings, std::wstring const& pictures);
     // `path`, or with "_2", "_3", ... behind its stem the first one that is free: as above, for a result that has a fixed name otherwise.

@@ -49,6 +49,15 @@
                         <TextBlock x:Uid="SaveAsButtonText" />
                     </StackPanel>
                 </Button>
+                <!-- Its host has the tooltip, with why it is dimmed (MainWindow.Ultra.cpp) -->
+                <Grid x:Name="UltraHost" Background="Transparent">
+                    <Button x:Name="UltraButton" x:Uid="UltraButton" Click="OnUltraClick" AccessKey="R" IsEnabled="False" VerticalAlignment="Stretch">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE734;" FontSize="16" />
+                            <TextBlock x:Name="UltraText" x:Uid="UltraButtonText" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
                 <!-- Its tooltip says what a click would do (MainWindow.Advanced.cpp) -->

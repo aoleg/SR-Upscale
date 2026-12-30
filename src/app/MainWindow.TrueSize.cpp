@@ -5,6 +5,7 @@
 
 #include "AppContext.h"
 #include "TouchPane.xaml.h"
+#include "Ultra.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -183,15 +184,27 @@ namespace winrt::SRUpscale::implementation
     {
         auto const measure = o.resize.mode == ResizeMode::TrueSize ? MeasureOf(id) : std::nullopt;
         double const keep = KeepOf(id);
-        if (o.resize.mode != ResizeMode::TrueSize || (!measure && keep <= 0)) return PlanInput(source, o);
-        TrueSizePlan const sized = PlanTrueSize(source, o.scale, measure.value_or(TrueSizeMeasure{}), keep / 100);
-        return PlanInput(source, o, {}, &sized);
+        InputPlan plan;
+        if (o.resize.mode != ResizeMode::TrueSize || (!measure && keep <= 0)) plan = PlanInput(source, o);
+        else
+        {
+            TrueSizePlan const sized = PlanTrueSize(source, o.scale, measure.value_or(TrueSizeMeasure{}), keep / 100);
+            plan = PlanInput(source, o, {}, &sized);
+        }
+        if (o.ultra)
+        {
+            UltraPlan const ultra = PlanUltra(plan.input, o.scale, plan.sized);
+            plan.scale = 4;
+            plan.modelOutput = plan.result = ultra.result;
+            plan.shrink = ultra.shrink;
+        }
+        return plan;
     }
 
     int32_t MainWindow::SecondScale(uint64_t id) const
     {
         if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && it->second.key == JobKey(id)) return it->second.first ? it->second.pass.scale : 0;
-        if (Twice(id)) return 4;
+        if (Twice(id) || StillOptions(id).ultra) return 4;
         auto const known = m_sizeById.find(id);
         return known == m_sizeById.end() || known->second.w == 0 ? 0 : PlanFor(id, known->second, StillOptions(id)).second;
     }
@@ -216,6 +229,7 @@ namespace winrt::SRUpscale::implementation
     {
         if (!v.sized.Active()) return back;
         PixelSize const to = v.sized.result;
+        if (IsUltra(v)) return back.w > 0 ? PixelSize{std::min(back.w, to.w), std::min(back.h, to.h)} : PixelSize{}; // it comes out at that
         return back.w > 0 ? PixelSize{std::min(back.w, to.w), std::min(back.h, to.h)} : to == v.sized.made ? PixelSize{} : to; // never made larger
     }
 
@@ -227,7 +241,7 @@ namespace winrt::SRUpscale::implementation
         api.srup_job_settings_init(&first);
         api.srup_job_settings_init(&last);
         api.srup_job_get_settings(FirstJob(v)->Get(), &first);
-        api.srup_job_get_settings(v.job->Get(), &last);
+        api.srup_job_get_settings((v.middle ? v.middle : v.job)->Get(), &last);
         return TrueSizeJson(v.sized, MeasureOf(id).value_or(TrueSizeMeasure{}), v.options.scale, v.options.resize.keep > 0, {first.timestep, first.creativity, FirstJob(v)->Grid().tiling, first.upscale_adapter},
                             last.timestep);
     }

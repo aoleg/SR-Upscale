@@ -41,6 +41,35 @@ namespace srup_app
             return view->levels.emplace_back().Allocate(uint32_t(width), uint32_t(height)) ? view : nullptr;
         }
 
+        // A result for the viewer is halved until it has no more pixels than this: with Ultra upscale the first one can be sixteen times what is saved.
+        constexpr int64_t kMostSeen = 64'000'000;
+
+        std::shared_ptr<ImagePyramid> HalvedView(std::vector<uint8_t> const& rgb, int32_t width, int32_t height, int32_t by)
+        {
+            int32_t const w = (width + by - 1) / by, h = (height + by - 1) / by;
+            auto view = EmptyView(w, h);
+            if (!view) return nullptr;
+            OverRows(h, [&](int32_t y0, int32_t y1) {
+                std::vector<uint32_t> sum(size_t(w) * 3);
+                for (int32_t y = y0; y < y1; ++y)
+                {
+                    std::fill(sum.begin(), sum.end(), 0u);
+                    int32_t const rows = std::min(by, height - y * by);
+                    for (int32_t r = 0; r < rows; ++r)
+                    {
+                        uint8_t const* s = rgb.data() + size_t(y * by + r) * width * 3;
+                        for (int32_t x = 0; x < width; ++x, s += 3)
+                            for (int32_t c = 0; c < 3; ++c) sum[size_t(x / by) * 3 + c] += s[c];
+                    }
+                    ViewRow(view->levels[0].Row(uint32_t(y)), w, [&](size_t i) {
+                        uint32_t const n = uint32_t(rows * std::min(by, width - int32_t(i / 3) * by));
+                        return uint8_t((sum[i] + n / 2) / n);
+                    });
+                }
+            });
+            return view;
+        }
+
         std::shared_ptr<ImagePyramid> Finished(std::shared_ptr<ImagePyramid> view)
         {
             return view && BuildPyramid(*view, 512, [] { return false; }) ? view : nullptr;
@@ -89,6 +118,8 @@ namespace srup_app
             js.timestep = BakedOrNone(api, transformer, pass.timestep);
             if (like) js.tiling = like->Grid().tiling;
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
+            int32_t seen = 1;
+            while (pass.shrink && int64_t(w / seen) * (h / seen) > kMostSeen) seen *= 2;
             std::vector<uint8_t> rgb;
             // As the engine blends it: Color fix, Fidelity and Sharpen come once, at the end.
             PostOptions none;
@@ -96,7 +127,7 @@ namespace srup_app
             if (first->Edited())
             {
                 rgb.resize(size_t(w) * h * 3);
-                std::shared_ptr<ImagePyramid> shown = view ? EmptyView(w, h) : nullptr;
+                std::shared_ptr<ImagePyramid> shown = view && seen == 1 ? EmptyView(w, h) : nullptr;
                 error = ComposeFloat(*first, none, pass.blur > 0 ? BlurReach(pass.blur) : 0, [&](int32_t y0, int32_t y1, FloatImage const& image, int32_t top) {
                     if (pass.blur > 0) BlurRows(image, top, h, y0, y1, pass.blur, rgb);
                     else
@@ -105,18 +136,20 @@ namespace srup_app
                         ViewRow(shown->levels[0].Row(uint32_t(y)), w, [s = image.Row(y - top)](size_t i) { return ToByte(s[i]); });
                 });
                 if (!error.Ok()) return {};
-                if (view) *view = Finished(std::move(shown));
+                if (view) *view = Finished(seen == 1 ? std::move(shown) : HalvedView(rgb, w, h, seen));
             }
             else
             {
                 error = ComposeResult(*first, none, rgb);
                 if (!error.Ok()) return {};
-                if (view) *view = ViewOf(rgb, w, h);
+                if (view) *view = seen == 1 ? ViewOf(rgb, w, h) : Finished(HalvedView(rgb, w, h, seen));
                 if (pass.blur > 0) rgb = BlurRgb8(rgb, w, h, pass.blur);
             }
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
             std::vector<uint8_t>().swap(rgb);
-            std::shared_ptr<EngineJob> job = input ? EngineJob::Create(api, input, js, error, first, first->Chooser(), like != nullptr) : nullptr;
+            std::shared_ptr<EngineJob> job;
+            if (input && pass.shrink) job = EngineJob::CreateFiner(api, input, js, int32_t(pass.result.w), int32_t(pass.result.h), pass.shrink, error, first);
+            else if (input) job = EngineJob::Create(api, input, js, error, first, first->Chooser(), like != nullptr);
             if (job) error = job->HoldHints(first->Hints()); // the first result has their colors; this pass may weaken them again
             return error.Ok() ? job : nullptr;
         }

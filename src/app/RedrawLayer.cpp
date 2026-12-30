@@ -351,7 +351,8 @@ namespace srup_app
     {
         int32_t const scale = job.Grid().scale;
         std::vector<RedrawWish> wishes = RedrawWishesOf(ask.actions);
-        for (RedrawWish& w : wishes) w.off = (w.method == RedrawMethod::Soft && !SoftAt(scale)) || (w.method == RedrawMethod::Clear && !ClearAt(scale));
+        int32_t const wanted = ask.asked ? ask.asked : scale;
+        for (RedrawWish& w : wishes) w.off = (w.method == RedrawMethod::Soft && !SoftAt(wanted)) || (w.method == RedrawMethod::Clear && !ClearAt(wanted));
         std::vector<size_t> large;
         std::vector<RedrawSoft> soft;
         std::vector<RedrawPlace> places = PlacesOf(wishes, ask.place, scale, &large, &soft);

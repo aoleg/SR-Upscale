@@ -701,6 +701,19 @@
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as</value></data>
   <data name="SaveAsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save the shown result to a file (Ctrl+S)</value></data>
   <data name="SaveAsButtonText.Text" xml:space="preserve"><value>Save as</value></data>
+  <data name="UltraButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Ultra upscale</value></data>
+  <data name="UltraButtonText.Text" xml:space="preserve"><value>Ultra upscale</value></data>
+  <data name="UltraTip" xml:space="preserve"><value>Upscales, then redraws the whole photo. Slow.</value></data>
+  <data name="UltraTitle" xml:space="preserve"><value>Ultra upscale</value></data>
+  <data name="UltraText" xml:space="preserve"><value>Redraws the whole photo for cleaner detail and small faces. Saved as a separate file. Time: {0}.</value></data>
+  <data name="UltraTextNoTime" xml:space="preserve"><value>Redraws the whole photo for cleaner detail and small faces. Saved as a separate file.</value></data>
+  <data name="UltraStart" xml:space="preserve"><value>Start</value></data>
+  <data name="UltraOffPhoto" xml:space="preserve"><value>No photo</value></data>
+  <data name="UltraOffRunning" xml:space="preserve"><value>Busy</value></data>
+  <data name="UltraOffModel" xml:space="preserve"><value>No model</value></data>
+  <data name="UltraOffAuto" xml:space="preserve"><value>Not with training buckets</value></data>
+  <data name="ErrorUltraMemory" xml:space="preserve"><value>needs about {0} of memory, {1} available</value></data>
+  <data name="MsgUltraFailed" xml:space="preserve"><value>Ultra upscale failed: {0}</value></data>
   <data name="SaveAsTitle" xml:space="preserve"><value>Save the upscaled image</value></data>
   <data name="ResizeBackLabel.Text" xml:space="preserve"><value>Resize back to original size</value></data>
   <data name="ResizeBackRow.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Saves and copies the result at the original's pixel dimensions. Not with Auto (training buckets).</value></data>

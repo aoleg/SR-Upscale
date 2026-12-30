@@ -40,7 +40,8 @@ namespace winrt::SRUpscale::implementation
 
     std::wstring MainWindow::StrokeWords(ItemWork const& w)
     {
-        return std::to_wstring(FirstJob(w)->Id()) + L"|" + std::to_wstring(w.touch ? w.touch->key.redraw : 0) + L"|";
+        int32_t const asked = AskedScale(w); // the methods that are there go by it
+        return std::to_wstring(FirstJob(w)->Id()) + L"|" + std::to_wstring(w.touch ? w.touch->key.redraw : 0) + (asked != FirstJob(w)->Grid().scale ? L" at " + std::to_wstring(asked) : std::wstring()) + L"|";
     }
 
     // "": nothing. Else in words that another layer would have others for: the job, the strokes, the faces, and what is known of the soft parts. `look`:
@@ -70,7 +71,7 @@ namespace winrt::SRUpscale::implementation
         if (!item || item->kind != ItemKind::Picture || item->viewOnly || it == m_work.end() || !it->second.job || !it->second.input) return out;
         ItemWork const& w = it->second;
         srup_grid const& g = FirstJob(w)->Grid();
-        if (!SoftAt(g.scale) || !RedrawWorks()) return out;
+        if (!SoftAt(AskedScale(w)) || !RedrawWorks()) return out;
         out.input = {uint32_t(g.width), uint32_t(g.height)};
         if (auto const faces = SmallFacesOf(id, look)) out.heads = faces->soft.heads, out.judged = faces->soft.judged;
         if (w.redrawn && w.redrawn->For().wish.starts_with(StrokeWords(w)))
@@ -131,12 +132,12 @@ namespace winrt::SRUpscale::implementation
         TouchNote("no memory for the soft parts");
     }
 
-    std::wstring MainWindow::DrawnWith(ItemWork const& w) { return w.first ? FirstPassSettings(w.base) : w.base; }
+    std::wstring MainWindow::DrawnWith(ItemWork const& w) { return w.first ? FirstPassSettings(FirstBase(w)) : w.base; }
 
     // Whether the second pass of 16x was made with other detail than the first one's result has now.
     bool MainWindow::SecondStale(ItemWork& w)
     {
-        if (!w.first || w.job->IsPlanned() || w.secondOf == w.redrawn) return false;
+        if (!w.first || (w.middle ? w.middle : w.job)->IsPlanned() || w.secondOf == w.redrawn) return false;
         if (!RedrawLayer::Differ(w.secondOf.get(), w.redrawn.get(), *w.first).empty()) return true;
         w.secondOf = w.redrawn;
         return false;
@@ -156,6 +157,7 @@ namespace winrt::SRUpscale::implementation
         auto const it = m_work.find(id);
         if (it == m_work.end() || !it->second.job) return false;
         ItemWork& w = it->second;
+        if (IsUltra(w) && Whole(*w.job) && m_ultraRun != id) return false; // it is finished: never begun again by itself
         std::wstring const wish = RedrawWishOf(id, look);
         if (wish.empty() ? w.redrawn != nullptr : !w.redrawn || w.redrawn->For().wish != wish || !w.redrawn->Whole()) return true;
         if (SoftStand const soft = SoftStandOf(id, look); soft == SoftStand::Due || soft == SoftStand::Waits) return true;
@@ -171,6 +173,7 @@ namespace winrt::SRUpscale::implementation
         if (m_closing || it == m_work.end() || !it->second.job) return RedrawNext::Nothing;
         ItemWork& w = it->second;
         if (JobWaits(w)) return RedrawNext::Comes; // of the photo as it is to be: OnJobHealed
+        if (IsUltra(w) && Whole(*w.job) && m_ultraRun != id) return RedrawNext::Nothing;
         std::wstring const wish = RedrawWishOf(id);
         if (w.redrawMaking && w.redrawMaking->wish == wish) return RedrawNext::Comes;
         bool const making = std::exchange(w.redrawMaking, nullptr) != nullptr;
@@ -234,6 +237,7 @@ namespace winrt::SRUpscale::implementation
         if (auto faces = SmallFacesOf(id); faces && !faces->windows.empty()) ask.faces = std::move(faces);
         ask.settings = DrawnWith(w);
         ask.wish = wish;
+        ask.asked = AskedScale(w);
         ask.soft = SoftKnownOf(id);
         ask.look = SoftLookOf(id);
         ask.card = m_softCard;
@@ -297,8 +301,9 @@ namespace winrt::SRUpscale::implementation
     {
         ItemWork& w = m_work[id];
         EngineError none;
-        auto const planned = EngineJob::Planned(w.first, none, w.job.get(), w.pass.scale);
-        if (!planned) // no memory, told from outside of here
+        Version passes = w;
+        if (w.middle && !w.middle->IsPlanned()) passes.middleBefore = w.middle;
+        if (!PlanPasses(passes, w.first, none, w.job.get())) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);
             DispatcherQueue().TryEnqueue([weak = get_weak(), id, wish = *w.redrawFailed] {
@@ -309,9 +314,14 @@ namespace winrt::SRUpscale::implementation
             return;
         }
         if (m_previewItem == id) StopPreview();
-        w.before = w.job; // its tiles that come out the same are taken over
-        if (id == m_current) StepAfter(*w.before, *w.before, *planned, {});
-        w.job = planned;
+        if (!w.job->IsPlanned())
+        {
+            w.before = w.job; // its tiles that come out the same are taken over
+            if (id == m_current) StepAfter(*w.before, *w.before, *passes.job, {});
+        }
+        w.job = passes.job;
+        w.middle = passes.middle;
+        w.middleBefore = passes.middleBefore;
         w.firstView = nullptr;
         w.second = nullptr;
         w.secondFailed = false; // (`secondOf` stays that of `before`: MakeSecond compares it)
@@ -839,7 +849,7 @@ namespace winrt::SRUpscale::implementation
             auto const layer = !w.first ? w.redrawn : w.job->IsPlanned() ? nullptr : w.secondOf;
             auto const over = [&](srup_rect const& r) { // 16x: whether the second pass has all its tiles where this part of the first one's result lies
                 srup_grid const& g = w.job->Grid();
-                int32_t const by = g.output_width / std::max(1, w.first->Grid().output_width);
+                double const by = double(g.output_width) / std::max(1, w.first->Grid().output_width);
                 for (int32_t t = 0; t < g.tile_count; ++t)
                 {
                     srup_tile_info info{};
@@ -951,7 +961,7 @@ namespace winrt::SRUpscale::implementation
         SoftOutcome const* const known = w.soft && w.soft->job == FirstJob(w)->Id() ? w.soft->outcome.get() : nullptr;
         bool const sharp = known && known->settled && !known->layer;
         bool const faces = item && item->kind == ItemKind::Picture && OptionsFor(id).smallFaces && SmallFacesHere(id) &&
-                           !(w.faces.plan && w.faces.plan->heads.empty() && (w.faces.plan->soft.heads.empty() || sharp || !SoftAt(FirstJob(w)->Grid().scale)));
+                           !(w.faces.plan && w.faces.plan->heads.empty() && (w.faces.plan->soft.heads.empty() || sharp || !SoftAt(AskedScale(w))));
         if (!faces && !(w.touch && w.touch->key.redraw)) return false;
         auto const& models = m_catalog.transformers;
         return RedrawWorks() || std::any_of(models.begin(), models.end(), [&](ModelFile const& of) { return of.info.variant == SRUP_VARIANT_4B && w.base.starts_with(of.path + L"|"); });
@@ -982,7 +992,7 @@ namespace winrt::SRUpscale::implementation
         if (kRestoreTool && layer->PlacesOutOfFocus()) add(Str(L"RedrawOutOfFocus"));
         if (size_t const failed = layer->Failed()) add(StrF(L"RedrawFailedPlaces", {std::to_wstring(failed), std::to_wstring(layer->Pieces().size())}));
         if (size_t const n = layer->For().tooLarge) add(n == 1 ? Str(L"RedrawTooLargeOne") : StrF(L"RedrawTooLarge", {std::to_wstring(n)}));
-        if (size_t const off = layer->For().off; off && !ClearAt(FirstJob(w)->Grid().scale)) add(off == 1 ? Str(L"RedrawScaleOffOne") : StrF(L"RedrawScaleOff", {std::to_wstring(off)}));
+        if (size_t const off = layer->For().off; off && !ClearAt(AskedScale(w))) add(off == 1 ? Str(L"RedrawScaleOffOne") : StrF(L"RedrawScaleOff", {std::to_wstring(off)}));
         else if (off) add(off == 1 ? Str(L"RedrawSoftOffOne") : StrF(L"RedrawSoftOff", {std::to_wstring(off)}));
         return out;
     }

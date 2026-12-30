@@ -78,7 +78,7 @@ namespace srup_app
         // fix's split. Without it the original's own blur is laid over the result.
         PostOptions PostOf(EngineJob const& job, PostOptions post)
         {
-            if (job.First())
+            if (job.First()) // (of Ultra's last pass 1: its result is no larger than an upscale of that size)
                 for (int32_t by = job.Grid().scale; by > 1; by /= 2) ++post.waveletLevels;
             return post;
         }
@@ -93,15 +93,25 @@ namespace srup_app
             EngineJob const* const first = job.First();
             if (!first)
                 return BlendInto(job, area, mode, SRUP_LAYER_BICUBIC, SRUP_FORMAT_RGB_F32, out.px.data(), size_t(area.width) * 12, nullptr, cancel);
-            srup_grid const& g = first->Grid();
-            int32_t const by = job.Grid().scale;
-            srup_rect const from = Clip(Grow({area.x / by, area.y / by, area.width / by + 2, area.height / by + 2}, 2), g.output_width, g.output_height);
+            // Of Ultra's last pass it is the photo, enlarged to the result at once.
+            bool const finer = job.IsFiner();
+            srup_grid const& g = finer ? job.Original().Grid() : first->Grid();
+            int32_t const gw = finer ? g.width : g.output_width, gh = finer ? g.height : g.output_height;
+            double const byX = double(job.Grid().output_width) / gw, byY = double(job.Grid().output_height) / gh;
+            srup_rect const from = Clip(Grow({int32_t(area.x / byX), int32_t(area.y / byY), int32_t(area.width / byX) + 2, int32_t(area.height / byY) + 2}, 2), gw, gh);
             std::vector<float> small(size_t(from.width) * from.height * 3);
-            if (EngineError e = BlendInto(*first, from, SRUP_BLEND_FINAL, SRUP_LAYER_BICUBIC, SRUP_FORMAT_RGB_F32, small.data(), size_t(from.width) * 12, nullptr, cancel); !e.Ok())
+            if (finer)
+            {
+                uint8_t const* const photo = job.Api().srup_image_rgb8(job.Original().Image().get());
+                for (int32_t y = 0; y < from.height; ++y)
+                    std::transform(photo + (size_t(from.y + y) * gw + from.x) * 3, photo + (size_t(from.y + y) * gw + from.x + from.width) * 3, small.begin() + size_t(y) * from.width * 3,
+                                   [](uint8_t v) { return v / 255.0f; });
+            }
+            else if (EngineError e = BlendInto(*first, from, SRUP_BLEND_FINAL, SRUP_LAYER_BICUBIC, SRUP_FORMAT_RGB_F32, small.data(), size_t(from.width) * 12, nullptr, cancel); !e.Ok())
                 return e;
             // Each of four neighbours a pixel is made of: which, and how much of it.
             struct Taps { int32_t at[4]; float weight[4]; };
-            auto tapsOf = [by](int32_t x0, int32_t n, int32_t start, int32_t count) {
+            auto tapsOf = [](double by, int32_t x0, int32_t n, int32_t start, int32_t count) {
                 std::vector<Taps> taps(static_cast<size_t>(n));
                 auto keys = [](double d) { return d <= 1 ? (1.5 * d - 2.5) * d * d + 1 : d < 2 ? ((-0.5 * d + 2.5) * d - 4) * d + 2 : 0.0; };
                 for (int32_t i = 0; i < n; ++i)
@@ -116,7 +126,7 @@ namespace srup_app
                 }
                 return taps;
             };
-            auto const across = tapsOf(area.x, area.width, from.x, from.width), down = tapsOf(area.y, area.height, from.y, from.height);
+            auto const across = tapsOf(byX, area.x, area.width, from.x, from.width), down = tapsOf(byY, area.y, area.height, from.y, from.height);
             std::vector<float> wide(size_t(area.width) * from.height * 3, 0.0f);
             ParallelFor(from.height, [&](int32_t y0, int32_t y1) {
                 for (int32_t y = y0; y < y1; ++y)
@@ -863,12 +873,12 @@ namespace srup_app
     {
         ColorStats st;
         EngineApi const& api = job.Api();
-        EngineJob const& original = job.First() ? *job.First() : job; // 16x: the picture the first pass was made of
+        EngineJob const& original = job.Original(); // of several passes the picture the first was made of
         srup_image const* image = original.Image().get();
         int32_t const iw = api.srup_image_width(image), ih = api.srup_image_height(image);
         uint8_t const* rgb = api.srup_image_rgb8(image);
         srup_grid const& g = job.Grid();
-        int32_t const scale = job.First() ? g.scale * original.Grid().scale : g.scale;
+        double const scaleX = double(g.output_width) / iw, scaleY = double(g.output_height) / ih;
         // With only some tiles present the original is measured where they are: one tile's colours stretched to the
         // whole picture's would be wrong everywhere (a dark tile makes the picture burn out).
         std::vector<srup_rect> present;
@@ -882,7 +892,7 @@ namespace srup_app
         if (present.empty()) return st;
         bool const whole = int32_t(present.size()) == g.tile_count;
         auto const measured = [&](int32_t x, int32_t y) {
-            int32_t const ox = x * scale, oy = y * scale;
+            int32_t const ox = int32_t(x * scaleX), oy = int32_t(y * scaleY);
             return std::any_of(present.begin(), present.end(), [&](srup_rect const& r) {
                 return ox >= r.x && ox < r.x + r.width && oy >= r.y && oy < r.y + r.height;
             });
