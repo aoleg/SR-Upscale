@@ -6,7 +6,7 @@
 
 #include "AppContext.h"
 #include "FaceFinder.h"
-#include "FaceLab.h"
+#include "FacesAt.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;

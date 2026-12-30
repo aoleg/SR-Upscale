@@ -1,7 +1,7 @@
 // A dropped or opened upscaled PNG, JPEG or WebP (UI design 6.2): its record restores the settings, its original is looked for
 // beside it, and the message offers Undo and "Use as source".
 #include "pch.h"
-#include "FaceLab.h"
+#include "FacesAt.h"
 #include "MainWindow.xaml.h"
 
 #include "AppContext.h"

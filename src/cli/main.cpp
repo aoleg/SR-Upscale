@@ -50,7 +50,7 @@
 #include "colorize.h"
 #endif
 
-#include "../app/FaceLab.h"
+#include "../app/FacesAt.h"
 #include "../app/Grey.h"
 #include "../app/ResultNames.h"
 #include "small_faces.h"

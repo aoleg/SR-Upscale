@@ -28,10 +28,6 @@
   <PropertyGroup>
     <SRUP_WINDOW_TESTS Condition="'$(SRUP_WINDOW_TESTS)' != '1'">0</SRUP_WINDOW_TESTS>
   </PropertyGroup>
-  <!-- Whether the unfinished work on small faces is in the panel (FaceLab.h): 0, or 1 (build-app.cmd <configuration> face-lab). Never in a release. -->
-  <PropertyGroup>
-    <SRUP_FACE_LAB Condition="'$(SRUP_FACE_LAB)' != '1'">0</SRUP_FACE_LAB>
-  </PropertyGroup>
   <PropertyGroup>
     <SrupIncludeDir Condition="'$(SrupIncludeDir)' == ''">$(MSBuildThisFileDirectory)..\..\include\</SrupIncludeDir>
     <SrupBinDir Condition="'$(SrupBinDir)' == ''">$(MSBuildThisFileDirectory)..\..\build\release$(SrupOldSuffix)\bin\</SrupBinDir>
@@ -117,7 +113,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ProcessorNumber Condition="'$(CL_MPCount)' == ''">6</ProcessorNumber>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /permissive-</AdditionalOptions>
-      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);SRUP_WINDOW_TESTS=$(SRUP_WINDOW_TESTS);SRUP_FACE_LAB=$(SRUP_FACE_LAB);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;SRUP_OLD_COLOR=$(SRUP_OLD_COLOR);SRUP_WINDOW_TESTS=$(SRUP_WINDOW_TESTS);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(IntDir);$(SrupIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <!-- The shaders of the viewer (SliderPass.cpp): compiled into headers, with the compiler of the Windows SDK. -->
@@ -219,7 +215,7 @@
     <ClInclude Include="RedrawLayer.h" />
     <ClInclude Include="FaceFinder.h" />
     <ClInclude Include="FaceLanes.h" />
-    <ClInclude Include="FaceLab.h" />
+    <ClInclude Include="FacesAt.h" />
     <ClInclude Include="FaceFinish.h" />
     <ClInclude Include="FaceRules.h" />
     <ClInclude Include="Blur.h" />
