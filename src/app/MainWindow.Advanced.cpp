@@ -1,4 +1,4 @@
-// The Advanced button: with it off only the model, the scale and Creativity are on screen, and an upscale has nothing but these. The user's own
+// The Advanced button: with it off only the model, the scale, the sizes and Creativity are on screen, and an upscale has nothing but these. The user's own
 // options (settings.options), touch-ups and steps of undo stay as they are, and come back with it.
 #include "pch.h"
 #include "MainWindow.xaml.h"
@@ -22,9 +22,15 @@ namespace winrt::SRUpscale::implementation
         return item && (item->state == ItemState::Running || item->state == ItemState::Saving) ? !now : now;
     }
 
-    UpscaleOptions MainWindow::InEffect(uint64_t id) const { return WithTrueSize(id, Simple(id) ? SimpleOptions(Ctx().settings.options) : Ctx().settings.options); }
+    UpscaleOptions MainWindow::InEffect(uint64_t id) const
+    {
+        UpscaleOptions o = Resolved(id, Asked(Simple(id)), Simple(id));
+        o.ultra = UltraOn(id, o);
+        o.evenBlur = o.evenBlur && o.twice && m_dropped.count(id) > 0; // of the opened picture alone
+        return o;
+    }
 
-    UpscaleOptions MainWindow::InEffect() const { return WithTrueSize(0, Ctx().settings.advanced ? Ctx().settings.options : SimpleOptions(Ctx().settings.options)); }
+    UpscaleOptions MainWindow::InEffect() const { return Resolved(0, Asked(!Ctx().settings.advanced), !Ctx().settings.advanced); }
 
     // The button, and the rows it hides. The Touch-up button has its own look (TouchBlock::Simple).
     void MainWindow::ShowAdvanced()

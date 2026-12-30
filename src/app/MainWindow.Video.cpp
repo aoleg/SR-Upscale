@@ -1221,7 +1221,7 @@ namespace winrt::SRUpscale::implementation
                                                                         std::wstring(Str(kQuality[std::clamp(int(s.video.quality), 0, 3)]))}));
         UpscaleOptions const o = InEffect();
         StillsSummaryText().Text(s.stillsOpen ? hstring()
-                                 : o.resize.mode == ResizeMode::Auto ? Str(L"StillsSummaryAuto")
+                                 : o.resize.mode == ResizeMode::Auto || o.scaleAuto ? Str(L"StillsSummaryAuto")
                                                                      : StrF(L"StillsSummaryScale", {std::to_wstring(o.twice ? 16 : o.scale)}));
     }
 

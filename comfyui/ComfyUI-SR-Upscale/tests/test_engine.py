@@ -207,7 +207,7 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(signals, ["signal-tones-2"] if area else [])
 
     def test_other_engine_versions_are_refused(self):
-        for version in (6, 10, 14, 112):
+        for version in (6, 10, 16, 112):
             with self.subTest(version=version):
                 with self.assertRaisesRegex(api.SRUpError, f"engine API version {version}"):
                     self.engine_like(version)

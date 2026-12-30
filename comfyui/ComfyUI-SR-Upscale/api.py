@@ -7,9 +7,9 @@ import os
 import threading
 
 # Later versions add fields at the end of structs. Those must be here: the engine's _init functions write the whole struct.
-# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1, 12 is 0.4.2, 13 is 0.5.0, 14 is 0.5.1 (new functions only).
+# An older engine leaves them 0 and does not read them. 7 is SR Upscale 0.4.0, 11 is 0.4.1, 12 is 0.4.2, 13 is 0.5.0, 14 is 0.5.1 (new functions only), 15 is 0.5.2.
 # A new version goes here once the structs below have its fields; until then the nodes refuse it.
-API_VERSIONS = 7, 8, 11, 12, 13, 14
+API_VERSIONS = 7, 8, 11, 12, 13, 14, 15
 AREA_VERSION = 11  # from here on tiles fitted by area are the default, with _OVERLAP_AREA (engine.py)
 
 OK, CANCELLED, E_DEVICE_OUT_OF_MEMORY, E_DEVICE_LOST = 0, 1, 14, 16
@@ -61,7 +61,8 @@ srup_grid = _struct(
     "srup_grid", ("size", u32), ("width", i32), ("height", i32), ("scale", i32), ("overlap", f64), ("tile", i32),
     ("input_tile", i32), ("stride", i32), ("padded_width", i32), ("padded_height", i32), ("output_width", i32),
     ("output_height", i32), ("rows", i32), ("cols", i32), ("tile_count", i32), ("tile_width", i32),
-    ("tile_height", i32), ("tiling", i32), ("tile_pixels", i64))
+    ("tile_height", i32), ("tiling", i32), ("tile_pixels", i64),
+    ("shrink", i32))  # version 15
 srup_device_info = _struct(
     "srup_device_info", ("size", u32), ("index", i32), ("name", C.c_char * 256), ("cc_major", i32),
     ("cc_minor", i32), ("total_bytes", u64), ("luid", C.c_uint8 * 8), ("supported", i32), ("uuid", C.c_uint8 * 16))

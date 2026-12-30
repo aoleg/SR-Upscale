@@ -9,7 +9,7 @@ Status: run in ComfyUI 0.50.0 on an RTX 5090, with engine API version 12 and the
 
 - ComfyUI running natively on Windows. WSL and Linux do not work.
 - SR Upscale, installed, with at least one model downloaded in the app. The nodes run with engine API versions 7
-  (SR Upscale 0.4.0), 8, 11 (0.4.1), 12 (0.4.2), 13 (0.5.0) and 14 (0.5.1). They refuse a newer engine until its version is
+  (SR Upscale 0.4.0), 8, 11 (0.4.1), 12 (0.4.2), 13 (0.5.0), 14 (0.5.1) and 15 (0.5.2). They refuse a newer engine until its version is
   added to `API_VERSIONS` in `api.py`, after the structs there got its new fields.
 - A GeForce RTX 30-series card or newer.
 

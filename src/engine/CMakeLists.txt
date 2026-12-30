@@ -48,12 +48,16 @@ add_library(srup_engine STATIC
     area_plan.cpp
     seam_texture.cpp
     tile_tones.cpp
+    match_tile.cpp
+    finer_kernels.cu
     wavelet.cpp
     api_memory.cpp
     api_query.cpp
     api_engine.cpp
     api_tile.cpp
     api_merge.cpp
+    api_finer.cpp
+    finer.cpp
     merge_kernels.cu
     api_color.cpp
     api_colorize.cpp
@@ -81,6 +85,10 @@ add_library(srup_engine STATIC
     api_card.cpp
     soft_mix.cpp
     soft_kernels.cu
+    color_match.cpp
+    match_kernels.cu
+    between_blur.cpp
+    between_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp
