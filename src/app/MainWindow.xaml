@@ -280,7 +280,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="OutputNumberCombo" x:Uid="OutputNumberCombo" IsEditable="True" HorizontalAlignment="Stretch"
-                                              SelectionChanged="OnOutputNumberPicked" TextSubmitted="OnOutputNumberTyped" />
+                                              SelectionChanged="OnOutputNumberPicked" TextSubmitted="OnOutputNumberTyped" GotFocus="OnOutputNumberFocus" />
                                     <ToggleButton x:Name="ScaleAutoButton" x:Uid="ScaleAutoButton" Grid.Column="1" Click="OnScaleAutoClick" MinWidth="42" Padding="8,5,8,6" />
                                 </Grid>
                                 <TextBlock x:Name="OutputText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"

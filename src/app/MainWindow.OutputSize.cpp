@@ -113,8 +113,13 @@ namespace winrt::SRUpscale::implementation
         bool same = items.Size() == rows.size();
         for (uint32_t i = 0; same && i < rows.size(); ++i) same = unbox_value_or<hstring>(items.GetAt(i), L"") == unbox_value<hstring>(rows[i]);
         if (!same) items.ReplaceAll(rows);
-        OutputNumberCombo().SelectedIndex(int32_t(std::distance(list.begin(), list.find(o.output.Number()))));
-        OutputNumberCombo().Text(to_hstring(o.output.Number()));
+        // What is being typed stays while something else brings the panel up to date.
+        if (int32_t const n = o.output.Number(); std::exchange(m_outputShown, n) != n || !same || !m_outputBox)
+        {
+            OutputNumberCombo().SelectedIndex(int32_t(std::distance(list.begin(), list.find(n))));
+            OutputNumberCombo().Text(to_hstring(n));
+            if (m_outputBox && m_outputBox.Text() != to_hstring(n)) m_outputBox.Text(to_hstring(n));
+        }
         ToolTipService::SetToolTip(OutputNumberCombo(), area ? box_value(Str(L"OutputAreaTip")) : nullptr);
         Automation::AutomationProperties::SetHelpText(OutputNumberCombo(), area ? Str(L"OutputAreaTip") : hstring());
         m_loading = was;
@@ -166,7 +171,8 @@ namespace winrt::SRUpscale::implementation
         int32_t& field = out.mode == OutputMode::Area ? out.area : out.pixels;
         int32_t const to = std::isfinite(n) && n > 0 ? static_cast<int32_t>(std::clamp(std::round(n), 16.0, 65536.0)) : field;
         bool const same = std::exchange(field, to) == to;
-        UpdateResizeUi(); // the box too: what was typed may be out of range, or no number
+        m_outputShown = 0; // the box too: what was typed may be out of range, or no number
+        UpdateResizeUi();
         if (same) return;
         UpdateSmallFacesUi();
         OnJobOptionsChanged();
@@ -191,12 +197,26 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
+    // The combo box does not always tell what was typed (no TextSubmitted, and its Text stays): its text box is read itself, on Enter and when it is left.
+    void MainWindow::OnOutputNumberFocus(IInspectable const&, RoutedEventArgs const& e)
+    {
+        auto const box = e.OriginalSource().try_as<TextBox>();
+        if (!box || box == m_outputBox) return;
+        m_outputBox = box;
+        box.LostFocus([weak = get_weak()](auto&&, auto&&) {
+            if (auto self = weak.get(); self && !self->m_closing && !self->OutputNumberCombo().IsDropDownOpen()) self->TakeTypedOutput();
+        });
+        box.PreviewKeyDown([weak = get_weak()](auto&&, Input::KeyRoutedEventArgs const& key) {
+            if (auto self = weak.get(); self && !self->m_closing && key.Key() == winrt::Windows::System::VirtualKey::Enter) self->TakeTypedOutput();
+        });
+    }
+
     // What is still being typed counts, as in the other boxes.
     void MainWindow::TakeTypedOutput()
     {
         auto const& out = Ctx().settings.options.output;
-        if (!out.Numbered() || !OutputNumberCombo().IsEnabled()) return;
-        hstring const text = OutputNumberCombo().Text();
+        if (m_loading || !m_outputBox || !out.Numbered() || !OutputNumberCombo().IsEnabled()) return;
+        hstring const text = m_outputBox.Text();
         if (!text.empty() && text != to_hstring(out.Number())) SetOutputNumber(std::wcstod(text.c_str(), nullptr));
     }
 }

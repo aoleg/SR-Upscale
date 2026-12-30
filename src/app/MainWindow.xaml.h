@@ -158,6 +158,7 @@ namespace winrt::SRUpscale::implementation
         void OnScaleAutoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOutputNumberPicked(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnOutputNumberTyped(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
+        void OnOutputNumberFocus(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnUpscaleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
         // Viewer, messages, queue
@@ -1245,6 +1246,8 @@ namespace winrt::SRUpscale::implementation
         std::unordered_map<uint64_t, TouchResult> m_touchResults;
         std::unordered_map<uint64_t, TouchWritten> m_touchWriting; // by the number of the write
         std::unordered_map<uint64_t, srup_app::OutputSettings> m_outputWriting; // the same
+        winrt::Microsoft::UI::Xaml::Controls::TextBox m_outputBox{nullptr}; // the part of OutputNumberCombo that is typed into; none before it had the focus
+        int32_t m_outputShown = 0; // the number OutputNumberCombo was last given
         bool TouchToRun(srup_app::QueueItem const& item) const;
         bool TouchDiffers(srup_app::QueueItem const& item) const; // the same, whatever the Advanced button says
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.
