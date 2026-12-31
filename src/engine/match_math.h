@@ -52,6 +52,16 @@ MATCH_BOTH float steeper(float m) { return within((m - 0.15f) / 0.7f, 0.0f, 1.0f
 // What the colors are laid on: srup_paint_apply takes the mean of the three first, so the tint of a print is no lightness.
 MATCH_BOTH float mean_of(const float* p) { return within((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f); }
 
+struct Light {  // of an sRGB picture
+    const float* rgb;
+    float* out;
+    int w;
+    MATCH_BOTH void operator()(int x, int y) const {
+        const size_t i = static_cast<size_t>(y) * w + x;
+        out[i] = light_of(to_linear(mean_of(rgb + 3 * i)));
+    }
+};
+
 // The sums over a row of what a thing changed by: a*, b* and the number of its pixels. Over 1 x h.
 struct Change {
     const float *before, *after;
@@ -119,6 +129,16 @@ struct Filter {             // one way; beyond the edge its last pixel goes on
     }
 };
 
+struct Not {
+    const uint8_t* on;
+    uint8_t* out;
+    int w;
+    MATCH_BOTH void operator()(int x, int y) const {
+        const size_t i = static_cast<size_t>(y) * w + x;
+        out[i] = !on[i];
+    }
+};
+
 constexpr float kFar = 1e9f;
 struct AcrossTo {  // the square of the way to the nearest pixel of a thing in the row, up to `reach`
     const uint8_t* on;
@@ -151,17 +171,47 @@ constexpr float kOwnShare = 0.25f, kOwnMost = 4.0f;
 // A pixel this near to the picked color counts in full, however little it followed, one twice as far no more for that: so small a shift gives no stroke
 // away, and the stripes of a pattern that the model left as they were come along.
 constexpr float kAtIt = 10.0f;
-MATCH_BOTH void toward(float a, float b, float to_a, float to_b, float weight, float& go_a, float& go_b) {
+MATCH_BOTH void toward(float a, float b, float to_a, float to_b, float weight, float like, float& go_a, float& go_b) {
     const float da = a - to_a, db = b - to_b, off = sqrtf(da * da + db * db);
     const float own = off * kOwnShare < kOwnMost ? kOwnShare : kOwnMost / off;
-    const float at_it = 1.0f - smooth(within(off / kAtIt - 1.0f, 0.0f, 1.0f)), by = (own - 1.0f) * (weight > at_it ? weight : at_it);
+    const float at_it = 1.0f - smooth(within(off / kAtIt - 1.0f, 0.0f, 1.0f)), by = (own - 1.0f) * (weight > at_it ? weight : at_it) * like;
     go_a = da * by, go_b = db * by;
 }
 // What did not follow the stroke stays as it is; from two thirds on a pixel counts in full.
 MATCH_BOTH float counts(float follow) { return within(follow * 1.5f, 0.0f, 1.0f); }
 
+// The outermost pixels of a thing and those beside it are partly the ground, and the color of a dark coat is glaring on snow: only what is about as light as
+// the thing is around there, further in, gets the picked color. The others stay as the model gave them.
+struct Inner {  // the thing further in, its L* and the square of that; elsewhere 0
+    const float *light, *way;  // way: to what is not the thing
+    float* out;                // three planes
+    int w, h;
+    float far2;
+    MATCH_BOTH void operator()(int x, int y) const {
+        const size_t n = static_cast<size_t>(w) * h, i = static_cast<size_t>(y) * w + x;
+        const float in = way[i] > far2 ? 1.0f : 0.0f;
+        out[i] = in, out[n + i] = in * light[i], out[2 * n + i] = in * light[i] * light[i];
+    }
+};
+struct Like {  // 0..1
+    const float *light, *way, *means;  // means: those three over a window
+    float* out;
+    int w, h;
+    float far2;
+    MATCH_BOTH void operator()(int x, int y) const {
+        const size_t n = static_cast<size_t>(w) * h, i = static_cast<size_t>(y) * w + x;
+        const float share = means[i];
+        if (way[i] > far2 || !(share > 0.03f)) {
+            out[i] = 1.0f;
+            return;
+        }
+        const float middle = means[n + i] / share, wide = means[2 * n + i] / share - middle * middle;
+        out[i] = 1.0f - within((fabsf(light[i] - middle) - sqrtf(wide > 0.0f ? wide : 0.0f) - 3.0f) / 7.0f, 0.0f, 1.0f);
+    }
+};
+
 struct Went {  // the sums over a row of how far a thing's pixels are moved, and their number. Over 1 x h
-    const float *after, *follow;
+    const float *after, *follow, *like;
     const uint8_t* on;
     float* out;  // 2 for a row
     int w, h;
@@ -170,13 +220,13 @@ struct Went {  // the sums over a row of how far a thing's pixels are moved, and
         const size_t n = static_cast<size_t>(w) * h, row = static_cast<size_t>(y) * w;
         float sum = 0.0f, count = 0.0f, ga, gb;
         for (size_t i = row; i < row + w; ++i)
-            if (on[i]) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, ga, gb), sum += sqrtf(ga * ga + gb * gb), count += 1.0f;
+            if (on[i]) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb), sum += sqrtf(ga * ga + gb * gb), count += 1.0f;
         out[2 * y] = sum, out[2 * y + 1] = count;
     }
 };
 
 struct Move {  // a piece's shift, taken together with those of its layer before it: a later one wins
-    const float *after, *follow;
+    const float *after, *follow, *like;
     const float* way;      // to the thing
     float *shift, *there;  // two planes; how far any piece is there
     int w, h;
@@ -186,7 +236,7 @@ struct Move {  // a piece's shift, taken together with those of its layer before
         const float s = smooth(within(1.0f - sqrtf(way[i]) / feather, 0.0f, 1.0f));
         if (!(s > 0.0f)) return;
         float ga = 0.0f, gb = 0.0f;
-        if (trust > 0.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, ga, gb);
+        if (trust > 0.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb);
         shift[i] = shift[i] * (1.0f - s) + ga * s;
         shift[n + i] = shift[n + i] * (1.0f - s) + gb * s;
         there[i] = there[i] * (1.0f - s) + s;

@@ -1510,7 +1510,8 @@ SRUP_API srup_status srup_soft_apply(srup_card* c, const srup_soft_layer* layer,
 
 /* A model colors a black-and-white photo with strokes on it, and what a stroke is on gets about the picked color. These functions move it there: each
    pixel of a painted piece gets the picked a* and b* on its own lightness, and of the shades the model gave it a quarter stays, at most 4 Lab units. What
-   did not follow the stroke, such as white letters, stays, unless it is within 20 units of that color anyway. (Up to 0.5.2 a piece was shifted as a whole, and its lightness changed.)
+   did not follow the stroke, such as white letters, stays, unless it is within 20 units of that color anyway; so does what is much lighter
+   or darker at the edge of a piece than the piece itself, where the color would be a glaring rim. (Up to 0.5.2 a piece was shifted as a whole, and its lightness changed.)
    Colors are CIELAB (D65), L* 0..100. Planes have width x height values, row by row, the longer side at most 4096. */
 
 /* What lies over the photo's own coloring, the lowest first: where, 0..1. gray: it takes the color out there; else it lays the pieces with its number. */
@@ -1532,7 +1533,7 @@ typedef struct srup_match_piece {
 } srup_match_piece;
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;
-/* rgb: the photo; not used any more, may be NULL. before, after: a*, then b*, of the coloring without the strokes and with them.
+/* rgb: the photo, interleaved, 0..1; its lightness is that of the mean of the three, as srup_paint_apply sees it. before, after: a*, then b*, of the coloring without the strokes and with them.
    planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is; gray: where a gray one is the
    last; both width x height. lighter: always NULL now. Any thread but the one that draws; it waits as
    srup_soft_blur does. Nothing is written unless it returns SRUP_OK. */

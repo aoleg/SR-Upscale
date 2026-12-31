@@ -33,7 +33,7 @@ struct MatchMade {
     Lighter lighter;
 };
 struct MatchPlanes {
-    const float *before, *after;  // a* and b* without and with the strokes
+    const float *rgb, *before, *after;  // the photo, interleaved, 0..1; a* and b* without and with the strokes
     int w, h;                           // the longer one at most kMostMatchSide
 };
 constexpr int kMostMatchSide = 4096;

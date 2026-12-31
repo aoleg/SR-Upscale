@@ -288,6 +288,7 @@ namespace srup_app
             std::shared_ptr<srup_selection_photo> seen;
             std::wstring seenBy;
             std::map<PiecePoints, PieceArea> things; // and what it said, for the pieces that were painted last
+            std::vector<float> photo;                // as light as the model saw it, 0..1, at the size of the colors
             std::vector<float> painted, painting;    // the strokes of a color that were on it last, and the colors that the model gave for them
         };
         // The same for its gray strokes (GrayStrokes.h), whatever look it has: the colors that the signal which finds their things gives for the photo in the
