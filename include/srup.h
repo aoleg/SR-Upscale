@@ -66,7 +66,8 @@ extern "C" {
                                  a painted color closer to the picked one (srup_color_match, srup_lighter_apply);
                                  a blur between two passes that follows the photo (srup_between_blur);
                               16: tiles joined on a card (srup_blend_options.card);
-                                 a pale painted color, asked for stronger (srup_match_piece.raise) */
+                                 a pale painted color, asked for stronger (srup_match_piece.raise);
+                                 8-bit pictures resized on a card (srup_resize8) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -1577,6 +1578,22 @@ SRUP_API void srup_between_init(srup_between* b);
    that is just taking its memory. SRUP_E_DEVICE_OUT_OF_MEMORY: no room even for a few rows; a handle on the processor does the same. After a failure and
    SRUP_CANCELLED `out` and `map` may hold a part. */
 SRUP_API srup_status srup_between_blur(srup_card* c, const srup_between* b, srup_cancel* cancel);
+
+/* ---- 8-bit pictures of another size (API version 16) --------------------------------------------------------------- */
+
+/* Along one side of the result, for each of its `count` pixels: the first pixel of the picture that it is made of, how many (taps), and their weights
+   in 1 / 2^22, those of all pixels one after another. Without their signs the weights of a pixel add up to at most two. */
+typedef struct srup_resize_side {
+    int32_t count;
+    const int32_t* first;
+    const int32_t* taps;
+    const int32_t* weights;
+} srup_resize_side;
+/* pixels: width x height with 1, 3 or 4 channels of 8 bits; stride in bytes, 0: rows without a gap. First along the rows, then down the columns, each
+   rounded to 8 bits, as Pillow does it. out: across->count x down->count, rows without a gap; part of it may be written when it fails. Only with a handle on a card
+   (SRUP_E_NO_DEVICE): a caller has these sums for the processor anyway. most_bytes: the working memory; 0: up to about 256 MB. */
+SRUP_API srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int32_t height, int64_t stride, int32_t channels, const srup_resize_side* across,
+                                  const srup_resize_side* down, uint8_t* out, uint64_t most_bytes);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

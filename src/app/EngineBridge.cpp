@@ -109,4 +109,9 @@ extern "C"
     }
     void srup_between_init(srup_between* b) { Api().srup_between_init(b); }
     srup_status srup_between_blur(srup_card* c, const srup_between* b, srup_cancel* cancel) { return Api().srup_between_blur(c, b, cancel); }
+    srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int32_t height, int64_t stride, int32_t channels, const srup_resize_side* across, const srup_resize_side* down,
+                             uint8_t* out, uint64_t most_bytes)
+    {
+        return Api().srup_resize8(c, pixels, width, height, stride, channels, across, down, out, most_bytes);
+    }
 }

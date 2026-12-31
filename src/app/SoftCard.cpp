@@ -171,6 +171,11 @@ namespace srup_app
         return engine(job, options, cancel); // all of it: some pixels may have been written
     }
 
+    bool SoftCard::Resize(uint8_t const* pixels, int32_t w, int32_t h, int64_t stride, int32_t channels, srup_resize_side const& across, srup_resize_side const& down, uint8_t* out)
+    {
+        Use const use(*this);
+        return use.Card() && !failsForTests && Measured(srup_resize8(use.Card(), pixels, w, h, stride, channels, &across, &down, out, 0)).Ok();
+    }
     EngineError SoftCard::Here(std::function<srup_status(srup_card*)> const& fn)
     {
         if (Use const use(*this); use.Card())

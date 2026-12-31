@@ -11,6 +11,7 @@
 #include "blend_card.h"
 #include "color_match.h"
 #include "device.h"
+#include "picture_resize.h"
 #include "soft_mix.h"
 
 struct srup_card {
@@ -20,6 +21,7 @@ struct srup_card {
     std::mutex matching;                   // the color match
     std::mutex lightening;                 // the lightness, which must not wait for that
     std::mutex between;                    // the blur between two passes
+    std::mutex resizing;                   // srup_resize8
     std::unique_ptr<srup::MatchCard> match; // from the first match on; with both of these held it changes
     std::mutex joining;                     // one piece of a blend
     std::unique_ptr<srup::JoinCard> join;   // none: the card had no room for it

@@ -167,6 +167,7 @@ EXPORTS
     srup_lighter_apply
     srup_between_init
     srup_between_blur
+    srup_resize8
     srup_record_extra_init
     srup_job_record
     srup_record_json

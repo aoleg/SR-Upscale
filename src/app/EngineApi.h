@@ -180,7 +180,8 @@
     X(srup_lighter_destroy)                                                                                      \
     X(srup_lighter_apply)                                                                                        \
     X(srup_between_init)                                                                                         \
-    X(srup_between_blur)
+    X(srup_between_blur)                                                                                         \
+    X(srup_resize8)
 
 namespace srup_app
 {

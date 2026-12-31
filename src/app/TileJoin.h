@@ -4,7 +4,11 @@
 
 #include <srup.h>
 
+#include <cstdint>
 #include <memory>
+#include <vector>
+
+#include "Buckets.h"
 
 namespace srup_app
 {
@@ -14,6 +18,9 @@ namespace srup_app
     srup_status JoinTiles(srup_job const* job, srup_blend_options const* options, srup_cancel* cancel);
     using BlendCall = srup_status (*)(srup_job const*, srup_blend_options const*, srup_cancel*);
     srup_status JoinTilesBy(BlendCall engine, srup_job const* job, srup_blend_options const* options, srup_cancel* cancel); // srup_job_blend of the engine that made the job
+
+    // ResampleBox8 (Buckets.h) on that card, or on the processor: the same bytes.
+    std::vector<uint8_t> ResampleBox8Fast(uint8_t const* src, int32_t sw, int32_t sh, size_t stride, int32_t channels, CropBox box, int32_t dw, int32_t dh);
 
     // For the command line: a card on `device` for as long as this is here; it goes before the engine does.
     class JoinHere

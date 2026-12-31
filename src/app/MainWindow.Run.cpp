@@ -18,6 +18,7 @@
 #include "Grey.h"
 #include "ImageInfo.h"
 #include "MemoryCheck.h"
+#include "TileJoin.h"
 #include "PhotoEdits.h"
 #include "Report.h"
 #include "TwoPasses.h"
@@ -505,7 +506,7 @@ namespace winrt::SRUpscale::implementation
                         input = source;
                     else
                     {
-                        auto const pixels = ResampleBox8(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
+                        auto const pixels = ResampleBox8Fast(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
                         input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
                                                       size_t(plan.input.w) * 3, error);
                     }
@@ -2389,7 +2390,7 @@ namespace winrt::SRUpscale::implementation
                 {
                     if (!edited && (uint32_t(width) != bucket.w || uint32_t(height) != bucket.h))
                     {
-                        rgb = ResampleBox8(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
+                        rgb = ResampleBox8Fast(rgb.data(), width, height, size_t(width) * 3, 3, {0, 0, width, height}, int32_t(bucket.w), int32_t(bucket.h));
                         width = int32_t(bucket.w);
                         height = int32_t(bucket.h);
                     }
@@ -3439,7 +3440,7 @@ namespace winrt::SRUpscale::implementation
                 std::vector<uint8_t> px;
                 try
                 {
-                    px = ResampleBox8(l0.px.get(), int32_t(l0.w), int32_t(l0.h), l0.stride, 4, {0, 0, int32_t(l0.w), int32_t(l0.h)}, int32_t(w), int32_t(h));
+                    px = ResampleBox8Fast(l0.px.get(), int32_t(l0.w), int32_t(l0.h), l0.stride, 4, {0, 0, int32_t(l0.w), int32_t(l0.h)}, int32_t(w), int32_t(h));
                 }
                 catch (std::bad_alloc const&) // up to the size of the whole upscale: without the memory, the side stays empty
                 {

@@ -265,4 +265,32 @@ srup_status srup_between_blur(srup_card* c, const srup_between* between, srup_ca
     });
 }
 
+srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int32_t height, int64_t stride, int32_t channels, const srup_resize_side* across,
+                         const srup_resize_side* down, uint8_t* out, uint64_t most_bytes) {
+    return api_guard([&] {
+        constexpr const char* wrong = "srup_resize8: bad argument";
+        if (!c || !pixels || !out || !across || !down || width < 1 || height < 1 || width > kMostSide || height > kMostSide) bad(wrong);
+        if (channels != 1 && channels != 3 && channels != 4) bad(wrong);
+        PictureResize r;
+        r.in = pixels, r.width = width, r.height = height, r.channels = channels, r.out = out;
+        r.stride = stride_of(stride, static_cast<int64_t>(width) * channels, wrong);
+        const auto side = [&](const srup_resize_side& s, int32_t size) {
+            if (!s.first || !s.taps || !s.weights || s.count < 1 || s.count > kMostSide) bad(wrong);
+            const int32_t* k = s.weights;
+            for (int32_t i = 0; i < s.count; ++i) {
+                if (s.taps[i] < 1 || s.first[i] < 0 || s.first[i] > size - s.taps[i]) bad("srup_resize8: a pixel outside of the picture");
+                int64_t sum = 0;
+                for (const int32_t* const end = k + s.taps[i]; k < end; ++k) sum += std::abs(static_cast<int64_t>(*k));
+                if (sum > int64_t{1} << 23) bad("srup_resize8: the weights of a pixel add up to more than two");
+            }
+            return PictureResizeSide{s.count, s.first, s.taps, s.weights};
+        };
+        r.across = side(*across, width), r.down = side(*down, height);
+        const Inside inside(*c);
+        if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_resize8 works on a card only");
+        on_device(*c, c->resizing, [&](SoftCard& card) { picture_resize_on(card.device(), r, static_cast<size_t>(most_bytes)); });
+        return SRUP_OK;
+    });
+}
+
 }  // extern "C"

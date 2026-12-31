@@ -93,6 +93,8 @@ add_library(srup_engine STATIC
     job_card.cpp
     between_blur.cpp
     between_kernels.cu
+    picture_resize.cpp
+    picture_resize_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp
