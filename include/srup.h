@@ -1538,7 +1538,7 @@ typedef struct srup_match_piece {
     float answer; /* how far the model moved the thing's color; below 8 it is corrected less */
     float moved;  /* how far its pixels were moved, the mean */
     float lighter; /* 0 */
-    float raise;   /* in: `after` was made with a stroke of a, b so many times as strong (API version 16; 1 to 100; 0 is 1). It is judged by that color, and
+    float raise;   /* in: `after` was made with a stroke of a, b so many times as strong (API version 16; 1 to 10000; 0 is 1). It is judged by that color, and
                       then taken back by as much */
 } srup_match_piece;
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */

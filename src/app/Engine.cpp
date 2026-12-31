@@ -1010,7 +1010,8 @@ namespace srup_app
         if (e = CaptureError(m_api, m_api.srup_adapter_first_size(&request.info, m_api.srup_image_width(request.picture.get()), m_api.srup_image_height(request.picture.get()), &w, &h)); !e.Ok())
             return e;
         place.input = {uint32_t(w), uint32_t(h)};
-        SeenStrokes const strokes = SeenStrokesOf(request.touch->touch.actions, place, stop);
+        FoundAs const painted = Findable(request.touch->touch.actions);
+        SeenStrokes const strokes = SeenStrokesOf(painted.actions, place, stop);
         if (stop()) return CaptureError(m_api, SRUP_CANCELLED);
         if (!strokes.Any()) return e; // nothing of them can be seen
         // The colors that a signal gives for the photo with these planes on it (srup_engine_paint_strokes), only as one that paints.
@@ -1033,7 +1034,7 @@ namespace srup_app
         // Those of a color on the photo as it is, by the look itself.
         // Pale ones are asked for stronger, by one that has learned strokes; everything else goes by the picked colors.
         bool const raises = !strokes.colors.empty() && request.info.strokes_shown > 0 && AnyRaised(strokes.list);
-        std::vector<float> const asked = raises ? SeenStrokesOf(Raised(request.touch->touch.actions), place, stop).colors : strokes.colors;
+        std::vector<float> const asked = raises ? SeenStrokesOf(Raised(painted.actions), place, stop).colors : strokes.colors;
         if (stop()) return CaptureError(m_api, SRUP_CANCELLED);
         if (!asked.empty() && (kept->painting.empty() || kept->painted != asked))
         {
@@ -1061,7 +1062,7 @@ namespace srup_app
 
         std::vector<PlaneColor> colors;
         for (TouchActionPtr const& a : strokes.list)
-            if (PlaneColor const c{a->a / 100.0f, a->b / 100.0f}; HasColor(a->tool) && !IsGray({a->a, a->b}) && std::find(colors.begin(), colors.end(), c) == colors.end()) colors.push_back(c);
+            if (PlaneColor const c{a->a / 100.0f, a->b / 100.0f}; HasColor(a->tool) && !IsGray({a->a, a->b}, a->light) && std::find(colors.begin(), colors.end(), c) == colors.end()) colors.push_back(c);
         std::vector<PlaneColor> const gray{{kGrayMark, 0}};
         // How light each of them was picked: mostly one lightness for a color, the first one first.
         std::vector<std::vector<int16_t>> lights(colors.size());
@@ -1084,7 +1085,12 @@ namespace srup_app
             {
                 auto const add = [&](PaintedPiece&& p, int16_t light) {
                     PickedColor c = g ? PickedColor{} : PickedColor{colors[which[k]].a, colors[which[k]].b, light < 0 ? -1.0f : light / 100.0f};
-                    if (raises && !g) c.raise = RaiseOf(int16_t(std::lround(c.a * 100)), int16_t(std::lround(c.b * 100)), light);
+                    if (!g)
+                    {
+                        auto const [a, b] = painted.Picked(int16_t(std::lround(c.a * 100)), int16_t(std::lround(c.b * 100)));
+                        c.a = a / 100.0f, c.b = b / 100.0f;
+                        if (raises) c.raise = RaiseOf(a, b, light);
+                    }
                     // Of two that are on one thing the one that was painted last wins.
                     size_t const last = match && !g ? last_on(int16_t(std::lround(colors[which[k]].a * 100)), int16_t(std::lround(colors[which[k]].b * 100)), light, p) : 0;
                     size_t at = pieces.size();

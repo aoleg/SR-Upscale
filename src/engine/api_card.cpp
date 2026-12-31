@@ -177,7 +177,7 @@ srup_status srup_color_match(srup_card* c, const float* rgb, const float* before
         for (int32_t i = 0; i < piece_count; ++i) {
             const srup_match_piece& q = pieces[i];  // (one from before `raise` ends there)
             const bool raised = q.size == sizeof(srup_match_piece);
-            if ((!raised && q.size != offsetof(srup_match_piece, raise)) || (raised && q.raise != 0.0f && !(q.raise >= 1.0f && q.raise <= 100.0f)) || !q.thing || !q.stroke || q.layer < 0 || q.layer >= layer_count || l[q.layer].gray || !std::isfinite(q.a) || !std::isfinite(q.b) ||
+            if ((!raised && q.size != offsetof(srup_match_piece, raise)) || (raised && q.raise != 0.0f && !(q.raise >= 1.0f && q.raise <= 10000.0f)) || !q.thing || !q.stroke || q.layer < 0 || q.layer >= layer_count || l[q.layer].gray || !std::isfinite(q.a) || !std::isfinite(q.b) ||
                 !std::isfinite(q.light))
                 bad(wrong);
             p.push_back({q.layer, q.thing, q.stroke, q.a, q.b, std::min(q.light, 100.0f), raised && q.raise > 0.0f ? q.raise : 1.0f});

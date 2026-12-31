@@ -6,6 +6,7 @@
 //   Plain C++. Memory that is not there: std::bad_alloc.
 #pragma once
 
+#include <array>
 #include <vector>
 
 #include "TouchUp.h"
@@ -36,6 +37,14 @@ namespace srup_app
     inline constexpr float kFaintest = 50;
     // So many times stronger; 1: as it is, also gray and one from before there was a match (light below 0). a, b, light: hundredths.
     float RaiseOf(int16_t a, int16_t b, int16_t light);
+    // A dull color is next to nothing in the planes that strokes are found in. There it is one of the same hue that can be told from none, and from the others.
+    struct FoundAs
+    {
+        std::vector<TouchActionPtr> actions;
+        std::vector<std::array<int16_t, 4>> dull; // a*, b* in `actions`, and as picked
+        std::array<int16_t, 2> Picked(int16_t a, int16_t b) const;
+    };
+    FoundAs Findable(std::vector<TouchActionPtr> actions);
     bool AnyRaised(std::vector<TouchActionPtr> const& actions);
     std::vector<TouchActionPtr> Raised(std::vector<TouchActionPtr> actions); // only for the model: no other of its colors is what was picked
 
