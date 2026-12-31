@@ -13,6 +13,7 @@
 #include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
+#include "cuda_text.h"
 #include "hash.h"
 #include "model_info.h"
 #include "w8a8.h"
@@ -479,7 +480,7 @@ srup_status srup_adapter_identify(const wchar_t* path, srup_adapter_info* out) {
         r.strokes_shown = static_cast<float>(a.recipe.kind == AdapterKind::Strokes ? a.recipe.strokes.shown : a.recipe.strokes_shown);
         r.form = a.form == AdapterForm::Signal ? SRUP_ADAPTER_SIGNAL : SRUP_ADAPTER_LORA;
         for (const int s : a.recipe.scales) r.scales |= scale_bit(s);
-        r.variant = SRUP_VARIANT_4B;  // no other is read (adapter.cpp)
+        r.variant = a.flash ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B;
         r.pass_input = a.recipe.grey_only  ? SRUP_PASS_INPUT_GREY
                        : a.recipe.sees_own ? SRUP_PASS_INPUT_OWN
                                            : SRUP_PASS_INPUT_ANY;
@@ -584,7 +585,7 @@ srup_status srup_device_count(int32_t* count) {
         }
         if (e != cudaSuccess) {
             cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, std::string("no usable CUDA driver: ") + cudaGetErrorString(e));
+            throw ApiError(SRUP_E_NO_DEVICE, std::string("no usable CUDA driver: ") + cuda_error_text(e));
         }
         *count = n;
         return SRUP_OK;
@@ -604,7 +605,7 @@ srup_status srup_device_get_info(int32_t index, srup_device_info* out) {
         e = cudaGetDeviceProperties(&p, index);
         if (e != cudaSuccess) {
             cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, std::string("device query failed: ") + cudaGetErrorString(e));
+            throw ApiError(SRUP_E_NO_DEVICE, std::string("device query failed: ") + cuda_error_text(e));
         }
         srup_device_info r{};
         r.size = sizeof r;

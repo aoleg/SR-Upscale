@@ -4,7 +4,7 @@
 # SmallFaces.cpp and those it is made of: --small-faces, the last two lines for the reader of JSON in Restore.cpp and the strokes in Redraw.cpp;
 # TrueSize.cpp, Blur.cpp: --true-size; Ultra.cpp: --ultra; OutputSize.cpp: --output-size, --scale auto
 set(_app_sources ResultNames Grey
-    SmallFaces SoftParts SoftCard SoftSteps SoftLayer FaceFinish FaceFinder FaceRules FaceLanes FaceLanes8 Redraw LayBack Buckets
+    SmallFaces SoftParts SoftCard TileJoin SoftSteps SoftLayer FaceFinish FaceFinder FaceRules FaceLanes FaceLanes8 Redraw LayBack Buckets
     Restore Settings Gpus TouchRecord TouchPanel
     TouchUp ImageOps Sizes
     TrueSize Ultra Blur OutputSize)

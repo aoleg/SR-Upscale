@@ -9,6 +9,7 @@
 #include "conv2d.h"
 #include "dit_kernels.h"
 #include "safetensors.h"
+#include "vae_weights.h"
 
 namespace srup {
 
@@ -86,10 +87,15 @@ struct Loader {
         bytes += v.size() * 4;
         return upload_vec(v);
     }
+    DeviceBuffer up(const Weights16& w) {
+        bytes += w.n * 2;
+        return upload(w.v.get(), w.n * 2);
+    }
     ConvW conv(const std::string& prefix) {
-        std::vector<int64_t> sh;
-        auto w = get(prefix + ".weight", &sh);
+        const TensorInfo& ti = st.info(map_key(prefix + ".weight", layout));
+        const std::vector<int64_t>& sh = ti.shape;
         auto b = get(prefix + ".bias");
+        if ((sh.size() != 2 && sh.size() != 4) || b.size() != static_cast<size_t>(sh[0])) throw std::runtime_error("vae: unexpected convolution shape for " + prefix);
         ConvW c;
         c.K = static_cast<int>(sh[0]);
         c.C = static_cast<int>(sh[1]);
@@ -97,16 +103,9 @@ struct Loader {
         c.S = sh.size() == 4 ? static_cast<int>(sh[3]) : 1;
         c.Cpad = (c.C + 7) / 8 * 8;
         c.Kpad = (c.K + 7) / 8 * 8;
-        std::vector<float> wr(static_cast<size_t>(c.Kpad) * c.R * c.S * c.Cpad, 0.0f);
-        for (int k = 0; k < c.K; ++k)
-            for (int ci = 0; ci < c.C; ++ci)
-                for (int r = 0; r < c.R; ++r)
-                    for (int s = 0; s < c.S; ++s)
-                        wr[((static_cast<size_t>(k) * c.R + r) * c.S + s) * c.Cpad + ci] =
-                            w[((static_cast<size_t>(k) * c.C + ci) * c.R + r) * c.S + s];
+        c.w = up(conv_weights(st, ti, f16));
         std::vector<float> br(c.Kpad, 0.0f);
         for (int k = 0; k < c.K; ++k) br[k] = b[k];
-        c.w = up16(wr);
         c.b = up16(br);
         c.b32 = up_f32(br);
         return c;
@@ -125,39 +124,9 @@ struct Loader {
         c.R = c.S = 4;
         if (sh.size() != 4 || sh[2] != 3 || sh[3] != 3 || c.C % 8 || c.K % 8)
             throw std::runtime_error("vae: unexpected upsample convolution shape for " + prefix);
-        static const int taps[4][2] = {{2, -1}, {1, 2}, {0, 1}, {0, -1}};
-        std::vector<float> w4(f16 ? 0 : static_cast<size_t>(c.C) * 16 * c.K);
-        std::vector<uint16_t> w4h(f16 ? static_cast<size_t>(c.C) * 16 * c.K : 0);
-        for (int ci = 0; ci < c.C; ++ci) {
-            if ((ci & 31) == 0) check_cancel(current_cancel());  // about 60 ms for the 512-channel layers
-            for (int r = 0; r < 4; ++r)
-                for (int s = 0; s < 4; ++s)
-                    for (int k = 0; k < c.K; ++k) {
-                        double sum = 0;
-                        for (int r0 : taps[r])
-                            for (int s0 : taps[s])
-                                if (r0 >= 0 && s0 >= 0)
-                                    sum += w[((static_cast<size_t>(k) * c.C + ci) * 3 + r0) * 3 + s0];
-                        const size_t o = ((static_cast<size_t>(ci) * 4 + r) * 4 + s) * c.K + k;
-                        if (f16) w4h[o] = f64_to_f16(sum);
-                        else w4[o] = round_double_to_bf16(sum);
-                    }
-        }
-        if (f16) {
-            bytes += w4h.size() * 2;
-            c.w = upload_vec(w4h);
-        } else {
-            c.w = up_bf16(w4);
-        }
+        c.w = up(upconv_weights(w.data(), c.K, c.C, f16, current_cancel()));
         c.b = up16(b);
         return c;
-    }
-    // Nearest BF16 value (ties to even) of a double, rounded once.
-    static float round_double_to_bf16(double v) {
-        if (v == 0.0 || !std::isfinite(v)) return static_cast<float>(v);
-        int e = 0;
-        const double m = std::frexp(v, &e);  // 0.5 <= |m| < 1: 8 significant bits are m * 2^8
-        return static_cast<float>(std::ldexp(std::nearbyint(std::ldexp(m, 8)), e - 8));
     }
     NormW norm(const std::string& prefix) {
         NormW n;
