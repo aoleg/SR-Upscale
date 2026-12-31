@@ -24,7 +24,10 @@ constexpr size_t kPacked = static_cast<size_t>(kJoinPiece) * kJoinPiece * 12, kB
 JoinCard::JoinCard(int device) : device_(device), impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     try {
-        SRUP_CUDA(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
+        // Before the kernels of an upscale that are waiting: the picture on the screen is made of this.
+        int least = 0, most = 0;
+        SRUP_CUDA(cudaDeviceGetStreamPriorityRange(&least, &most));
+        SRUP_CUDA(cudaStreamCreateWithPriority(&stream_, cudaStreamNonBlocking, most));
         for (cudaEvent_t& e : m.gone) SRUP_CUDA(cudaEventCreateWithFlags(&e, cudaEventDisableTiming));
         SRUP_CUDA(cudaMallocHost(reinterpret_cast<void**>(&m.here), Impl::kSlots * kJoinSent + kBack));
         with_room(device, stream_, [&] { m.all.alloc(kPlanes + kFlags + kJoinSent + kPacked); });
