@@ -13,6 +13,7 @@
 #include "adapter_pass.h"
 #include "api_internal.h"
 #include "api_memory.h"
+#include "cuda_text.h"
 #include "hash.h"
 #include "model_info.h"
 #include "w8a8.h"
@@ -584,7 +585,7 @@ srup_status srup_device_count(int32_t* count) {
         }
         if (e != cudaSuccess) {
             cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, std::string("no usable CUDA driver: ") + cudaGetErrorString(e));
+            throw ApiError(SRUP_E_NO_DEVICE, std::string("no usable CUDA driver: ") + cuda_error_text(e));
         }
         *count = n;
         return SRUP_OK;
@@ -604,7 +605,7 @@ srup_status srup_device_get_info(int32_t index, srup_device_info* out) {
         e = cudaGetDeviceProperties(&p, index);
         if (e != cudaSuccess) {
             cudaGetLastError();
-            throw ApiError(SRUP_E_NO_DEVICE, std::string("device query failed: ") + cudaGetErrorString(e));
+            throw ApiError(SRUP_E_NO_DEVICE, std::string("device query failed: ") + cuda_error_text(e));
         }
         srup_device_info r{};
         r.size = sizeof r;

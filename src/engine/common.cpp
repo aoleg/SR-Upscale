@@ -1,4 +1,5 @@
 #include "common.h"
+#include "cuda_text.h"
 
 #include <algorithm>
 
@@ -31,7 +32,7 @@ void load_point(uint64_t bytes) {
 }
 
 void throw_cuda_error(cudaError_t err, const char* expr, const char* file, int line) {
-    const std::string msg = std::string("CUDA error ") + cudaGetErrorName(err) + " (" + cudaGetErrorString(err) +
+    const std::string msg = std::string("CUDA error ") + cuda_error_name(err) + " (" + cuda_error_text(err) +
                             ") in " + expr + " at " + file + ":" + std::to_string(line);
     if (err == cudaErrorMemoryAllocation) {
         cudaGetLastError();  // not sticky: clear it so that later launch checks do not report it again
