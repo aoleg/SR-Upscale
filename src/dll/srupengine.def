@@ -168,6 +168,8 @@ EXPORTS
     srup_between_init
     srup_between_blur
     srup_resize8
+    srup_finish_init
+    srup_finish_apply
     srup_record_extra_init
     srup_job_record
     srup_record_json

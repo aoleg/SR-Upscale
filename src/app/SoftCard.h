@@ -61,6 +61,9 @@ namespace srup_app
         // As srup_resize8. Never on the processor instead: false, the caller does it.
         bool Resize(uint8_t const* pixels, int32_t w, int32_t h, int64_t stride, int32_t channels, srup_resize_side const& across, srup_resize_side const& down, uint8_t* out);
 
+        // As srup_finish_apply, the same way.
+        bool Finish(srup_finish const& finish, float* rgb, int32_t w, int32_t h);
+
         void Release(); // takes the handle off the card; what runs on it ends first
         // The same, then `fn` (the release of the devices), with no Open in between. `used`: the devices it was on since the last time.
         void ReleaseAround(std::function<void(std::vector<int32_t> const& used)> const& fn);

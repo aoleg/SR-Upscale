@@ -181,7 +181,9 @@
     X(srup_lighter_apply)                                                                                        \
     X(srup_between_init)                                                                                         \
     X(srup_between_blur)                                                                                         \
-    X(srup_resize8)
+    X(srup_resize8)                                                                                              \
+    X(srup_finish_init)                                                                                          \
+    X(srup_finish_apply)
 
 namespace srup_app
 {

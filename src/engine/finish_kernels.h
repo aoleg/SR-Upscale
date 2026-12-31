@@ -1,0 +1,16 @@
+// The steps of finish_math.h on the card: one thread for each pixel.
+#pragma once
+
+#include <cuda_runtime.h>
+
+#include "finish_math.h"
+
+#define FINISH_STEPS(X) X(Filter) X(Grey) X(Without) X(With) X(Shift) X(Mix) X(Detail) X(Layer) X(Lay) X(Bilateral)
+
+namespace srup::finish {
+
+#define FINISH_DECLARE(Step) void run(const Step& step, int w, int h, cudaStream_t stream);
+FINISH_STEPS(FINISH_DECLARE)
+#undef FINISH_DECLARE
+
+}  // namespace srup::finish

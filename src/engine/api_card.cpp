@@ -61,6 +61,7 @@ void srup_card_destroy(srup_card* c) {
             cudaSetDevice(c->card->device());
             cudaGetLastError();
             c->match.reset();
+            c->finish.reset();
             c->join.reset();
             c->card.reset();
             cudaGetLastError();
@@ -289,6 +290,43 @@ srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int
         const Inside inside(*c);
         if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_resize8 works on a card only");
         on_device(*c, c->resizing, [&](SoftCard& card) { picture_resize_on(card.device(), r, static_cast<size_t>(most_bytes)); });
+        return SRUP_OK;
+    });
+}
+
+void srup_finish_init(srup_finish* f) {
+    if (!f) return;
+    *f = {};
+    f->size = sizeof(*f);
+    for (float& v : f->scale) v = 1.0f;
+}
+
+srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rgb, int32_t width, int32_t height) {
+    return api_guard([&] {
+        constexpr const char* wrong = "srup_finish_apply: bad argument";
+        if (!c || !size_ok(finish) || !rgb || width < 1 || height < 1 || width > kMostSide || height > kMostSide) bad(wrong);
+        srup_finish defaults;
+        srup_finish_init(&defaults);
+        const srup_finish a = read_struct(finish, defaults);
+        const auto number = [](float v, float most) { return v >= 0.0f && v <= most; };
+        if (a.wavelet < 0 || a.wavelet > kFinishLevels || a.sharpen < 0 || a.sharpen > SRUP_SHARPEN_WAVELET || !number(a.fidelity, 1) || !number(a.amount, 100)) bad(wrong);
+        if ((a.wavelet || a.fidelity > 0) && !a.original) bad("srup_finish_apply: the original is missing");
+        Finish f;
+        f.original = a.original, f.wavelet = a.wavelet, f.lightness = a.lightness != 0, f.shifted = a.shifted != 0, f.fidelity = a.fidelity, f.before = a.before;
+        std::copy_n(a.scale, 3, f.scale), std::copy_n(a.shift, 3, f.shift);
+        f.sharpen = a.amount > 0 ? static_cast<FinishSharpen>(a.sharpen) : FinishSharpen::None, f.amount = a.amount;
+        const Inside inside(*c);
+        if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_finish_apply works on a card only");
+        on_device(*c, c->finishing, [&](SoftCard& card) {
+            if (c->no_finish) throw ApiError(SRUP_E_DEVICE_OUT_OF_MEMORY, "srup_finish_apply: the card had no room");
+            if (!c->finish) try {
+                    c->finish = std::make_unique<FinishCard>(card.device());
+                } catch (const DeviceOutOfMemory&) {
+                    c->no_finish = true;
+                    throw;
+                }
+            c->finish->apply(f, rgb, width, height, static_cast<size_t>(a.most_pixels));
+        });
         return SRUP_OK;
     });
 }

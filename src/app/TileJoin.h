@@ -13,7 +13,7 @@
 namespace srup_app
 {
     class SoftCard;
-    void JoinOn(std::shared_ptr<SoftCard> card); // nullptr: the processor from now on
+    void JoinOn(std::shared_ptr<SoftCard> card); // nullptr: the processor from now on. Also for the final adjustments (FinishWith, ImageOps.h)
     // As srup_job_blend; `options->card` is set here.
     srup_status JoinTiles(srup_job const* job, srup_blend_options const* options, srup_cancel* cancel);
     using BlendCall = srup_status (*)(srup_job const*, srup_blend_options const*, srup_cancel*);

@@ -95,6 +95,8 @@ add_library(srup_engine STATIC
     between_kernels.cu
     picture_resize.cpp
     picture_resize_kernels.cu
+    finish_card.cpp
+    finish_kernels.cu
     job.cpp
     metadata.cpp
     record.cpp

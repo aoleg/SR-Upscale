@@ -67,7 +67,7 @@ extern "C" {
                                  a blur between two passes that follows the photo (srup_between_blur);
                               16: tiles joined on a card (srup_blend_options.card);
                                  a pale painted color, asked for stronger (srup_match_piece.raise);
-                                 8-bit pictures resized on a card (srup_resize8) */
+                                 8-bit pictures resized on a card (srup_resize8), and the application's final adjustments (srup_finish_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -1594,6 +1594,35 @@ typedef struct srup_resize_side {
    (SRUP_E_NO_DEVICE): a caller has these sums for the processor anyway. most_bytes: the working memory; 0: up to about 256 MB. */
 SRUP_API srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int32_t height, int64_t stride, int32_t channels, const srup_resize_side* across,
                                   const srup_resize_side* down, uint8_t* out, uint64_t most_bytes);
+
+/* ---- the final adjustments of a finished picture (API version 16) ------------------------------------------------- */
+
+enum {
+    SRUP_SHARPEN_NONE = 0,
+    SRUP_SHARPEN_BILATERAL = 1,
+    SRUP_SHARPEN_UNSHARP = 2,
+    SRUP_SHARPEN_DECONVOLUTION = 3,
+    SRUP_SHARPEN_HIGH_PASS = 4,
+    SRUP_SHARPEN_WAVELET = 5
+};
+/* In this order; a zero leaves a step out. */
+typedef struct srup_finish {
+    uint32_t size;
+    const float* original;  /* the photo enlarged, as large as the picture: for wavelet and fidelity */
+    int32_t wavelet;        /* 1..5: the broad colors, those that so many levels of the a-trous wavelet leave, become the original's */
+    int32_t lightness;      /* != 0: only as light as those */
+    int32_t shifted;        /* != 0, and no wavelet: every channel times scale plus shift */
+    float scale[3], shift[3];
+    float fidelity;         /* 0..1: so much of the original is mixed in */
+    float* before;          /* NULL, or gets the picture as it is now */
+    int32_t sharpen;        /* SRUP_SHARPEN_* */
+    float amount;           /* 0..100 */
+    uint64_t most_pixels;   /* worked on at once; 0: as the memory has it (128 MB, which the handle keeps from the first call on) */
+} srup_finish;
+SRUP_API void srup_finish_init(srup_finish* f);
+/* On interleaved float RGB, rows without a gap, in place. The same bits as the application's own steps on the processor, which a caller has anyway: only with a
+   handle on a card (SRUP_E_NO_DEVICE). When it fails, the picture is as it was. */
+SRUP_API srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rgb, int32_t width, int32_t height);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */
 

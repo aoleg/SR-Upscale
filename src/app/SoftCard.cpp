@@ -176,6 +176,13 @@ namespace srup_app
         Use const use(*this);
         return use.Card() && !failsForTests && Measured(srup_resize8(use.Card(), pixels, w, h, stride, channels, &across, &down, out, 0)).Ok();
     }
+
+    bool SoftCard::Finish(srup_finish const& finish, float* rgb, int32_t w, int32_t h)
+    {
+        Use const use(*this);
+        return use.Card() && !failsForTests && Measured(srup_finish_apply(use.Card(), &finish, rgb, w, h)).Ok();
+    }
+
     EngineError SoftCard::Here(std::function<srup_status(srup_card*)> const& fn)
     {
         if (Use const use(*this); use.Card())

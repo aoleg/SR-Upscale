@@ -36,6 +36,7 @@ namespace srup_app
         bool valid = false;
         double targetMean[3]{}, targetStd[3]{};
         double sourceMean[3]{}, sourceStd[3]{};
+        void Shift(float (&scale)[3], float (&shift)[3]) const; // a value of the model times scale plus shift
     };
 
     // Restore colors: the picture's colour transform, applied pixel by pixel by the engine (srup_color_apply); or,
@@ -218,6 +219,12 @@ namespace srup_app
     // `place`: where the image lies in the whole picture.
     void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr,
                          ImagePlace const& place = {});
+
+    // Color fix, Fidelity and Sharpen by something faster (TileJoin.cpp: the graphics card), with the same bits; `parts`: which of them. False: nothing was done, and
+    // the processor does it. `before`, when given, gets the image before Sharpen.
+    enum FinishParts { kFinishBefore = 1, kFinishSharpen = 2 };
+    using FinishCall = bool (*)(PostOptions const& post, int parts, FloatImage& image, FloatImage const& bicubic, FloatImage* before);
+    void FinishWith(FinishCall call); // nullptr: nothing is faster. Any thread
 
     // Where `covered` is 0, takes the nearest covered pixel of the row, else of the column: keeps the filters from
     // reading undefined pixels next to tiles not computed yet. All zero leaves the image as it is.
