@@ -22,6 +22,7 @@ struct MatchPiece {
 struct MatchLayer {
     const float* mask = nullptr;  // 0..1
     bool gray = false;
+    float grow = -1.0f, feather = -1.0f;  // how much further it reaches, and over how much it fades, in pixels at a long side of 1024; below 0: by itself
 };
 // How much lighter or darker the pieces are to be, for a photo of any size.
 struct Lighter {

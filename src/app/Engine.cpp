@@ -1129,11 +1129,12 @@ namespace srup_app
         if (e = ThingsOnWorker(request, pieces, w, h, areas, stop); !e.Ok()) return e;
         lap(2);
         for (size_t i = 0; i < pieces.size(); ++i) lie[i].covers = std::move(pieces[i]);
-        LaidInOrder laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.empty() ? nullptr : grays->without.data(), grays->with.data(), w, h, lie, areas, stop, match, MasksOnCard());
+        bool const lays = match || !strokes.gray.empty(); // gray ones leave a line around the thing, too
+        LaidInOrder laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.empty() ? nullptr : grays->without.data(), grays->with.data(), w, h, lie, areas, stop, lays, MasksOnCard());
         if (laid.planes.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
         std::shared_ptr<PhotoLighter const> lighter;
         std::string matched;
-        if (match)
+        if (lays)
         {
             if (kept->photo.empty())
             {
@@ -1149,7 +1150,7 @@ namespace srup_app
             }
             std::shared_ptr<SoftCard> const card = request.card ? request.card : std::make_shared<SoftCard>();
             if (request.card && !m_devices.empty()) (void)card->Open(m_devices.front(), request.releases); // (when that fails, a processor does it)
-            if (e = MatchColors(card, kept->photo.data(), before.planes.data(), kept->painting.data(), w, h, lie, picked, laid, lighter, &matched); !e.Ok()) return e;
+            if (e = MatchColors(card, kept->photo.data(), before.planes.data(), kept->painting.data(), w, h, lie, picked, request.touch->edge, laid, lighter, &matched); !e.Ok()) return e;
         }
         std::vector<float> const& mask = laid.mask;
         lap(3);
@@ -1291,7 +1292,7 @@ namespace srup_app
         std::vector<uint8_t> const small = ResizeRgb8(m_api.srup_image_rgb8(request.picture.get()), w, h, {0, 0, double(w), double(h)}, fields.width, fields.height);
         std::vector<float> photo(small.size());
         std::transform(small.begin(), small.end(), photo.begin(), [](uint8_t v) { return v / 255.0f; });
-        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop, photo, MasksOnCard())) return CaptureError(m_api, SRUP_CANCELLED);
+        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop, photo, MasksOnCard(), request.touch->edge)) return CaptureError(m_api, SRUP_CANCELLED);
         lap(3);
         return e;
     }

@@ -1707,6 +1707,7 @@ namespace winrt::SRUpscale::implementation
             if (QueueItem* item = m_queue.Find(runId); item && (item->state == ItemState::Decoding || item->state == ItemState::Decoded))
                 item->state = ItemState::Waiting;
         m_runNote.clear();
+        RenewEdges(); // changed during it
         bool const ultra = m_ultraRun != 0, ultraMade = m_ultraMade;
         if (ultra) EndUltra();
         SetThreadExecutionState(ES_CONTINUOUS);

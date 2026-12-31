@@ -1051,7 +1051,7 @@ namespace srup_app
     }
 
     bool LimitLayer(std::vector<float>& layer, int32_t w, int32_t h, std::vector<LayerPiece> const& pieces, std::vector<PieceArea> const& areas, StopAsked const& stop,
-                    std::vector<float> const& photo, MaskSteps* card)
+                    std::vector<float> const& photo, MaskSteps* card, MaskEdge const& edge)
     {
         constexpr size_t kArea = size_t(kFillSide) * kFillSide, kSizes = 3;
         Change c;
@@ -1121,6 +1121,18 @@ namespace srup_app
         }
         std::vector<float> m = Faded(reach, c.s, card);
         for (size_t k = 0; k < n; ++k) m[k] = std::max(m[k], along[k]);
+        if (!edge.Automatic()) // else as the photo's own edges are
+        {
+            float const by = std::max(edge.grow, 0.0f) * float(c.k), fade = std::max((edge.feather < 0 ? 5 : edge.feather) * float(c.k), 1e-3f);
+            Mask full(n);
+            for (size_t k = 0; k < n; ++k) full[k] = m[k] >= 0.5f;
+            std::vector<float> const way = Distance2(full, c.s);
+            for (size_t k = 0; k < n; ++k)
+            {
+                float const x = std::clamp((by + fade - std::sqrt(way[k])) / fade, 0.0f, 1.0f), wide = x * x * (3 - 2 * x);
+                m[k] = edge.feather < 0 ? std::max(m[k], wide) : wide;
+            }
+        }
         for (size_t plane = 0; plane < 3; ++plane)
             for (size_t k = 0; k < n; ++k)
                 if (m[k] < 1) layer[plane * n + k] *= m[k];

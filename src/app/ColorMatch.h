@@ -21,5 +21,5 @@ namespace srup_app
     // `laid`: from LayInOrder with `apart`; its planes, mask and gray are then as without that, but with the pieces moved. rgb: the photo, 0..1, w x h.
     // plain, colored: as for LayInOrder. lighter: nullptr, as nothing gets lighter or darker now. said: what was done, for the log.
     EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* rgb, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
-                            std::vector<PickedColor> const& picked, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said = nullptr);
+                            std::vector<PickedColor> const& picked, MaskEdge const& edge, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said = nullptr);
 }

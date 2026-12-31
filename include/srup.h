@@ -66,7 +66,7 @@ extern "C" {
                                  a painted color closer to the picked one (srup_color_match, srup_lighter_apply);
                                  a blur between two passes that follows the photo (srup_between_blur);
                               16: tiles joined on a card (srup_blend_options.card);
-                                 a pale painted color, asked for stronger (srup_match_piece.raise);
+                                 a pale painted color, asked for stronger (srup_match_piece.raise), and where it ends (srup_match_layer.grow, feather);
                                  8-bit pictures resized on a card (srup_resize8), and the application's final adjustments (srup_finish_apply) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
@@ -1527,6 +1527,9 @@ typedef struct srup_match_layer {
     uint32_t size;
     int32_t gray;
     const float* mask;
+    float grow;    /* how much further than the mask it reaches, in pixels at a long side of 1024, up to 100 (API version 16). Below 0: by itself, over the
+                      thin rest of the thing's color before that the mask left at its edge, up to 8 pixels, but over nothing larger of that color */
+    float feather; /* over how many it fades, up to 100. Below 0: by itself, as wide as that edge is in the photo */
 } srup_match_layer;
 typedef struct srup_match_piece {
     uint32_t size;
@@ -1544,7 +1547,7 @@ typedef struct srup_match_piece {
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;
 /* rgb: the photo, interleaved, 0..1; its lightness is that of the mean of the three, as srup_paint_apply sees it. before, after: a*, then b*, of the coloring without the strokes and with them.
-   planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is, some pixels further around a raised piece; gray: where a gray one is the
+   planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is, which may be further than its mask (grow); gray: where a gray one is the
    last; both width x height. lighter: always NULL now. Any thread but the one that draws; it waits as
    srup_soft_blur does. Nothing is written unless it returns SRUP_OK. */
 SRUP_API srup_status srup_color_match(srup_card* c, const float* rgb, const float* before, const float* after, int32_t width, int32_t height,

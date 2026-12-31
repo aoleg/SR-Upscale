@@ -90,6 +90,8 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
     const auto bytes = [&](size_t planes) { return static_cast<uint8_t*>(way.take(planes * n)); };
 
     float *const before = floats(2), *const after = floats(2), *const planes = floats(2), *const covered = floats(1), *const gray = floats(1);
+    float *const old = floats(1), *const spare = floats(1);
+    uint8_t* const steps = bytes(1);
     float *const shift = floats(2), *const there = floats(1), *const layer_mask = floats(1);
     float *const work = floats(4), *const t0 = work, *const t1 = work + n, *const follow = work + 2 * n, *const thing_way = work + 3 * n;
     float *const light = floats(1), *const like = floats(1), *const inside_way = floats(1), *const inside = floats(kInnerColors);
@@ -141,20 +143,66 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
     way.zero(covered, plane), way.zero(gray, plane);
     const Filter soft = gaussian(unit), around = window(7 * unit);
     const float edge2 = static_cast<float>(4 * unit * unit);
+    const double pixel = longest / 1024.0;
+    const int most_steps = std::max(2, static_cast<int>(std::lround(kGrow * pixel)));
+    const auto inner = [&](const float* a, const float* b, double reach) {  // of `thing`, known so far around it
+        way.each(Not{thing, outside, w}, w, h);
+        distance(outside, 2 * unit + 1, inside_way);
+        way.each(Inner{light, inside_way, a, b, inside, w, h, edge2}, w, h);
+        for (int k = 0; k < kInnerColors; ++k) filter(around, inside + k * n, inside + k * n);
+        for (double known = 5 * unit; known < reach; known += 7 * unit)
+            for (int k = kInnerColors - 1; k >= 0; --k) {  // the share last: it says where
+                filter(around, inside + k * n, spare);
+                way.each(Further{inside, spare, inside + k * n, w}, w, h);
+            }
+    };
+    // all: around the whole mask, not only what has grown.
+    const auto widen = [&](const MatchLayer& layer, bool all, const float* where) {
+        const bool alone = layer.grow < 0.0f, soft_alone = layer.feather < 0.0f;
+        all = all || !alone || !soft_alone;
+        way.each(Full{layer_mask, steps, w}, w, h);
+        uint8_t last = 1;
+        if (alone) {
+            last = static_cast<uint8_t>(most_steps + 1);
+            for (int i = 1; i <= most_steps; ++i) way.each(Grow{old, covered, steps, w, h, static_cast<uint8_t>(i), static_cast<uint8_t>(i + 1), 0}, w, h);
+            way.each(Grow{old, covered, steps, w, h, last, kBeyond, 0}, w, h);
+            for (int i = 0; i < most_steps + 2; ++i) way.each(Grow{nullptr, nullptr, steps, w, h, static_cast<uint8_t>(kBeyond + i), static_cast<uint8_t>(kBeyond + i + 1), last}, w, h);
+        }
+        way.each(Between{steps, outside, w, static_cast<uint8_t>(all ? 1 : 2), last}, w, h);
+        const double by = alone ? (all ? 3 * pixel : 0.0) : layer.grow * pixel;
+        double fade = std::max(layer.feather * pixel, 1e-3);
+        if (soft_alone) {
+            const double widest = 8 * pixel;
+            distance(outside, widest, thing_way);
+            way.each(Soft{old, thing_way, rows, w, static_cast<float>(widest * widest)}, 1, h);
+            way.down(rows_here.data(), rows, static_cast<size_t>(h) * 2 * sizeof(float));
+            double part = 0.0, count = 0.0;
+            for (int y = 0; y < h; ++y) part += rows_here[2 * static_cast<size_t>(y)], count += rows_here[2 * static_cast<size_t>(y) + 1];
+            fade = std::clamp(1.5 * pixel + part / std::max(count, 1.0), pixel, widest);
+        }
+        distance(outside, by + fade, thing_way);
+        way.each(Widen{thing_way, where, covered, layer_mask, alone ? old : nullptr, outside, w, static_cast<float>(by), static_cast<float>(std::min(by, pixel)), static_cast<float>(fade), !soft_alone}, w, h);
+    };
     for (size_t l = 0; l < layers.size(); ++l) {
         way.up(layer_mask, layers[l].mask, plane);
+        way.zero(old, plane);
+        const double reach = ((layers[l].grow < 0.0f ? kGrow + 1 : layers[l].grow) + (layers[l].feather < 0.0f ? 8 : layers[l].feather)) * pixel + 2;
         if (layers[l].gray) {
+            way.each(Full{layer_mask, thing, w}, w, h);
+            inner(before, before, layers[l].grow < 0.0f ? 0.0 : reach);
+            way.each(Old{before, light, inside, old, w, h}, w, h);
+            widen(layers[l], false, nullptr);
             way.each(Lay{nullptr, layer_mask, nullptr, nullptr, planes, covered, gray, w, h}, w, h);
             continue;
         }
         way.zero(shift, 2 * plane), way.zero(there, plane);
-        bool wider = false;
+        bool wider = false, any = layers[l].grow >= 0.0f || layers[l].feather >= 0.0f;
         for (MatchPiece& p : pieces) {
             if (p.layer != static_cast<int>(l)) continue;
             p.answer = p.moved = p.lighter = 0.0f;
             way.up(thing, p.thing, n);
-            distance(thing, std::max<double>(feather, unit), thing_way);
-            Move move{before, after, follow, like, light, inside, thing_way, shift, there, w, h, p.a, p.b, 0.0f, feather, p.light < 0.0f ? 1.0f : p.raise};
+            distance(thing, std::max<double>({feather, unit, reach}), thing_way);
+            Move move{before, after, follow, like, light, inside, thing_way, inside_way, shift, there, w, h, p.a, p.b, 0.0f, feather, static_cast<float>(reach), edge2, p.light < 0.0f ? 1.0f : p.raise, p.light >= 0.0f};
             if (p.light < 0.0f) {
                 way.each(move, w, h);
                 continue;
@@ -171,12 +219,9 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
             const double middle = std::max(median(t1, thing, -200.0f, 200.0f), 1.0);
             way.each(Share{t1, follow, w, static_cast<float>(1 / middle)}, w, h);
             filter(soft, follow, follow);
-            way.each(Not{thing, outside, w}, w, h);
-            distance(outside, 2 * unit + 1, inside_way);
-            const bool colors = move.raise != 1.0f;
-            wider = wider || colors;
-            way.each(Inner{light, inside_way, colors ? before : nullptr, colors ? after : nullptr, inside, w, h, edge2}, w, h);
-            for (int k = 0; k < (colors ? kInnerColors : kInner); ++k) filter(around, inside + k * n, inside + k * n);
+            wider = wider || move.raise != 1.0f, any = true;
+            inner(before, after, layers[l].grow < 0.0f ? 0.0 : reach);
+            way.each(Old{before, light, inside, old, w, h}, w, h);
             way.each(Like{light, inside_way, inside, like, w, h, edge2}, w, h);
             way.each(Went{before, after, follow, like, light, inside, thing, rows, w, h, p.a, p.b, move.trust, move.raise}, 1, h);
             way.down(rows_here.data(), rows, static_cast<size_t>(h) * 2 * sizeof(float));
@@ -185,12 +230,7 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
             p.moved = static_cast<float>(went / pixels);
             way.each(move, w, h);
         }
-        if (wider) {
-            const float by = static_cast<float>(1.5 * unit), fade = static_cast<float>(unit);
-            way.each(Full{layer_mask, outside, w}, w, h);
-            distance(outside, by + fade, thing_way);
-            way.each(Widen{thing_way, there, covered, layer_mask, w, by, fade}, w, h);
-        }
+        if (any) widen(layers[l], wider, there);
         way.each(Lay{after, layer_mask, shift, there, planes, covered, gray, w, h}, w, h);
     }
 

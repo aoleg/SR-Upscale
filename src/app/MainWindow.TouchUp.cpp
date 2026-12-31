@@ -90,7 +90,24 @@ namespace winrt::SRUpscale::implementation
         if (!size.w) error = "the photo's size is not known";
         else ReadTouchTest(TestText(), size, touch, error);
         if (!error.empty()) OutputDebugStringA(("SRUpscale: the test's touch-up: " + error + "\n").c_str());
-        return StateOf(std::move(touch));
+        return StateNow(std::move(touch));
+    }
+
+    TouchStatePtr MainWindow::StateNow(TouchUp touch) const
+    {
+        auto const& s = Ctx().settings;
+        return StateOf(std::move(touch), {float(s.maskExpansion), float(s.maskFeathering)});
+    }
+
+    void MainWindow::RenewEdges()
+    {
+        if (EditsOff()) return;
+        std::vector<std::pair<uint64_t, TouchStatePtr>> others;
+        for (auto const& [id, touch] : m_touchUps)
+            if (touch && touch->wishes)
+                if (TouchStatePtr now = StateNow(touch->touch); !SameTouch(now, touch)) others.emplace_back(id, std::move(now));
+        for (auto& [id, touch] : others)
+            if (!SetTouch(id, touch)) m_touchUps.insert_or_assign(id, touch); // (with Advanced off its touch-up waits)
     }
 
     namespace

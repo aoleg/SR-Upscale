@@ -24,11 +24,11 @@ namespace srup_app
     }
 
     EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* rgb, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
-                            std::vector<PickedColor> const& picked, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said)
+                            std::vector<PickedColor> const& picked, MaskEdge const& edge, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said)
     {
         lighter = nullptr;
         std::vector<srup_match_layer> layers;
-        for (LaidInOrder::Layer const& l : laid.layers) layers.push_back({sizeof(srup_match_layer), l.gray ? 1 : 0, l.mask.data()});
+        for (LaidInOrder::Layer const& l : laid.layers) layers.push_back({sizeof(srup_match_layer), l.gray ? 1 : 0, l.mask.data(), edge.grow, edge.feather});
         std::vector<srup_match_piece> all;
         for (size_t i = 0; i < pieces.size(); ++i)
         {

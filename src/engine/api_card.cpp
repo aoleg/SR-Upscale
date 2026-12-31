@@ -171,8 +171,9 @@ srup_status srup_color_match(srup_card* c, const float* rgb, const float* before
         std::vector<MatchLayer> l;
         std::vector<MatchPiece> p;
         for (int32_t i = 0; i < layer_count; ++i) {
-            if (layers[i].size != sizeof(srup_match_layer) || !layers[i].mask) bad(wrong);
-            l.push_back({layers[i].mask, layers[i].gray != 0});
+            const bool sized = layers[i].size == sizeof(srup_match_layer);  // (one from before `grow` ends there)
+            if ((!sized && layers[i].size != offsetof(srup_match_layer, grow)) || !layers[i].mask || (sized && !(layers[i].grow <= 100.0f && layers[i].feather <= 100.0f))) bad(wrong);
+            l.push_back({layers[i].mask, layers[i].gray != 0, sized ? layers[i].grow : -1.0f, sized ? layers[i].feather : -1.0f});
         }
         for (int32_t i = 0; i < piece_count; ++i) {
             const srup_match_piece& q = pieces[i];  // (one from before `raise` ends there)

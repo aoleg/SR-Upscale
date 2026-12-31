@@ -337,6 +337,18 @@
   <data name="ModelScaleFallback" xml:space="preserve"><value>{0} is not available with this model; using 2x.</value></data>
   <data name="LoadOnDemandNote.Text" xml:space="preserve"><value>Loads the model with the first file instead of at startup. Until then, almost no graphics memory is used.</value></data>
   <data name="LoadOnDemandSwitch.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Load the model on demand</value></data>
+  <data name="MaskExpansionBox.Header" xml:space="preserve"><value>Mask expansion</value></data>
+  <data name="MaskExpansionBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Mask expansion</value></data>
+  <data name="MaskExpansionBox.PlaceholderText" xml:space="preserve"><value>Auto</value></data>
+  <data name="MaskExpansionBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How far painted colors reach past the edge of the object. 10 is 1 % of the longer side.</value></data>
+  <data name="MaskExpansionAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="MaskExpansionAuto.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Mask expansion: Auto</value></data>
+  <data name="MaskFeatheringBox.Header" xml:space="preserve"><value>Mask feathering</value></data>
+  <data name="MaskFeatheringBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Mask feathering</value></data>
+  <data name="MaskFeatheringBox.PlaceholderText" xml:space="preserve"><value>Auto</value></data>
+  <data name="MaskFeatheringBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>How softly painted colors end at the edge of the object. 10 is 1 % of the longer side.</value></data>
+  <data name="MaskFeatheringAuto.Content" xml:space="preserve"><value>Auto</value></data>
+  <data name="MaskFeatheringAuto.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Mask feathering: Auto</value></data>
   <data name="RecolorStrengthBox.Header" xml:space="preserve"><value>Recolor strength</value></data>
   <data name="RecolorStrengthBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Recolor strength</value></data>
   <data name="RecolorStrengthNote.Text" xml:space="preserve"><value>Color strength of photos recolored from their own colors, such as faded or tinted ones, and of all photos restored with Blurry prints. 0: black-and-white, 100: full strength. Does not affect other black-and-white photos.</value></data>

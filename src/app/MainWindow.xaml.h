@@ -581,6 +581,8 @@ namespace winrt::SRUpscale::implementation
         srup_app::Engine::Fields StrokeAnswer(uint64_t id, srup_app::TouchStatePtr const& touch); // when it is there
         std::wstring TouchPart(uint64_t id, srup_app::UpscaleOptions const& o) const { return TouchPart(TouchOf(id), o); } // of JobKey
         std::wstring TouchPart(srup_app::TouchStatePtr const& touch, srup_app::UpscaleOptions const& o) const;
+        srup_app::TouchStatePtr StateNow(srup_app::TouchUp touch) const; // with the edges of Settings > Advanced
+        void RenewEdges(); // of all photos, after these have changed; those of a run when it is over
         bool SetTouch(uint64_t id, srup_app::TouchStatePtr touch);
         void TouchChanged(uint64_t id);
         void TakeTouch(uint64_t id, ItemWork& w);

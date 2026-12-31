@@ -89,6 +89,9 @@ namespace winrt::SRUpscale::implementation
         LoadOnDemandSwitch().IsOn(s.loadOnDemand);
         RecolorStrengthBox().NumberFormatter(MakeValueFormatter(0));
         RecolorStrengthBox().Value(s.options.recolorStrength);
+        MaskExpansionBox().NumberFormatter(MakeValueFormatter(0));
+        MaskFeatheringBox().NumberFormatter(MakeValueFormatter(0));
+        ShowMaskEdge();
         ShowFidelitySwitch().IsOn(s.showFidelity);
         AskAgainButton().IsEnabled(!s.silenced.empty());
         CrashLogSwitch().IsOn(s.crashLog);
@@ -1134,6 +1137,35 @@ namespace winrt::SRUpscale::implementation
             self->ShowOverlap();
             self->m_loading = false;
         });
+    }
+
+    // An automatic one has an empty box that says so; a number typed there takes over, and an emptied box is automatic again.
+    void SettingsDialog::ShowMaskEdge()
+    {
+        bool const before = std::exchange(m_loading, true);
+        auto const show = [](NumberBox const& box, CheckBox const& automatic, int32_t value) {
+            automatic.IsChecked(value < 0);
+            box.Value(value < 0 ? std::numeric_limits<double>::quiet_NaN() : value);
+        };
+        show(MaskExpansionBox(), MaskExpansionAuto(), Ctx().settings.maskExpansion);
+        show(MaskFeatheringBox(), MaskFeatheringAuto(), Ctx().settings.maskFeathering);
+        m_loading = before;
+    }
+
+    void SettingsDialog::OnMaskEdgeAuto(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        auto const box = sender.as<CheckBox>();
+        int32_t& value = box == MaskExpansionAuto() ? Ctx().settings.maskExpansion : Ctx().settings.maskFeathering;
+        value = unbox_value_or<bool>(box.IsChecked(), true) ? -1 : 5;
+        ShowMaskEdge();
+    }
+
+    void SettingsDialog::OnMaskEdgeChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        int32_t& value = box == MaskExpansionBox() ? Ctx().settings.maskExpansion : Ctx().settings.maskFeathering;
+        value = std::isfinite(e.NewValue()) ? std::clamp(static_cast<int32_t>(std::lround(e.NewValue())), 0, 100) : -1;
+        ShowMaskEdge();
     }
 
     void SettingsDialog::OnRecolorStrengthChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)

@@ -126,7 +126,7 @@ namespace srup_app
         if (!touch) return out;
         TouchUp bare = touch->touch;
         std::erase_if(bare.actions, [](TouchActionPtr const& a) { return HasColor(a->tool); });
-        out.touch = StateOf(std::move(bare));
+        out.touch = StateOf(std::move(bare), touch->edge);
         out.strokes = nullptr;
         out.drawn = {}; // that has them
         return out;
@@ -207,7 +207,7 @@ namespace srup_app
         if (!edits.touch) return out;
         TouchUp touch = edits.touch->touch;
         touch.actions = NoColors(edits.touch);
-        out.touch = StateOf(std::move(touch));
+        out.touch = StateOf(std::move(touch), edits.touch->edge);
         return out;
     }
 
