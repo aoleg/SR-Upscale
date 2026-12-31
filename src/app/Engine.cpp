@@ -47,15 +47,22 @@ namespace srup_app
         std::vector<float> FloatPixels(EngineApi const& api, srup_image const* image)
         {
             uint8_t const* bytes = api.srup_image_rgb8(image);
-            std::vector<float> rgb(size_t(api.srup_image_width(image)) * api.srup_image_height(image) * 3);
-            for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = float(bytes[i]) / 255.0f;
+            int32_t const h = api.srup_image_height(image);
+            size_t const row = size_t(api.srup_image_width(image)) * 3;
+            std::vector<float> rgb(row * h);
+            ParallelFor(h, [&](int32_t a, int32_t b) {
+                for (size_t i = a * row, end = b * row; i < end; ++i) rgb[i] = float(bytes[i]) / 255.0f;
+            });
             return rgb;
         }
 
         // What a network looks at ends at black and at white; the steps before it go on past them.
         void Cut(std::vector<float>& rgb)
         {
-            for (float& v : rgb) v = std::clamp(v, 0.0f, 1.0f);
+            constexpr size_t kPart = size_t(1) << 14;
+            ParallelFor(int32_t((rgb.size() + kPart - 1) / kPart), [&](int32_t a, int32_t b) {
+                for (size_t i = a * kPart, end = std::min(b * kPart, rgb.size()); i < end; ++i) rgb[i] = std::clamp(rgb[i], 0.0f, 1.0f);
+            });
         }
 
         // What the colorizers are given: the tones as the adapter recovers them, whatever the sliders say, so that a slider
@@ -102,7 +109,9 @@ namespace srup_app
         HealInFull(api, tone, rgb, w, h);
         Cut(rgb);
         std::vector<uint8_t> bytes(rgb.size());
-        for (size_t i = 0; i < rgb.size(); ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
+        ParallelFor(h, [&](int32_t a, int32_t b) {
+            for (size_t i = size_t(a) * w * 3, end = size_t(b) * w * 3; i < end; ++i) bytes[i] = uint8_t(std::clamp(rgb[i] * 255.0f + 0.5f, 0.0f, 255.0f));
+        });
         return EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, bytes.data(), size_t(w) * 3, error);
     }
 

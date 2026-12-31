@@ -301,7 +301,7 @@ void srup_finish_colors_init(srup_finish_colors* c) {
     c->strength = 1.0f;
 }
 
-static FinishCard& finish_card(srup_card& c, SoftCard& card) {  // (with `finishing` held)
+extern "C++" static FinishCard& finish_card(srup_card& c, SoftCard& card) {  // (with `finishing` held)
     if (c.no_finish) throw ApiError(SRUP_E_DEVICE_OUT_OF_MEMORY, "the final adjustments: the card had no room");
     if (!c.finish) try {
             c.finish = std::make_unique<FinishCard>(card.device());
