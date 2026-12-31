@@ -73,7 +73,8 @@ srup_job_settings = _struct(
     ("own_tones", i32))  # version 13
 srup_blend_options = _struct(
     "srup_blend_options", ("size", u32), ("region", srup_rect), ("mode", i32), ("layer", i32), ("format", i32),
-    ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t))
+    ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t),
+    ("card", ptr))  # version 16
 srup_engine_options = _struct(
     "srup_engine_options", ("size", u32), ("transformer_path", wchar_p), ("vae_path", wchar_p), ("device", i32),
     ("int8", i32), ("progress", PROGRESS_FN), ("progress_user", ptr), ("devices", P(i32)), ("device_count", i32),
