@@ -74,6 +74,7 @@ namespace srup_app
     public:
         virtual ~PhotoLighter() = default;
         virtual srup_status Apply(float* rgb, int32_t w, int32_t h, int32_t x, int32_t y, int32_t fullWidth, int32_t fullHeight) const = 0;
+        virtual srup_lighter const* Made() const { return nullptr; } // the engine's, for the card (PaintOnCard)
     };
 
     struct AdapterFields

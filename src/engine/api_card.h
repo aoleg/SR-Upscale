@@ -15,6 +15,10 @@
 #include "picture_resize.h"
 #include "soft_mix.h"
 
+struct srup_lighter {
+    srup::Lighter by;
+};
+
 struct srup_card {
     std::unique_ptr<srup::SoftCard> card;  // none: the processor, which needs no locks
     std::mutex seeing;                     // blur and compare; the growth gate is waited for with it held

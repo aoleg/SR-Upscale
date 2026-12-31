@@ -64,6 +64,9 @@ namespace srup_app
         // As srup_finish_apply, the same way.
         bool Finish(srup_finish const& finish, float* rgb, int32_t w, int32_t h);
 
+        // As srup_photo_paint_make, the same way.
+        bool Paint(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out);
+
         void Release(); // takes the handle off the card; what runs on it ends first
         // The same, then `fn` (the release of the devices), with no Open in between. `used`: the devices it was on since the last time.
         void ReleaseAround(std::function<void(std::vector<int32_t> const& used)> const& fn);

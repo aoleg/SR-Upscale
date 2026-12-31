@@ -48,6 +48,7 @@ struct LightPart {
     int w, h, left, top, full_w, full_h;
 };
 void lighten(const Lighter& by, const LightPart& part, int first = 0);
+match::Lighten lighten_step(const Lighter& by, const LightPart& part);  // of one pixel of the part; it points into `by`
 
 // The same on a card: for one thread at a time.
 class MatchCard {

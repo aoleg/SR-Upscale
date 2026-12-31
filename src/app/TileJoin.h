@@ -21,6 +21,8 @@ namespace srup_app
 
     // ResampleBox8 (Buckets.h) on that card, or on the processor: the same bytes.
     std::vector<uint8_t> ResampleBox8Fast(uint8_t const* src, int32_t sw, int32_t sh, size_t stride, int32_t channels, CropBox box, int32_t dw, int32_t dh);
+    // A photo with its colors on it (srup_photo_paint_make), the same bytes as the processor makes. False: nothing was done.
+    bool PaintOnCard(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out);
 
     // For the command line: a card on `device` for as long as this is here; it goes before the engine does.
     class JoinHere

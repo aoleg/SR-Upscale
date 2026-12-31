@@ -8,11 +8,8 @@
 
 #include "adapter_fields.h"
 #include "api_card.h"
+#include "api_objects.h"
 #include "api_skin_map.h"
-
-struct srup_lighter {
-    srup::Lighter by;
-};
 
 using namespace srup;
 
@@ -303,6 +300,17 @@ void srup_finish_colors_init(srup_finish_colors* c) {
     c->strength = 1.0f;
 }
 
+static FinishCard& finish_card(srup_card& c, SoftCard& card) {  // (with `finishing` held)
+    if (c.no_finish) throw ApiError(SRUP_E_DEVICE_OUT_OF_MEMORY, "the final adjustments: the card had no room");
+    if (!c.finish) try {
+            c.finish = std::make_unique<FinishCard>(card.device());
+        } catch (const DeviceOutOfMemory&) {
+            c.no_finish = true;
+            throw;
+        }
+    return *c.finish;
+}
+
 void srup_finish_init(srup_finish* f) {
     if (!f) return;
     *f = {};
@@ -371,15 +379,45 @@ srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rg
         const Inside inside(*c);
         if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_finish_apply works on a card only");
         on_device(*c, c->finishing, [&](SoftCard& card) {
-            if (c->no_finish) throw ApiError(SRUP_E_DEVICE_OUT_OF_MEMORY, "srup_finish_apply: the card had no room");
-            if (!c->finish) try {
-                    c->finish = std::make_unique<FinishCard>(card.device());
-                } catch (const DeviceOutOfMemory&) {
-                    c->no_finish = true;
-                    throw;
-                }
-            c->finish->apply(f, rgb, width, height, static_cast<size_t>(a.most_pixels));
+            finish_card(*c, card).apply(f, rgb, width, height, static_cast<size_t>(a.most_pixels));
         });
+        return SRUP_OK;
+    });
+}
+
+void srup_photo_paint_init(srup_photo_paint* p) {
+    if (!p) return;
+    *p = {};
+    p->size = sizeof(*p);
+}
+
+srup_status srup_photo_paint_make(srup_card* c, const srup_photo_paint* paint, int32_t width, int32_t height, srup_image** out) {
+    return api_guard([&] {
+        constexpr const char* wrong = "srup_photo_paint_make: bad argument";
+        if (out) *out = nullptr;
+        if (!c || !out || !size_ok(paint) || width < 1 || height < 1 || width > kMostSide || height > kMostSide) bad(wrong);
+        srup_photo_paint defaults;
+        srup_photo_paint_init(&defaults);
+        const srup_photo_paint a = read_struct(paint, defaults);
+        if ((a.rgb8 != nullptr) + (a.rgb16 != nullptr) + (a.rgb != nullptr) != 1 || !a.fields || a.field_w < 1 || a.field_h < 1 || a.field_w > kMostSide || a.field_h > kMostSide) bad(wrong);
+        const srup_adapter_info i = painting_adapter(a.info, "srup_photo_paint_make");
+        PhotoPaint p;
+        p.bytes = a.rgb8, p.deep = a.rgb16, p.values = a.rgb, p.grey = a.gray != 0;
+        p.lighter = a.lighter ? &a.lighter->by : nullptr;
+        p.fields = a.fields, p.fields_w = a.field_w, p.fields_h = a.field_h, p.strength = i.numbers[3] > 0 ? 0.0f : 1.0f;
+        if (i.numbers[1] > 0) {
+            p.light = a.fields + static_cast<size_t>(kGuidedFields) * a.field_w * a.field_h, p.to = i.numbers[2];
+            p.curve = read_curve(a.curve, "srup_photo_paint_make");
+        }
+        const Inside inside(*c);
+        if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_photo_paint_make: the handle is on no card");
+        auto img = std::make_unique<srup_image>();
+        img->img.width = width, img->img.height = height;
+        img->img.rgb.resize(static_cast<size_t>(3) * width * height);
+        on_device(*c, c->finishing, [&](SoftCard& card) {
+            finish_card(*c, card).paint(p, width, height, img->img.rgb.data(), static_cast<size_t>(a.most_pixels));
+        });
+        *out = img.release();
         return SRUP_OK;
     });
 }

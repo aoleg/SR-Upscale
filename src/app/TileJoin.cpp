@@ -132,6 +132,13 @@ namespace srup_app
         return ResampleBox8(src, sw, sh, stride, channels, box, dw, dh);
     }
 
+    bool PaintOnCard(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out)
+    {
+        constexpr int64_t kSmall = 256 * 256;
+        std::shared_ptr<SoftCard> const card = int64_t(w) * h < kSmall ? nullptr : CardNow();
+        return card && card->Paint(paint, w, h, out);
+    }
+
     JoinHere::JoinHere(int32_t device)
     {
         auto card = std::make_shared<SoftCard>();

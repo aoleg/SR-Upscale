@@ -15,6 +15,8 @@ namespace srup_app
                 return m_card->Lighten(*m_made, rgb, w, h, x, y, fullWidth, fullHeight).status;
             }
 
+            srup_lighter const* Made() const override { return m_made.get(); }
+
         private:
             std::shared_ptr<SoftCard> m_card;
             std::unique_ptr<srup_lighter, decltype(&srup_lighter_destroy)> m_made;

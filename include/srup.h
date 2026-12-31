@@ -1630,6 +1630,24 @@ typedef struct srup_finish_colors {
     float grain_amount;
 } srup_finish_colors;
 SRUP_API void srup_finish_colors_init(srup_finish_colors* c); /* nothing; strength 1 */
+/* A photo with the colors of a pass on it, as 8 bits: srup_paint_apply on the photo as floats, and what comes before it. */
+typedef struct srup_photo_paint {
+    uint32_t size;
+    const uint8_t* rgb8;   /* the photo, interleaved RGB, packed: one of these three */
+    const uint16_t* rgb16;
+    const float* rgb;
+    int32_t gray;          /* != 0: first the mean of red, green and blue */
+    const srup_lighter* lighter; /* then srup_lighter_apply; NULL: without */
+    const srup_adapter_info* info; /* as srup_paint_apply */
+    const float* fields;
+    int32_t field_w, field_h;
+    const srup_restore_curve* curve;
+    uint64_t most_pixels;  /* 0, or for tests: in a strip */
+} srup_photo_paint;
+SRUP_API void srup_photo_paint_init(srup_photo_paint* p);
+/* On the card, every byte as the processor makes it with the calls above. Only with a handle on a card (SRUP_E_NO_DEVICE). (API version 16) */
+SRUP_API srup_status srup_photo_paint_make(srup_card* c, const srup_photo_paint* paint, int32_t width, int32_t height, srup_image** out);
+
 /* In this order; a zero leaves a step out. */
 typedef struct srup_finish {
     uint32_t size;

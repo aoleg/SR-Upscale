@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "match_math.h"
 #include "soft_math.h"
 
 namespace srup::finish {
@@ -98,8 +99,8 @@ struct Tones {
     Fields light;
     Lab lab;
     Curve curve, back;
-    SOFT_BOTH void operator()(int x, int y) const {
-        float* const p = a + (static_cast<size_t>(y) * w + x) * 3;
+    SOFT_BOTH void operator()(int x, int y) const { pixel(a + (static_cast<size_t>(y) * w + x) * 3, x, y); }
+    SOFT_BOTH void pixel(float* p, int x, int y) const {
         float f, fy, ca, cb;
         light(x, y, &f, 1);
         const Cut in(p);
@@ -111,6 +112,51 @@ struct Tones {
         if (in.neutral()) p[0] = p[1] = p[2] = curved(lab_back(fy));
         else from_lab(lab, fy, ca, cb, p);
         in.add_rest(p);
+    }
+};
+// A photo with its colors on it, as bytes (finish_paint.cpp): the photo as floats, in gray; the lightness of what was painted; the tones; the colors.
+struct PaintPhoto {
+    const uint8_t* bytes;  // one of these three
+    const uint16_t* deep;
+    const float* values;
+    int w;
+    bool grey, lighter, toned;
+    match::Lighten light;
+    Tones tones;
+    Fields ab;
+    float strength;
+    uint8_t *out, *unsure;  // unsure: 1 where the last bit of a power may decide between two bytes
+    SOFT_BOTH static void mean(float* p) { p[0] = p[1] = p[2] = (p[0] + p[1] + p[2]) / 3.0f; }
+    SOFT_BOTH void operator()(int x, int y) const {
+        const size_t i = static_cast<size_t>(y) * w + x;
+        float p[3];
+        for (int c = 0; c < 3; ++c) p[c] = bytes ? bytes[3 * i + c] / 255.0f : deep ? deep[3 * i + c] / 65535.0f : values[3 * i + c];
+        if (grey) mean(p);
+        if (lighter) {
+            match::Lighten l = light;
+            l.rgb = p, l.stride = 0, l.left += x, l.top += y;
+            l(0, 0);
+        }
+        mean(p);
+        if (toned) tones.pixel(p, x, y);
+        const Cut in(p);
+        const float Y = 0.212671f * linear(in.q[0]) + 0.715160f * linear(in.q[1]) + 0.072169f * linear(in.q[2]), fy = lab_there(Y);
+        int x0, x1, y0, y1;
+        float lx, ly, c[2];
+        ab.across(x, x0, x1, lx), ab.down(y, y0, y1, ly);
+        for (int k = 0; k < 2; ++k) {
+            const float *u = ab.v + k * ab.plane + static_cast<size_t>(y0) * ab.w, *d = ab.v + k * ab.plane + static_cast<size_t>(y1) * ab.w;
+            c[k] = (1 - ly) * ((1 - lx) * u[x0] + lx * u[x1]) + ly * ((1 - lx) * d[x0] + lx * d[x1]);
+        }
+        from_lab(tones.lab, fy, strength * c[0], strength * c[1], p);
+        const float past = in.mean_rest();
+        bool near = false;
+        for (int k = 0; k < 3; ++k) {
+            const float t = soft::within((p[k] + past) * 255.0f + 0.5f, 0.0f, 255.0f);
+            near |= fabsf(t - floorf(t + 0.5f)) < 0.004f;  // (the two ways are less than 0.001 apart)
+            out[3 * i + k] = static_cast<uint8_t>(t);
+        }
+        unsure[i] = near;
     }
 };
 struct Restored {

@@ -4,8 +4,11 @@
 #include <cuda_runtime.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 #include "adapter_fields.h"
+#include "color_match.h"
 #include "device.h"
 #include "skin_tones.h"
 
@@ -49,6 +52,21 @@ struct Finish {
     float amount = 0;
 };
 
+// A photo with the colors of a pass on it (srup_paint_apply), as bytes: what an upscale is made of.
+struct PhotoPaint {
+    const uint8_t* bytes = nullptr;  // the photo, interleaved RGB: one of these three
+    const uint16_t* deep = nullptr;
+    const float* values = nullptr;
+    bool grey = false;                 // the mean of the three first
+    const Lighter* lighter = nullptr;  // then this
+    const float* fields = nullptr;     // a*, b*
+    int fields_w = 0, fields_h = 0;
+    float strength = 1;            // of the colors
+    const float* light = nullptr;  // paint_tones before them, from 0 to `to`
+    RestoreCurve curve;
+    float to = 0;
+};
+
 // Its working memory stays: the screen asks for small pieces many times a second. One call at a time, on the thread's current device.
 class FinishCard {
 public:
@@ -58,6 +76,8 @@ public:
     FinishCard& operator=(const FinishCard&) = delete;
     // In strips of rows. When it throws, rgb is as it was (unless the card is lost during the very last copy). most_pixels: in a strip, with the rows around it; 0: as many as there is room for.
     void apply(const Finish& f, float* rgb, int w, int h, size_t most_pixels);
+    // The bytes that the processor makes, every one of them: where the rounding of a power could decide, it makes them. When it throws, some rows are done.
+    void paint(const PhotoPaint& p, int w, int h, uint8_t* out, size_t most_pixels);
 
 private:
     void strip(const Finish& f, const float* in, const float* original, int w, int h);  // the picture is in plane(0) then
@@ -65,10 +85,12 @@ private:
     void color(const FinishColors& c, int first, int w, int n);
     void grain(const FinishColors& c, int first, int w, int n);
     float* plane(int i) const { return room_.as<float>() + kTables + i * plane_; }
+    void* plane_at(size_t floats) const { return room_.as<float>() + kTables + floats; }
     static constexpr size_t kTables = 4096;
     int device_;
     cudaStream_t stream_ = nullptr;
     DeviceBuffer room_;
+    std::vector<uint8_t> unsure_;  // paint
     size_t plane_ = 0;  // floats
     size_t beside_ = 0; // bytes from plane(1) on
 };

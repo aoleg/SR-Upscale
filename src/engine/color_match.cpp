@@ -215,6 +215,8 @@ Lighten step_of(const Lighter& by, const LightPart& part) {
 
 }  // namespace
 
+match::Lighten lighten_step(const Lighter& by, const LightPart& part) { return step_of(by, part); }
+
 MatchMade color_match(const MatchPlanes& in, const std::vector<MatchLayer>& layers, std::vector<MatchPiece>& pieces) {
     OnProcessor way;
     return match_with(way, in, layers, pieces);
