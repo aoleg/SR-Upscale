@@ -3,9 +3,11 @@
 
 #include <cuda_runtime.h>
 
+#include "finish_colors.h"
 #include "finish_math.h"
 
-#define FINISH_STEPS(X) X(Filter) X(Grey) X(Without) X(With) X(Shift) X(Mix) X(Detail) X(Layer) X(Lay) X(Bilateral)
+#define FINISH_STEPS(X) X(Filter) X(Grey) X(Without) X(With) X(Shift) X(Mix) X(Detail) X(Layer) X(Lay) X(Bilateral) \
+    X(Tones) X(Restored) X(Contrast) X(Skin) X(GrainDown) X(GrainAcross)
 
 namespace srup::finish {
 

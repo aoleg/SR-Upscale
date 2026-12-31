@@ -388,6 +388,8 @@ namespace srup_app
 
     static std::atomic<FinishCall> g_finish{nullptr};
     void FinishWith(FinishCall call) { g_finish = call; }
+    FinishCall FinishNow() { return g_finish; }
+    bool ColorsOnCard(ColorStep const& color) { return !color.tone.Active() && !color.lighter && (!color.Colors() || color.contrasted || color.restore); }
 
     // Color fix and Fidelity.
     static void BeforeColors(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, bool haveBicubic, ImagePlace const& place);
@@ -402,18 +404,23 @@ namespace srup_app
         bool const haveBicubic = bicubic.w == image.w && bicubic.h == image.h && !bicubic.px.empty();
         // On the graphics card where the pixels around one are looked at, and then all that lies next to it; the rest alone is as quick here.
         bool const blurs = post.colorFix == ColorFix::Wavelet && haveBicubic, onCard = !blurs || post.waveletLevels <= kFineLevels;
-        bool const sharpens = post.sharpen > 0;
-        FinishCall const faster = g_finish;
-        bool const together = sharpens && !post.color.Active() && onCard && (haveBicubic || !post.NeedsBicubic());
-        if (faster && together && faster(post, kFinishBefore | kFinishSharpen, image, bicubic, beforeColor)) return;
-        if (!(faster && blurs && onCard && faster(post, kFinishBefore, image, bicubic, nullptr))) BeforeColors(post, image, bicubic, haveBicubic, place);
+        bool const colors = post.color.Active(), sharpens = post.sharpen > 0, colorsToo = ColorsOnCard(post.color);
+        FinishCall faster = g_finish;
+        // All of it at once: the picture goes there and back once.
+        if (faster && onCard && colorsToo && (blurs || sharpens || colors) && (haveBicubic || !post.NeedsBicubic()))
+        {
+            if (faster(post, kFinishBefore | kFinishColors | kFinishSharpen, image, bicubic, beforeColor, place)) return;
+            faster = nullptr; // it would not do a part of it either
+        }
+        if (!(faster && blurs && onCard && faster(post, kFinishBefore, image, bicubic, nullptr, place))) BeforeColors(post, image, bicubic, haveBicubic, place);
 
         if (beforeColor) *beforeColor = image;
+        if (faster && colorsToo && (colors || sharpens) && faster(post, kFinishColors | kFinishSharpen, image, bicubic, nullptr, place)) return;
 
         // Pixel by pixel (its reach is 0, so OperationsMargin is unchanged); the engine uses several threads.
         if (post.color.Active()) ApplyColorStep(post.color, image.px.data(), image.w, image.h, place);
 
-        if (sharpens && !(faster && faster(post, kFinishSharpen, image, bicubic, nullptr))) Sharpen(image, post.sharpenMethod, float(post.sharpen));
+        if (sharpens && !(faster && faster(post, kFinishSharpen, image, bicubic, nullptr, place))) Sharpen(image, post.sharpenMethod, float(post.sharpen));
         ApplyGrain(post.color, image.px.data(), image.w, image.h, place);
     }
 

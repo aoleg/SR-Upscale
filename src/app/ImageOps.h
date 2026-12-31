@@ -220,10 +220,13 @@ namespace srup_app
     void ApplyOperations(PostOptions const& post, FloatImage& image, FloatImage const& bicubic, FloatImage* beforeColor = nullptr,
                          ImagePlace const& place = {});
 
-    // Color fix, Fidelity and Sharpen by something faster (TileJoin.cpp: the graphics card), with the same bits; `parts`: which of them. False: nothing was done, and
-    // the processor does it. `before`, when given, gets the image before Sharpen.
-    enum FinishParts { kFinishBefore = 1, kFinishSharpen = 2 };
-    using FinishCall = bool (*)(PostOptions const& post, int parts, FloatImage& image, FloatImage const& bicubic, FloatImage* before);
+    // The operations by something faster (TileJoin.cpp: the graphics card): Color fix, Fidelity and Sharpen with the same bits, the colors and the grain to within
+    // rounding. `parts`: which of them; kFinishColors only where ColorsOnCard says so. False: nothing was done, and the processor does it. `before`, when given,
+    // gets the image before the colors.
+    enum FinishParts { kFinishBefore = 1, kFinishColors = 2, kFinishSharpen = 4 };
+    using FinishCall = bool (*)(PostOptions const& post, int parts, FloatImage& image, FloatImage const& bicubic, FloatImage* before, ImagePlace const& place);
+    FinishCall FinishNow();
+    bool ColorsOnCard(ColorStep const& color); // not those of the older color models, nor what is only for the source
     void FinishWith(FinishCall call); // nullptr: nothing is faster. Any thread
 
     // Where `covered` is 0, takes the nearest covered pixel of the row, else of the column: keeps the filters from

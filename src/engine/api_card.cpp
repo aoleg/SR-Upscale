@@ -6,7 +6,9 @@
 #include <mutex>
 #include <vector>
 
+#include "adapter_fields.h"
 #include "api_card.h"
+#include "api_skin_map.h"
 
 struct srup_lighter {
     srup::Lighter by;
@@ -294,6 +296,13 @@ srup_status srup_resize8(srup_card* c, const uint8_t* pixels, int32_t width, int
     });
 }
 
+void srup_finish_colors_init(srup_finish_colors* c) {
+    if (!c) return;
+    *c = {};
+    c->size = sizeof(*c);
+    c->strength = 1.0f;
+}
+
 void srup_finish_init(srup_finish* f) {
     if (!f) return;
     *f = {};
@@ -315,6 +324,50 @@ srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rg
         f.original = a.original, f.wavelet = a.wavelet, f.lightness = a.lightness != 0, f.shifted = a.shifted != 0, f.fidelity = a.fidelity, f.before = a.before;
         std::copy_n(a.scale, 3, f.scale), std::copy_n(a.shift, 3, f.shift);
         f.sharpen = a.amount > 0 ? static_cast<FinishSharpen>(a.sharpen) : FinishSharpen::None, f.amount = a.amount;
+        FinishColors colors;
+        if (a.colors) {
+            if (!size_ok(a.colors)) bad(wrong);
+            srup_finish_colors none;
+            srup_finish_colors_init(&none);
+            const srup_finish_colors k = read_struct(a.colors, none);
+            colors.place = {k.x, k.y, width, height, k.full_width ? k.full_width : width, k.full_height ? k.full_height : height};
+            const FieldRect& p = colors.place;
+            if (p.x < 0 || p.y < 0 || p.full_w > kMostSide || p.full_h > kMostSide || width > p.full_w - p.x || height > p.full_h - p.y) bad("srup_finish_apply: the piece is outside the picture");
+            const auto plane = [&](const void* v, int32_t w, int32_t h) {
+                if (v && (w < 1 || h < 1 || w > kMostSide || h > kMostSide)) bad(wrong);
+                return v != nullptr;
+            };
+            if (plane(k.light, k.light_width, k.light_height)) {
+                if (!number(k.light_from, 1) || !number(k.light_to, 1)) bad(wrong);
+                colors.light = k.light, colors.light_w = k.light_width, colors.light_h = k.light_height, colors.from = k.light_from, colors.to = k.light_to;
+                colors.light_curve = read_curve(k.light_curve, "srup_finish_apply");
+            }
+            if (plane(k.fields, k.fields_width, k.fields_height)) {
+                if (!number(k.weight, 1) || !number(k.keep_tint, 1)) bad(wrong);
+                colors.fields = k.fields, colors.fields_w = k.fields_width, colors.fields_h = k.fields_height, colors.weight = k.weight, colors.keep_tint = k.keep_tint;
+                colors.fields_curve = read_curve(k.fields_curve, "srup_finish_apply");
+            }
+            if (k.contrasted) {
+                if (!number(k.contrast, 1) || !number(k.strength, 2)) bad(wrong);
+                colors.contrast = true, colors.curved = k.curve && k.contrast > 0, colors.strength = k.strength, colors.kept = k.kept;
+                if (colors.curved) colors.curve = read_curve(k.curve, "srup_finish_apply").share(k.contrast);
+            }
+            if (k.skin) {
+                srup_skin_correction d;
+                srup_skin_correction_init(&d);
+                if (!size_ok(k.correction)) bad(wrong);
+                const srup_skin_correction s = read_struct(k.correction, d);
+                if (s.level < SRUP_SKIN_OFF || s.level > SRUP_SKIN_HIGH || !number(s.factor, 1)) bad(wrong);
+                colors.skin = &k.skin->map, colors.skin_kept = k.skin_kept;
+                colors.correction.level = static_cast<SkinLevel>(s.level), colors.correction.state = static_cast<SkinState>(s.state);
+                colors.correction.factor = s.factor, colors.correction.hue = s.hue;
+            }
+            if (plane(k.grain, k.grain_width, k.grain_height)) {
+                if (!number(k.grain_amount, 2)) bad(wrong);
+                colors.grain = k.grain, colors.grain_w = k.grain_width, colors.grain_h = k.grain_height, colors.amount = k.grain_amount;
+            }
+            f.colors = &colors;
+        }
         const Inside inside(*c);
         if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_finish_apply works on a card only");
         on_device(*c, c->finishing, [&](SoftCard& card) {

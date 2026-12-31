@@ -115,5 +115,6 @@ extern "C"
         return Api().srup_resize8(c, pixels, width, height, stride, channels, across, down, out, most_bytes);
     }
     void srup_finish_init(srup_finish* f) { Api().srup_finish_init(f); }
+    void srup_finish_colors_init(srup_finish_colors* c) { Api().srup_finish_colors_init(c); }
     srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rgb, int32_t width, int32_t height) { return Api().srup_finish_apply(c, finish, rgb, width, height); }
 }

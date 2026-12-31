@@ -1605,6 +1605,31 @@ enum {
     SRUP_SHARPEN_HIGH_PASS = 4,
     SRUP_SHARPEN_WAVELET = 5
 };
+/* The colors: what srup_paint_tones, srup_restore_apply, srup_contrast_apply_kept, srup_skin_apply and, after the sharpening, srup_grain_apply do, in this order. A
+   null pointer leaves one out. */
+typedef struct srup_finish_colors {
+    uint32_t size;
+    int32_t x, y, full_width, full_height; /* where the piece lies; 0 and 0: it is the whole picture */
+    const float* light;                    /* srup_paint_tones: the third plane of the fields */
+    int32_t light_width, light_height;
+    const srup_restore_curve* light_curve;
+    float light_from, light_to;            /* 0, or the adapter's numbers[2] with `painted`; and the contrast */
+    const float* fields;                   /* srup_restore_apply */
+    int32_t fields_width, fields_height;
+    const srup_restore_curve* fields_curve;
+    float weight, keep_tint;
+    int32_t contrasted;                    /* != 0: srup_contrast_apply_kept */
+    const srup_restore_curve* curve;
+    float contrast, strength;
+    const float* kept;
+    const srup_skin_map* skin;             /* srup_skin_apply */
+    const srup_skin_correction* correction;
+    const float* skin_kept;                /* NULL, or for each pixel of the piece 0..1: so much of it stays as it is without that step */
+    const int8_t* grain;                   /* srup_grain_apply */
+    int32_t grain_width, grain_height;
+    float grain_amount;
+} srup_finish_colors;
+SRUP_API void srup_finish_colors_init(srup_finish_colors* c); /* nothing; strength 1 */
 /* In this order; a zero leaves a step out. */
 typedef struct srup_finish {
     uint32_t size;
@@ -1615,13 +1640,14 @@ typedef struct srup_finish {
     float scale[3], shift[3];
     float fidelity;         /* 0..1: so much of the original is mixed in */
     float* before;          /* NULL, or gets the picture as it is now */
+    const srup_finish_colors* colors;
     int32_t sharpen;        /* SRUP_SHARPEN_* */
     float amount;           /* 0..100 */
     uint64_t most_pixels;   /* worked on at once; 0: as the memory has it (128 MB, which the handle keeps from the first call on) */
 } srup_finish;
 SRUP_API void srup_finish_init(srup_finish* f);
 /* On interleaved float RGB, rows without a gap, in place. The same bits as the application's own steps on the processor, which a caller has anyway: only with a
-   handle on a card (SRUP_E_NO_DEVICE). When it fails, the picture is as it was. */
+   handle on a card (SRUP_E_NO_DEVICE). The colors, which use powers and roots, agree to within rounding. When it fails, the picture is as it was. */
 SRUP_API srup_status srup_finish_apply(srup_card* c, const srup_finish* finish, float* rgb, int32_t width, int32_t height);
 
 /* ---- parameter record and PNG ---------------------------------------------------------------------------------- */

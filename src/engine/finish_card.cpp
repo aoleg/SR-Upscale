@@ -4,7 +4,9 @@
 #include <cmath>
 #include <vector>
 
+#include "cielab.h"
 #include "common.h"
+#include "film_grain.h"
 #include "finish_kernels.h"
 #include "with_room.h"
 
@@ -114,9 +116,127 @@ void FinishCard::strip(const Finish& f, const float* in, const float* original, 
     }
 }
 
+namespace {
+
+Lab lab_numbers() {
+    Lab l;
+    std::copy_n(kLab.minv, 9, l.minv);
+    return l;
+}
+finish::Curve curve_of(const RestoreCurve& c) {
+    finish::Curve r{c.points, {}, {}};
+    std::copy_n(c.x, kMaxCurve, r.x), std::copy_n(c.y, kMaxCurve, r.y);
+    return r;
+}
+
+// Sends what a step needs, one after the other; the next step begins anew.
+class Beside {
+public:
+    Beside(void* at, size_t bytes, cudaStream_t s) : at_(static_cast<char*>(at)), left_(bytes), s_(s) {}
+    template <typename T>
+    T* room(size_t n) {
+        const size_t bytes = (n * sizeof(T) + 255) / 256 * 256;
+        if (bytes > left_) throw DeviceOutOfMemory("the final adjustments: a color step needs more", bytes, left_);
+        T* const p = reinterpret_cast<T*>(at_);
+        at_ += bytes, left_ -= bytes;
+        return p;
+    }
+    // w x h values of a plane with rows of `row`
+    template <typename T>
+    void send(T* to, const T* from, size_t row, size_t w, size_t h) {
+        SRUP_CUDA(cudaMemcpy2DAsync(to, w * sizeof(T), from, row * sizeof(T), w * sizeof(T), h, cudaMemcpyHostToDevice, s_));
+    }
+    template <typename T>
+    const T* sent(const std::vector<T>& v) {
+        T* const p = room<T>(v.size());
+        send(p, v.data(), v.size(), v.size(), 1);
+        return p;
+    }
+    // The part of `planes` planes that w x h pixels from `x`, `y` of the whole picture on look at.
+    Fields fields(const float* v, int fw, int fh, int planes, const FieldRect& r, int w, int h) {
+        Side across{fw, r.full_w, r.x, 0}, down{fh, r.full_h, r.y, 0};
+        int x0, x1, y0, y1, none;
+        float f;
+        across(0, x0, none, f), across(w - 1, none, x1, f), down(0, y0, none, f), down(h - 1, none, y1, f);
+        across.from = x0, down.from = y0;
+        const size_t pw = static_cast<size_t>(x1 - x0) + 1, ph = static_cast<size_t>(y1 - y0) + 1;
+        float* const to = room<float>(pw * ph * planes);
+        for (int c = 0; c < planes; ++c) send(to + c * pw * ph, v + (static_cast<size_t>(c) * fh + y0) * fw + x0, fw, pw, ph);
+        return {to, static_cast<int>(pw), pw * ph, across, down};
+    }
+
+private:
+    char* at_;
+    size_t left_;
+    cudaStream_t s_;
+};
+
+}  // namespace
+
+void FinishCard::color(const FinishColors& c, int first, int w, int n) {
+    float* const a = plane(0);
+    const Lab lab = lab_numbers();
+    FieldRect r = c.place;
+    r.y += first;
+    const auto beside = [&] { return Beside(plane(1), beside_, stream_); };
+    const auto kept = [&](Beside& b, const float* k) -> const float* {
+        if (!k) return nullptr;
+        float* const to = b.room<float>(static_cast<size_t>(w) * n);
+        b.send(to, k + static_cast<size_t>(first) * w, w, w, n);
+        return to;
+    };
+    if (c.light && c.from != c.to) {
+        Beside b = beside();
+        RestoreCurve back = c.light_curve.share(c.from);
+        std::swap(back.x, back.y);
+        run(Tones{a, w, c.from, c.to, b.fields(c.light, c.light_w, c.light_h, 1, r, w, n), lab, curve_of(c.light_curve), curve_of(back)}, w, n, stream_);
+    }
+    if (c.fields && c.weight != 0.0f) {
+        Beside b = beside();
+        run(Restored{a, w, c.weight, c.weight * (1.0f - c.keep_tint), b.fields(c.fields, c.fields_w, c.fields_h, kRestoreFields, r, w, n), lab, curve_of(c.fields_curve)}, w, n, stream_);
+    }
+    if (c.contrast && (c.curved || c.strength != 1.0f)) {
+        Beside b = beside();
+        run(Contrast{a, kept(b, c.kept), w, c.curved, c.strength, lab, curve_of(c.curve)}, w, n, stream_);
+    }
+    if (c.skin && c.correction.state == SkinState::Corrected && c.correction.level != SkinLevel::Off) {
+        const SkinMap& m = *c.skin;
+        Beside b = beside();
+        int x0, x1, y0, y1, none;
+        float f;
+        Skin::between(r.x, r.full_w, m.w, x0, none, f), Skin::between(r.x + w - 1, r.full_w, m.w, none, x1, f);
+        Skin::between(r.y, r.full_h, m.h, y0, none, f), Skin::between(r.y + n - 1, r.full_h, m.h, none, y1, f);
+        const size_t mw = static_cast<size_t>(x1 - x0) + 1, mh = static_cast<size_t>(y1 - y0) + 1;
+        uint8_t* const reach = b.room<uint8_t>(mw * mh);
+        b.send(reach, m.reach.data() + static_cast<size_t>(y0) * m.w + x0, m.w, mw, mh);
+        const bool automatic = c.correction.level == SkinLevel::Auto;
+        constexpr float kShare[3] = {0.70f, 0.45f, 0.20f};
+        run(Skin{a, reach, kept(b, c.skin_kept), w, m.w, m.h, x0, y0, static_cast<int>(mw), r.full_w, r.full_h, r.x, r.y, automatic, c.correction.factor,
+                 automatic ? 1.0f : kShare[static_cast<int>(c.correction.level) - static_cast<int>(SkinLevel::Low)], c.correction.hue, lab},
+            w, n, stream_);
+    }
+}
+
+void FinishCard::grain(const FinishColors& c, int first, int w, int n) {
+    if (!c.grain || c.amount == 0.0f) return;
+    Beside b(plane(1), beside_, stream_);
+    GrainLines x = grain_lines(c.grain_w, c.place.full_w, c.place.x, w), y = grain_lines(c.grain_h, c.place.full_h, c.place.y + first, n);
+    const int x0 = x.first.front(), y0 = y.first.front(), gw = x.first.back() + x.count.back() - x0, gh = y.first.back() + y.count.back() - y0;
+    for (int& i : x.first) i -= x0;
+    for (int& i : y.first) i -= y0;
+    int8_t* const part = b.room<int8_t>(static_cast<size_t>(gw) * gh);
+    b.send(part, c.grain + static_cast<size_t>(y0) * c.grain_w + x0, c.grain_w, gw, gh);
+    float* const line = b.room<float>(static_cast<size_t>(gw) * n);
+    const auto taps = [&](const GrainLines& l) { return GrainTaps{b.sent(l.first), b.sent(l.count), b.sent(l.share), l.wide}; };
+    const GrainTaps across = taps(x), down = taps(y);
+    run(GrainDown{part, line, gw, down}, gw, n, stream_);
+    run(GrainAcross{plane(0), line, w, gw, c.amount / kGrainStep, across, lab_numbers()}, w, n, stream_);
+}
+
 void FinishCard::apply(const Finish& f, float* rgb, int w, int h, size_t most_pixels) {
     const int reach = reach_of(f);
     plane_ = (room_.bytes() / sizeof(float) - kTables) / planes_of(f) / 64 * 64;
+    beside_ = (planes_of(f) - 1) * plane_ * sizeof(float);
     size_t pixels = plane_ / 3;
     if (most_pixels) pixels = std::min(pixels, most_pixels);
     const long long fits = static_cast<long long>(pixels / w);
@@ -139,6 +259,7 @@ void FinishCard::apply(const Finish& f, float* rgb, int w, int h, size_t most_pi
                 SRUP_CUDA(cudaMemcpyAsync(to + y * row, a + (y - first) * row, (end - y) * row * sizeof(float), cudaMemcpyDeviceToHost, stream_));
             };
             if (f.before) down(f.before);
+            if (f.colors) color(*f.colors, first, w, n);
             const auto blur = [&](const float* from, float* to, const float* k, int taps, int apart) {
                 Filter s{from, t, w, n, taps, apart, false, {}};
                 std::copy_n(k, taps + 1, s.k);
@@ -186,6 +307,7 @@ void FinishCard::apply(const Finish& f, float* rgb, int w, int h, size_t most_pi
                     break;
                 }
             }
+            if (f.colors) grain(*f.colors, first, w, n);
             SRUP_CUDA(cudaStreamSynchronize(stream_));  // what fails so far leaves the picture alone
             down(rgb);
             SRUP_CUDA(cudaStreamSynchronize(stream_));

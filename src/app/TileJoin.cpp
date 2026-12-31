@@ -6,6 +6,7 @@
 
 #include "ImageOps.h"
 #include "SoftCard.h"
+#include "TouchUp.h"
 
 namespace srup_app
 {
@@ -19,7 +20,7 @@ namespace srup_app
             return g_card;
         }
 
-        bool FinishOnCard(PostOptions const& post, int parts, FloatImage& image, FloatImage const& bicubic, FloatImage* before)
+        bool FinishOnCard(PostOptions const& post, int parts, FloatImage& image, FloatImage const& bicubic, FloatImage* before, ImagePlace const& place)
         {
             constexpr int64_t kSmall = 256 * 256;
             if (int64_t(image.w) * image.h < kSmall) return false;
@@ -49,6 +50,52 @@ namespace srup_app
                 constexpr int32_t kinds[] = {SRUP_SHARPEN_BILATERAL, SRUP_SHARPEN_UNSHARP, SRUP_SHARPEN_DECONVOLUTION, SRUP_SHARPEN_HIGH_PASS, SRUP_SHARPEN_WAVELET}; // SharpenMethod's order
                 f.sharpen = kinds[int(post.sharpenMethod)];
                 f.amount = float(post.sharpen);
+            }
+            srup_finish_colors c{};
+            srup_finish_colors_init(&c);
+            std::vector<float> kept, skinKept;
+            ColorStep const& color = post.color;
+            if ((parts & kFinishColors) && color.Active())
+            {
+                size_t const n = size_t(image.w) * image.h;
+                c.x = place.x, c.y = place.y, c.full_width = place.fullWidth, c.full_height = place.fullHeight;
+                if (color.Tones())
+                {
+                    AdapterFields const& t = *color.tones;
+                    c.light = t.planes.data() + 2 * size_t(t.width) * t.height, c.light_width = t.width, c.light_height = t.height, c.light_curve = &t.curve;
+                    c.light_from = color.drawn ? t.info.numbers[2] : 0.0f, c.light_to = float(std::clamp(color.contrast, 0.0, 1.0));
+                }
+                if (color.Colors() && color.contrasted)
+                {
+                    c.contrasted = 1, c.curve = color.curve ? &color.curve->curve : nullptr;
+                    c.contrast = float(std::clamp(color.contrast, 0.0, 1.0)), c.strength = float(std::clamp(color.strength, 0.0, 1.0));
+                    if (color.hints && color.strength != 1)
+                    {
+                        kept.resize(n);
+                        if (color.hints->Kept(place, image.w, image.h, kept.data())) c.kept = kept.data();
+                    }
+                }
+                else if (color.Colors())
+                {
+                    AdapterFields const& r = *color.restored;
+                    c.fields = r.planes.data(), c.fields_width = r.width, c.fields_height = r.height, c.fields_curve = &r.curve;
+                    c.weight = float(std::clamp(color.weight, 0.0, 1.0)), c.keep_tint = float(std::clamp(color.keepTint, 0.0, 1.0));
+                }
+                if (color.skin.Active())
+                {
+                    c.skin = color.skin.map.get(), c.correction = &color.skin.correction;
+                    if (color.hints)
+                    {
+                        skinKept.resize(n);
+                        if (color.hints->Weights(place, image.w, image.h, skinKept.data())) c.skin_kept = skinKept.data();
+                    }
+                }
+                if (color.Grain())
+                {
+                    c.grain = color.grain->grain.data(), c.grain_width = color.grain->grainWidth, c.grain_height = color.grain->grainHeight;
+                    c.grain_amount = float(std::clamp(color.grainAmount, 0.0, 1.0));
+                }
+                f.colors = &c;
             }
             return card->Finish(f, image.px.data(), image.w, image.h);
         }
