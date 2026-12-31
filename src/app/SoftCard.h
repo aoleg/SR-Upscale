@@ -64,6 +64,8 @@ namespace srup_app
         // As srup_finish_apply, the same way.
         bool Finish(srup_finish const& finish, float* rgb, int32_t w, int32_t h);
 
+        // As srup_mask_do, the same way.
+        bool Mask(srup_mask_step& step);
         // As srup_photo_paint_make, the same way.
         bool Paint(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out);
 

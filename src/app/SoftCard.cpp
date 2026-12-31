@@ -183,6 +183,12 @@ namespace srup_app
         return use.Card() && !failsForTests && Measured(srup_finish_apply(use.Card(), &finish, rgb, w, h)).Ok();
     }
 
+    bool SoftCard::Mask(srup_mask_step& step)
+    {
+        Use const use(*this);
+        return use.Card() && !failsForTests && Measured(srup_mask_do(use.Card(), &step)).Ok();
+    }
+
     bool SoftCard::Paint(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out)
     {
         Use const use(*this);

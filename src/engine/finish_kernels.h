@@ -5,9 +5,11 @@
 
 #include "finish_colors.h"
 #include "finish_math.h"
+#include "mask_math.h"
 
 #define FINISH_STEPS(X) X(Filter) X(Grey) X(Without) X(With) X(Shift) X(Mix) X(Detail) X(Layer) X(Lay) X(Bilateral) \
-    X(Tones) X(Restored) X(Contrast) X(Skin) X(GrainDown) X(GrainAcross) X(PaintPhoto)
+    X(Tones) X(Restored) X(Contrast) X(Skin) X(GrainDown) X(GrainAcross) X(PaintPhoto) \
+    X(Votes) X(Around) X(Beyond) X(Fade) X(SmoothTo) X(Moved) X(Counts) X(SquareTo) X(Products) X(BoxTo) X(Solve) X(Outline)
 
 namespace srup::finish {
 

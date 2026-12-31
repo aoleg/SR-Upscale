@@ -6,6 +6,7 @@
 
 #include "ImageOps.h"
 #include "SoftCard.h"
+#include "TouchMerge.h"
 #include "TouchUp.h"
 
 namespace srup_app
@@ -130,6 +131,20 @@ namespace srup_app
             if (card->Resize(src, sw, sh, int64_t(stride), channels, side(across), side(down), out.data())) return out;
         }
         return ResampleBox8(src, sw, sh, stride, channels, box, dw, dh);
+    }
+
+    MaskSteps* MasksOnCard()
+    {
+        class OnCard final : public MaskSteps
+        {
+            bool Do(srup_mask_step& step) override
+            {
+                std::shared_ptr<SoftCard> const card = CardNow();
+                return card && card->Mask(step);
+            }
+        };
+        static OnCard one;
+        return &one;
     }
 
     bool PaintOnCard(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out)

@@ -183,6 +183,7 @@
     X(srup_between_blur)                                                                                         \
     X(srup_resize8)                                                                                              \
     X(srup_finish_init)                                                                                          \
+    X(srup_mask_do)                                                                                              \
     X(srup_photo_paint_init)                                                                                     \
     X(srup_photo_paint_make)                                                                                     \
     X(srup_finish_colors_init)                                                                                   \

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include <srup.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -78,6 +79,7 @@ public:
     void apply(const Finish& f, float* rgb, int w, int h, size_t most_pixels);
     // The bytes that the processor makes, every one of them: where the rounding of a power could decide, it makes them. When it throws, some rows are done.
     void paint(const PhotoPaint& p, int w, int h, uint8_t* out, size_t most_pixels);
+    void mask(srup_mask_step& step);  // srup_mask_do; std::invalid_argument
 
 private:
     void strip(const Finish& f, const float* in, const float* original, int w, int h);  // the picture is in plane(0) then
@@ -91,6 +93,9 @@ private:
     cudaStream_t stream_ = nullptr;
     DeviceBuffer room_;
     std::vector<uint8_t> unsure_;  // paint
+    DeviceBuffer moved_;           // of the last SRUP_MASK_CHANGE, whose number is changed_ (0: none is there)
+    uint64_t changed_ = 0, changes_ = 0;
+    int changed_w_ = 0, changed_h_ = 0;
     size_t plane_ = 0;  // floats
     size_t beside_ = 0; // bytes from plane(1) on
 };

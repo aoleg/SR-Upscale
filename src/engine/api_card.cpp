@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <mutex>
 #include <vector>
 
@@ -418,6 +419,25 @@ srup_status srup_photo_paint_make(srup_card* c, const srup_photo_paint* paint, i
             finish_card(*c, card).paint(p, width, height, img->img.rgb.data(), static_cast<size_t>(a.most_pixels));
         });
         *out = img.release();
+        return SRUP_OK;
+    });
+}
+
+srup_status srup_mask_do(srup_card* c, srup_mask_step* step) {
+    return api_guard([&] {
+        constexpr int kMostMask = 4096;
+        if (!c || !step || step->size != sizeof(*step) || step->width < 1 || step->height < 1 || step->width > kMostMask || step->height > kMostMask) bad("srup_mask_do: bad argument");
+        for (const double v : step->numbers)
+            if (!(std::abs(v) < 1e6)) bad("srup_mask_do: bad number");
+        const Inside inside(*c);
+        if (!c->card) throw ApiError(SRUP_E_NO_DEVICE, "srup_mask_do works on a card only");
+        on_device(*c, c->finishing, [&](SoftCard& card) {
+            try {
+                finish_card(*c, card).mask(*step);
+            } catch (const std::invalid_argument& e) {
+                bad(e.what());
+            }
+        });
         return SRUP_OK;
     });
 }

@@ -12,6 +12,7 @@
 
 namespace srup_app
 {
+    class MaskSteps;
     class SoftCard;
     void JoinOn(std::shared_ptr<SoftCard> card); // nullptr: the processor from now on. Also for the final adjustments (FinishWith, ImageOps.h)
     // As srup_job_blend; `options->card` is set here.
@@ -21,6 +22,8 @@ namespace srup_app
 
     // ResampleBox8 (Buckets.h) on that card, or on the processor: the same bytes.
     std::vector<uint8_t> ResampleBox8Fast(uint8_t const* src, int32_t sw, int32_t sh, size_t stride, int32_t channels, CropBox box, int32_t dw, int32_t dh);
+    // For the masks of strokes (TouchMerge.h). While there is no card each step says false.
+    MaskSteps* MasksOnCard();
     // A photo with its colors on it (srup_photo_paint_make), the same bytes as the processor makes. False: nothing was done.
     bool PaintOnCard(srup_photo_paint const& paint, int32_t w, int32_t h, srup_image*& out);
 

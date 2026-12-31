@@ -169,6 +169,7 @@ EXPORTS
     srup_between_blur
     srup_resize8
     srup_finish_init
+    srup_mask_do
     srup_photo_paint_init
     srup_photo_paint_make
     srup_finish_colors_init

@@ -1648,6 +1648,34 @@ SRUP_API void srup_photo_paint_init(srup_photo_paint* p);
 /* On the card, every byte as the processor makes it with the calls above. Only with a handle on a card (SRUP_E_NO_DEVICE). (API version 16) */
 SRUP_API srup_status srup_photo_paint_make(srup_card* c, const srup_photo_paint* paint, int32_t width, int32_t height, srup_image** out);
 
+/* One step of the masks that say which part of a photo a stroke means, on a card, over width x height pixels (the size of the color planes). A mask has 0 or 1
+   for each pixel. Only what a kind names is read and written. */
+typedef enum srup_mask_kind {
+    SRUP_MASK_VOTES = 1, /* plane: 256 x 256; out_mask: where it, stretched over the picture, is above numbers[4]; then as SRUP_MASK_AROUND */
+    SRUP_MASK_AROUND,    /* mask, out_mask: numbers[0..3], one after the other: so many pixels more to each side, below 0 fewer */
+    SRUP_MASK_FAR,       /* mask, out_mask: what is farther than numbers[0] from all of it */
+    SRUP_MASK_CLOSE,     /* mask, out_mask: grown by a circle of numbers[0] and shrunk again */
+    SRUP_MASK_FADE,      /* mask, out: 1 in it, fading over numbers[0] pixels outward */
+    SRUP_MASK_CHANGE,    /* plane: four planes, how a* and b* changed and how they were; out: the four smoothed with numbers[0], and the length of the
+                            change. They stay on the card; kept: gets their number */
+    SRUP_MASK_COUNTS,    /* kept: that number; mask: the stroke, other: the thing; out_other: what went the same way, out_mask: what counts. numbers:
+                            thing known, change a, b and its length, color before a, b and after a, b, then the four limits of TouchMerge.cpp */
+    SRUP_MASK_SQUARE,    /* plane, out: the mean, or with numbers[1] the largest, of the square of 2 numbers[0] + 1 pixels */
+    SRUP_MASK_EDGES      /* plane: the photo, interleaved RGB; mask; out: the mask with its outline along the edges of the photo within numbers[0] pixels */
+} srup_mask_kind;
+typedef struct srup_mask_step {
+    uint32_t size;
+    int32_t kind, width, height;
+    const uint8_t *mask, *other;
+    const float* plane;
+    uint8_t *out_mask, *out_other;
+    float* out;
+    double numbers[12];
+    uint64_t kept;
+} srup_mask_step;
+/* Only with a handle on a card (SRUP_E_NO_DEVICE). (API version 16) */
+SRUP_API srup_status srup_mask_do(srup_card* c, srup_mask_step* step);
+
 /* In this order; a zero leaves a step out. */
 typedef struct srup_finish {
     uint32_t size;

@@ -115,6 +115,7 @@ extern "C"
         return Api().srup_resize8(c, pixels, width, height, stride, channels, across, down, out, most_bytes);
     }
     void srup_finish_init(srup_finish* f) { Api().srup_finish_init(f); }
+    srup_status srup_mask_do(srup_card* c, srup_mask_step* step) { return Api().srup_mask_do(c, step); }
     void srup_photo_paint_init(srup_photo_paint* p) { Api().srup_photo_paint_init(p); }
     srup_status srup_photo_paint_make(srup_card* c, const srup_photo_paint* p, int32_t w, int32_t h, srup_image** out) { return Api().srup_photo_paint_make(c, p, w, h, out); }
     void srup_finish_colors_init(srup_finish_colors* c) { Api().srup_finish_colors_init(c); }

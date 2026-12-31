@@ -1114,7 +1114,7 @@ namespace srup_app
         if (e = ThingsOnWorker(request, pieces, w, h, areas, stop); !e.Ok()) return e;
         lap(2);
         for (size_t i = 0; i < pieces.size(); ++i) lie[i].covers = std::move(pieces[i]);
-        LaidInOrder laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.empty() ? nullptr : grays->without.data(), grays->with.data(), w, h, lie, areas, stop, match);
+        LaidInOrder laid = LayInOrder(before.planes.data(), kept->painting.data(), grays->without.empty() ? nullptr : grays->without.data(), grays->with.data(), w, h, lie, areas, stop, match, MasksOnCard());
         if (laid.planes.empty() || stop()) return CaptureError(m_api, SRUP_CANCELLED);
         std::shared_ptr<PhotoLighter const> lighter;
         std::string matched;
@@ -1143,8 +1143,8 @@ namespace srup_app
         fields.thingsMissed = request.finder && !request.things.empty() && std::any_of(areas.begin(), areas.end(), [](PieceArea const& a) { return a.empty(); });
         if (std::all_of(mask.begin(), mask.end(), [](float v) { return v <= 0; })) return e; // nothing came of them
         // Over the whole edge of the colors the drawing is the one that was made with them, and over the whole edge of that the upscale.
-        std::vector<float> const around = AroundMask(mask, w, h);
-        fields.around = draws ? AroundMask(around, w, h) : around;
+        std::vector<float> const around = AroundMask(mask, w, h, MasksOnCard());
+        fields.around = draws ? AroundMask(around, w, h, MasksOnCard()) : around;
         {
             auto without = std::make_shared<AdapterFields>(before);
             without->strokes = fields.strokes;
@@ -1276,7 +1276,7 @@ namespace srup_app
         std::vector<uint8_t> const small = ResizeRgb8(m_api.srup_image_rgb8(request.picture.get()), w, h, {0, 0, double(w), double(h)}, fields.width, fields.height);
         std::vector<float> photo(small.size());
         std::transform(small.begin(), small.end(), photo.begin(), [](uint8_t v) { return v / 255.0f; });
-        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop, photo)) return CaptureError(m_api, SRUP_CANCELLED);
+        if (!LimitLayer(fields.planes, fields.width, fields.height, pieces, areas, stop, photo, MasksOnCard())) return CaptureError(m_api, SRUP_CANCELLED);
         lap(3);
         return e;
     }

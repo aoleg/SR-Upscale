@@ -96,6 +96,7 @@ add_library(srup_engine STATIC
     picture_resize.cpp
     picture_resize_kernels.cu
     finish_card.cpp
+    finish_masks.cpp
     finish_paint.cpp
     finish_kernels.cu
     job.cpp

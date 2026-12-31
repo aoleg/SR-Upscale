@@ -77,7 +77,8 @@ FinishCard::FinishCard(int device) : device_(device) {
 
 FinishCard::~FinishCard() {
     cudaStreamSynchronize(stream_);
-    add_other_bytes(device_, -static_cast<long long>(room_.bytes()));
+    add_other_bytes(device_, -static_cast<long long>(room_.bytes() + moved_.bytes()));
+    moved_.free();
     room_.free();
     cudaStreamDestroy(stream_);
 }
