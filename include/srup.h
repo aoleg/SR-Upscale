@@ -511,11 +511,13 @@ SRUP_API srup_status srup_tile_destroy(srup_tile* tile);
    `before`, which may be destroyed after this call (SRUP_E_BUSY while a run of `job` goes on, which uses it, too). The two jobs must have the same plan and settings (SRUP_E_MISMATCH), and `before`
    no such other job itself. Once for each job, before its first tile, and before srup_job_take_tile and srup_job_share_tile. The colors that are held
    (srup_job_hold_colors, srup_job_hold_hints) come after it and reach a little beyond the mask. With SRUP_TILING_WHOLE only the places where
-   the mask is more than 0 are computed, each with a margin of 128 output pixels, unless that is most of the picture. */
+   the mask is more than 0 are computed, each with a margin of 128 output pixels, unless that is most of the picture. With SRUP_TILING_AREA and one
+   device those places are upscaled as small pictures of their own and laid into the tiles, with the broad brightness of the photo, where that is less
+   to compute than the tiles; then a run goes on to all such tiles once it is asked for one, unless it has a list. */
 SRUP_API srup_status srup_job_keep_outside(srup_job* job, srup_job* before, const float* mask, int32_t mask_width, int32_t mask_height);
 /* The next stroke (API version 16): `earlier` keeps the outside of a mask of the same size at the same photo, and has another part of it changed. What of
    `job` differs from it by no more than a level or two is taken from there, and a run does not compute it: tiles that are complete with that, or, with
-   SRUP_TILING_WHOLE, all but the places that differ. Such differences do not add up over several jobs. After srup_job_keep_outside and
+   SRUP_TILING_WHOLE and SRUP_TILING_AREA, all but the places that differ. Such differences do not add up over several jobs. After srup_job_keep_outside and
    srup_job_take_tile, before a run. tiles, or NULL: how many tiles took something. 0 is no error: nothing fits. */
 SRUP_API srup_status srup_job_go_on(srup_job* job, const srup_job* earlier, int32_t* tiles);
 /* The share of a tile's area that a run computes for it then; 1 for every other tile (API version 16). */

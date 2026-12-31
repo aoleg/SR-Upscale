@@ -37,6 +37,8 @@ PartCells with_ring(const PartCells& c);                                        
 
 // Boxes around all the cells that are on, so that there is little to compute. Empty: too much of the picture, compute it whole; or nothing is on.
 std::vector<WholePart> whole_parts(const Grid& g, const PartCells& c);
+// The same for areas that are tiled themselves (area_parts.h), however much it is.
+std::vector<WholePart> area_boxes(const Grid& g, const PartCells& c, int margin);
 // The regions' share of the picture's area; 1 without parts.
 double parts_share(const Grid& g, const std::vector<WholePart>& parts);
 

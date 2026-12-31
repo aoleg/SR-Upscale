@@ -8,6 +8,7 @@
 
 #include "api_internal.h"
 #include "api_objects.h"
+#include "area_parts.h"
 #include "job.h"
 #include "merge_tile.h"
 #include "parallel.h"
@@ -117,7 +118,7 @@ srup_status srup_job_tile_share(const srup_job* job, int32_t index, double* shar
     return api_guard([&] {
         if (!job || !share || index < 0 || index >= job->job->grid().count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "srup_job_tile_share: bad argument");
         const Job::Outside* const o = job->job->outside();
-        *share = !o ? 1.0 : o->from && o->parts.empty() ? 0.0 : parts_share(job->job->grid(), o->parts);
+        *share = !o ? 1.0 : job->job->grid().tiling == Tiling::Area ? [&] { const AreaParts a = job->job->area_parts(0, false); return a.any() && a.tiles[index] ? a.share : 1.0; }() : o->from && o->parts.empty() ? 0.0 : parts_share(job->job->grid(), o->parts);
         return SRUP_OK;
     });
 }

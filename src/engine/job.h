@@ -50,6 +50,8 @@ bool same_model(const ModelBinding& a, const ModelBinding& b);
 using TilePixels = std::shared_ptr<const uint16_t[]>;
 
 // A finished tile outside its job, for another one that would compute the same (api_tile.cpp).
+struct AreaParts;
+
 struct SharedTile {
     std::string key;         // Job::tile_key
     ModelBinding made_with;  // the rest of what makes a tile: the model and what goes with it
@@ -134,6 +136,7 @@ public:
     // Whether the tiles are given the broad brightness of the picture before they are joined (tile_tones.h): those of the default plan, two or
     // more; of Flash's only those of a photo with its colors held. Not before the job is bound.
     bool evens_tones() const;
+    bool evens_tones(int variant) const;  // with a model of it (srup_variant)
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
     // After that, or alone: holds the colors laid on by hand (hint_hold.h); nullptr: no longer. Not during a blend.
@@ -145,6 +148,15 @@ public:
     bool signal_light = false;
     // The photo is drawn anew (api_draw.cpp), with other broad tones on purpose: no wavelet step puts the old ones back at the end of a Flash job.
     bool drawn_anew = false;
+    // A part of a photo whose tiles are evened (area_parts.h): so is this, be it one tile only. Not changed after the first tile.
+    bool one_evened = false;
+
+    // area_parts.h: what of the touched tiles that are not there yet is computed in areas, with a model of that srup_variant; none: compute the tiles, it
+    // is not less. make: with the areas' jobs.
+    AreaParts area_parts(int variant, bool make) const;
+    std::vector<int> area_needs(const AreaParts& a, int i) const;  // the areas that tile i waits for
+    void area_made(AreaParts& a, int k, CancelFlag cancel) const;  // all tiles of that one's job are there
+    void store_of_areas(const AreaParts& a, int i);                // and then the tile
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};
@@ -163,6 +175,12 @@ private:
         std::lock_guard lk(tones_m_);
         drift_[i] = std::move(d);
     }
+    SharedTile base(int i) const {
+        std::lock_guard lk(tones_m_);
+        const auto at = bases_.find(i);
+        return at == bases_.end() ? SharedTile{} : at->second;
+    }
+    std::map<int, SharedTile> bases_;  // of tiles that are not there yet: the job before's, which they are but for the cells of Outside::apart
     std::map<int, std::shared_ptr<const PartDrift>> drift_;  // of the tiles that were taken by go_on
     // The blend of the present tiles over r, one output row at a time: sink(y, rgb, any) with rgb interleaved
     // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common.h"
+#include "area_parts.h"
 #include "job.h"
 #include "merge_tile.h"
 #include "parallel.h"
@@ -19,36 +20,44 @@ namespace srup {
 
 namespace {
 
-constexpr int kLeast = 512;           // of a region's side, where the picture has it: the model pads what is under 496
+struct Around {
+    int margin, least;  // least: of a region's side, where the picture has it
+};
+constexpr Around kInWhole{kPartMargin, 512};             // the model pads what is under 496
 constexpr int kOnTokens = 16;
 constexpr long long kEach = 400 * 400;  // what a part costs besides its pixels
 
 long long area(const Rect& r) { return static_cast<long long>(r.w) * r.h; }
 
-void around(int at, int length, int all, int& from, int& size) {
-    const int margin = std::max(kPartMargin, (kLeast - length + 1) / 2);
+void around(const Around& a, int at, int length, int all, int& from, int& size) {
+    const int margin = std::max(a.margin, (a.least - length + 1) / 2);
     from = std::max(at - margin, 0) / kOnTokens * kOnTokens;
     size = std::min((at + length + margin + kOnTokens - 1) / kOnTokens * kOnTokens, all) - from;
+    if (size >= a.least) return;
+    const int end = from + size;  // at the picture's edge: more on the other side
+    from = std::max(std::min(from, (all - a.least) / kOnTokens * kOnTokens), 0);
+    size = std::min(std::max(end - from, a.least), all - from);
 }
 
 struct Box {  // cells
     int x0, y0, x1, y1;
 };
-WholePart part_of(const Grid& g, const Box& b) {
+WholePart part_of(const Grid& g, const Around& a, const Box& b) {
     const int x = b.x0 * kPartCell, y = b.y0 * kPartCell;
     WholePart p{{x, y, std::min(b.x1 * kPartCell, g.outW) - x, std::min(b.y1 * kPartCell, g.outH) - y}, {}};
-    around(p.core.x, p.core.w, g.outW, p.region.x, p.region.w);
-    around(p.core.y, p.core.h, g.outH, p.region.y, p.region.h);
+    around(a, p.core.x, p.core.w, g.outW, p.region.x, p.region.w);
+    around(a, p.core.y, p.core.h, g.outH, p.region.y, p.region.h);
     return p;
 }
 
 struct Splitter {
     const Grid& g;
     const PartCells& c;
+    const Around& a;
     std::vector<int> sums;  // of the cells above and left of a corner
     std::vector<WholePart> out;
 
-    Splitter(const Grid& grid, const PartCells& cells) : g(grid), c(cells), sums(static_cast<size_t>(cells.cols + 1) * (cells.rows + 1)) {
+    Splitter(const Grid& grid, const PartCells& cells, const Around& how) : g(grid), c(cells), a(how), sums(static_cast<size_t>(cells.cols + 1) * (cells.rows + 1)) {
         const int n = c.cols + 1;
         for (int y = 0; y < c.rows; ++y)
             for (int x = 0; x < c.cols; ++x) {
@@ -69,18 +78,18 @@ struct Splitter {
         while (count({b.x0, b.y1 - 1, b.x1, b.y1}) == 0) --b.y1;
         return b;
     }
-    long long cost(const std::optional<Box>& b) const { return b ? area(part_of(g, *b).region) + kEach : 0; }
+    long long cost(const std::optional<Box>& b) const { return b ? area(part_of(g, a, *b).region) + kEach : 0; }
     // In two where that is less to compute, again and again. b: tight.
     void split(const Box& b) {
         long long best = cost(b);
         std::pair<std::optional<Box>, std::optional<Box>> halves;
         auto look = [&](const Box& one, const Box& two) {
-            const auto a = tight(one), z = tight(two);
-            if (const long long k = cost(a) + cost(z); k < best) best = k, halves = {a, z};
+            const auto y = tight(one), z = tight(two);
+            if (const long long k = cost(y) + cost(z); k < best) best = k, halves = {y, z};
         };
         for (int x = b.x0 + 1; x < b.x1; ++x) look({b.x0, b.y0, x, b.y1}, {x, b.y0, b.x1, b.y1});
         for (int y = b.y0 + 1; y < b.y1; ++y) look({b.x0, b.y0, b.x1, y}, {b.x0, y, b.x1, b.y1});
-        if (!halves.first && !halves.second) return out.push_back(part_of(g, b));
+        if (!halves.first && !halves.second) return out.push_back(part_of(g, a, b));
         if (halves.first) split(*halves.first);
         if (halves.second) split(*halves.second);
     }
@@ -117,9 +126,16 @@ double parts_share(const Grid& g, const std::vector<WholePart>& parts) {
 
 std::vector<WholePart> whole_parts(const Grid& g, const PartCells& c) {
     if (g.tiling != Tiling::Whole) return {};
-    Splitter s(g, c);
+    Splitter s(g, c, kInWhole);
     if (const auto all = s.tight({0, 0, c.cols, c.rows})) s.split(*all);
     if (parts_share(g, s.out) > kPartsMost) s.out.clear();
+    return std::move(s.out);
+}
+
+std::vector<WholePart> area_boxes(const Grid& g, const PartCells& c, int margin) {
+    const Around in_tiles{margin, kFitFloor};  // as every tile is
+    Splitter s(g, c, in_tiles);
+    if (const auto all = s.tight({0, 0, c.cols, c.rows})) s.split(*all);
     return std::move(s.out);
 }
 
@@ -187,8 +203,10 @@ int Job::go_on(const Job& earlier) {
         return true;
     };
 
-    if (!whole) {  // the tiles in which nothing shows
+    const PartCells in = cells_of_mask(grid_, is.mask, is.w, is.h), was_in = cells_of_mask(grid_, was.mask, was.w, was.h);
+    if (!whole) {  // the tiles in which nothing shows; of others, what does (area_parts.h)
         int taken = 0;
+        std::vector<std::pair<int, PartDrift>> others;
         for (int i = 0; i < grid_.count(); ++i) {
             if (has(i) || !touched(i) || !earlier.has(i)) continue;
             PartDrift all = d;
@@ -196,19 +214,41 @@ int Job::go_on(const Job& earlier) {
             const Rect o = grid_.visible_rect(i);
             bool same = true;
             for (int y = o.y / kPartCell; same && y <= (o.y + o.h - 1) / kPartCell; ++y)
-                for (int x = o.x / kPartCell; same && x <= (o.x + o.w - 1) / kPartCell; ++x) same = !shows(all, static_cast<size_t>(y) * apart.cols + x);
-            if (!same) continue;
+                for (int x = o.x / kPartCell; same && x <= (o.x + o.w - 1) / kPartCell; ++x) {
+                    const size_t k = static_cast<size_t>(y) * apart.cols + x;
+                    same = in.on[k] ? !shows(all, k) : !was_in.on[k];
+                }
+            if (!same) {
+                for (size_t k = 0; k < cells; ++k)
+                    if (const int x = static_cast<int>(k) % apart.cols * kPartCell, y = static_cast<int>(k) / apart.cols * kPartCell;
+                        in.on[k] && x < o.x + o.w && x + kPartCell > o.x && y < o.y + o.h && y + kPartCell > o.y && shows(all, k))
+                        apart.on[k] = 1;
+                others.emplace_back(i, std::move(all));
+                continue;
+            }
             SharedTile t = earlier.share(i);
             t.key = tile_key(i);
             t.drift = std::make_shared<const PartDrift>(std::move(all));
             take(i, t);
             ++taken;
         }
+        if (!others.empty() && bind()) {
+            for (auto& [i, all] : others) {
+                for (size_t k = 0; k < cells; ++k)
+                    if (apart.on[k]) all.color[k] = all.mask[k] = 0;
+                SharedTile t = earlier.share(i);
+                t.drift = std::make_shared<const PartDrift>(std::move(all));
+                std::lock_guard lk(tones_m_);
+                bases_[i] = std::move(t);
+            }
+            auto o = std::make_unique<Outside>(is);
+            o->apart = std::move(apart);
+            outside_ = std::move(o);
+        }
         return taken;
     }
 
     if (const auto& more = earlier.drift(0)) add(d, *more);
-    const PartCells in = cells_of_mask(grid_, is.mask, is.w, is.h);
     for (size_t k = 0; k < cells; ++k) apart.on[k] = in.on[k] && shows(d, k);
     std::vector<WholePart> parts = whole_parts(grid_, with_ring(apart));
     const bool nothing = std::none_of(apart.on.begin(), apart.on.end(), [](char v) { return v != 0; });

@@ -31,6 +31,7 @@
 #include "hash.h"
 #include "image_io.h"
 #include "int8_attention.h"
+#include "area_parts.h"
 #include "job.h"
 #include "model_info.h"
 #include "old_color.h"
@@ -794,9 +795,10 @@ std::unique_ptr<uint16_t[]> compute_tile(EngineSlot& e, const Job& job, int idx,
 // gives nothing else for a while, the pipeline ends after the tiles in progress (the caller may start it again). Stage
 // times are each stage's GPU time (the stages overlap).
 // Of a job with a job before (Job::keep_outside), index + grid.count() is the same tile of that one; done() gets it as that too.
-void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std::function<int()>& next,
+// The same over several jobs: which(index) is the job of an index and the tile in it. They have the same settings.
+using PipelineTile = std::pair<const Job*, int>;
+void run_pipeline(EngineSlot& sl, const std::function<PipelineTile(int)>& which, float t, int first, const std::function<int()>& next,
                   const std::function<void(srup_tile_result&, std::unique_ptr<uint16_t[]>)>& done) {
-    const Grid& g = job.grid();
     if (!sl.s_dit) SRUP_CUDA(cudaStreamCreateWithFlags(&sl.s_dit, cudaStreamNonBlocking));
     if (!sl.s_vae) SRUP_CUDA(cudaStreamCreateWithFlags(&sl.s_vae, cudaStreamNonBlocking));
     for (auto& set : sl.ev)
@@ -819,22 +821,23 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         int w, h;
         size_t elems, lat_elems;
     };
-    const int count = g.count();
-    auto of = [&](long long n) -> const Job& { return index[n % 3] < count ? job : *job.before(); };
+    PipelineTile tile[3] = {};
+    auto of = [&](long long n) -> const Job& { return *tile[n % 3].first; };
+    auto in = [&](long long n) { return tile[n % 3].second; };
     auto size = [&](long long n) {
-        const Rect& o = job.work().output_rect(index[n % 3] % count);
+        const Rect& o = of(n).work().output_rect(in(n));
         const size_t px = static_cast<size_t>(o.w) * o.h;
         return Size{o.w, o.h, 3 * px, 16 * (px / 64)};
     };
     // the values that come from the card
-    auto kept = [&](long long n) { return finished[n % 3] ? FinerPicture::stored(g.pixels(index[n % 3] % count)) : size(n).elems; };
+    auto kept = [&](long long n) { return finished[n % 3] ? FinerPicture::stored(of(n).grid().pixels(in(n))) : size(n).elems; };
     auto encode = [&](long long n, int idx) {
         TileBuffers& b = *bufs[n % 2];
         cudaEvent_t* ev = sl.ev[n % 3];
-        index[n % 3] = idx;
+        index[n % 3] = idx, tile[n % 3] = which(idx);
         const Size z = size(n);
         Stopwatch sw;
-        of(n).input_tile(idx % count, b.h_tile.data());
+        of(n).input_tile(in(n), b.h_tile.data());
         bicubic_ms[n % 3] = 1e3 * sw.seconds();
         SRUP_CUDA(cudaEventRecord(ev[0], B));
         SRUP_CUDA(cudaMemcpyAsync(b.d_tile.get(), b.h_tile.data(), z.elems * 4, cudaMemcpyHostToDevice, B));
@@ -847,7 +850,7 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         const Size z = size(n);
         SRUP_CUDA(cudaStreamWaitEvent(A, ev[1], 0));
         SRUP_CUDA(cudaEventRecord(ev[2], A));
-        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(job), job.signal_share, job.signal_light);
+        tr.predict(b.d_lq.as<float>(), z.h / 8, z.w / 8, t, b.d_pred.as<float>(), A, tile_use(of(n)), of(n).signal_share, of(n).signal_light);
         dit_correct(b.d_lq.as<float>(), b.d_pred.as<float>(), t, b.d_corr.as<float>(), z.lat_elems, A);
         SRUP_CUDA(cudaEventRecord(ev[3], A));
     };
@@ -858,8 +861,8 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         SRUP_CUDA(cudaStreamWaitEvent(B, ev[3], 0));
         SRUP_CUDA(cudaEventRecord(ev[4], B));
         vae.decode(b.d_corr.as<float>(), z.h / 8, z.w / 8, nullptr, B, b.d_out.as<bf16>());
-        mix_outside(sl, static_cast<int>(n % 2), of(n), index[n % 3] % count, B);  // (the job before's own tile has been collected)
-        finished[n % 3] = finish_on_card(sl, static_cast<int>(n % 2), of(n), index[n % 3] % count, B);
+        mix_outside(sl, static_cast<int>(n % 2), of(n), in(n), B);  // (the job before's own tile has been collected)
+        finished[n % 3] = finish_on_card(sl, static_cast<int>(n % 2), of(n), in(n), B);
         SRUP_CUDA(cudaMemcpyAsync(sl.h_out[n % 2], b.d_out.get(), kept(n) * 2, cudaMemcpyDeviceToHost, B));
         SRUP_CUDA(cudaEventRecord(ev[5], B));
     };
@@ -871,14 +874,14 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
             SRUP_CUDA(cudaEventElapsedTime(&v, a, b));
             return static_cast<double>(v);
         };
-        srup_tile_result res = tile_result(g, index[n % 3] % count, sl.device);
+        srup_tile_result res = tile_result(of(n).grid(), in(n), sl.device);
         res.index = index[n % 3];
         res.bicubic_ms = bicubic_ms[n % 3];
         res.encode_ms = ms(ev[0], ev[1]), res.predict_ms = ms(ev[2], ev[3]), res.decode_ms = ms(ev[4], ev[5]);
         const size_t elems = kept(n);
         auto out = std::make_unique<uint16_t[]>(elems);
         std::memcpy(out.get(), sl.h_out[n % 2], elems * 2);
-        done(res, of(n).finished(index[n % 3] % count, std::move(out), vae.precision() == VaePrecision::Fp16, finished[n % 3]));
+        done(res, of(n).finished(in(n), std::move(out), vae.precision() == VaePrecision::Fp16, finished[n % 3]));
     };
     // next() without the tiles in progress (n - 1 and n while tile n is predicted)
     auto take = [&](long long n) -> int {
@@ -911,6 +914,12 @@ void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std:
         cudaStreamSynchronize(B);
         throw;
     }
+}
+
+void run_pipeline(EngineSlot& sl, const Job& job, float t, int first, const std::function<int()>& next,
+                  const std::function<void(srup_tile_result&, std::unique_ptr<uint16_t[]>)>& done) {
+    const int count = job.grid().count();
+    run_pipeline(sl, [&](int i) { return i < count ? PipelineTile{&job, i} : PipelineTile{job.before(), i - count}; }, t, first, next, done);
 }
 
 // Binds the job to the engine's model at its first stored tile.
@@ -1866,7 +1875,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         GrowthGate gate(sl.device);
         SpillGuard spill_guard;
         try {
-            const bool pipelined = prepare_memory(*e, sl, J, s.attention, o.tile_pipeline != 0);
+            bool pipelined = prepare_memory(*e, sl, J, s.attention, o.tile_pipeline != 0), others = false;  // others: the card is ready for tiles of an area
             sl.up->transformer()->set_attention(att);
             sl.up->vae()->set_exact_input(s.exact_input != 0);
             size_t li = 0;
@@ -1899,16 +1908,23 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                 bind_job(J, *e, t, att_name);
                 J.store(idx, B->pixels(idx));
             };
-            int own = -1;
+            int own = -1, laid = -1;  // laid: a tile made of areas comes next (area_parts.h), when the pipeline has ended
+            AreaParts areas;
+            if (B) areas = J.area_parts(e->tinfo.variant, true);
             auto step = [&]() -> int {
                 if (!B) return next();
                 for (;;) {
+                    if (laid >= 0) return -1;
                     if (own >= 0) return std::exchange(own, -1);
                     const int idx = next();
                     if (idx < 0) return -1;
                     if (!B->has(idx)) {
                         if (J.touched(idx)) own = idx;
                         return count + idx;
+                    }
+                    if (areas.any() && areas.tiles[idx]) {
+                        laid = idx;
+                        return -1;
                     }
                     if (J.touched(idx)) return idx;
                     take_before(idx);
@@ -1932,23 +1948,88 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
                 }
                 if (o.on_tile) o.on_tile(o.user, job, &res);
             };
-            if (pipelined) {
-                for (;;) {  // again after a pipeline that ended on tiles still in progress (run_pipeline)
-                    check_cancel(cf);
-                    const int first = step();
-                    if (first < 0) break;
-                    run_pipeline(sl, J, t, first, step, store);
+            // Tile idx, whose turn it is, of its areas; and in one go all the other tiles that are made of areas, each as soon as its last one is there.
+            // (Of a list only the tiles in it.)
+            auto lay = [&](int idx) {
+                std::vector<char> wanted(areas.tiles);
+                if (o.tiles) {
+                    wanted.assign(wanted.size(), 0);
+                    for (int i = 0; i < o.tile_count; ++i) wanted[o.tiles[i]] = areas.tiles[o.tiles[i]];
                 }
-            } else {
-                for (;;) {
+                std::vector<int> order{idx};
+                for (int i = 0; i < count; ++i)
+                    if (wanted[i] && i != idx && !J.has(i)) order.push_back(i);
+                std::vector<std::pair<int, int>> todo;  // an area, and the tile in it
+                std::vector<char> in_line(areas.parts.size(), 0);
+                bool pipe = o.tile_pipeline != 0;
+                for (const int i : order)
+                    for (const int k : J.area_needs(areas, i))
+                        if (!std::exchange(in_line[k], 1)) {
+                            others = true;
+                            pipe = prepare_memory(*e, sl, *areas.jobs[k], s.attention, pipe);
+                            for (int n = 0; n < areas.jobs[k]->grid().count(); ++n) todo.emplace_back(k, n);
+                        }
+                srup_tile_result spent{};
+                auto finish = [&] {  // the tiles that wait for nothing any more
+                    for (const int i : order) {
+                        if (J.has(i) || !J.area_needs(areas, i).empty()) continue;
+                        bind_job(J, *e, t, att_name);
+                        J.store_of_areas(areas, i);
+                        srup_tile_result res = tile_result(g, i, sl.device);
+                        res.bicubic_ms = spent.bicubic_ms, res.encode_ms = spent.encode_ms, res.predict_ms = spent.predict_ms, res.decode_ms = spent.decode_ms;
+                        spent = {};
+                        if (o.on_tile) o.on_tile(o.user, job, &res);
+                    }
+                };
+                auto keep = [&](srup_tile_result& r, std::unique_ptr<uint16_t[]> px) {
+                    gate.release();
+                    sl.ran = true;
+                    spent.bicubic_ms += r.bicubic_ms, spent.encode_ms += r.encode_ms, spent.predict_ms += r.predict_ms, spent.decode_ms += r.decode_ms;
+                    const auto [k, n] = todo[r.index];
+                    Job& A = *areas.jobs[k];
+                    bind_job(A, *e, t, att_name);
+                    A.store(n, std::move(px));
+                    if (A.done() < A.grid().count()) return;
+                    J.area_made(areas, k, cf);
+                    finish();
+                };
+                finish();
+                size_t at = 0;
+                auto more = [&]() -> int { return at < todo.size() ? static_cast<int>(at++) : -1; };
+                for (int i = more(); i >= 0; i = more()) {
                     check_cancel(cf);
-                    const int idx = step();
-                    if (idx < 0) break;
-                    srup_tile_result res = tile_result(g, idx % count, sl.device);
-                    std::unique_ptr<uint16_t[]> px = compute_tile(sl, idx < count ? J : *B, idx % count, t, res, cf);
-                    res.index = idx;
-                    store(res, std::move(px));
+                    if (pipe) {
+                        run_pipeline(sl, [&](int q) { return PipelineTile{areas.jobs[todo[q].first].get(), todo[q].second}; }, t, i, more, keep);
+                        continue;
+                    }
+                    const Job& A = *areas.jobs[todo[i].first];
+                    srup_tile_result r = tile_result(A.grid(), todo[i].second, sl.device);
+                    std::unique_ptr<uint16_t[]> px = compute_tile(sl, A, todo[i].second, t, r, cf);
+                    r.index = i;
+                    keep(r, std::move(px));
                 }
+            };
+            // before a tile of the job itself
+            auto ready = [&] {
+                if (std::exchange(others, false)) pipelined = prepare_memory(*e, sl, J, s.attention, o.tile_pipeline != 0);
+            };
+            for (;;) {  // again after a pipeline that ended on tiles still in progress (run_pipeline)
+                check_cancel(cf);
+                const int idx = step();
+                if (idx < 0 && laid < 0) break;
+                if (idx < 0) {
+                    lay(std::exchange(laid, -1));
+                    continue;
+                }
+                ready();
+                if (pipelined) {
+                    run_pipeline(sl, J, t, idx, step, store);
+                    continue;
+                }
+                srup_tile_result res = tile_result(g, idx % count, sl.device);
+                std::unique_ptr<uint16_t[]> px = compute_tile(sl, idx < count ? J : *B, idx % count, t, res, cf);
+                res.index = idx;
+                store(res, std::move(px));
             }
         } catch (const CudaError& ce) {
             if (is_sticky_cuda_error(ce.code())) sl.lost = true, e->lost = true;

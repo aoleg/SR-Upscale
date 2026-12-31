@@ -297,9 +297,11 @@ namespace srup_app
     int32_t EngineJob::GoOn(EngineJob const& earlier)
     {
         int32_t tiles = 0;
-        if (!m_job || !earlier.m_job || !m_before || !earlier.m_before || TilesDone() == m_grid.tile_count) return 0;
-        if (m_api.srup_job_go_on(m_job, earlier.m_job, &tiles) != SRUP_OK) return 0;
-        if (m_grid.tiling == SRUP_TILING_WHOLE && m_api.srup_job_tile_share(m_job, 0, &m_share) != SRUP_OK) m_share = 1;
+        if (!m_job || !m_before || TilesDone() == m_grid.tile_count) return 0;
+        if (earlier.m_job && earlier.m_before && m_api.srup_job_go_on(m_job, earlier.m_job, &tiles) != SRUP_OK) tiles = 0;
+        m_share = 1;
+        for (int32_t i = 0; i < m_grid.tile_count && m_share == 1; ++i)
+            if (!TileDone(i) && m_api.srup_job_tile_share(m_job, i, &m_share) != SRUP_OK) m_share = 1;
         return tiles;
     }
 

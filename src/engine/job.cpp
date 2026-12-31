@@ -269,6 +269,8 @@ void Job::store(int i, TilePixels t) {
     if (tiles_[i]) return;  // tiles are immutable once stored
     tiles_[i] = std::move(t);
     done_.fetch_add(1);
+    std::lock_guard lt(tones_m_);
+    bases_.erase(i);
 }
 
 TilePixels Job::pixels(int i) const {
@@ -282,10 +284,15 @@ bool Job::tiles_f16() const {
 }
 
 bool Job::evens_tones() const {
-    if (finer_ || grid_.tiling != Tiling::Area || grid_.count() < 2 || set_.own_tones) return false;
+    if (finer_ || grid_.tiling != Tiling::Area) return false;
     std::lock_guard lk(binding_mutex);
+    return binding.bound && evens_tones(binding.transformer.variant);
+}
+
+bool Job::evens_tones(int variant) const {
+    if (finer_ || grid_.tiling != Tiling::Area || (grid_.count() < 2 && !one_evened) || set_.own_tones) return false;
     // (Flash evens the tones in its wavelet step. A photo with its colors held has none, and tiles would show in a flat sky.)
-    return binding.bound && (binding.transformer.variant != SRUP_VARIANT_FLASH || holds_colors());
+    return variant != SRUP_VARIANT_FLASH || holds_colors() || one_evened;
 }
 
 std::vector<std::shared_ptr<const TileTones>> Job::tones(const std::vector<int>& which) const {
