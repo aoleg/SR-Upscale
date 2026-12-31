@@ -9,7 +9,9 @@
 #include "CrashLog.h"
 #include "MemoryCheck.h"
 #include "TileJoin.h"
+#if SRUP_HAVE_VIDEO_MODULE
 #include "video/F0Processor.h"
+#endif
 
 #include <thread>
 
@@ -104,7 +106,9 @@ namespace winrt::SRUpscale::implementation
             m_redrawer = std::make_unique<Redrawer>(*m_engine, post, m_redrawStore);
             m_softCard = std::make_shared<SoftCard>();
             JoinOn(m_softCard);
+#if SRUP_HAVE_VIDEO_MODULE
             srup_video::g_join = JoinTiles;
+#endif
             m_softRun = std::make_unique<SoftRun>(*m_engine, post, m_softCard);
             // A lost graphics device unloads the model by itself, in a run, a preview or a video's frame: it is loaded no more,
             // and Upscale loads it again.
