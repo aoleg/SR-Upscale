@@ -1508,9 +1508,9 @@ SRUP_API srup_status srup_soft_apply(srup_card* c, const srup_soft_layer* layer,
 
 /* ---- color match (API version 15) -------------------------------------------------------------------------------- */
 
-/* A model colors a black-and-white photo with strokes on it, and what a stroke is on gets about the picked color. These functions move it closer: each
-   painted piece is measured near its stroke and shifted 80 % of the way, at most 25 Lab units; its lightness goes half of the way, at most 10. What did
-   not follow the stroke, such as white letters, stays, and so do the light and the shadow in a thing.
+/* A model colors a black-and-white photo with strokes on it, and what a stroke is on gets about the picked color. These functions move it there: each
+   pixel of a painted piece gets the picked a* and b* on its own lightness, and of the shades the model gave it a quarter stays, at most 4 Lab units. What
+   did not follow the stroke, such as white letters, stays, unless it is within 20 units of that color anyway. (Up to 0.5.2 a piece was shifted as a whole, and its lightness changed.)
    Colors are CIELAB (D65), L* 0..100. Planes have width x height values, row by row, the longer side at most 4096. */
 
 /* What lies over the photo's own coloring, the lowest first: where, 0..1. gray: it takes the color out there; else it lays the pieces with its number. */
@@ -1523,18 +1523,18 @@ typedef struct srup_match_piece {
     uint32_t size;
     int32_t layer;         /* one that is not gray; of two in one layer the later one wins */
     const uint8_t* thing;  /* what it is on, 0 or 1 */
-    const uint8_t* stroke; /* what the stroke itself covers, 0 or 1 */
-    float a, b, light;     /* the picked color; light below 0: the piece is laid as the model gave it */
+    const uint8_t* stroke; /* what the stroke itself covers, 0 or 1; not used any more */
+    float a, b, light;     /* the picked color; light below 0: the piece is laid as the model gave it, any other changes nothing */
     /* out */
     float answer; /* how far the model moved the thing's color; below 8 it is corrected less */
-    float moved;  /* how far it was shifted */
-    float lighter; /* how much L* changed in the middle */
+    float moved;  /* how far its pixels were moved, the mean */
+    float lighter; /* 0 */
 } srup_match_piece;
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;
-/* rgb: the photo, interleaved, 0..1; its lightness is that of the mean of the three, as srup_paint_apply sees it. before, after: a*, then b*, of the coloring without the strokes and with them.
+/* rgb: the photo; not used any more, may be NULL. before, after: a*, then b*, of the coloring without the strokes and with them.
    planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is; gray: where a gray one is the
-   last; both width x height. lighter: NULL when no lightness changes; else srup_lighter_destroy it. Any thread but the one that draws; it waits as
+   last; both width x height. lighter: always NULL now. Any thread but the one that draws; it waits as
    srup_soft_blur does. Nothing is written unless it returns SRUP_OK. */
 SRUP_API srup_status srup_color_match(srup_card* c, const float* rgb, const float* before, const float* after, int32_t width, int32_t height,
                                       const srup_match_layer* layers, int32_t layer_count, srup_match_piece* pieces, int32_t piece_count, float* planes,

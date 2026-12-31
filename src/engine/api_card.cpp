@@ -212,10 +212,11 @@ srup_status srup_soft_apply(srup_card* c, const srup_soft_layer* layer, float* r
 
 srup_status srup_color_match(srup_card* c, const float* rgb, const float* before, const float* after, int32_t width, int32_t height, const srup_match_layer* layers,
                              int32_t layer_count, srup_match_piece* pieces, int32_t piece_count, float* planes, float* covered, float* gray, srup_lighter** lighter) {
+    (void)rgb;
     return api_guard([&] {
         constexpr const char* wrong = "srup_color_match: bad argument";
         if (lighter) *lighter = nullptr;
-        if (!c || !rgb || !before || !after || width < 1 || height < 1 || width > kMostMatchSide || height > kMostMatchSide || layer_count < 0 || piece_count < 0 ||
+        if (!c || !before || !after || width < 1 || height < 1 || width > kMostMatchSide || height > kMostMatchSide || layer_count < 0 || piece_count < 0 ||
             (layer_count && !layers) || (piece_count && !pieces) || !planes || !covered || !gray || !lighter)
             bad(wrong);
         std::vector<MatchLayer> l;
@@ -232,7 +233,7 @@ srup_status srup_color_match(srup_card* c, const float* rgb, const float* before
             p.push_back({q.layer, q.thing, q.stroke, q.a, q.b, std::min(q.light, 100.0f)});
         }
         const Inside inside(*c);
-        const MatchPlanes in{rgb, before, after, width, height};
+        const MatchPlanes in{before, after, width, height};
         MatchMade r;
         if (c->card)
             on_device(*c, c->matching, [&](SoftCard& card) {

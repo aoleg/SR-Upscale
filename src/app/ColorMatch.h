@@ -1,6 +1,5 @@
-// A painted color closer to the picked one: what the model made of the strokes on a black-and-white photo, measured piece by piece and moved towards the
-// color that was chosen, on the graphics card (srup.h, "color match"). LayInOrder says what each piece is on; this lays it. The lightness goes on the photo
-// itself, by the PhotoLighter, before its colors are laid on it. It calls the engine by its plain names, as SoftCard.h does. No WinRT.
+// A painted color as the preview shows it: what the model made of the strokes on a black-and-white photo, moved pixel by pixel to the picked a*, b*, with a
+// little of the model's own shades left, on the graphics card (srup.h, "color match"). LayInOrder says what each piece is on; this lays it. It calls the engine by its plain names, as SoftCard.h does. No WinRT.
 #pragma once
 
 #include <memory>
@@ -18,8 +17,8 @@ namespace srup_app
     {
         float a = 0, b = 0, light = -1;
     };
-    // `laid`: from LayInOrder with `apart`; its planes, mask and gray are then as without that, but with the pieces moved. rgb: the photo, 0..1, w x h;
-    // plain, colored: as for LayInOrder. lighter: nullptr when nothing gets lighter or darker. said: what was done, for the log.
-    EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* rgb, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
+    // `laid`: from LayInOrder with `apart`; its planes, mask and gray are then as without that, but with the pieces moved.
+    // plain, colored: as for LayInOrder. lighter: nullptr, as nothing gets lighter or darker now. said: what was done, for the log.
+    EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
                             std::vector<PickedColor> const& picked, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said = nullptr);
 }

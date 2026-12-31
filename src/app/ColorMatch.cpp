@@ -21,7 +21,7 @@ namespace srup_app
         };
     }
 
-    EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* rgb, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
+    EngineError MatchColors(std::shared_ptr<SoftCard> const& card, float const* plain, float const* colored, int32_t w, int32_t h, std::vector<LaidPiece> const& pieces,
                             std::vector<PickedColor> const& picked, LaidInOrder& laid, std::shared_ptr<PhotoLighter const>& lighter, std::string* said)
     {
         lighter = nullptr;
@@ -40,12 +40,12 @@ namespace srup_app
             all.push_back(p);
         }
         srup_lighter* made = nullptr;
-        EngineError const e = card->Match(rgb, plain, colored ? colored : plain, w, h, layers, all, laid.planes, laid.mask, laid.gray, made);
+        EngineError const e = card->Match(nullptr, plain, colored ? colored : plain, w, h, layers, all, laid.planes, laid.mask, laid.gray, made);
         if (!e.Ok()) return e;
         if (made) lighter = std::make_shared<OnCard>(card, made);
         if (said)
             for (srup_match_piece const& p : all)
-                *said += (said->empty() ? "" : "; ") + std::to_string(std::lround(p.answer)) + " answered, " + std::to_string(std::lround(p.moved)) + " moved, " + std::to_string(std::lround(p.lighter)) + " lighter";
+                *said += (said->empty() ? "" : "; ") + std::to_string(std::lround(p.answer)) + " answered, " + std::to_string(std::lround(p.moved)) + " moved";
         return e;
     }
 }

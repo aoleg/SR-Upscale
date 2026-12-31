@@ -5,9 +5,8 @@
 
 #include "match_math.h"
 
-#define MATCH_STEPS(X)                                                                                                          \
-    X(Light) X(Change) X(Along) X(Count) X(Share) X(Filter) X(Product) X(AsFloat) X(AcrossTo) X(DownTo) X(Near) X(Straight) X(Within) \
-    X(Limit) X(Move) X(Below) X(Lay) X(Extent) X(Pack) X(Lighten)
+#define MATCH_STEPS(X) \
+    X(Change) X(Along) X(Count) X(Share) X(Filter) X(AcrossTo) X(DownTo) X(Went) X(Move) X(Lay) X(Lighten)
 
 namespace srup::match {
 

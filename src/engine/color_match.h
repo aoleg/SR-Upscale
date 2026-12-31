@@ -16,7 +16,7 @@ struct MatchPiece {
     const uint8_t* thing = nullptr;   // what it is on, 0 or 1
     const uint8_t* stroke = nullptr;  // what it covers itself
     float a = 0.0f, b = 0.0f, light = -1.0f;  // the picked color, L* 0..100; below 0: nothing is corrected
-    float answer = 0.0f, moved = 0.0f, lighter = 0.0f;  // out: how strongly the model answered, the shift, the change of L*
+    float answer = 0.0f, moved = 0.0f, lighter = 0.0f;  // out: how strongly the model answered, how far it was moved, 0
 };
 struct MatchLayer {
     const float* mask = nullptr;  // 0..1
@@ -33,7 +33,7 @@ struct MatchMade {
     Lighter lighter;
 };
 struct MatchPlanes {
-    const float *rgb, *before, *after;  // the photo, interleaved, 0..1; a* and b* without and with the strokes
+    const float *before, *after;  // a* and b* without and with the strokes
     int w, h;                           // the longer one at most kMostMatchSide
 };
 constexpr int kMostMatchSide = 4096;

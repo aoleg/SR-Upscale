@@ -1114,21 +1114,9 @@ namespace srup_app
         std::string matched;
         if (match)
         {
-            if (kept->photo.empty())
-            {
-                std::vector<uint8_t> const small = ResizeRgb8(m_api.srup_image_rgb8(request.picture.get()), m_api.srup_image_width(request.picture.get()), m_api.srup_image_height(request.picture.get()),
-                                                              {0, 0, double(m_api.srup_image_width(request.picture.get())), double(m_api.srup_image_height(request.picture.get()))}, w, h);
-                std::vector<float> photo(small.size());
-                std::transform(small.begin(), small.end(), photo.begin(), [](uint8_t v) { return v / 255.0f; });
-                if (request.tone.valid())
-                    if (Fields const tone = request.tone.get()) HealInFull(m_api, tone, photo, w, h);
-                if (e = TouchTones(m_api, request, photo, w, h); !e.Ok()) return e;
-                Cut(photo);
-                kept->photo = std::move(photo);
-            }
             std::shared_ptr<SoftCard> const card = request.card ? request.card : std::make_shared<SoftCard>();
             if (request.card && !m_devices.empty()) (void)card->Open(m_devices.front(), request.releases); // (when that fails, a processor does it)
-            if (e = MatchColors(card, kept->photo.data(), before.planes.data(), kept->painting.data(), w, h, lie, picked, laid, lighter, &matched); !e.Ok()) return e;
+            if (e = MatchColors(card, before.planes.data(), kept->painting.data(), w, h, lie, picked, laid, lighter, &matched); !e.Ok()) return e;
         }
         std::vector<float> const& mask = laid.mask;
         lap(3);

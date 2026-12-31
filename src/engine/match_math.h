@@ -49,18 +49,8 @@ MATCH_BOTH float steeper(float m) { return within((m - 0.15f) / 0.7f, 0.0f, 1.0f
 
 // ---- planes -----------------------------------------------------------------------------------------------------------------------------------
 
-// What the colors will be laid on: srup_paint_apply takes the mean of the three first, so the tint of a print is no lightness.
+// What the colors are laid on: srup_paint_apply takes the mean of the three first, so the tint of a print is no lightness.
 MATCH_BOTH float mean_of(const float* p) { return within((p[0] + p[1] + p[2]) / 3.0f, 0.0f, 1.0f); }
-
-struct Light {  // of an sRGB picture
-    const float* rgb;
-    float* out;
-    int w;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        out[i] = light_of(to_linear(mean_of(rgb + 3 * i)));
-    }
-};
 
 // The sums over a row of what a thing changed by: a*, b* and the number of its pixels. Over 1 x h.
 struct Change {
@@ -129,25 +119,6 @@ struct Filter {             // one way; beyond the edge its last pixel goes on
     }
 };
 
-struct Product {
-    const float *p, *q;
-    float* out;
-    int w;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        out[i] = p[i] * q[i];
-    }
-};
-struct AsFloat {
-    const uint8_t* on;
-    float* out;
-    int w;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        out[i] = on[i] ? 1.0f : 0.0f;
-    }
-};
-
 constexpr float kFar = 1e9f;
 struct AcrossTo {  // the square of the way to the nearest pixel of a thing in the row, up to `reach`
     const uint8_t* on;
@@ -175,83 +146,50 @@ struct DownTo {  // and to the nearest one at all
     }
 };
 
-struct Near {  // the pixels of a thing that followed, no farther from the stroke than the root of `far2`
+// From what the model gave to the picked color, of which a part of its own shades stays: a quarter of how far each is off, at most 4 Lab units.
+constexpr float kOwnShare = 0.25f, kOwnMost = 4.0f;
+// A pixel this near to the picked color counts in full, however little it followed, one twice as far no more for that: so small a shift gives no stroke
+// away, and the stripes of a pattern that the model left as they were come along.
+constexpr float kAtIt = 10.0f;
+MATCH_BOTH void toward(float a, float b, float to_a, float to_b, float weight, float& go_a, float& go_b) {
+    const float da = a - to_a, db = b - to_b, off = sqrtf(da * da + db * db);
+    const float own = off * kOwnShare < kOwnMost ? kOwnShare : kOwnMost / off;
+    const float at_it = 1.0f - smooth(within(off / kAtIt - 1.0f, 0.0f, 1.0f)), by = (own - 1.0f) * (weight > at_it ? weight : at_it);
+    go_a = da * by, go_b = db * by;
+}
+// What did not follow the stroke stays as it is; from two thirds on a pixel counts in full.
+MATCH_BOTH float counts(float follow) { return within(follow * 1.5f, 0.0f, 1.0f); }
+
+struct Went {  // the sums over a row of how far a thing's pixels are moved, and their number. Over 1 x h
+    const float *after, *follow;
     const uint8_t* on;
-    const float *follow, *way;  // way: nullptr for all of the thing
-    uint8_t* out;
-    int w;
-    float far2;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        out[i] = on[i] && follow[i] > 0.7f && (!way || way[i] <= far2);
-    }
-};
-
-struct Straight {  // the guided filter: the mask as a straight function of the lightness, window by window
-    const float *light, *light2, *mask, *both;  // means over the window: L*, its square, the mask, the mask times L*
-    float *slope, *base;
-    int w;
-    float even;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        const float k = (both[i] - light[i] * mask[i]) / (light2[i] - light[i] * light[i] + even);
-        slope[i] = k, base[i] = mask[i] - k * light[i];
-    }
-};
-
-struct Within {  // 1 where a thing is no farther than the root of `far2`
-    const float* way;
-    float* out;
-    int w;
-    float far2;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        out[i] = way[i] <= far2 ? 1.0f : 0.0f;
-    }
-};
-
-struct Limit {  // how much of the lightness mask counts: little beyond the thing, and where the color did not follow
-    const float *edge, *follow, *way;
-    float* out;
-    int w;
-    float far2;  // of the way to the thing: from there on there is no color of it
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        const float v = within(edge[i], 0.0f, 1.0f) * within(follow[i] * 1.5f, 0.0f, 1.0f);
-        out[i] = v < 0.02f || !(way[i] < far2 || way[i] <= 0.0f) ? 0.0f : v;  // (so little is not seen)
+    float* out;  // 2 for a row
+    int w, h;
+    float a, b, trust;
+    MATCH_BOTH void operator()(int, int y) const {
+        const size_t n = static_cast<size_t>(w) * h, row = static_cast<size_t>(y) * w;
+        float sum = 0.0f, count = 0.0f, ga, gb;
+        for (size_t i = row; i < row + w; ++i)
+            if (on[i]) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, ga, gb), sum += sqrtf(ga * ga + gb * gb), count += 1.0f;
+        out[2 * y] = sum, out[2 * y + 1] = count;
     }
 };
 
 struct Move {  // a piece's shift, taken together with those of its layer before it: a later one wins
-    const float *light, *slope, *base, *limit, *follow;  // slope: nullptr for a piece that is not corrected
-    const float* way;                                    // to the thing
-    float *shift, *there;                                // two planes; how far any piece is there
+    const float *after, *follow;
+    const float* way;      // to the thing
+    float *shift, *there;  // two planes; how far any piece is there
     int w, h;
-    float a, b, gamma, mid, feather;
+    float a, b, trust, feather;  // trust: 0 for a piece that is not corrected
     MATCH_BOTH void operator()(int x, int y) const {
         const size_t n = static_cast<size_t>(w) * h, i = static_cast<size_t>(y) * w + x;
         const float s = smooth(within(1.0f - sqrtf(way[i]) / feather, 0.0f, 1.0f));
         if (!(s > 0.0f)) return;
-        float share = 0.0f;
-        if (slope) {
-            const float m = steeper(within(slope[i] * light[i] + base[i], 0.0f, 1.0f)) * limit[i];
-            const float now = light[i] + (curved(light[i], gamma) - light[i]) * m;
-            share = follow[i] * within(now / (mid > 5.0f ? mid : 5.0f), 0.4f, 1.25f);
-        }
-        shift[i] = shift[i] * (1.0f - s) + a * share * s;
-        shift[n + i] = shift[n + i] * (1.0f - s) + b * share * s;
+        float ga = 0.0f, gb = 0.0f;
+        if (trust > 0.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, ga, gb);
+        shift[i] = shift[i] * (1.0f - s) + ga * s;
+        shift[n + i] = shift[n + i] * (1.0f - s) + gb * s;
         there[i] = there[i] * (1.0f - s) + s;
-    }
-};
-
-struct Below {  // of an earlier piece's lightness as much as a later one leaves; `mask`, or by the way to the thing
-    const float *mask, *way;
-    float* limit;
-    int w;
-    float feather;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t i = static_cast<size_t>(y) * w + x;
-        limit[i] *= 1.0f - (mask ? within(mask[i], 0.0f, 1.0f) : smooth(within(1.0f - sqrtf(way[i]) / feather, 0.0f, 1.0f)));
     }
 };
 
@@ -276,28 +214,6 @@ struct Lay {  // one layer over the planes; where its mask is 0, not one bit cha
             const float to = after[k] + (there[i] > 0.0f ? shift[k] / there[i] : 0.0f);
             planes[k] = m >= 1.0f ? to : planes[k] + (to - planes[k]) * m;
         }
-    }
-};
-
-struct Extent {  // of a row: the first and the last pixel above 0; w, -1 without one. Over 1 x h
-    const float* v;
-    float* out;  // 2 for a row
-    int w;
-    MATCH_BOTH void operator()(int, int y) const {
-        const float* const row = v + static_cast<size_t>(y) * w;
-        int first = 0, last = w - 1;
-        while (first < w && !(row[first] > 0.0f)) ++first;
-        while (last >= 0 && !(row[last] > 0.0f)) --last;
-        out[2 * y] = static_cast<float>(first), out[2 * y + 1] = static_cast<float>(last);
-    }
-};
-struct Pack {  // a part of three planes, one behind the other, as cells of three numbers
-    const float* v;
-    float* out;
-    int w, h, left, top, part_w;
-    MATCH_BOTH void operator()(int x, int y) const {
-        const size_t n = static_cast<size_t>(w) * h, from = static_cast<size_t>(top + y) * w + left + x, to = 3 * (static_cast<size_t>(y) * part_w + x);
-        for (int c = 0; c < 3; ++c) out[to + c] = v[c * n + from];
     }
 };
 
