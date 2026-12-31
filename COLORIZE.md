@@ -188,7 +188,7 @@ So now it goes like this:
 3. **And with it.** Again the whole photo.
 4. **What is the thing?** The network that Fill uses (more about it below) looks at the place under your line and says how far the thing goes. The app takes what is inside, and has moved toward your color.
 5. **Only that is taken over.** The coat comes from the second picture, everything else from the first. Not almost everything. Everything.
-6. **Then the upscale,** as in [the workflow](#the-new-workflow) above. Only the tiles with the coat in them are made again.
+6. **Then the upscale,** as in [the workflow](#the-new-workflow) above. Only the coat and a bit around it are made again.
 
 ![Guided color on a black-and-white photo: a red line is drawn on the coat of a woman by the tracks; the model colors the small photo twice, without the line and with it; a network finds the thing the line is on; only the coat is taken from the second picture, and the upscale follows. Below, the result without a line, with a red line on her coat, and with a green one on his as well: only the coats change](img/colorize-17.jpg)
 
@@ -206,7 +206,7 @@ Same idea, but there's more at stake: these colors are real, and the model must 
 2. **The model colors it twice:** once with the line, once without.
 3. **The app compares the two.** Whatever moved toward your color is probably the shirt. The network that does [Fill](#fill-one-click) has a look, too, and says where the shirt ends. Without it, a red stroke on a bag could get you a red coat.
 4. **Only the shirt goes on the photo,** in the color you picked. If the model was shy about it, the rest of the color is added. Everything else in those two pictures goes in the bin.
-5. **The upscale draws it.** Only the tiles that have changed are made again.
+5. **The upscale draws it.** Only the shirt and a bit around it are made again.
 
 ![Guided color on a color photo: a red stroke is drawn on a woman's blue shirt; the model gets a gray copy with a thin line in half the color, and colors it once with the line and once without; what differs is the shirt; only the shirt gets the new color, and the rest of the photo keeps its own](img/colorize-18.jpg)
 
