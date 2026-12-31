@@ -1544,7 +1544,7 @@ typedef struct srup_match_piece {
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;
 /* rgb: the photo, interleaved, 0..1; its lightness is that of the mean of the three, as srup_paint_apply sees it. before, after: a*, then b*, of the coloring without the strokes and with them.
-   planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is; gray: where a gray one is the
+   planes: a*, then b*, with all layers laid; where no layer is they are `before`, bit for bit. covered: where any layer is, some pixels further around a raised piece; gray: where a gray one is the
    last; both width x height. lighter: always NULL now. Any thread but the one that draws; it waits as
    srup_soft_blur does. Nothing is written unless it returns SRUP_OK. */
 SRUP_API srup_status srup_color_match(srup_card* c, const float* rgb, const float* before, const float* after, int32_t width, int32_t height,
