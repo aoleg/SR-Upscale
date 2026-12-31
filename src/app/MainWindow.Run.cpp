@@ -1379,7 +1379,8 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<ImagePyramid> view;
             std::shared_ptr<EngineJob> const job = MakeSecondPass(making->job, transformer, shown ? &view : nullptr, e, before.get(), making->redrawn, pass, on);
             if (job && sameLayer) KeepSecondOutside(*job, *making->job, before, colors);
-            TileStore::Taken const taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
+            TileStore::Taken taken = job ? undo->Fill(*job, before.get(), settings) : TileStore::Taken{};
+            if (job && before) taken.alike = job->GoOn(*before);
             dispatcher.TryEnqueue([weak, id, making, job, view, taken, e, said = on.said] {
                 if (auto self = weak.get()) self->TouchNote("between the passes: " + *said), self->OnSecondMade(id, making, job, view, taken, e);
             });
@@ -1416,7 +1417,7 @@ namespace winrt::SRUpscale::implementation
                 if (making->job == w.first) w.secondOf = making->redrawn;
                 if (w.before && id == m_current) m_undoTiles->Replace(*w.before, taken, SecondTiles(w.base));
                 w.before = nullptr;
-                TouchNote("second pass: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, of " +
+                TouchNote("second pass: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, " + std::to_string(taken.alike) + " nearly as before, of " +
                           std::to_string(job->Grid().tile_count));
             }
         }
@@ -1541,7 +1542,8 @@ namespace winrt::SRUpscale::implementation
         {
             // The first tile of each card in a run also allocates its scratch memory: those are not measured, the
             // clock starts when every card has delivered one.
-            if (m_lastTileAt != std::chrono::steady_clock::time_point{})
+            // Nor is a picture of which only a part was computed.
+            if (m_lastTileAt != std::chrono::steady_clock::time_point{} && (!ran || ran->Share() >= 1))
             {
                 double s = std::chrono::duration<double>(now - m_lastTileAt).count() / double(m_tilesSinceMark);
                 if (ran) s /= TileAreaFactor(ran->Grid());
@@ -1992,7 +1994,7 @@ namespace winrt::SRUpscale::implementation
                 f.tiles += there + (more ? int64_t(m_redrawRun->total - m_redrawRun->Done()) : 0);
                 f.tilesDone += there;
             }
-            if (auto w = m_work.find(id); w != m_work.end() && w->second.job) f.tileWeight = TileAreaFactor(w->second.job->Grid());
+            if (auto w = m_work.find(id); w != m_work.end() && w->second.job) f.tileWeight = TileAreaFactor(w->second.job->Grid()) * w->second.job->Share();
             switch (item->state)
             {
             case ItemState::Saving: f.stage = ProgressFile::Stage::Writing; break;
@@ -2049,7 +2051,7 @@ namespace winrt::SRUpscale::implementation
             f.tiles = m_touchLineChanged;
             f.tilesDone = std::max(0, done - (inView - m_touchLineChanged));
         }
-        f.tileWeight = TileAreaFactor(w.job->Grid());
+        f.tileWeight = TileAreaFactor(w.job->Grid()) * w.job->Share();
         ProgressCount const p = CountProgress({f}, false);
         ShowProgress(p.done, p.total, f.tiles > 1 || f.tilesDone > 0);
         if (changed)

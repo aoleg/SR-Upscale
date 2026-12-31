@@ -50,6 +50,8 @@ EXPORTS
     srup_job_share_tile
     srup_job_take_tile
     srup_job_keep_outside
+    srup_job_go_on
+    srup_job_tile_share
     srup_tile_destroy
     srup_engine_options_init
     srup_engine_load

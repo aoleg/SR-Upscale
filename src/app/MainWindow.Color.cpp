@@ -867,7 +867,7 @@ namespace winrt::SRUpscale::implementation
                     }
                     if (e.Ok() && unpainted) e = job->KeepOutside(unpainted, around.values, around.w, around.h);
                 }
-                if (e.Ok() && keepTiling && !healing->dropped) taken = undo->Fill(*job, healing->job.get(), settings);
+                if (e.Ok() && keepTiling && !healing->dropped) taken = undo->Fill(*job, healing->job.get(), settings), taken.alike = job->GoOn(*healing->job);
             }
             catch (std::bad_alloc const&)
             {
@@ -902,8 +902,8 @@ namespace winrt::SRUpscale::implementation
                 if (id == m_current) m_touchLineJob = taken.before.empty() && taken.kept.empty() ? 0 : job->Id();
                 if (otherInput && w.first && !w.job->IsPlanned()) w.before = w.job;
                 if (otherInput && w.middle && !w.middle->IsPlanned()) w.middleBefore = w.middle;
-                TouchNote("the job is there: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, of " +
-                          std::to_string(job->Grid().tile_count));
+                TouchNote("the job is there: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, " + std::to_string(taken.alike) + " nearly as before, of " +
+                          std::to_string(job->Grid().tile_count) + ", to compute " + std::to_string(int(job->Share() * 100)) + " %");
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
                 for (auto const& c : m_colorings) // a restoration's pass under way is of this job too
                     if (c->job == FirstJob(w)) c->job = job;

@@ -59,10 +59,14 @@ std::string make_key(const Job& job, int i) {
 }
 
 // Whether tiles of both may be in one job: what srup_engine_run asks of a job that has tiles, and what the settings leave open.
+}  // namespace
+
 bool same_model(const ModelBinding& a, const ModelBinding& b) {
     return a.transformer_fp == b.transformer_fp && a.vae_fp == b.vae_fp && a.int8_path == b.int8_path && a.vae_precision == b.vae_precision &&
            a.attention == b.attention && a.timestep == b.timestep && a.upscale_adapter_sha256 == b.upscale_adapter_sha256;
 }
+
+namespace {
 
 void check_index(const Job& job, int i) {
     if (i < 0 || i >= job.grid().count()) throw ApiError(SRUP_E_INVALID_ARGUMENT, "tile index " + std::to_string(i) + " out of range");
@@ -93,6 +97,7 @@ SharedTile Job::share(int i) const {
         t.made_with = binding;
     }
     t.key = tile_key(i);
+    t.drift = drift(i);
     if (outside_ && touched(i) && evens_tones()) t.tones = tones({i})[i];
     return t;
 }
@@ -114,6 +119,7 @@ void Job::take(int i, const SharedTile& t) {
         std::lock_guard lk(tones_m_);
         if (!has(i)) tones_[i] = t.tones;
     }
+    if (t.drift && !has(i)) set_drift(i, t.drift);
     store(i, t.pixels);
 }
 

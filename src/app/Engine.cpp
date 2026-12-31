@@ -278,6 +278,7 @@ namespace srup_app
         if (!e.Ok()) return e;
         m_before = std::move(before);
         m_around = {mask, w, h};
+        if (m_grid.tiling == SRUP_TILING_WHOLE && m_api.srup_job_tile_share(m_job, 0, &m_share) != SRUP_OK) m_share = 1;
         m_touched.assign(size_t(m_grid.tile_count), 0);
         for (int32_t i = 0; i < m_grid.tile_count; ++i)
         {
@@ -291,6 +292,15 @@ namespace srup_app
                 for (int32_t x = from(r.x, m_grid.output_width, w), x1 = to(r.x + r.width, m_grid.output_width, w); x < x1; ++x) m_touched[i] |= mask[size_t(y) * w + x] > 0;
         }
         return e;
+    }
+
+    int32_t EngineJob::GoOn(EngineJob const& earlier)
+    {
+        int32_t tiles = 0;
+        if (!m_job || !earlier.m_job || !m_before || !earlier.m_before || TilesDone() == m_grid.tile_count) return 0;
+        if (m_api.srup_job_go_on(m_job, earlier.m_job, &tiles) != SRUP_OK) return 0;
+        if (m_grid.tiling == SRUP_TILING_WHOLE && m_api.srup_job_tile_share(m_job, 0, &m_share) != SRUP_OK) m_share = 1;
+        return tiles;
     }
 
     int32_t EngineJob::TilesFor(int32_t index) const { return TileDone(index) ? 0 : m_before && m_touched[size_t(index)] && !m_before->TileDone(index) ? 2 : 1; }

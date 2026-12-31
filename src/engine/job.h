@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -20,6 +21,7 @@
 #include "srup.h"
 #include "tile_tones.h"
 #include "tiling.h"
+#include "whole_parts.h"
 
 namespace srup {
 
@@ -41,6 +43,9 @@ struct ModelBinding {
     int upscale_recipe_version = 0;
 };
 
+// Whether tiles of both may be in one job (api_tile.cpp).
+bool same_model(const ModelBinding& a, const ModelBinding& b);
+
 // The stored pixels of a tile: the job's and every SharedTile's of it.
 using TilePixels = std::shared_ptr<const uint16_t[]>;
 
@@ -49,6 +54,7 @@ struct SharedTile {
     std::string key;         // Job::tile_key
     ModelBinding made_with;  // the rest of what makes a tile: the model and what goes with it
     TilePixels pixels;
+    std::shared_ptr<const PartDrift> drift;  // of one that was taken for another: how far it is from what its own job would make (whole_parts.h)
     std::shared_ptr<const TileTones> tones;  // of a tile that a mask reaches into: they take the job before it
 };
 
@@ -88,12 +94,22 @@ public:
         std::vector<float> mask;
         int w = 0, h = 0;
         std::vector<char> touched;  // per tile
+        std::vector<WholePart> parts;  // of a picture that is one tile: what of it is computed; empty: all, but for `from`
+        TilePixels from;               // of such a picture: the one it goes on from (go_on), which it is but for these cells
+        PartCells apart;
     };
     void keep_outside(std::shared_ptr<Job> before, std::vector<float> mask, int w, int h);
     const Outside* outside() const { return outside_.get(); }
     Job* before() const { return outside_ ? outside_->before.get() : nullptr; }
     bool touched(int i) const { return !outside_ || outside_->touched[i]; }
     void mix(int i, uint16_t* px, bool f16) const;  // mix_tile, on the processor
+    // Before a run: `earlier` is of the same photo with other things painted on it, and what comes out as in that one, but for a level or two, is taken
+    // from there. How many tiles that is; of a picture that is one tile 1, and a run still computes its parts. (whole_parts.h)
+    int go_on(const Job& earlier);
+    // A picture that is one tile and is computed in parts: as it is without them, and one laid into it, `made` planar and as large as its region.
+    std::unique_ptr<uint16_t[]> as_before_parts() const;
+    void lay_part(const WholePart& part, const uint16_t* made, bool f16, uint16_t* out) const;
+    bool in_parts() const { return outside_ && (outside_->from || !outside_->parts.empty()); }
 
     // What the tile is made of, as far as the job knows it: a hash of its part of the padded input, its place in the plan and
     // the settings. Equal keys and equal models make equal tiles. The keys of all tiles are made at the first call.
@@ -137,6 +153,17 @@ public:
     mutable std::mutex binding_mutex;
 
 private:
+    bool same_plan(const Job& other) const;  // the same tiles, and settings that make the same of them
+    std::shared_ptr<const PartDrift> drift(int i) const {
+        std::lock_guard lk(tones_m_);
+        const auto at = drift_.find(i);
+        return at == drift_.end() ? nullptr : at->second;
+    }
+    void set_drift(int i, std::shared_ptr<const PartDrift> d) {
+        std::lock_guard lk(tones_m_);
+        drift_[i] = std::move(d);
+    }
+    std::map<int, std::shared_ptr<const PartDrift>> drift_;  // of the tiles that were taken by go_on
     // The blend of the present tiles over r, one output row at a time: sink(y, rgb, any) with rgb interleaved
     // [3 * r.w] and any[j] = 1 where a present tile covers the pixel (rows in any order, from several threads).
     // texture: at the seams of Tiling::Area it gets its strength back (seam_texture.h), where every tile that takes is there.

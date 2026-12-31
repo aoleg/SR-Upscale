@@ -138,6 +138,8 @@
     X(srup_job_share_tile)                                                                                             \
     X(srup_job_take_tile)                                                                                              \
     X(srup_job_keep_outside)                                                                                           \
+    X(srup_job_go_on)                                                                                                  \
+    X(srup_job_tile_share)                                                                                             \
     X(srup_tile_destroy)                                                                                               \
     X(srup_touch_measure_create)                                                                                       \
     X(srup_touch_measure_destroy)                                                                                      \

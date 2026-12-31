@@ -715,10 +715,33 @@ bool finish_on_card(EngineSlot& sl, int k, const Job& job, int idx, cudaStream_t
 // A whole picture through Flash: the one tile, through flash_upscale (after speedyrulz's fork, v0.2.5).
 std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t, srup_tile_result& res) {
     const Grid& g = job.grid();
-    auto out = std::make_unique<uint16_t[]>(3 * g.pixels(0));
+    const size_t n = g.pixels(0);
+    std::unique_ptr<uint16_t[]> out;
+    const FlashWith with{tile_use(job), job.signal_share, job.signal_light, !job.holds_colors()};
+    if (job.in_parts()) {  // only what changes, and the rest as it was
+        const bool f16 = e.up->vae()->precision() == VaePrecision::Fp16;
+        out = job.as_before_parts();
+        std::vector<float> in;
+        std::vector<uint16_t> made;
+        for (const WholePart& p : job.outside()->parts) {
+            const Rect& r = p.region;
+            const int x = r.x / g.scale, y = r.y / g.scale, w = r.w / g.scale, h = r.h / g.scale;
+            const size_t from = static_cast<size_t>(w) * h;
+            in.resize(3 * from), made.resize(3 * static_cast<size_t>(r.w) * r.h);
+            for (size_t k = 0; k < 3; ++k)
+                for (int i = 0; i < h; ++i)
+                    std::copy_n(job.padded().data() + (k * g.H + y + i) * g.W + x, w, in.data() + k * from + static_cast<size_t>(i) * w);
+            FlashTimes ft;
+            flash_upscale(*e.up->transformer(), *e.up->vae(), in.data(), h, w, g.scale, t, made.data(), &ft, nullptr, with);
+            res.bicubic_ms += 1e3 * ft.bicubic, res.encode_ms += 1e3 * ft.encode;
+            res.predict_ms += 1e3 * ft.predict, res.decode_ms += 1e3 * ft.decode;
+            job.lay_part(p, made.data(), f16, out.get());
+        }
+        return out;
+    }
+    out = std::make_unique<uint16_t[]>(3 * n);
     FlashTimes ft;
-    flash_upscale(*e.up->transformer(), *e.up->vae(), job.padded().data(), g.H, g.W, g.scale, t, out.get(), &ft,
-                  nullptr, {tile_use(job), job.signal_share, job.signal_light, !job.holds_colors()});
+    flash_upscale(*e.up->transformer(), *e.up->vae(), job.padded().data(), g.H, g.W, g.scale, t, out.get(), &ft, nullptr, with);
     res.bicubic_ms = 1e3 * ft.bicubic, res.encode_ms = 1e3 * ft.encode;
     res.predict_ms = 1e3 * ft.predict, res.decode_ms = 1e3 * ft.decode;
     if (job.before()) job.mix(0, out.get(), e.up->vae()->precision() == VaePrecision::Fp16);

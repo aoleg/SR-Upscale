@@ -40,6 +40,7 @@
 #include "StrokeWishes.h"
 #include "StrokesOnGrey.h"
 #include "TestSources.h"
+#include "MemoryCheck.h"
 #include "TileStore.h"
 #include "TouchLive.h"
 #include "TouchPaneHost.h"
@@ -1257,7 +1258,7 @@ namespace winrt::SRUpscale::implementation
         bool TouchToRun(srup_app::QueueItem const& item) const;
         bool TouchDiffers(srup_app::QueueItem const& item) const; // the same, whatever the Advanced button says
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.
-        std::shared_ptr<srup_app::TileStore> m_undoTiles = std::make_shared<srup_app::TileStore>();
+        std::shared_ptr<srup_app::TileStore> m_undoTiles = std::make_shared<srup_app::TileStore>(srup_app::TileStore::MostFor(srup_app::ReadHostMemory().total));
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_touchTestTimer{nullptr};
 
         // Earlier versions of the picture shown (MainWindow.Versions.cpp).
