@@ -1022,11 +1022,15 @@ namespace srup_app
             return {};
         };
         // Those of a color on the photo as it is, by the look itself.
-        if (!strokes.colors.empty() && (kept->painting.empty() || kept->painted != strokes.colors))
+        // Pale ones are asked for stronger, by one that has learned strokes; everything else goes by the picked colors.
+        bool const raises = !strokes.colors.empty() && request.info.strokes_shown > 0 && AnyRaised(strokes.list);
+        std::vector<float> const asked = raises ? SeenStrokesOf(Raised(request.touch->touch.actions), place, stop).colors : strokes.colors;
+        if (stop()) return CaptureError(m_api, SRUP_CANCELLED);
+        if (!asked.empty() && (kept->painting.empty() || kept->painted != asked))
         {
             kept->painting.clear();
-            if (e = answer(request.adapter, request.info, strokes.colors, kept->painting); !e.Ok()) return e;
-            kept->painted = strokes.colors;
+            if (e = answer(request.adapter, request.info, asked, kept->painting); !e.Ok()) return e;
+            kept->painted = asked;
         }
         // Gray ones on the photo in the tone, by the signal that finds what they are on.
         std::shared_ptr<GrayPasses> const grays = request.grays ? request.grays : std::make_shared<GrayPasses>();
@@ -1070,7 +1074,8 @@ namespace srup_app
             for (size_t k = 0; k < found.size(); ++k)
             {
                 auto const add = [&](PaintedPiece&& p, int16_t light) {
-                    PickedColor const c = g ? PickedColor{} : PickedColor{colors[which[k]].a, colors[which[k]].b, light < 0 ? -1.0f : light / 100.0f};
+                    PickedColor c = g ? PickedColor{} : PickedColor{colors[which[k]].a, colors[which[k]].b, light < 0 ? -1.0f : light / 100.0f};
+                    if (raises && !g) c.raise = RaiseOf(int16_t(std::lround(c.a * 100)), int16_t(std::lround(c.b * 100)), light);
                     // Of two that are on one thing the one that was painted last wins.
                     size_t const last = match && !g ? last_on(int16_t(std::lround(colors[which[k]].a * 100)), int16_t(std::lround(colors[which[k]].b * 100)), light, p) : 0;
                     size_t at = pieces.size();

@@ -16,6 +16,7 @@ struct MatchPiece {
     const uint8_t* thing = nullptr;   // what it is on, 0 or 1
     const uint8_t* stroke = nullptr;  // what it covers itself
     float a = 0.0f, b = 0.0f, light = -1.0f;  // the picked color, L* 0..100; below 0: nothing is corrected
+    float raise = 1.0f;  // the model was asked for a*, b* so many times as strong
     float answer = 0.0f, moved = 0.0f, lighter = 0.0f;  // out: how strongly the model answered, how far it was moved, 0
 };
 struct MatchLayer {

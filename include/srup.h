@@ -65,7 +65,8 @@ extern "C" {
                               15: pictures worked on finer than they are wanted (srup_job_create_finer, srup_grid.shrink);
                                  a painted color closer to the picked one (srup_color_match, srup_lighter_apply);
                                  a blur between two passes that follows the photo (srup_between_blur);
-                              16: tiles joined on a card (srup_blend_options.card) */
+                              16: tiles joined on a card (srup_blend_options.card);
+                                 a pale painted color, asked for stronger (srup_match_piece.raise) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -1536,6 +1537,8 @@ typedef struct srup_match_piece {
     float answer; /* how far the model moved the thing's color; below 8 it is corrected less */
     float moved;  /* how far its pixels were moved, the mean */
     float lighter; /* 0 */
+    float raise;   /* in: `after` was made with a stroke of a, b so many times as strong (API version 16; 1 to 100; 0 is 1). It is judged by that color, and
+                      then taken back by as much */
 } srup_match_piece;
 /* How much lighter or darker the pieces are to be. The planes hold no lightness: this goes on the photo itself, before its colors. */
 typedef struct srup_lighter srup_lighter;

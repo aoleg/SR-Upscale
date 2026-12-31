@@ -177,6 +177,16 @@ MATCH_BOTH void toward(float a, float b, float to_a, float to_b, float weight, f
     const float at_it = 1.0f - smooth(within(off / kAtIt - 1.0f, 0.0f, 1.0f)), by = (own - 1.0f) * (weight > at_it ? weight : at_it) * like;
     go_a = da * by, go_b = db * by;
 }
+// The same for a piece whose model was asked for the picked color `raise` times as strong, as it answers a pale one often not at all. How near a pixel came is
+// judged by what was asked for, and its own shades, made for that, are taken back as many times. What did not follow in full stays as the model drew it; only at
+// an edge that is not moved (`like`) all that the model changed is taken back too: a rim of the strong color would stay around the pale thing.
+MATCH_BOTH void toward_raised(float a, float b, float before_a, float before_b, float to_a, float to_b, float raise, float weight, float like, float& go_a, float& go_b) {
+    const float da = a - to_a * raise, db = b - to_b * raise, off = sqrtf(da * da + db * db), left = off / raise;
+    const float own = (left * kOwnShare < kOwnMost ? kOwnShare : kOwnMost / left) / raise;
+    const float at_it = 1.0f - smooth(within(off / kAtIt - 1.0f, 0.0f, 1.0f)), w = weight > at_it ? weight : at_it;
+    const float base_a = before_a + (a - before_a) / raise, base_b = before_b + (b - before_b) / raise;
+    go_a = base_a + (a + (to_a + da * own - a) * w - base_a) * like - a, go_b = base_b + (b + (to_b + db * own - b) * w - base_b) * like - b;
+}
 // What did not follow the stroke stays as it is; from two thirds on a pixel counts in full.
 MATCH_BOTH float counts(float follow) { return within(follow * 1.5f, 0.0f, 1.0f); }
 
@@ -211,32 +221,37 @@ struct Like {  // 0..1
 };
 
 struct Went {  // the sums over a row of how far a thing's pixels are moved, and their number. Over 1 x h
-    const float *after, *follow, *like;
+    const float *before, *after, *follow, *like;
     const uint8_t* on;
     float* out;  // 2 for a row
     int w, h;
-    float a, b, trust;
+    float a, b, trust, raise;  // raise: 1 for a color that the model was asked for as it is
     MATCH_BOTH void operator()(int, int y) const {
         const size_t n = static_cast<size_t>(w) * h, row = static_cast<size_t>(y) * w;
         float sum = 0.0f, count = 0.0f, ga, gb;
         for (size_t i = row; i < row + w; ++i)
-            if (on[i]) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb), sum += sqrtf(ga * ga + gb * gb), count += 1.0f;
+            if (on[i]) {
+                if (raise == 1.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb);
+                else toward_raised(after[i], after[n + i], before[i], before[n + i], a, b, raise, counts(follow[i]) * trust, like[i], ga, gb);
+                sum += sqrtf(ga * ga + gb * gb), count += 1.0f;
+            }
         out[2 * y] = sum, out[2 * y + 1] = count;
     }
 };
 
 struct Move {  // a piece's shift, taken together with those of its layer before it: a later one wins
-    const float *after, *follow, *like;
+    const float *before, *after, *follow, *like;
     const float* way;      // to the thing
     float *shift, *there;  // two planes; how far any piece is there
     int w, h;
-    float a, b, trust, feather;  // trust: 0 for a piece that is not corrected
+    float a, b, trust, feather, raise;  // trust: 0 for a piece that is not corrected
     MATCH_BOTH void operator()(int x, int y) const {
         const size_t n = static_cast<size_t>(w) * h, i = static_cast<size_t>(y) * w + x;
         const float s = smooth(within(1.0f - sqrtf(way[i]) / feather, 0.0f, 1.0f));
         if (!(s > 0.0f)) return;
         float ga = 0.0f, gb = 0.0f;
-        if (trust > 0.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb);
+        if (raise != 1.0f) toward_raised(after[i], after[n + i], before[i], before[n + i], a, b, raise, counts(follow[i]) * trust, like[i], ga, gb);
+        else if (trust > 0.0f) toward(after[i], after[n + i], a, b, counts(follow[i]) * trust, like[i], ga, gb);
         shift[i] = shift[i] * (1.0f - s) + ga * s;
         shift[n + i] = shift[n + i] * (1.0f - s) + gb * s;
         there[i] = there[i] * (1.0f - s) + s;

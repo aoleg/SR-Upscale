@@ -174,11 +174,12 @@ srup_status srup_color_match(srup_card* c, const float* rgb, const float* before
             l.push_back({layers[i].mask, layers[i].gray != 0});
         }
         for (int32_t i = 0; i < piece_count; ++i) {
-            const srup_match_piece& q = pieces[i];
-            if (q.size != sizeof(srup_match_piece) || !q.thing || !q.stroke || q.layer < 0 || q.layer >= layer_count || l[q.layer].gray || !std::isfinite(q.a) || !std::isfinite(q.b) ||
+            const srup_match_piece& q = pieces[i];  // (one from before `raise` ends there)
+            const bool raised = q.size == sizeof(srup_match_piece);
+            if ((!raised && q.size != offsetof(srup_match_piece, raise)) || (raised && q.raise != 0.0f && !(q.raise >= 1.0f && q.raise <= 100.0f)) || !q.thing || !q.stroke || q.layer < 0 || q.layer >= layer_count || l[q.layer].gray || !std::isfinite(q.a) || !std::isfinite(q.b) ||
                 !std::isfinite(q.light))
                 bad(wrong);
-            p.push_back({q.layer, q.thing, q.stroke, q.a, q.b, std::min(q.light, 100.0f)});
+            p.push_back({q.layer, q.thing, q.stroke, q.a, q.b, std::min(q.light, 100.0f), raised && q.raise > 0.0f ? q.raise : 1.0f});
         }
         const Inside inside(*c);
         const MatchPlanes in{rgb, before, after, width, height};

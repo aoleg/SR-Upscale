@@ -36,7 +36,7 @@ namespace srup_app
             p.layer = laid.layer[i];
             p.thing = laid.things[i].data();
             p.stroke = pieces[i].covers.data();
-            p.a = picked[i].a, p.b = picked[i].b, p.light = picked[i].light;
+            p.a = picked[i].a, p.b = picked[i].b, p.light = picked[i].light, p.raise = picked[i].raise;
             all.push_back(p);
         }
         srup_lighter* made = nullptr;

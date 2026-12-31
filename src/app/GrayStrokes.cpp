@@ -53,6 +53,31 @@ namespace srup_app
         bool Like(TouchAction const& a, TouchAction const& b) { return Gray(a) == Gray(b) && (Gray(a) || (a.a == b.a && a.b == b.b)); }
     }
 
+    float RaiseOf(int16_t a, int16_t b, int16_t light)
+    {
+        float const c = std::hypot(float(a), float(b)) / 100.0f;
+        return light < 0 || IsGray({a, b}) || c >= kFaintest ? 1.0f : kFaintest / c;
+    }
+
+    bool AnyRaised(std::vector<TouchActionPtr> const& actions)
+    {
+        return std::any_of(actions.begin(), actions.end(), [](TouchActionPtr const& a) { return HasColor(a->tool) && RaiseOf(a->a, a->b, a->light) > 1; });
+    }
+
+    std::vector<TouchActionPtr> Raised(std::vector<TouchActionPtr> actions)
+    {
+        for (TouchActionPtr& p : actions)
+        {
+            if (!HasColor(p->tool)) continue;
+            float const by = RaiseOf(p->a, p->b, p->light);
+            if (by <= 1) continue;
+            TouchAction a = *p;
+            a.a = int16_t(std::lround(a.a * by)), a.b = int16_t(std::lround(a.b * by));
+            p = MakeAction(std::move(a));
+        }
+        return actions;
+    }
+
     SeenStrokes SeenStrokesOf(std::vector<TouchActionPtr> const& actions, TouchPlace const& place, StopAsked const& stop)
     {
         constexpr float kSeenColor = 0.5f; // CIELAB, as in PaintedColors

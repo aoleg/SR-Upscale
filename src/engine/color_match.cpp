@@ -153,7 +153,7 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
             p.answer = p.moved = p.lighter = 0.0f;
             way.up(thing, p.thing, n);
             distance(thing, std::max<double>(feather, unit), thing_way);
-            Move move{after, follow, like, thing_way, shift, there, w, h, p.a, p.b, 0.0f, feather};
+            Move move{before, after, follow, like, thing_way, shift, there, w, h, p.a, p.b, 0.0f, feather, p.light < 0.0f ? 1.0f : p.raise};
             if (p.light < 0.0f) {
                 way.each(move, w, h);
                 continue;
@@ -175,7 +175,7 @@ MatchMade match_with(Way& way, const MatchPlanes& in, const std::vector<MatchLay
             way.each(Inner{light, inside_way, inside, w, h, edge2}, w, h);
             for (int k = 0; k < 3; ++k) filter(around, inside + k * n, inside + k * n);
             way.each(Like{light, inside_way, inside, like, w, h, edge2}, w, h);
-            way.each(Went{after, follow, like, thing, rows, w, h, p.a, p.b, move.trust}, 1, h);
+            way.each(Went{before, after, follow, like, thing, rows, w, h, p.a, p.b, move.trust, move.raise}, 1, h);
             way.down(rows_here.data(), rows, static_cast<size_t>(h) * 2 * sizeof(float));
             double went = 0.0;
             for (int y = 0; y < h; ++y) went += rows_here[2 * static_cast<size_t>(y)];

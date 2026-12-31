@@ -16,6 +16,7 @@ namespace srup_app
     struct PickedColor
     {
         float a = 0, b = 0, light = -1;
+        float raise = 1; // what RaiseOf said: the model was asked for so many times the color
     };
     // `laid`: from LayInOrder with `apart`; its planes, mask and gray are then as without that, but with the pieces moved. rgb: the photo, 0..1, w x h.
     // plain, colored: as for LayInOrder. lighter: nullptr, as nothing gets lighter or darker now. said: what was done, for the log.
