@@ -30,7 +30,7 @@ extern "C" {
 #define SRUP_API __declspec(dllimport)
 #endif
 
-#define SRUP_API_VERSION 15 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
+#define SRUP_API_VERSION 16 /* 2: engines on several devices, colour restoration, image writing (PNG, JPEG, WebP);
                               3: whole pictures through Flash (SRUP_TILING_WHOLE, srup_engine_choose_tiling);
                               4: the tile pipeline (srup_run_options.tile_pipeline);
                               5: colour adapters (srup_adapter_identify, srup_engine_colorize);
@@ -64,7 +64,8 @@ extern "C" {
                                  laid over it there (srup_soft_apply);
                               15: pictures worked on finer than they are wanted (srup_job_create_finer, srup_grid.shrink);
                                  a painted color closer to the picked one (srup_color_match, srup_lighter_apply);
-                                 a blur between two passes that follows the photo (srup_between_blur) */
+                                 a blur between two passes that follows the photo (srup_between_blur);
+                              16: tiles joined on a card (srup_blend_options.card) */
 /* 1000 to 1999 are reserved for the fork speedyrulz/SR-Upscale (1000 + the number of the interface here that it is built
    on) and never used here. The fork sets its own number below this check. */
 #if SRUP_API_VERSION >= 1000 && SRUP_API_VERSION <= 1999
@@ -140,6 +141,7 @@ typedef enum srup_pixel_format {
 /* ---- cancellation ---------------------------------------------------------------------------------------------- */
 
 typedef struct srup_cancel srup_cancel;
+typedef struct srup_card srup_card; /* srup_card_create */
 SRUP_API srup_status srup_cancel_create(srup_cancel** out);
 SRUP_API void srup_cancel_request(srup_cancel* c); /* any thread, any time */
 SRUP_API void srup_cancel_reset(srup_cancel* c);   /* only while no call uses it */
@@ -424,6 +426,10 @@ typedef struct srup_blend_options {
     size_t stride;
     uint8_t* coverage; /* optional: 1 where a pixel was written, 0 where no present tile covers it */
     size_t coverage_stride;
+    srup_card* card; /* the card that joins the tiles; NULL: the processor (API version 16). The same pixels, to the last bit. It takes no memory for it
+                        beyond what the handle has, and waits only for a piece of another blend with this handle. With colors that are held
+                        (srup_job_hold_colors, srup_job_hold_hints) the processor does it all the same. When the call fails some pixels may have been
+                        written; the same call with NULL writes them all. */
 } srup_blend_options;
 SRUP_API void srup_blend_options_init(srup_blend_options* o);
 /* Adds the covering tiles of each pixel in row-major grid order, whatever order they were computed in. Partial
@@ -1451,12 +1457,12 @@ SRUP_API srup_status srup_sky_find(srup_sky_model* m, const uint8_t* rgb, int32_
    Units: a cell is 2 x 2 pixels of the photo, 4 x 4 of the 2x result, 8 x 8 of the 4x result; cells begin at the photo's corner. A level is 1/255.
    Strides count floats, that of cells counts cells; 0: rows without a gap. Nothing is written unless a function returns SRUP_OK. */
 
-/* A device for them; -1: the processor, without CUDA. On a card it holds about 16 MB there and as much pinned memory, and srup_soft_blur and
+/* A device for them; -1: the processor, without CUDA. On a card it holds about 85 MB there and 50 MB of pinned memory (70 and 35 of it for
+   srup_blend_options.card), and srup_soft_blur and
    srup_soft_compare take working memory during a call only (compare: 75 bytes a pixel of the 2x part, 100 MB for 1152 x 1152).
    Any thread, never the one that draws. srup_soft_blur and srup_soft_compare wait for each other, and for an upscaler on this card that is just
    taking its memory (as srup_card_create does); srup_soft_apply waits for neither, only for other calls of itself. After SRUP_E_DEVICE_LOST every
    call returns that. Destroy it before srup_device_release. */
-typedef struct srup_card srup_card;
 SRUP_API srup_status srup_card_create(int32_t device, srup_card** out);
 SRUP_API void srup_card_destroy(srup_card* c); /* waits for the calls that have begun; none may begin after it. NULL is fine */
 

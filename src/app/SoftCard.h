@@ -21,6 +21,7 @@
 
 namespace srup_app
 {
+    // (And for the joining of tiles: TileJoin.h.)
     // As CaptureError, by the engine's plain names. On the thread that made the call.
     EngineError SoftError(srup_status status);
 
@@ -53,6 +54,9 @@ namespace srup_app
 
         // As srup_between_blur. When the card fails, a processor does the same, and `byProcessor` says so.
         EngineError Between(srup_between const& between, srup_cancel* cancel, bool& byProcessor);
+
+        // As srup_job_blend, on the card; without one, or when that fails, by the processor.
+        srup_status Join(srup_status (*engine)(srup_job const*, srup_blend_options const*, srup_cancel*), srup_job const* job, srup_blend_options const* options, srup_cancel* cancel);
 
         void Release(); // takes the handle off the card; what runs on it ends first
         // The same, then `fn` (the release of the devices), with no Open in between. `used`: the devices it was on since the last time.

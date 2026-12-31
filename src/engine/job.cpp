@@ -360,7 +360,7 @@ void Job::need_tiles(const Rect& r) const {
     if (missing) throw ApiError(SRUP_E_TILES_MISSING, std::to_string(missing) + " tile(s) covering the region are not computed");
 }
 
-void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
+void Job::blend(const srup_blend_options& o, CancelFlag cancel, const JoinWay& way) const {
     const Grid& g = grid_;
     const size_t px = format_bytes(o.format);
     Rect r{o.region.x, o.region.y, o.region.width, o.region.height};
@@ -399,7 +399,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel) const {
         for (int i = 0; i < g.count(); ++i)
             if (const Rect c = common(g.output_rect(i), reads); c.w > 0 && c.h > 0 && !has(i)) wavelet = false;
     }
-    if (bicubic || o.layer == SRUP_LAYER_GRAIN || (!hold_ && !hints_)) return blend_out(o, r, wavelet, cancel, {});
+    if (bicubic || o.layer == SRUP_LAYER_GRAIN || (!hold_ && !hints_)) return way ? blend_with(way, o, r, wavelet, cancel) : blend_out(o, r, wavelet, cancel, {});
 
     std::vector<Rect> tiles(g.count());
     for (int i = 0; i < g.count(); ++i) tiles[i] = g.visible_rect(i);

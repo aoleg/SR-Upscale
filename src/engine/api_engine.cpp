@@ -18,6 +18,7 @@
 #include "adapter_pass.h"
 #include "adapter_step.h"
 #include "adapter_strokes.h"
+#include "api_card.h"
 #include "api_internal.h"
 #include "api_memory.h"
 #include "api_objects.h"
@@ -1369,7 +1370,19 @@ srup_status srup_job_blend(const srup_job* job, const srup_blend_options* o, sru
         srup_blend_options_init(&d);
         const srup_blend_options opt = read_struct(o, d);
         UserCount u(job->job->users);
-        job->job->blend(opt, cancel ? &cancel->flag : nullptr);
+        if (!opt.card) {
+            job->job->blend(opt, cancel ? &cancel->flag : nullptr);
+            return SRUP_OK;
+        }
+        srup_card& c = *opt.card;
+        const Inside inside(c);
+        if (c.card && !c.join) throw ApiError(SRUP_E_DEVICE_OUT_OF_MEMORY, "the card had no room for the blend when its handle was made");
+        std::unique_ptr<JoinProcessor> plain;
+        if (!c.card) plain = std::make_unique<JoinProcessor>();
+        job->job->blend(opt, cancel ? &cancel->flag : nullptr, [&](const auto& on_card, const auto& on_processor) {
+            if (plain) on_processor(*plain);
+            else on_device(c, c.joining, [&](SoftCard&) { on_card(*c.join); });
+        });
         return SRUP_OK;
     });
 }

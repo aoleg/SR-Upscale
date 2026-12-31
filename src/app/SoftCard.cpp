@@ -158,6 +158,19 @@ namespace srup_app
         return processor ? SoftError(srup_between_blur(processor, &between, cancel)) : e;
     }
 
+    srup_status SoftCard::Join(srup_status (*engine)(srup_job const*, srup_blend_options const*, srup_cancel*), srup_job const* job, srup_blend_options const* options, srup_cancel* cancel)
+    {
+        if (Use const use(*this); use.Card() && options && !failsForTests)
+        {
+            srup_blend_options on = *options;
+            on.card = use.Card();
+            srup_status const s = engine(job, &on, cancel);
+            if (s == SRUP_OK || s == SRUP_CANCELLED || s == SRUP_E_TILES_MISSING) return s;
+            Measured(s);
+        }
+        return engine(job, options, cancel); // all of it: some pixels may have been written
+    }
+
     EngineError SoftCard::Here(std::function<srup_status(srup_card*)> const& fn)
     {
         if (Use const use(*this); use.Card())

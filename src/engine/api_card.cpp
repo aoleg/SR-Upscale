@@ -1,32 +1,12 @@
 // C interface of what works on finished pictures without a model (srup.h, "soft parts", "color match", "the blur between two passes"; soft_mix.h, color_match.h, between_blur.h).
 #include <algorithm>
-#include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstddef>
 #include <memory>
 #include <mutex>
 #include <vector>
 
-#include "api_internal.h"
-#include "between_blur.h"
-#include "color_match.h"
-#include "device.h"
-#include "soft_mix.h"
-
-struct srup_card {
-    std::unique_ptr<srup::SoftCard> card;  // none: the processor, which needs no locks
-    std::mutex seeing;                     // blur and compare; the growth gate is waited for with it held
-    std::mutex laying;                     // apply, which must not wait for those
-    std::mutex matching;                   // the color match
-    std::mutex lightening;                 // the lightness, which must not wait for that
-    std::mutex between;                    // the blur between two passes
-    std::unique_ptr<srup::MatchCard> match; // from the first match on; with both of these held it changes
-    std::atomic<bool> lost{false};         // the device: every later call says so at once
-    std::mutex door;                       // the calls that have begun: srup_card_destroy waits for those that wait for a lock above, too
-    std::condition_variable empty;
-    int inside = 0;
-};
+#include "api_card.h"
 
 struct srup_lighter {
     srup::Lighter by;
@@ -39,43 +19,6 @@ namespace {
 [[noreturn]] void bad(const char* msg) { throw ApiError(SRUP_E_INVALID_ARGUMENT, msg); }
 
 constexpr int32_t kMostSide = 1 << 20;  // of a whole picture, in pixels: all places fit an int
-
-// One call with a handle.
-class Inside {
-public:
-    explicit Inside(srup_card& c) : c_(c) {
-        std::lock_guard<std::mutex> lock(c_.door);
-        ++c_.inside;
-    }
-    ~Inside() {
-        std::lock_guard<std::mutex> lock(c_.door);  // held while it tells: afterwards the handle may be gone
-        if (--c_.inside == 0) c_.empty.notify_all();
-    }
-    Inside(const Inside&) = delete;
-    Inside& operator=(const Inside&) = delete;
-
-private:
-    srup_card& c_;
-};
-
-// Runs f with the lock and the device of the handle (its thread's current one from then on, as with the other small networks), or without.
-template <typename F>
-void on_device(srup_card& c, std::mutex& busy, F&& f) {
-    const auto alive = [&] {
-        if (c.lost) throw ApiError(SRUP_E_DEVICE_LOST, "the device was lost in an earlier call");
-    };
-    alive();
-    std::lock_guard<std::mutex> lock(busy);
-    alive();
-    try {
-        select_device(c.card->device());
-        cudaGetLastError();  // what an earlier call of this thread left there is not a failure of this one
-        f(*c.card);
-    } catch (const CudaError& e) {
-        if (is_sticky_cuda_error(e.code())) c.lost = true;
-        throw;
-    }
-}
 
 size_t stride_of(int64_t stride, int64_t row, const char* msg) {
     if (stride && stride < row) bad(msg);
@@ -95,6 +38,11 @@ srup_status srup_card_create(int32_t device, srup_card** out) {
             require_system_commit();
             select_device(device);
             c->card = std::make_unique<SoftCard>(device);
+            try {
+                c->join = std::make_unique<JoinCard>(device);
+            } catch (const DeviceOutOfMemory&) {  // the rest works without
+                cudaGetLastError();
+            }
         }
         *out = c.release();
         return SRUP_OK;
@@ -113,6 +61,7 @@ void srup_card_destroy(srup_card* c) {
             cudaSetDevice(c->card->device());
             cudaGetLastError();
             c->match.reset();
+            c->join.reset();
             c->card.reset();
             cudaGetLastError();
         }

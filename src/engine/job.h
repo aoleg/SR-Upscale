@@ -23,6 +23,9 @@
 
 namespace srup {
 
+class JoinCard;  // blend_card.h
+class JoinProcessor;
+
 // The model a job's tiles were computed with: set by the first tile, checked by every later run.
 struct ModelBinding {
     bool bound = false;
@@ -102,8 +105,10 @@ public:
 
     // Tile pixels of one tile in an output format.
     void tile_pixels(int i, srup_pixel_format fmt, void* dst, size_t stride) const;
-    // The CPU blend (see srup_job_blend).
-    void blend(const srup_blend_options& o, CancelFlag cancel) const;
+    // The blend (see srup_job_blend). way: runs one piece of it with the caller's card (or with the steps of the card on the processor); empty: the
+    // processor.
+    using JoinWay = std::function<void(const std::function<void(JoinCard&)>& on_card, const std::function<void(JoinProcessor&)>& on_processor)>;
+    void blend(const srup_blend_options& o, CancelFlag cancel, const JoinWay& way = {}) const;
     // Holds the broad colour of the blend at the paint's (color_hold.h); nullptr: as the tiles have it. Not during a
     // blend.
     void hold_colors(std::unique_ptr<ColorHold> h) {
@@ -151,6 +156,12 @@ private:
     // Rows of the blend, with the wavelet step or without, as `o` wants them. alter(y, rgb, any): applied to each row first, or empty.
     void blend_out(const srup_blend_options& o, const Rect& r, bool wavelet, CancelFlag cancel,
                    const std::function<void(int y, float* rgb, const uint8_t* any)>& alter) const;
+
+    // The same as blend_out on a card, a piece at a time (job_card.cpp).
+    struct Joining;
+    template <typename Way>
+    void join_piece(Way& way, Joining& j, const Rect& piece, int px, uint8_t* out, size_t stride, uint8_t* cov, size_t cov_stride) const;
+    void blend_with(const JoinWay& way, const srup_blend_options& o, const Rect& r, bool wavelet, CancelFlag cancel) const;
 
     void plan_blend();  // the weights and the seams, of grid_
 

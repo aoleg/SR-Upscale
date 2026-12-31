@@ -57,6 +57,7 @@
 #include "../app/AiUse.h"
 #include "../app/Blur.h"
 #include "../app/SoftCard.h"
+#include "../app/TileJoin.h"
 #include "../app/ImageOps.h"
 #include "../app/OutputSize.h"
 #include "../app/TrueSize.h"
@@ -1613,6 +1614,7 @@ void paint_prepared(Prepared& p, const SourceChroma& c, const srup_adapter_info*
 struct LoadedEngine {
     std::unique_ptr<srup_engine, srup_status (*)(srup_engine*)> eng{nullptr, srup_engine_destroy};
     double t_load = 0;
+    std::unique_ptr<srup_app::JoinHere> join;  // the card joins the tiles, too
 };
 
 // Loads both models on the devices of `s` and prints the "transformer:" line.
@@ -1635,6 +1637,7 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
     srup_engine* eng = nullptr;
     api_check(srup_engine_load(&eo, g_ctrl_c, &eng), "engine");
     le.eng.reset(eng);
+    le.join = std::make_unique<srup_app::JoinHere>(s.gpus[0]);
     srup_file_info tinfo;
     srup_file_info_init(&tinfo);
     api_check(srup_engine_get_file_info(eng, &tinfo, nullptr), "file info");

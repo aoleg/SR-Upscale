@@ -12,6 +12,7 @@
 #include "StrokesOnGrey.h"
 #include "StrokeWishes.h"
 #include "TouchPanel.h" // IsGray
+#include "TileJoin.h"
 
 namespace srup_app
 {
@@ -303,7 +304,7 @@ namespace srup_app
 
     EngineError EngineJob::Blend(srup_blend_options const& options, srup_cancel* cancel) const
     {
-        return CaptureError(m_api, m_api.srup_job_blend(m_job, &options, cancel));
+        return CaptureError(m_api, JoinTilesBy(m_api.srup_job_blend, m_job, &options, cancel));
     }
 
     // ---- tile order -------------------------------------------------------------------------------------------------

@@ -8,6 +8,10 @@
 #include "EngineBridge.h"
 #include "CrashLog.h"
 #include "MemoryCheck.h"
+#include "TileJoin.h"
+#include "video/F0Processor.h"
+
+#include <thread>
 
 #include <shlobj_core.h>
 
@@ -99,6 +103,8 @@ namespace winrt::SRUpscale::implementation
             m_engine = std::make_unique<Engine>(Ctx().engine, post);
             m_redrawer = std::make_unique<Redrawer>(*m_engine, post, m_redrawStore);
             m_softCard = std::make_shared<SoftCard>();
+            JoinOn(m_softCard);
+            srup_video::g_join = JoinTiles;
             m_softRun = std::make_unique<SoftRun>(*m_engine, post, m_softCard);
             // A lost graphics device unloads the model by itself, in a run, a preview or a video's frame: it is loaded no more,
             // and Upscale loads it again.
@@ -400,6 +406,8 @@ namespace winrt::SRUpscale::implementation
             m_modelVram = 0;
             m_modelDevices.clear();
             ok = true;
+            // From now on the card joins the tiles, and does the other work on finished pictures. Making the handle waits for the card.
+            std::thread([card = m_softCard, device = ColorizeDevice(), releases = m_softCard->Releases()] { card->Open(device, releases); }).detach();
             RefreshModelMemory();
             ReestimateVideos(); // a video's estimate is the speed measured with this model
         }
