@@ -104,8 +104,15 @@ namespace srup_app
     {
         Entry const* found = nullptr;
         for (auto const& e : m_entries)
-            if (id == e.info.id && (!found || e.info.variant == m_variant)) found = &e;
+            if (id == e.Key()) return &e;
+            else if (id == e.info.id && (!found || e.info.variant == m_variant)) found = &e;
         return found;
+    }
+
+    Adapters::Entry const* Adapters::ForRun(std::string const& id) const
+    {
+        Entry const* const e = Find(id);
+        return e && e->info.variant == m_variant ? e : nullptr;
     }
 
     Adapters::Entry const* Adapters::Latest(srup_adapter_kind kind, bool signal) const
@@ -113,9 +120,8 @@ namespace srup_app
         Entry const* latest = nullptr;
         for (auto const& e : m_entries)
         {
-            if (e.info.kind != kind || e.Signal() != signal) continue;
-            bool const runs = e.info.variant == m_variant, before = latest && latest->info.variant == m_variant;
-            if (!latest || (runs == before ? LaterVersion(e.info.id, latest->info.id) : runs)) latest = &e;
+            if (e.info.kind != kind || e.Signal() != signal || e.info.variant != m_variant) continue;
+            if (!latest || LaterVersion(e.info.id, latest->info.id)) latest = &e;
         }
         return latest;
     }

@@ -385,7 +385,7 @@ namespace winrt::SRUpscale::implementation
         int32_t const colorThreads = Ctx().settings.threadCount;
         // Recover tones: the job is made of the picture as it is, and anew once the adapter's pass is there (HealJob).
         Adapters::Entry const* const tone = item->kind == ItemKind::Picture ? ToneAdapter(options) : nullptr;
-        std::string const toneId = tone ? tone->info.id : std::string();
+        std::string const toneId = tone ? tone->Key() : std::string();
         // Colorize: the black-and-white measure whenever the mode is on, and the selected colorizer's chroma; with Recover
         // tones on that comes later, from the picture healed (EnsureColorEstimate).
         std::string const colorizeId = options.colorRestore != ColorRestoreMode::Never && !tone ? SelectedColorizer() : std::string();
@@ -394,7 +394,7 @@ namespace winrt::SRUpscale::implementation
         bool const guided = GuidedIn(options) != nullptr;
         // Or its colours painted before the upscale, whose tiles then run with an adapter of their own (MainWindow.Paint.cpp).
         Adapters::Entry const* const painter = item->kind == ItemKind::Picture ? PainterIn(options) : nullptr;
-        std::string const paintId = painter ? painter->info.id : std::string();
+        std::string const paintId = painter ? painter->Key() : std::string();
         bool const paintsGreyOnly = painter && painter->GreyOnly();
         // It is for every photo in Auto too: one that draws photos anew was chosen for that, and one shown without its colours needs them.
         bool const paintsAll = painter && (RedrawsPhoto(painter->info) || (options.colorInput == ColorInput::BlackAndWhite && !paintsGreyOnly));
@@ -2240,7 +2240,7 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = m_work[id];
         if (!item || !w.job) return;
         Adapters::Entry const* const adapter = AdapterFor(id);
-        bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->info.id))); // of a photo in colour
+        bool const uncoloured = w.greyed && !(adapter && w.chroma.count(ColorKey(id, adapter->Key()))); // of a photo in colour
         bool const lacks = RedrawLacks(id, false); // (no search for faces begins here: whoever saves has seen to that)
         if (NeedsPass(id) || uncoloured || JobWaits(w) || lacks || w.job->IsPlanned())
         {
@@ -2322,7 +2322,7 @@ namespace winrt::SRUpscale::implementation
         SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         Adapters::Entry const* const lines = LinesBy(id);
         std::string const options = OptionsJson(o, inputSize, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, w.sized.Active() || IsUltra(w) ? nullptr : w.first.get(), w.options.evenBlur, sizeJson,
-                                                w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : w.strokesId) : std::string(),
+                                                w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : std::string(IdOf(w.strokesId))) : std::string(),
                                                 IsUltra(w) ? std::string() : SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr),
                                                 TrueSizeRecord(id, w, o.output) + (IsUltra(w) ? (w.sized.Active() ? ", " : "") + UltraRecord(w) : std::string()));
         // Its other metadata says what AI did to it: soft parts are nothing that was drawn. Strokes: only those that are in the picture (TouchedPicture). A photo that no look colors is
@@ -2733,7 +2733,7 @@ namespace winrt::SRUpscale::implementation
         {
             Adapters::Entry const* adapter = AdapterFor(id);
             if (!adapter) return post;
-            if (auto chroma = w.chroma.find(ColorKey(id, adapter->info.id)); chroma != w.chroma.end()) post.color.chroma = chroma->second;
+            if (auto chroma = w.chroma.find(ColorKey(id, adapter->Key())); chroma != w.chroma.end()) post.color.chroma = chroma->second;
             else if (wait) return post;
             else
             {
@@ -2747,7 +2747,7 @@ namespace winrt::SRUpscale::implementation
             post.color.keepTint = guided ? 0 : o.keepTint;
             post.color.grey = guided && !w.greyed; // chosen while the upscale was under way
             if (guided && o.contrast > 0)
-                if (auto const first = w.fields.find(ColorKey(id, adapter->info.id)); first != w.fields.end())
+                if (auto const first = w.fields.find(ColorKey(id, adapter->Key())); first != w.fields.end())
                     post.color.curve = first->second, post.color.contrast = o.contrast;
             return post;
         }
@@ -2816,10 +2816,10 @@ namespace winrt::SRUpscale::implementation
 
     bool MainWindow::ColorReady(uint64_t id, ItemWork const& w)
     {
-        if (Adapters::Entry const* adapter = AdapterFor(id)) return w.chroma.count(ColorKey(id, adapter->info.id)) > 0;
+        if (Adapters::Entry const* adapter = AdapterFor(id)) return w.chroma.count(ColorKey(id, adapter->Key())) > 0;
         if (std::string const colorizer = SelectedColorizer(); !colorizer.empty()) return w.chroma.count(ColorKey(id, colorizer)) > 0;
         if (SelectedColorKind() == ColorKind::Painter) return Painted(w) && w.painted;
-        if (Adapters::Entry const* restorer = SelectedRestorer()) return w.fields.count(ColorKey(id, restorer->info.id)) > 0;
+        if (Adapters::Entry const* restorer = SelectedRestorer()) return w.fields.count(ColorKey(id, restorer->Key())) > 0;
         return SelectedColor(w) != nullptr;
     }
 
@@ -2852,7 +2852,7 @@ namespace winrt::SRUpscale::implementation
             Engine::Fields tone; // with Recover tones on it looks at the picture healed, so after that pass
             if (Adapters::Entry const* const pass = TonePass(id))
             {
-                auto const made = w.fields.find(pass->info.id);
+                auto const made = w.fields.find(pass->Key());
                 if (made == w.fields.end()) return;
                 tone = made->second;
             }

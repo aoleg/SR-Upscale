@@ -255,7 +255,7 @@ namespace winrt::SRUpscale::implementation
         if (!item || item->viewOnly || item->kind != ItemKind::Picture || it == m_work.end()) return nullptr;
         if (LinesBy(id)) return nullptr;
         if (!it->second.job) return StrokeSignal(TouchOf(id));
-        return !it->second.strokesId.empty() && AdaptersRun() ? m_adapters->Find(it->second.strokesId) : nullptr;
+        return !it->second.strokesId.empty() && AdaptersRun() ? m_adapters->ForRun(it->second.strokesId) : nullptr;
     }
 
     // One that has not learned lines (strokes_shown) is asked as well, and the panel says so: no other signal colors the photo in its place.
@@ -313,7 +313,7 @@ namespace winrt::SRUpscale::implementation
         Adapters::Entry const* const signal = job ? StrokePass(id) : StrokeSignal(touch);
         TouchStatePtr const of = job ? it->second.touch : TouchOf(id);
         if (!signal || !touch || !of || of->wishes != touch->wishes) return nullptr;
-        std::string const key = StrokeKey(id, signal->info.id);
+        std::string const key = StrokeKey(id, signal->Key());
         if (it != m_work.end())
             if (auto const made = it->second.fields.find(key); made != it->second.fields.end()) return made->second;
         auto const written = m_touchResults.find(id);
@@ -360,7 +360,7 @@ namespace winrt::SRUpscale::implementation
         w.touch = TouchOf(id);
         w.strength = StrengthInside(w.touch, o);
         Adapters::Entry const* const signal = StrokeSignal(w.touch);
-        w.strokesId = signal ? signal->info.id : "";
+        w.strokesId = signal ? signal->Key() : "";
         bool const colored = w.painted || (w.touched && w.touched->wishes);
         if (!colored || wishes != (w.touch ? w.touch->wishes : 0)) 
             w.things = w.touched && w.touched->wishes && w.touch && w.touched->wishes == w.touch->wishes ? w.thingsIn : SelectionModelFile(); // else the colors there are stay those of this photo (ColorKey)
@@ -425,7 +425,7 @@ namespace winrt::SRUpscale::implementation
             w.secondFailed = false;
             auto const passes = PassesFor(id); // a signal sees the photo after the sliders for the tones: those for other positions stop
             Adapters::Entry const* const lines = LinesBy(id);
-            std::string const unpainted = lines ? ColorKey(id, lines->info.id, false) : std::string(); // the one with the strokes needs it
+            std::string const unpainted = lines ? ColorKey(id, lines->Key(), false) : std::string(); // the one with the strokes needs it
             StopColoring([&](ColorRun const& c) {
                 return c.item == id && !(c.pass && c.key == unpainted) && (!c.pass || std::none_of(passes.begin(), passes.end(), [&](Pass const& p) { return p.key == c.key; }));
             });

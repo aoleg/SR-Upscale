@@ -201,7 +201,7 @@ namespace winrt::SRUpscale::implementation
         if (m_modelState == ModelState::Scanning) m_modelState = ModelState::NotLoaded;
         CheckScaleForModel();
         if (Ctx().settings.options.trueSize) UpdateSizesText(); // not with every model
-        UpdateColorUi(); // a colour adapter runs on the 4B model only
+        UpdateColorUi(); // the signals go by the model
         UpdateModelUi();
         // Video rows name their job's model as the list does, and estimate with the chosen one.
         if (std::any_of(m_queue.Items().begin(), m_queue.Items().end(), [](QueueItem const& q) { return q.kind == ItemKind::Video; }))
@@ -255,6 +255,7 @@ namespace winrt::SRUpscale::implementation
         ModelFile const* m = SelectedModel();
         if (!m) return;
         Ctx().settings.model = m->path;
+        if (m_adapters) m_adapters->UseModel(ModelForAdapters());
         CheckScaleForModel();
         StopColoring([](ColorRun const& c) { return !c.ofRun; }); // of upscales the old model made
         if (!m_running) StopRedraw(0);
@@ -263,7 +264,7 @@ namespace winrt::SRUpscale::implementation
             StopRedrawRun(0); // the new model must not go on with it; the run hears of that (StepRedraw)
             CancelRedraws(false);
         }
-        UpdateColorUi(); // a colour adapter runs on the 4B model only
+        UpdateColorUi(); // the signals go by the model
         RenewTrueSize();
         SwitchVersion(m_current); // what the model chosen now had made of the picture is there again
         // Switching is an unload and a load (UI design 10.1).

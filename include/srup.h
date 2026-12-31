@@ -394,7 +394,7 @@ SRUP_API srup_status srup_job_create(const srup_image* image, const srup_job_set
    width x height. The picture is shrink / 2 times that; shrink: 2, 4 or 8. The job is then one of a result of width x height at scale 1: its grid and
    its tiles, 7 bytes for a pixel, have that size. The grain is kept beside the tiles, to be added after whatever is done to the picture:
    SRUP_LAYER_GRAIN. Neither the enlarged picture nor its tiles are ever in memory as a whole; the job shares the image, which may be destroyed. settings:
-   scale 1, a timestep of the model's, SRUP_TILING_AREA, no adapter. Not with Flash, and without SRUP_LAYER_BICUBIC. srup_grid_compute_finer: its tile plan. */
+   scale 1, a timestep of the model's, SRUP_TILING_AREA, no adapter, and without SRUP_LAYER_BICUBIC. srup_grid_compute_finer: its tile plan. */
 SRUP_API srup_status srup_job_create_finer(const srup_image* image, const srup_job_settings* settings, int32_t width, int32_t height, int32_t shrink, srup_job** out);
 SRUP_API srup_status srup_grid_compute_finer(int32_t width, int32_t height, int32_t shrink, double overlap, srup_grid* out);
 SRUP_API srup_status srup_job_destroy(srup_job* job); /* SRUP_E_BUSY while a run uses it */
@@ -438,7 +438,7 @@ SRUP_API void srup_blend_options_init(srup_blend_options* o);
    mode: where the present tiles' weights sum to zero (a tile's first row or column next to a missing neighbour),
    the first present covering tile's own value is written; pixels covered by no present tile are left untouched
    (coverage 0). Where all covering tiles are present the result equals SRUP_BLEND_FINAL. The final blend of a
-   tiled Flash job ends with a colour correction that reads up to 31 pixels around the region: partial mode applies
+   tiled Flash job whose colors are not held (srup_job_hold_colors) ends with a colour correction that reads up to 31 pixels around the region: partial mode applies
    it when every tile covering those pixels is present, and leaves it out of the whole region otherwise. In the same way
    the seams of SRUP_TILING_AREA have their fine detail strengthened only where every tile it takes is present: it reads
    up to 20 pixels (20 more than the 31 of Flash), so a tile can change pixels up to 4 pixels outside its rectangle. */
@@ -834,7 +834,7 @@ SRUP_API srup_status srup_colorize_apply(const float* ab, int32_t ab_width, int3
                                          int32_t height);
 
 /* ---- colour adapters (API version 5) --------------------------------------------------------------------------- */
-/* An adapter is a small addition to the 4B upscaler itself, never merged into it, with the recipe it is run by. It has one
+/* An adapter is a small addition to the upscaler itself, the 4B or the 2B (Flash; signals only), never merged into it, with the recipe it is run by. It has one
    of two forms (srup_adapter_form): low-rank weights that run beside the model's own (LoRA), or a signal, a change of the
    two tables the model reads its strength from, of two megabytes instead of three hundred. A colour adapter colours a finished picture, normally an upscale's result,
    at its own size: the model looks at the whole picture small and chooses the colours, then goes over it in tiles at
@@ -903,7 +903,7 @@ typedef struct srup_adapter_info {
     float numbers[8];
     int32_t form;    /* srup_adapter_form (API version 9) */
     uint32_t scales; /* SRUP_ADAPTER_UPSCALE: the scales it was made for (SRUP_SCALE_X1, ...), else 0 (API version 9) */
-    int32_t variant;    /* srup_variant: the model it was made for, SRUP_VARIANT_4B so far (API version 10) */
+    int32_t variant;    /* srup_variant: the model it was made for: SRUP_VARIANT_4B, or SRUP_VARIANT_FLASH, signals only (API version 10) */
     int32_t pass_input; /* srup_pass_input: what its pass over the photo must see (API version 10) */
     /* > 0: it was taught with black-and-white photos that have lines of color on them, shown at this share of their color
        (srup_engine_paint_strokes; API version 13): SRUP_ADAPTER_STROKES, and those of SRUP_ADAPTER_PAINT whose recipe has "strokes". */
@@ -946,8 +946,8 @@ SRUP_API srup_status srup_adapter_first_size(const srup_adapter_info* info, int3
    use two for every picture. At most one waits, and a run or another adapter that needs its memory takes it away.
    vae_path: the official VAE, needed when the engine was loaded with TAEF1, with which the adapters were not made; it
    is then held beside TAEF1 for the colour runs, while upscales go on using TAEF1. Ignored (may be NULL) otherwise.
-   After any failure the engine has no adapter and works as before. SRUP_E_MISMATCH: the engine's transformer is not
-   the 4B model (Flash), or lacks the recipe's timesteps; the file errors of srup_adapter_identify;
+   After any failure the engine has no adapter and works as before. SRUP_E_MISMATCH: it is made for another
+   model than the engine's, or that lacks the recipe's timesteps; the file errors of srup_adapter_identify;
    SRUP_E_DEVICE_OUT_OF_MEMORY with its figures when it does not fit in dedicated memory. */
 SRUP_API srup_status srup_engine_set_adapter(srup_engine* e, const wchar_t* path, const wchar_t* vae_path,
                                              srup_cancel* cancel);
@@ -966,7 +966,7 @@ typedef struct srup_adapter_colors {
    goes on every device of the engine. Only the jobs that name it (srup_job_settings.upscale_adapter) run with it; all others
    have the result they have without it, byte for byte. It may be a signal or a LoRA; a LoRA takes memory of its own beside
    the tiles' (srup_estimate_adapter_memory) and makes each tile a little slower. path NULL: takes it away. SRUP_E_MISMATCH:
-   an adapter for whole photos, or a model other than the 4B one. After a failure the engine has none. No VAE is needed for
+   an adapter for whole photos, or one made for another model. After a failure the engine has none. No VAE is needed for
    it. */
 SRUP_API srup_status srup_engine_set_upscale_adapter(srup_engine* e, const wchar_t* path, srup_cancel* cancel);
 

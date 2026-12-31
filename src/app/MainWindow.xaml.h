@@ -237,6 +237,7 @@ namespace winrt::SRUpscale::implementation
             return m_downloader ? m_downloader->All() : std::vector<srup_app::Downloader::Status>{};
         }
         srup_app::DownloadFile const* Needed(srup_app::DownloadFile const& f) const override;
+        bool HasModel(int32_t variant) const override;
         srup_app::PageView const& Page() const override { return m_page; }
         void ReadPage() override;
         void StartDownload(srup_app::DownloadFile const& f) override;
@@ -679,7 +680,8 @@ namespace winrt::SRUpscale::implementation
         ColorKind ColorKindOf(std::string const& id) const;
         srup_app::Adapters::Entry const* SelectedAdapter() const; // the one in use, or nullptr
         srup_app::Adapters::Entry const* SelectedRestorer() const; // the same for a restoration adapter
-        bool AdaptersRun() const;                                 // the 4B model and a card are there for one
+        int32_t ModelForAdapters() const;                         // srup_variant: whose signals are taken
+        bool AdaptersRun() const;                                 // a model that has some and a card are there for one
         // Recover tones: the adapter the settings mean (nullptr: not installed), and the one in use (on, not 0 and 0, and it
         // runs).
         srup_app::Adapters::Entry const* InstalledTone() const;

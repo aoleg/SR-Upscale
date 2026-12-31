@@ -284,7 +284,8 @@ bool Job::tiles_f16() const {
 bool Job::evens_tones() const {
     if (finer_ || grid_.tiling != Tiling::Area || grid_.count() < 2 || set_.own_tones) return false;
     std::lock_guard lk(binding_mutex);
-    return binding.bound && binding.transformer.variant != SRUP_VARIANT_FLASH;
+    // (Flash evens the tones in its wavelet step. A photo with its colors held has none, and tiles would show in a flat sky.)
+    return binding.bound && (binding.transformer.variant != SRUP_VARIANT_FLASH || holds_colors());
 }
 
 std::vector<std::shared_ptr<const TileTones>> Job::tones(const std::vector<int>& which) const {
@@ -391,7 +392,7 @@ void Job::blend(const srup_blend_options& o, CancelFlag cancel, const JoinWay& w
         flash = binding.bound && binding.transformer.variant == SRUP_VARIANT_FLASH;
     }
     // (a whole picture's one tile has had the wavelet step on the device: flash_pipeline.h)
-    const bool ends_with_wavelet = flash && !bicubic && !hold_ && g.tiling != Tiling::Whole;
+    const bool ends_with_wavelet = flash && !bicubic && !hold_ && !finer_ && !drawn_anew && g.tiling != Tiling::Whole;
     bool wavelet = ends_with_wavelet;
     if (wavelet && partial) {
         // only where every tile the step reads is present

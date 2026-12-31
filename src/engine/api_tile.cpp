@@ -35,6 +35,7 @@ std::string make_key(const Job& job, int i) {
     put(s.seed);
     put(job.signal_share);
     put(static_cast<int>(job.signal_light));
+    if (g.tiling == Tiling::Whole && job.holds_colors()) put(1);  // the one tile has no wavelet step in it then
     const std::string adapter = s.upscale_adapter;
     put(static_cast<int>(adapter.size()));
     h.update(adapter.data(), adapter.size());
@@ -100,10 +101,8 @@ void Job::take(int i, const SharedTile& t) {
     check_index(*this, i);
     if (t.key != tile_key(i))
         throw ApiError(SRUP_E_MISMATCH, "the tile was made of other pixels, for another place or with other settings than tile " + std::to_string(i));
-    if (hold_ && t.made_with.transformer.variant == SRUP_VARIANT_FLASH)  // as a run says
-        throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the colours of an upscale with Flash are not held (srup_job_hold_colors)");
     const bool with_tones = !finer_ && outside_ && touched(i) && grid_.tiling == Tiling::Area && grid_.count() > 1 && !set_.own_tones &&
-                            t.made_with.transformer.variant != SRUP_VARIANT_FLASH;
+                            (t.made_with.transformer.variant != SRUP_VARIANT_FLASH || t.tones);  // (Flash's: with the colors held)
     if (with_tones && !t.tones) throw ApiError(SRUP_E_MISMATCH, "the tile comes without its tones");
     {
         ModelBinding theirs = t.made_with;  // (copied first: bound to all of it or not at all when memory runs out)

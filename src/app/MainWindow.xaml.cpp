@@ -364,7 +364,7 @@ namespace winrt::SRUpscale::implementation
         ModelFile const* const upscaler = SelectedModel();
         int32_t const model = upscaler ? upscaler->info.variant : SRUP_VARIANT_4B;
         bool const flash = model != SRUP_VARIANT_4B, gpu = ColorizeDevice() >= 0;
-        if (m_adapters) m_adapters->UseModel(model);
+        if (m_adapters) m_adapters->UseModel(ModelForAdapters());
         ColorKind const kind = SelectedColorKind();
         struct Row
         {
@@ -498,14 +498,14 @@ namespace winrt::SRUpscale::implementation
             add(tip, to_hstring(adapter->info.description));
             if (greyOnly) add(tip, Str(L"StyleNoteGrey"));
             if (on && !gpu) add(note, Str(L"ToneNoteNoGpu"));
-            else if (on && adapter->info.variant != model) add(note, Str(L"AdapterNoteFlash"));
+            else if (on && adapter->info.variant != model) add(note, StrF(L"AdapterNoteModel", {adapter->info.variant == SRUP_VARIANT_FLASH ? L"2B" : L"4B"}));
         }
         else if (kind == ColorKind::Adapter)
         {
             add(tip, to_hstring(adapter->info.description));
-            if (on && flash) add(note, Str(L"AdapterNoteFlash"));
+            if (on && flash) add(note, StrF(L"AdapterNoteModel", {L"4B"}));
         }
-        else if (on && kind == ColorKind::Restorer && flash) add(note, Str(L"RestorerNoteFlash"));
+        else if (on && kind == ColorKind::Restorer && flash) add(note, StrF(L"AdapterNoteModel", {L"4B"}));
         else if (kind == ColorKind::Colorizer)
         {
             ColorizerText const* const text = FindColorizerText(o.colorModel);

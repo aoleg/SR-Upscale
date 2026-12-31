@@ -116,7 +116,7 @@ public:
         if (hints_) hints_->forget();  // with Flash the blend that they are measured in depends on it
     }
     // Whether the tiles are given the broad brightness of the picture before they are joined (tile_tones.h): those of the default plan, two or
-    // more, not Flash's. Not before the job is bound.
+    // more; of Flash's only those of a photo with its colors held. Not before the job is bound.
     bool evens_tones() const;
     bool holds_colors() const { return hold_ != nullptr; }
     const ColorHold* held() const { return hold_.get(); }
@@ -127,6 +127,8 @@ public:
     // (AdapterInfo::light). Not changed after the first tile or key.
     float signal_share = 1.0f;
     bool signal_light = false;
+    // The photo is drawn anew (api_draw.cpp), with other broad tones on purpose: no wavelet step puts the old ones back at the end of a Flash job.
+    bool drawn_anew = false;
 
     // in-use accounting for the C interface: a run (exclusive) and readers (blend, tile reads)
     std::atomic<bool> running{false};

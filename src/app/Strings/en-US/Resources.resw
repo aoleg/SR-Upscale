@@ -20,10 +20,9 @@
   <data name="AboutTitleFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="ActualButton.Content" xml:space="preserve"><value>100%</value></data>
   <data name="ActualButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Zoom to 100 percent</value></data>
-  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B model.</value></data>
-  <data name="AdapterNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
+  <data name="AdapterNote" xml:space="preserve"><value>Needs the 4B or 2B model.</value></data>
+  <data name="AdapterNoteModel" xml:space="preserve"><value>Needs the {0} model.</value></data>
   <data name="StyleNoteGrey" xml:space="preserve"><value>For black-and-white photos.</value></data>
-  <data name="RestorerNoteFlash" xml:space="preserve"><value>Needs the 4B model; not available with Flash.</value></data>
   <data name="RestorerTip" xml:space="preserve"><value>{0} Can neutralize sunsets and warm lighting; raise Keep tone to preserve them.</value></data>
   <data name="AccentBlue" xml:space="preserve"><value>Blue</value></data>
   <data name="AccentCombo.Header" xml:space="preserve"><value>Color</value></data>
@@ -613,7 +612,7 @@
   <data name="TrueSizeFailed" xml:space="preserve"><value>Can't be measured</value></data>
   <data name="TrueSizeOff16x" xml:space="preserve"><value>Not used at 16x</value></data>
   <data name="TrueSizeOffVideo" xml:space="preserve"><value>For photos only</value></data>
-  <data name="TrueSizeOffFlash" xml:space="preserve"><value>Needs the 4B model</value></data>
+  <data name="TrueSizeOffModel" xml:space="preserve"><value>Needs the 4B or 2B model</value></data>
   <data name="TrueSizeOffRedraws" xml:space="preserve"><value>Not used with {0}</value></data>
   <data name="ErrorTrueSizeMemory" xml:space="preserve"><value>True size needs about {0} of memory, {1} available</value></data>
   <data name="ResizeWidth.Content" xml:space="preserve"><value>Width</value></data>
@@ -981,10 +980,10 @@
   <data name="TouchFillNote.Text" xml:space="preserve"><value>Fill needs the selection model (62 MB).</value></data>
   <data name="TouchFillDownload.Content" xml:space="preserve"><value>Download...</value></data>
   <data name="TouchFillDownload.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Download the selection model</value></data>
-  <data name="TouchFlatModel" xml:space="preserve"><value>Without the 4B model, the color is only laid over the photo as you paint it.</value></data>
+  <data name="TouchFlatModel" xml:space="preserve"><value>Without the 4B or 2B model, the color is only laid over the photo as you paint it.</value></data>
   <data name="TouchFlatGpu" xml:space="preserve"><value>Without a graphics card, the color is only laid over the photo as you paint it.</value></data>
   <data name="RedrawOffGpu" xml:space="preserve"><value>Needs a graphics card.</value></data>
-  <data name="RedrawOffModel" xml:space="preserve"><value>Needs the 4B model.</value></data>
+  <data name="RedrawOffModel" xml:space="preserve"><value>Needs the 4B or 2B model.</value></data>
   <data name="RedrawOffScale" xml:space="preserve"><value>Soft works at 4x and 16x.</value></data>
   <data name="TouchFlatSignal" xml:space="preserve"><value>The color is only laid over the photo as you paint it: the color strokes file is missing from res\signals.</value></data>
   <data name="TouchFlatLook" xml:space="preserve"><value>This color model has not learned about strokes: a stroke may stay a stroke.</value></data>

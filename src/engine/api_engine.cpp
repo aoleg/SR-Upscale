@@ -531,11 +531,15 @@ HeldAdapter adapter_file(const std::filesystem::path& path) {
     return h;
 }
 
+void require_its_model(const srup_engine& e, const AdapterInfo& a) {
+    if (e.tinfo.variant == (a.flash ? SRUP_VARIANT_FLASH : SRUP_VARIANT_4B)) return;
+    throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + a.id + "\" is made for the " + (a.flash ? "2B" : "4B") + " model, not for " + e.tname +
+                                        (e.tinfo.variant == SRUP_VARIANT_FLASH ? " (2B)" : e.tinfo.variant == SRUP_VARIANT_4B ? " (4B)" : ""));
+}
+
 // Makes the adapter at `path` the one that runs: the one that waits, without moving anything, or a new one from the
 // file. The one before it waits then if it is of another kind. On any error the caller takes both away.
 void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& path, const wchar_t* vae_path, srup_cancel* cancel) {
-    if (e.tinfo.variant != SRUP_VARIANT_4B)
-        throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e.tname);
     const bool tiny = e.vinfo.vae_layout == SRUP_VAE_TAEF1;
     if (tiny && !vae_path)
         throw ApiError(SRUP_E_INVALID_ARGUMENT, "the engine runs TAEF1: the adapter needs the path of the official VAE");
@@ -554,6 +558,7 @@ void put_adapter(srup_engine& e, EngineSlot& sl, const std::filesystem::path& pa
 
     SafeTensors st;
     next.info = open_adapter(path.c_str(), st);
+    require_its_model(e, next.info);
     if (!next.info.recipe.whole_photo())
         throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for the tiles of an upscale (srup_engine_set_upscale_adapter)");
     try {
@@ -615,12 +620,11 @@ void drop_upscale_adapter(srup_engine& e) {
 // Puts the adapter at `path` beside every device's model, for the tiles of the jobs that name it. On any error the caller
 // takes it away again.
 void put_upscale_adapter(srup_engine& e, const std::filesystem::path& path, srup_cancel* cancel) {
-    if (e.tinfo.variant != SRUP_VARIANT_4B)
-        throw ApiError(SRUP_E_MISMATCH, "the adapter is made for the 4B model, not for " + e.tname);
     HeldAdapter next = adapter_file(path);
     if (e.upscale && next.file_size && e.upscale->is(next)) return;
     SafeTensors st;
     next.info = open_adapter(path.c_str(), st);
+    require_its_model(e, next.info);
     if (!next.info.recipe.in_tiles())
         throw ApiError(SRUP_E_MISMATCH, "the adapter \"" + next.info.id + "\" is for whole photos, not for the tiles of an upscale");
     {
@@ -714,7 +718,7 @@ std::unique_ptr<uint16_t[]> compute_whole(EngineSlot& e, const Job& job, float t
     auto out = std::make_unique<uint16_t[]>(3 * g.pixels(0));
     FlashTimes ft;
     flash_upscale(*e.up->transformer(), *e.up->vae(), job.padded().data(), g.H, g.W, g.scale, t, out.get(), &ft,
-                  nullptr);
+                  nullptr, {tile_use(job), job.signal_share, job.signal_light, !job.holds_colors()});
     res.bicubic_ms = 1e3 * ft.bicubic, res.encode_ms = 1e3 * ft.encode;
     res.predict_ms = 1e3 * ft.predict, res.decode_ms = 1e3 * ft.decode;
     if (job.before()) job.mix(0, out.get(), e.up->vae()->precision() == VaePrecision::Fp16);
@@ -1814,9 +1818,6 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
         std::string att_name;
         const AttentionKind att = resolve_attention(s.attention, &att_name);
         check_upscale_adapter(J, *e);
-        if (J.finer() && e->tinfo.variant == SRUP_VARIANT_FLASH) throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "a job of srup_job_create_finer does not run with Flash");
-        if (J.holds_colors() && e->tinfo.variant == SRUP_VARIANT_FLASH)
-            throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "the colours of an upscale with Flash are not held (srup_job_hold_colors)");
         for (Job* const job_of : {&J, J.before()}) {
             if (!job_of) continue;
             if (job_of != &J) check_upscale_adapter(*job_of, *e);
