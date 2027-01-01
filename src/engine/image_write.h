@@ -29,6 +29,11 @@ constexpr size_t kJpegMaxXmpBytes = 0xFFFF - 2 - 29;
 // A unique name beside `target` (same folder), for writing before the rename.
 std::wstring temp_name_beside(const std::filesystem::path& target);
 
+// Marks a file being written (opened with DELETE) to be deleted when its handle closes, so that a program that ends before
+// it is finished leaves nothing behind; false takes the mark back, before the finished file is closed. Where the drive does
+// not know this, nothing happens.
+void gone_with_the_program(void* file, bool gone);
+
 // What Windows says to a failed file operation (GetLastError), to end a message with: ": the disk is full", ": Access is denied".
 std::string why_failed(unsigned long win32_error);
 

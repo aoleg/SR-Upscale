@@ -299,13 +299,13 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec, con
     if (!overwrite && GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES)
         throw ApiError(SRUP_E_EXISTS, utf8_from_wide(target.filename().wstring()) + " exists");
     const std::wstring tmp = temp_name_beside(target);
-    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD e = GetLastError();
         throw ApiError(e == ERROR_PATH_NOT_FOUND ? SRUP_E_NOT_FOUND : SRUP_E_IO,
                        "cannot create a file in the folder of " + utf8_from_wide(target.wstring()) + why_failed(e));
     }
-    bool ok = false;
+    gone_with_the_program(h, true);
     ComPtr<InsertingFileStream> stream;
     try {
         WicScope com;
@@ -368,7 +368,7 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec, con
             const DWORD e = GetLastError();
             throw ApiError(SRUP_E_IO, "cannot write " + utf8_from_wide(target.wstring()) + why_failed(e));
         }
-        ok = true;
+        gone_with_the_program(h, false);
     } catch (...) {
         CloseHandle(h);
         DeleteFileW(tmp.c_str());
@@ -377,7 +377,6 @@ void write_png_file(const srup_png_write_options& o, const srup_record* rec, con
         throw;
     }
     CloseHandle(h);
-    (void)ok;
     if (!MoveFileExW(tmp.c_str(), target.c_str(), (overwrite ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
         const DWORD e = GetLastError();
         DeleteFileW(tmp.c_str());
