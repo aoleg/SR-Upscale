@@ -24,6 +24,7 @@ struct RgbImage {
     std::vector<std::string> notes;
     bool deep = false;  // its file has more than 8 bits for a channel, and is gray or RGB: load_image_srgb16_memory
     ColorWay way = ColorWay::Plain;
+    bool from_profile = false;  // converted to sRGB with the file's own colour profile
 };
 struct RgbImage16 {
     int width = 0, height = 0;

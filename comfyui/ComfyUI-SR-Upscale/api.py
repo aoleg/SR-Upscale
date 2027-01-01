@@ -73,7 +73,8 @@ srup_job_settings = _struct(
     ("own_tones", i32))  # version 13
 srup_blend_options = _struct(
     "srup_blend_options", ("size", u32), ("region", srup_rect), ("mode", i32), ("layer", i32), ("format", i32),
-    ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t))
+    ("pixels", ptr), ("stride", size_t), ("coverage", ptr), ("coverage_stride", size_t),
+    ("card", ptr))  # version 16
 srup_engine_options = _struct(
     "srup_engine_options", ("size", u32), ("transformer_path", wchar_p), ("vae_path", wchar_p), ("device", i32),
     ("int8", i32), ("progress", PROGRESS_FN), ("progress_user", ptr), ("devices", P(i32)), ("device_count", i32),
@@ -209,6 +210,8 @@ class Api:
             needed, free = u64(), u64()
             self.srup_last_error_memory(C.byref(needed), C.byref(free))
             message += f" (needs {needed.value / 2**30:.2f} GiB, {free.value / 2**30:.2f} GiB free)"
+        elif status == E_DEVICE_LOST:
+            message += ". The graphics card stopped responding: restart ComfyUI."
         raise SRUpError(f"{what}: {message}", status)
 
 

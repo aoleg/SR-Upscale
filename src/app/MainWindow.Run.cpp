@@ -456,111 +456,124 @@ namespace winrt::SRUpscale::implementation
                 if (seen) job = EngineJob::Create(api, seen, js, error, nullptr, chooser);
                 if (job) job->SetEdited(edits.Any());
             };
-            if (source && still &&
-                still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
-                                             int32_t(frame->h), frame->stride, stillPlan, stillError))
+            std::shared_ptr<ColorizePrepared> colorize;
+            try
             {
-                input = EngineImageFromPixels(api, stillPlan.width, stillPlan.height, SRUP_FORMAT_RGB8, stillPlan.rgb.data(), size_t(stillPlan.width) * 3, error);
-                js.scale = stillPlan.scale;
-                js.creativity = still->creativity;
-                js.timestep = stillPlan.timestep;
-                if (input) job = EngineJob::Create(api, input, js, error);
-            }
-            else if (!videoStillFailed.empty())
-            {
-                error.message = winrt::to_string(videoStillFailed) + (stillError.empty() ? std::string() : " " + stillError);
-                OutputDebugStringA(("SRUpscale: video still not made: " + error.message + "\n").c_str());
-            }
-            else if (source && resize.mode == ResizeMode::Auto)
-            {
-                // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
-                // measurement, the placement, the print-screen score and (for a source at least as large as its
-                // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
-                automatic = std::make_shared<AutoPrepared>();
-                int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
-                PixelSize const size{uint32_t(sw), uint32_t(sh)};
-                automatic->sourceSize = size;
-                uint8_t const* rgb = api.srup_image_rgb8(source.get());
-                std::vector<uint8_t> flattened;
-                uint32_t aw = 0, ah = 0;
-                std::vector<uint8_t> alpha;
-                if (ReadAlpha(path, aw, ah, alpha) && aw == size.w && ah == size.h)
+                if (source && still &&
+                    still->backend->PrepareStill(still->facts, still->mode, still->creativity, still->transformer, frame->px.get(), int32_t(frame->w),
+                                                 int32_t(frame->h), frame->stride, stillPlan, stillError))
                 {
-                    flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
-                    OverWhite(flattened.data(), alpha.data(), alpha.size());
-                    rgb = flattened.data();
-                    automatic->alpha = std::make_shared<std::vector<uint8_t> const>(std::move(alpha));
+                    input = EngineImageFromPixels(api, stillPlan.width, stillPlan.height, SRUP_FORMAT_RGB8, stillPlan.rgb.data(), size_t(stillPlan.width) * 3, error);
+                    js.scale = stillPlan.scale;
+                    js.creativity = still->creativity;
+                    js.timestep = stillPlan.timestep;
+                    if (input) job = EngineJob::Create(api, input, js, error);
                 }
-                automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
-                InputPlan const placed = PlanInput(size, options);
-                if (!placed.skipped)
-                    automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
-                automatic->plan = PlanInput(size, options, automatic->measures);
-                InputPlan const& plan = automatic->plan;
-                if (plan.skipped) automatic->skipped = true;
-                else
+                else if (!videoStillFailed.empty())
                 {
-                    CropBox const& box = plan.placement.crop;
-                    if (plan.input.w == uint32_t(box.width) && plan.input.h == uint32_t(box.height) && box.left == 0 && box.top == 0 &&
-                        plan.input == size && flattened.empty())
-                        input = source;
+                    error.message = winrt::to_string(videoStillFailed) + (stillError.empty() ? std::string() : " " + stillError);
+                    OutputDebugStringA(("SRUpscale: video still not made: " + error.message + "\n").c_str());
+                }
+                else if (source && resize.mode == ResizeMode::Auto)
+                {
+                    // Auto (training buckets), all on this worker thread: transparency over white, the black-and-white
+                    // measurement, the placement, the print-screen score and (for a source at least as large as its
+                    // bucket) detail and grain, the recipe, the crop and reduction to its input in one step, the job.
+                    automatic = std::make_shared<AutoPrepared>();
+                    int32_t const sw = api.srup_image_width(source.get()), sh = api.srup_image_height(source.get());
+                    PixelSize const size{uint32_t(sw), uint32_t(sh)};
+                    automatic->sourceSize = size;
+                    uint8_t const* rgb = api.srup_image_rgb8(source.get());
+                    std::vector<uint8_t> flattened;
+                    uint32_t aw = 0, ah = 0;
+                    std::vector<uint8_t> alpha;
+                    if (ReadAlpha(path, aw, ah, alpha) && aw == size.w && ah == size.h)
+                    {
+                        flattened.assign(rgb, rgb + size_t(sw) * sh * 3);
+                        OverWhite(flattened.data(), alpha.data(), alpha.size());
+                        rgb = flattened.data();
+                        automatic->alpha = std::make_shared<std::vector<uint8_t> const>(std::move(alpha));
+                    }
+                    automatic->bw = MeasureBlackAndWhite(rgb, sw, sh, size_t(sw) * 3);
+                    InputPlan const placed = PlanInput(size, options);
+                    if (!placed.skipped)
+                        automatic->measures = MeasurePicture(rgb, sw, sh, size_t(sw) * 3, placed.placement.crop, placed.placement.bucket);
+                    automatic->plan = PlanInput(size, options, automatic->measures);
+                    InputPlan const& plan = automatic->plan;
+                    if (plan.skipped) automatic->skipped = true;
                     else
                     {
-                        auto const pixels = ResampleBox8Fast(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
-                        input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
-                                                      size_t(plan.input.w) * 3, error);
+                        CropBox const& box = plan.placement.crop;
+                        if (plan.input.w == uint32_t(box.width) && plan.input.h == uint32_t(box.height) && box.left == 0 && box.top == 0 &&
+                            plan.input == size && flattened.empty())
+                            input = source;
+                        else
+                        {
+                            auto const pixels = ResampleBox8Fast(rgb, sw, sh, size_t(sw) * 3, 3, box, int32_t(plan.input.w), int32_t(plan.input.h));
+                            input = EngineImageFromPixels(api, int32_t(plan.input.w), int32_t(plan.input.h), SRUP_FORMAT_RGB8, pixels.data(),
+                                                          size_t(plan.input.w) * 3, error);
+                        }
+                        js.scale = plan.scale;
+                        makeJob();
                     }
-                    js.scale = plan.scale;
+                }
+                else if (source)
+                {
+                    PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
+                    PixelSize in = PreResize(size, resize);
+                    SourceRect const region = SourceRegion(size, resize);
+                    if (resize.mode == ResizeMode::TrueSize)
+                    {
+                        sized = std::make_shared<TrueSized>();
+                        if (known || MeasureInto(source, sized->measure, error))
+                        {
+                            if (known) sized->measure = *known;
+                            UpscaleOptions const passes = options.ultra ? BeforeUltra(options) : options;
+                            sized->plan = PlanTrueSize(size, passes.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, passes.scale, passes.output));
+                            in = sized->plan.input;
+                            if (sized->plan.Active()) js.scale = 4; // the first pass
+                        }
+                        else sized = nullptr;
+                    }
+                    if (resize.mode == ResizeMode::TrueSize && !sized) {} // no memory: this file fails
+                    else if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
+                    else
+                    {
+                        // The size box goes to 65536: a size there is no memory for fails this file, not the program.
+                        try
+                        {
+                            auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
+                            input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
+                        }
+                        catch (std::exception const&) // bad_alloc, or length_error
+                        {
+                            error.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                            error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+                        }
+                    }
                     makeJob();
                 }
-            }
-            else if (source)
-            {
-                PixelSize const size{uint32_t(api.srup_image_width(source.get())), uint32_t(api.srup_image_height(source.get()))};
-                PixelSize in = PreResize(size, resize);
-                SourceRect const region = SourceRegion(size, resize);
-                if (resize.mode == ResizeMode::TrueSize)
+                if ((options.colorRestore != ColorRestoreMode::Never || !toneId.empty()) && job)
                 {
-                    sized = std::make_shared<TrueSized>();
-                    if (known || MeasureInto(source, sized->measure, error))
-                    {
-                        if (known) sized->measure = *known;
-                        UpscaleOptions const passes = options.ultra ? BeforeUltra(options) : options;
-                        sized->plan = PlanTrueSize(size, passes.scale, sized->measure, resize.keep / 100, {}, TrueSizeAim(size, passes.scale, passes.output));
-                        in = sized->plan.input;
-                        if (sized->plan.Active()) js.scale = 4; // the first pass
-                    }
-                    else sized = nullptr;
+                    colorize = std::make_shared<ColorizePrepared>();
+                    colorize->toneId = toneId;
+                    colorize->greyed = greyed;
+                    colorize->paintId = paintId;
+                    colorize->residue = residue;
+                    colorize->measured = measured;
+                    if (colorizers && !colorizeId.empty())
+                        if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
                 }
-                if (resize.mode == ResizeMode::TrueSize && !sized) {} // no memory: this file fails
-                else if (in == size && region.x == 0 && region.y == 0 && region.w == size.w && region.h == size.h) input = source;
-                else
-                {
-                    // The size box goes to 65536: a size there is no memory for fails this file, not the program.
-                    try
-                    {
-                        auto const pixels = ResizeRgb8(api.srup_image_rgb8(source.get()), int32_t(size.w), int32_t(size.h), region, int32_t(in.w), int32_t(in.h));
-                        input = EngineImageFromPixels(api, int32_t(in.w), int32_t(in.h), SRUP_FORMAT_RGB8, pixels.data(), size_t(in.w) * 3, error);
-                    }
-                    catch (std::exception const&) // bad_alloc, or length_error
-                    {
-                        error.status = SRUP_E_HOST_OUT_OF_MEMORY;
-                        error.message = ToUtf8(Str(L"ErrorNoHostMemory"));
-                    }
-                }
-                makeJob();
             }
-            std::shared_ptr<ColorizePrepared> colorize;
-            if ((options.colorRestore != ColorRestoreMode::Never || !toneId.empty()) && job)
+            catch (...) // no memory: this file only
             {
-                colorize = std::make_shared<ColorizePrepared>();
-                colorize->toneId = toneId;
-                colorize->greyed = greyed;
-                colorize->paintId = paintId;
-                colorize->residue = residue;
-                colorize->measured = measured;
-                if (colorizers && !colorizeId.empty())
-                    if (ChromaMap chroma = colorizers->Predict(colorizeId, colorizeDevice, input.get())) colorize->chroma.emplace(colorizeId, std::move(chroma));
+                error = CaughtError();
+                input = nullptr;
+                job = nullptr;
+                automatic = nullptr;
+                sized = nullptr;
+                colors = nullptr;
+                colorize = nullptr;
             }
             dispatcher.TryEnqueue([=] {
                 if (auto self = weak.get()) self->OnJobPrepared(id, key, source, input, job, js.seed, options, error, automatic, colors, colorize, sized);
@@ -872,6 +885,7 @@ namespace winrt::SRUpscale::implementation
         m_runWrites.clear();
         m_runItem = 0;
         m_runSkipped = 0;
+        m_writesFailed = 0;
         m_reportsFailed.clear();
         m_scanNote.clear();
         m_reportSkipped.clear();
@@ -1210,6 +1224,7 @@ namespace winrt::SRUpscale::implementation
         item->tileCount = TileCount(w);
         item->tileDone = TilesHeld(w);
         w.passFailed = {};
+        if (!FitsFileType(id)) return;             // it has failed
         if (w.first && !RoomForSecond(id)) return; // it waits for memory, or has failed
         if (JobWaits(w))
         {
@@ -1467,32 +1482,46 @@ namespace winrt::SRUpscale::implementation
         RunPreview(id, w.first, std::move(wanted));
     }
 
-    // Whether a file made in two passes can go on now. If its result would not fit in the memory that is free, it waits for the results
-    // still being written; when that is not enough either, or the file type cannot hold the size, it fails, before any of the work.
-    bool MainWindow::RoomForSecond(uint64_t id)
+    // A file of the run fails before any of the work.
+    void MainWindow::RefuseItem(uint64_t id, hstring const& why)
     {
-        ItemWork& w = m_work[id];
-        srup_grid const& g = w.job->Grid();
         QueueItem const* item = m_queue.Find(id);
-        auto fail = [&](hstring const& why) {
-            EngineError e;
-            e.status = SRUP_E_INVALID_ARGUMENT; // this file's own: the run goes on
-            e.message = to_string(why);
-            ShowMessage(StrF(L"Msg16xFailed", {FileNameOf(item ? item->path : std::wstring()), std::wstring(why)}), InfoBarSeverity::Error);
-            DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation = m_runGeneration, e] { // posted: the pump must not be re-entered
-                if (auto self = weak.get()) self->OnRunDone(id, generation, e);
-            });
-            return false;
-        };
+        EngineError e;
+        e.status = SRUP_E_INVALID_ARGUMENT; // this file's own: the run goes on
+        e.message = to_string(why);
+        ShowMessage(StrF(L"Msg16xFailed", {FileNameOf(item ? item->path : std::wstring()), std::wstring(why)}), InfoBarSeverity::Error);
+        DispatcherQueue().TryEnqueue([weak = get_weak(), id, generation = m_runGeneration, e] { // posted: the pump must not be re-entered
+            auto self = weak.get();
+            if (!self) return;
+            self->OnRunDone(id, generation, e);
+            // Not shown, and nothing computed: its picture need not stay in memory.
+            auto const w = self->m_work.find(id);
+            if (w != self->m_work.end() && id != self->m_current && w->second.job && TilesHeld(w->second) == 0 && !self->InFlight(id)) self->m_work.erase(w);
+        });
+    }
+
+    // Whether the file type can hold the size of the result; if not, the file fails.
+    bool MainWindow::FitsFileType(uint64_t id)
+    {
+        ItemWork const& w = m_work[id];
+        srup_grid const& g = w.job->Grid();
         PixelSize saved{uint32_t(g.output_width), uint32_t(g.output_height)}; // the file's
         if (PixelSize const to = SavedSize(w, OptionsFor(id).output); to.w > 0) saved = to;
+        if (w.automatic) saved = w.plan.result;
         int64_t const longest = std::max<int64_t>(saved.w, saved.h);
         OutputFormat const format = Ctx().settings.outputFormat;
         int64_t const most = format == OutputFormat::Webp ? 16383 : format == OutputFormat::Jpeg ? 65535 : longest;
-        if (longest > most && item)
-            return fail(StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
-                                                    std::to_wstring(saved.h)}));
+        if (longest <= most || !m_queue.Find(id)) return true;
+        RefuseItem(id, StrF(L"ErrorTypeTooSmall", {format == OutputFormat::Webp ? L"WebP" : L"JPEG", std::to_wstring(most), std::to_wstring(saved.w),
+                                                   std::to_wstring(saved.h)}));
+        return false;
+    }
 
+    // Whether a file made in two passes can go on now. If its result would not fit in the memory that is free, it waits for the results
+    // still being written; when that is not enough either, it fails, before any of the work.
+    bool MainWindow::RoomForSecond(uint64_t id)
+    {
+        ItemWork& w = m_work[id];
         uint64_t const needed = MemoryToCome(w), soft = SoftToCome(id);
         auto fits = [&](bool withSoft = true) {
             HostMemory const m = ReadHostMemory();
@@ -1520,7 +1549,8 @@ namespace winrt::SRUpscale::implementation
             return false;
         }
         if (soft && fits(false)) return LeaveSoftOut(id), true; // no file fails for its soft parts: a line says that it has none
-        return fail(StrF(IsUltra(w) ? L"ErrorUltraMemory" : w.sized.Active() ? L"ErrorTrueSizeMemory" : L"Error16xMemory", {FormatBytes(needed), FormatBytes(ReadHostMemory().free)}));
+        RefuseItem(id, StrF(IsUltra(w) ? L"ErrorUltraMemory" : w.sized.Active() ? L"ErrorTrueSizeMemory" : L"Error16xMemory", {FormatBytes(needed), FormatBytes(ReadHostMemory().free)}));
+        return false;
     }
 
     // A tile stored in the job, from a run or a preview: progress, the measured time per tile, the viewer.
@@ -2249,7 +2279,7 @@ namespace winrt::SRUpscale::implementation
         {
             // Never a result without what was asked for: whoever saves has seen to it (OnRunDone, WithColors).
             uint64_t const pendingId = ++m_writeCounter;
-            m_writesPending.insert(pendingId);
+            m_writesPending.try_emplace(pendingId);
             EngineError e;
             e.status = SRUP_E_INTERNAL;
             e.message = lacks               ? "a place of this picture has not been redrawn"
@@ -2349,15 +2379,33 @@ namespace winrt::SRUpscale::implementation
             sidecars = m_treeSources->SidecarsOf(item->path);
         }
         uint64_t const pendingId = ++m_writeCounter;
-        m_writesPending.insert(pendingId);
+        auto const done = std::make_shared<std::atomic<bool>>(false); // the file is there
+        auto& atClose = m_writesPending[pendingId];
+        if (!saveAs && !m_ultraWrites.count(pendingId)) // its line of the report, which a resumed run does not add
+            atClose = [this, done, id, path] {
+                QueueItem* const row = m_queue.Find(id);
+                if (!row || !*done) return;
+                row->outputPath = path;
+                AppendReport(id, "saved", {});
+            };
         Engine::Fields const answer = StrokeAnswer(id, w.touch);
         m_outputWriting[pendingId] = o.output;
         m_touchWriting[pendingId] = {w.touch, answer, answer ? StrokeKey(id, w.strokesId) : std::string(), w.touchPicture && w.touchPicture->inside}; // the user may draw on while it is written
         [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, uint64_t pendingId, std::wstring path,
            std::shared_ptr<EngineJob> job, EngineImage source, PostOptions post, std::string options, std::string name, PixelSize sourceSize,
            std::wstring key, OutputFormat format, int32_t jpegQuality, bool greyAsGrey, std::vector<std::wstring> sidecars, bool saveAs,
-           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse) -> fire_and_forget {
-            co_await resume_background();
+           PixelSize bucket, PixelSize back, int8_t knownBw, SkinWork skin, srup_ai_use aiUse, std::shared_ptr<std::atomic<int>> writers,
+           std::shared_ptr<std::atomic<bool>> done) -> fire_and_forget {
+            ++*writers;
+            try
+            {
+                co_await resume_background();
+            }
+            catch (...)
+            {
+                --*writers;
+                throw;
+            }
             EngineApi const& api = Ctx().engine;
             // Out of memory here (a large result while other files are prepared) fails this file only: the window
             // always hears of the write, so the run goes on.
@@ -2474,6 +2522,8 @@ namespace winrt::SRUpscale::implementation
                 e.message = ToUtf8(ex.message());
             }
             if (record) api.srup_record_destroy(record);
+            *done = e.Ok();
+            --*writers;
             dispatcher.TryEnqueue([=] {
                 auto self = weak.get();
                 if (!self) return;
@@ -2482,7 +2532,7 @@ namespace winrt::SRUpscale::implementation
                 self->OnResultWritten(id, pendingId, path, key, e, saveAs, copied);
             });
         }(get_weak(), DispatcherQueue(), id, pendingId, path, w.job, w.source, post, options, name, sourceSize, w.key, format, jpegQuality,
-          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse);
+          greyAsGrey, std::move(sidecars), saveAs, bucket, saved, knownBw, SkinFor(id), aiUse, m_writers, done);
     }
 
     // The soft parts could not be laid on the result: it is written without any, once the faces are there that lay in them. That is no failure of the file
@@ -2500,6 +2550,37 @@ namespace winrt::SRUpscale::implementation
             WriteResult(id, path, format, saveAs);
         });
         return true;
+    }
+
+    // Without the memory for the words: only the status.
+    EngineError MainWindow::CaughtError() noexcept
+    {
+        EngineError e;
+        e.status = SRUP_E_INTERNAL;
+        try
+        {
+            try
+            {
+                throw;
+            }
+            catch (std::bad_alloc const&)
+            {
+                e.status = SRUP_E_HOST_OUT_OF_MEMORY;
+                e.message = ToUtf8(Str(L"ErrorNoHostMemory"));
+            }
+            catch (std::exception const& ex)
+            {
+                e.message = ex.what();
+            }
+            catch (hresult_error const& ex)
+            {
+                e.message = ToUtf8(ex.message());
+            }
+        }
+        catch (...)
+        {
+        }
+        return e;
     }
 
     void MainWindow::OnResultWritten(uint64_t id, uint64_t pendingId, std::wstring const& path, std::wstring const& key, EngineError const& e, bool saveAs,
@@ -2602,15 +2683,17 @@ namespace winrt::SRUpscale::implementation
                 if (!missing.empty()) item->error = missing + (item->error.empty() ? L"" : L"; ") + item->error;
             }
             if (work != m_work.end() && work->second.skinFailed) item->error = std::wstring(Str(L"NotSkinTones")) + (item->error.empty() ? L"" : L"; ") + item->error;
-            if (ofRun) AppendReport(id, "saved", item->error);
+            AppendReport(id, "saved", item->error); // of a cancelled run too
         }
         else if (e.Cancelled() || e.noModel) item->state = ItemState::Cancelled; // what was still to be drawn for it was (WriteWithoutSoft); its tiles are kept
         else
         {
             item->state = ItemState::Failed;
             item->error = StrF(L"ErrorWrite", {std::wstring(to_hstring(e.message))});
-            if (ofRun) AppendReport(id, "failed", item->error);
+            AppendReport(id, "failed", item->error);
         }
+        // Two in a row that the disk did not take: it is full, say. The rest would be upscaled in vain, and stay in memory.
+        if (ofRun) m_writesFailed = e.Ok() ? 0 : m_writesFailed + (e.status == SRUP_E_IO || e.status == SRUP_E_NOT_FOUND);
         RefreshRow(id);
         UpdateRunProgress();
         // A file that is not shown gives back the memory of its tiles; it is shown from its saved PNG later.
@@ -2618,7 +2701,12 @@ namespace winrt::SRUpscale::implementation
         ShowAsNow(id);
         if (id == m_current) SyncAfter();
         UpdateUpscaleUi();
-        if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
+        if (ofRun && m_writesFailed >= 2)
+        {
+            CancelRun();
+            ShowMessage(StrF(L"MsgRunNotWritten", {std::wstring(to_hstring(e.message))}), InfoBarSeverity::Error);
+        }
+        else if (ofRun) PumpRun(); // its place in flight is free: the next file can be decoded
     }
 
     bool MainWindow::CurrentViewOnly() const
@@ -2645,6 +2733,8 @@ namespace winrt::SRUpscale::implementation
         bool const simple = Simple(m_current); // now: a file under way may be finished while the dialog is open
         QueueItem* item = m_queue.Find(m_current);
         if (!item) return;
+        uint64_t const id = m_current;
+        std::shared_ptr<EngineJob> const job = m_work.at(id).job;
         std::set<std::wstring> none;
         std::wstring const automatic = ResultPathFor(*item, none, IsUltra(m_work.at(m_current)));
         std::wstring suggested = FileNameOf(automatic);
@@ -2663,8 +2753,14 @@ namespace winrt::SRUpscale::implementation
         OutputFormat format = s.outputFormat;
         if (!OutputFormatOfPath(path, format)) path += OutputExtension(format); // the dialog allows only these; to be safe
         s.lastSaveFolder = std::filesystem::path(path).parent_path().wstring();
+        // While the dialog was open the window went on: a folder added before may have replaced the queue.
+        if (auto const it = m_work.find(id); id != m_current || it == m_work.end() || it->second.job != job || !CanSaveCurrent())
+        {
+            ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(Str(L"ErrorResultGone"))}), InfoBarSeverity::Error);
+            return;
+        }
         // A colour adapter's colours may have to be made first (seconds on the card, with progress and Cancel).
-        WithColors(m_current, [this, id = m_current, path, format, simple](EngineError const& e) {
+        WithColors(id, [this, id, path, format, simple](EngineError const& e) {
             if (e.Ok() && simple == Simple(id)) WriteResult(id, path, format, true); // (else Advanced was switched: it would be another picture)
             else if (e.Ok() || e.Cancelled()) ShowMessage(StrF(L"MsgSaveCancelled", {FileNameOf(path)}), InfoBarSeverity::Informational);
             else ShowMessage(StrF(L"MsgSaveFailed", {FileNameOf(path), std::wstring(ColoringErrorText(e))}), InfoBarSeverity::Error);
@@ -2864,13 +2960,20 @@ namespace winrt::SRUpscale::implementation
                std::string colorizer, std::string key, Engine::Fields tone, int32_t device, double residue, EngineImage input) -> fire_and_forget {
                 co_await resume_background();
                 EngineError failed;
-                EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, failed) : input;
-                ChromaMap chroma = seen ? colorizers->Predict(colorizer, device, seen.get()) : nullptr;
-                if (residue < 0)
+                ChromaMap chroma;
+                try
                 {
-                    EngineApi const& api = Ctx().engine;
-                    int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
-                    residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                    EngineImage const seen = tone ? HealedImage(Ctx().engine, input, tone, failed) : input;
+                    if (seen) chroma = colorizers->Predict(colorizer, device, seen.get());
+                    if (residue < 0)
+                    {
+                        EngineApi const& api = Ctx().engine;
+                        int32_t const iw = api.srup_image_width(input.get()), ih = api.srup_image_height(input.get());
+                        residue = MeasureBlackAndWhite(api.srup_image_rgb8(input.get()), iw, ih, size_t(iw) * 3).residue;
+                    }
+                }
+                catch (...) // no memory: as a colorizer that failed
+                {
                 }
                 dispatcher.TryEnqueue([weak, id, input, chroma, colorizer, key, residue] {
                     auto self = weak.get();
@@ -2908,7 +3011,13 @@ namespace winrt::SRUpscale::implementation
            std::shared_ptr<ColorModels const> models, ColorEstimates have, int32_t threads, EngineImage input) -> fire_and_forget {
             co_await resume_background();
             auto made = std::make_shared<ColorEstimates>(std::move(have));
-            models->PredictAll(input.get(), threads, *made);
+            try
+            {
+                models->PredictAll(input.get(), threads, *made);
+            }
+            catch (...) // no memory
+            {
+            }
             dispatcher.TryEnqueue([weak, id, input, made] {
                 auto self = weak.get();
                 if (!self || self->m_closing) return;
@@ -2917,7 +3026,9 @@ namespace winrt::SRUpscale::implementation
                 ItemWork& w = it->second;
                 w.colorPredicting = false;
                 if (w.input != input) return self->EnsureColorEstimate(id); // another job meanwhile: its own estimates, if it lacks them
+                size_t const had = w.colors.size();
                 for (auto const& [modelId, e] : *made) w.colors.try_emplace(modelId, e);
+                if (w.colors.size() == had) return; // it failed: SyncAfter would ask for it again at once, and so without end
                 if (id == self->m_current) self->SyncAfter();
                 self->EnsurePasses(id); // now it is known whether the photo gets its colours restored
             });
@@ -3916,6 +4027,7 @@ namespace winrt::SRUpscale::implementation
         std::vector<int32_t> wanted;
         TilesUnderView(&wanted);
         TilesForRedraw(id, wanted);
+        FreeUnseenWork();
         TrimVersions(); // the earlier versions go before any of these is left out
         {
             EngineJob const& job = *it->second.job;
