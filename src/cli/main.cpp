@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <charconv>
 #include <functional>
+#include <future>
 #include <map>
 #include <set>
 
@@ -1689,7 +1690,15 @@ LoadedEngine load_engine(const Opts& o, const UpscaleSetup& s) {
     return le;
 }
 
+using JobOwner = std::unique_ptr<srup_job, srup_status (*)(srup_job*)>;
+
 struct UpscaleResult {
+    JobOwner second{nullptr, srup_job_destroy};  // --true-size, --twice: the job of the second pass
+    JobOwner ultra{nullptr, srup_job_destroy};   // --ultra: that of its last pass
+    // The one whose result is the picture's.
+    srup_job* last(const Prepared& p) const { return ultra ? ultra.get() : second ? second.get() : p.job.get(); }
+    std::string small_faces;  // for the record
+    size_t faces_rebuilt = 0;
     int W = 0, H = 0;
     int made_W = 0, made_H = 0;  // before --output-size
     float second_t = 0;  // --true-size: the timestep of the second pass
@@ -1699,20 +1708,18 @@ struct UpscaleResult {
     srup_engine_memory mem{};
 };
 
-using JobOwner = std::unique_ptr<srup_job, srup_status (*)(srup_job*)>;
-
 srup_app::UltraPlan ultra_plan(const Prepared& p) {
     return srup_app::PlanUltra({static_cast<uint32_t>(p.W0), static_cast<uint32_t>(p.H0)}, p.ultra, p.sized ? p.sized->plan : srup_app::TrueSizePlan{});
 }
 
 // What --small-faces is to do with a finished pass.
-SmallFacesJob small_faces_job(const Opts& o, srup_engine* eng, srup_job* job, const Prepared& p, int32_t tile_pipeline) {
+SmallFacesJob small_faces_job(const Opts& o, srup_engine* eng, srup_job* job, const Prepared& p, int32_t tile_pipeline, srup_cancel* cancel) {
     srup_grid g{};
     g.size = sizeof g;
     api_check(srup_job_get_grid(job, &g), "grid");
     SmallFacesJob f;
     f.engine = eng, f.job = job, f.photo = p.img.get(), f.input = p.healed ? p.healed.get() : p.img.get();
-    f.tile_pipeline = tile_pipeline, f.cancel = g_ctrl_c;
+    f.tile_pipeline = tile_pipeline, f.cancel = cancel;
     const std::string test = o.get("small-faces-test");
     f.whole = test == "whole", f.shares = !test.empty();
     f.upscaled = test != "photo" && test != "flash";
@@ -1796,7 +1803,7 @@ JobOwner second_pass(const Opts& o, srup_engine* eng, const Prepared& p, int32_t
         api_check(srup_job_blend(first, &bo, g_ctrl_c), "blend of the first pass");
         if (o.has("small-faces")) {
             Stopwatch sf;
-            api_check(rebuild_small_faces(small_faces_job(o, eng, first, p, tile_pipeline), f.px, W, H, small_faces, faces_rebuilt), "small faces");
+            api_check(rebuild_small_faces(small_faces_job(o, eng, first, p, tile_pipeline, g_ctrl_c), f.px, W, H, small_faces, faces_rebuilt), "small faces");
             faces_s = sf.seconds();
         }
         if (!p.sized && !p.healed)  // (the application goes on in floats with an edited photo only)
@@ -1875,13 +1882,10 @@ std::string true_size_json(const TrueSizeRun& t, const srup_job* first, const sr
     return srup_app::TrueSizeJson(t.plan, t.measure, t.scale, t.by_hand > 0, {a.timestep, a.creativity, a.tiling, a.upscale_adapter}, b.timestep);
 }
 
-// The tiles of one prepared picture, then the blend, the parameter record and the file `out`. With --colorize,
+// The tiles of one prepared picture; finish_picture makes the file of them. With --colorize,
 // `chroma` holds the colour predicted before the engine loaded, or `colorize_now` predicts it after the run.
-// `tone`: the adapter the picture was healed with (heal_prepared), for the record; `restore`: the fields that are laid on the
-// result. Empty without --tone, --restore.
-UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling, Prepared& p, const std::string& in,
-                              const std::string& out, const OutputType& out_type, SourceChroma& chroma, const PhotoAdapter& tone,
-                              const PhotoAdapter& restore, const std::function<void()>& colorize_now) {
+UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling, Prepared& p, SourceChroma& chroma,
+                              const std::function<void()>& colorize_now) {
     UpscaleResult r;
     srup_image* img = p.img.get();
     {  // fitted tiles: the engine may take the whole picture at once instead (Flash, by the card's total memory)
@@ -1936,36 +1940,40 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         std::printf("colorize again, the model kept loaded, after the upscale: %.1f ms; %s\n", sk.seconds() * 1e3,
                     local_pass_text(l).c_str());
     }
-    std::string small_faces;  // for the record
-    size_t faces_rebuilt = 0;
-    JobOwner second(nullptr, srup_job_destroy);
     if (!p.twice.empty() || (p.sized && p.sized->plan.second)) {
-        second = second_pass(o, eng, p, ro.tile_pipeline, small_faces, faces_rebuilt, r.t_small_faces);
+        r.second = second_pass(o, eng, p, ro.tile_pipeline, r.small_faces, r.faces_rebuilt, r.t_small_faces);
         sw = Stopwatch();
-        api_check(srup_engine_run(eng, second.get(), &ro, g_ctrl_c), "run of the second pass");
+        api_check(srup_engine_run(eng, r.second.get(), &ro, g_ctrl_c), "run of the second pass");
         r.t_tiles += sw.seconds();
-        job = second.get();
         srup_job_settings js{};
         js.size = sizeof js;
-        api_check(srup_job_get_settings(job, &js), "settings");
+        api_check(srup_job_get_settings(r.second.get(), &js), "settings");
         r.second_t = js.timestep > 0 ? js.timestep : creativity_timesteps(js.scale).at(js.creativity);
     }
-    JobOwner ultra(nullptr, srup_job_destroy);
     if (p.ultra) {
-        ultra = ultra_pass(p, job);
+        r.ultra = ultra_pass(p, r.last(p));
         sw = Stopwatch();
-        api_check(srup_engine_run(eng, ultra.get(), &ro, g_ctrl_c), "run of the last pass");
+        api_check(srup_engine_run(eng, r.ultra.get(), &ro, g_ctrl_c), "run of the last pass");
         r.t_tiles += sw.seconds();
-        job = ultra.get();
     }
     r.mem.size = sizeof r.mem;
     api_check(srup_engine_get_memory(eng, &r.mem), "memory");
+    return r;
+}
 
+// What comes after the tiles of upscale_picture: the blend, the parameter record and the file `out`.
+// `tone`: the adapter the picture was healed with (heal_prepared), for the record; `restore`: the fields that are laid on the
+// result. Empty without --tone, --restore.
+void finish_picture(const Opts& o, srup_engine* eng, Prepared& p, UpscaleResult& r, const std::string& in, const std::string& out,
+                    const OutputType& out_type, SourceChroma& chroma, const PhotoAdapter& tone, const PhotoAdapter& restore,
+                    srup_cancel* cancel) {
+    srup_job* const job = r.last(p);
+    const bool ultra = r.ultra != nullptr;
     srup_grid g{};
     g.size = sizeof g;
     api_check(srup_job_get_grid(job, &g), "grid");
     int H = g.output_height, W = g.output_width;
-    sw = Stopwatch();
+    Stopwatch sw;
     RgbImage res;
     res.rgb.resize(static_cast<size_t>(3) * H * W);
     srup_blend_options bo;
@@ -1981,11 +1989,11 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         bo.format = SRUP_FORMAT_RGB_F32;
         bo.pixels = fres.data();
         bo.stride = static_cast<size_t>(W) * 12;
-        api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
-        if (o.has("small-faces") && !second && !srup_app::FacesAt(g.scale)) std::printf("small faces: not at 1x\n");  // (True size leaves this photo as it is)
-        else if (o.has("small-faces") && !second) {  // before all that is done to the upscale
+        api_check(srup_job_blend(job, &bo, cancel), "blend");
+        if (o.has("small-faces") && !r.second && !srup_app::FacesAt(g.scale)) std::printf("small faces: not at 1x\n");  // (True size leaves this photo as it is)
+        else if (o.has("small-faces") && !r.second) {  // before all that is done to the upscale
             Stopwatch sf;
-            api_check(rebuild_small_faces(small_faces_job(o, eng, job, p, ro.tile_pipeline), fres, W, H, small_faces, faces_rebuilt), "small faces");
+            api_check(rebuild_small_faces(small_faces_job(o, eng, job, p, tile_pipeline_opt(o), cancel), fres, W, H, r.small_faces, r.faces_rebuilt), "small faces");
             r.t_small_faces = sf.seconds();
         }
         if (reduced && !last && !ultra) reduce_result(fres, W, H, p.sized->plan.result), res.rgb.resize(fres.size());
@@ -2041,7 +2049,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         bo.format = SRUP_FORMAT_RGB8;
         bo.pixels = res.rgb.data();
         bo.stride = static_cast<size_t>(W) * 3;
-        api_check(srup_job_blend(job, &bo, g_ctrl_c), "blend");
+        api_check(srup_job_blend(job, &bo, cancel), "blend");
     }
     std::vector<float> grain;  // of --ultra
     const auto sharpened = [&](const srup_app::PostOptions& post) {  // the last steps, in the application's order: Sharpen, the grain, the size, from 8 bits
@@ -2059,10 +2067,10 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
     if (ultra) {
         grain.resize(fres.size());
         bo.layer = SRUP_LAYER_GRAIN, bo.pixels = grain.data();
-        api_check(srup_job_blend(job, &bo, g_ctrl_c), "grain");
+        api_check(srup_job_blend(job, &bo, cancel), "grain");
         sharpened({});
     }
-    r.t_blend = sw.seconds() - (second || ultra ? 0 : r.t_small_faces);  // (they have a line of their own)
+    r.t_blend = sw.seconds() - (r.second || ultra ? 0 : r.t_small_faces);  // (they have a line of their own)
     r.W = res.width = W, r.H = res.height = H;
     if (!last) r.made_W = W, r.made_H = H;
     sw = Stopwatch();
@@ -2103,7 +2111,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
             }
             if (restore.given()) options = photo_adapter_json(restore, tone.given());
             if (tone.given()) options = photo_adapter_json(tone) + (options.empty() ? "" : ", ") + options;
-            if (!small_faces.empty()) options = "\"small_faces\": " + small_faces + (options.empty() ? "" : ", ") + options;
+            if (!r.small_faces.empty()) options = "\"small_faces\": " + r.small_faces + (options.empty() ? "" : ", ") + options;
             if (p.ultra) {
                 srup_job_settings a{};
                 a.size = sizeof a;
@@ -2118,7 +2126,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
                 options = "\"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(a.creativity) + ", \"blur\": 1" + (p.twice == "photo" ? ", \"blur_follows_photo\": true" : "") + "}" +
                           (options.empty() ? "" : ", ") + options;
             }
-            if (p.sized) options = true_size_json(*p.sized, p.job.get(), second ? second.get() : p.job.get()) + (options.empty() ? "" : ", ") + options;
+            if (p.sized) options = true_size_json(*p.sized, p.job.get(), r.second ? r.second.get() : p.job.get()) + (options.empty() ? "" : ", ") + options;
             std::string size = srup_app::OutputSizeJson(p.output, {static_cast<uint32_t>(W), static_cast<uint32_t>(H)});
             if (p.output.mode == srup_app::OutputMode::Original) size = "\"resize_back\": {\"width\": " + std::to_string(W) + ", \"height\": " + std::to_string(H) + "}";
             if (!size.empty()) options += (options.empty() ? "" : ", ") + size;
@@ -2147,7 +2155,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         // What AI did to it, as the application says it: in every file, also in one that is to have no record and no metadata. The photo's own word is
         // asked for even when nothing of it is copied.
         srup_app::AiParts ai;
-        ai.faces = faces_rebuilt;
+        ai.faces = r.faces_rebuilt;
         ai.drawnAnew = chroma.painted && chroma.draws();
         po.ai_use = srup_app::AiUseOf(ai);
         po.ai_use_source = p.file();
@@ -2186,7 +2194,6 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
         w.write(upath(o.get("out-tensor")));
     }
     r.t_save = sw.seconds();
-    return r;
 }
 
 // The single-picture report: sizes, the time of each step, per tile, and GPU memory.
@@ -2512,14 +2519,24 @@ int cmd_upscale_batch(const Opts& o) {
     SourceChroma none;
     const PhotoAdapter no_adapter;
     const std::function<void()> no_colorize;
-    for (size_t i = 0; i < todo.size() && !stopped; ++i) {
+    // Each result is blended and written on another thread while the tiles of the next picture are computed, one at a time.
+    // That thread alone counts and reports; `stopped` and the counts are read here only after `saved`.
+    std::future<void> saving;
+    const auto saved = [&] {
+        if (saving.valid()) saving.get();
+        return !stopped;
+    };
+    for (size_t i = 0; i < todo.size(); ++i) {
         const BatchItem& it = *todo[i];
         const std::string in = utf8_from_wide(it.in.wstring()), out = utf8_from_wide(it.out.wstring());
         const std::string name = utf8_from_wide(it.in.filename().wstring());
         char head[48];
         std::snprintf(head, sizeof head, "[%zu/%zu] ", i + 1, todo.size());
         Stopwatch sw;
-        bool computing = false;
+        auto p = std::make_shared<Prepared>();
+        auto r = std::make_shared<UpscaleResult>();
+        std::exception_ptr error;
+        bool large = false;
         try {
             std::error_code ec;
             fs::create_directories(it.out.parent_path(), ec);
@@ -2528,33 +2545,53 @@ int cmd_upscale_batch(const Opts& o) {
             std::shared_ptr<TrueSizeRun> sized = look_at_picture(o, s, js, in, name + ": ");
             const int asked = js.scale;
             if ((sized && sized->plan.Active()) || o.has("ultra") || o.has("twice")) js.scale = 4;
-            Prepared p = prepare_picture(in, js, out_type, name + ": ", std::move(sized), o.has("ultra"), asked, s.output);
-            p.twice = o.get("twice");
-            computing = true;
-            const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, in, out, out_type, none, no_adapter, no_adapter, no_colorize);
-            ++done;
-            unsaved = 0;
-            tiles += r.tt.tiles;
-            tile_s += r.t_tiles;
-            std::printf("%s%s -> %s: %dx%d -> %dx%d%s, %s, %.1f s\n", head, name.c_str(), out.c_str(), p.W0, p.H0, r.W,
-                        r.H, p.smaller ? " (smaller than asked for)" : "", r.whole ? "whole picture" : count_text(r.tt.tiles, "tile", "tiles").c_str(), sw.seconds());
-        } catch (const ApiFailure& e) {
-            stopped = e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST;
-            if (!stopped) ++failed;
-            std::fprintf(stderr, "%s%s: %s: %s\n", head, name.c_str(), stopped ? "stopped" : "failed", e.what());
-            if (computing && e.status == SRUP_E_IO && ++unsaved == 2) {
-                stopped = true;
-                std::fprintf(stderr, "two results in a row could not be saved in %s: is the disk full? %s\n",
-                             o.get("out-dir").c_str(),
-                             overwrite ? "The same command starts again from the first picture; without --overwrite it makes only the results that are missing"
-                                       : "Run the same command again to go on");
-            }
-        } catch (const std::exception& e) {
-            ++failed;
-            std::fprintf(stderr, "%s%s: failed: %s\n", head, name.c_str(), e.what());
+            *p = prepare_picture(in, js, out_type, name + ": ", std::move(sized), o.has("ultra"), asked, s.output);
+            p->twice = o.get("twice");
+            *r = upscale_picture(o, le.eng.get(), s.auto_tiling, *p, none, no_colorize);
+            srup_grid g{};  // of the job that is blended
+            g.size = sizeof g;
+            api_check(srup_job_get_grid(r->last(*p), &g), "grid");
+            // (--ultra blends in float, with its grain beside it: some three times the memory)
+            large = static_cast<int64_t>(g.output_width) * g.output_height * (r->ultra ? 3 : 1) > (int64_t{100} << 20);
+        } catch (...) {
+            error = std::current_exception();
         }
-        std::fflush(stdout);
+        if (!saved()) break;
+        saving = std::async(std::launch::async, [&, in, out, name, head, sw, p, r, error]() mutable {
+            try {
+                if (error) std::rethrow_exception(error);
+                // without the token of Ctrl+C: what is computed is saved; but --small-faces has tiles of its own to compute
+                finish_picture(o, le.eng.get(), *p, *r, in, out, out_type, none, no_adapter, no_adapter,
+                               o.has("small-faces") ? g_ctrl_c : nullptr);
+                ++done;
+                unsaved = 0;
+                tiles += r->tt.tiles;
+                tile_s += r->t_tiles;
+                std::printf("%s%s -> %s: %dx%d -> %dx%d%s, %s, %.1f s\n", head, name.c_str(), out.c_str(), p->W0, p->H0, r->W,
+                            r->H, p->smaller ? " (smaller than asked for)" : "", r->whole ? "whole picture" : count_text(r->tt.tiles, "tile", "tiles").c_str(), sw.seconds());
+            } catch (const ApiFailure& e) {
+                stopped = e.status == SRUP_CANCELLED || e.status == SRUP_E_DEVICE_LOST;
+                if (!stopped) ++failed;
+                std::fprintf(stderr, "%s%s: %s: %s\n", head, name.c_str(), stopped ? "stopped" : "failed", e.what());
+                if (!error && e.status == SRUP_E_IO && ++unsaved == 2) {
+                    stopped = true;
+                    std::fprintf(stderr, "two results in a row could not be saved in %s: is the disk full? %s\n",
+                                 o.get("out-dir").c_str(),
+                                 overwrite ? "The same command starts again from the first picture; without --overwrite it makes only the results that are missing"
+                                           : "Run the same command again to go on");
+                }
+            } catch (const std::exception& e) {
+                ++failed;
+                std::fprintf(stderr, "%s%s: failed: %s\n", head, name.c_str(), e.what());
+            }
+            std::fflush(stdout);
+            r.reset(), p.reset();  // their memory: the tiles of the next picture may take long
+        });
+        // a failure, which may end the batch, a large result, of which two would need too much memory, and --small-faces, whose
+        // tiles need the engine: not side by side
+        if ((error || large || o.has("small-faces")) && !saved()) break;
     }
+    saved();
     const int not_done = static_cast<int>(todo.size()) - done - failed;
     std::printf("%s: %d upscaled, %d already there, %d failed", stopped ? "stopped" : "done", done, already, failed);
     if (not_done) std::printf(", %d not done", not_done);
@@ -2725,8 +2762,8 @@ int cmd_upscale(const std::vector<std::string>& args) {
         if (o.has("colorize") && !chroma.adapter) healed = image_of(f, p.W0, p.H0);
         if (colorize_source) colorize_now();
     }
-    const UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, o.positional[0], o.positional[1], out_type, chroma, tone,
-                                            restore, colorize_now);
+    UpscaleResult r = upscale_picture(o, le.eng.get(), s.auto_tiling, p, chroma, colorize_now);
+    finish_picture(o, le.eng.get(), p, r, o.positional[0], o.positional[1], out_type, chroma, tone, restore, g_ctrl_c);
     print_upscale_report(o, s, p, le, r, chroma, sw_all.seconds());
     return 0;
 }
