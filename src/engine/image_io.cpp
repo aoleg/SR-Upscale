@@ -238,6 +238,30 @@ void each_part(size_t values, Fn&& fn) {
                      [&](int i) { fn(i * kPart, std::min(values, (i + 1) * kPart)); });
 }
 
+// srgb_encode<uint8_t> by table, 65536 steps: the same bytes. The few steps in which its result changes (255) are computed.
+class SrgbTable {
+public:
+    SrgbTable() {
+        for (int i = 0; i <= kSteps; ++i) {
+            const uint8_t a = srgb_encode<uint8_t>(double(i) / kSteps), b = srgb_encode<uint8_t>(double(i + 1) / kSteps);
+            t_[i] = a == b ? a : kMixed;
+        }
+    }
+    uint8_t operator()(double v) const {
+        const uint16_t e = t_[static_cast<size_t>((v > 0 ? std::min(v, 1.0) : 0.0) * kSteps)];  // not a number: 0
+        return e != kMixed ? static_cast<uint8_t>(e) : srgb_encode<uint8_t>(v);
+    }
+
+private:
+    static constexpr int kSteps = 65536;
+    static constexpr uint16_t kMixed = 256;
+    std::vector<uint16_t> t_ = std::vector<uint16_t>(kSteps + 1);
+};
+const SrgbTable& srgb_table() {  // for 8 bits, where three pow() calls per pixel took longer than decoding the file
+    static const SrgbTable table;
+    return table;
+}
+
 // Matrix/TRC RGB profile -> sRGB, relative colorimetric, in double precision: the source curves and colorants
 // (D50 PCS) give XYZ, the inverse of the D50-adapted sRGB matrix and the sRGB curve give the output; values outside
 // [0, 1] are clipped as LittleCMS (the reference's colour engine) does. False if the profile is not matrix/TRC.
@@ -265,10 +289,15 @@ bool icc_matrix_trc_to_srgb(Image& img, const std::vector<uint8_t>& icc) {
         lut[c].resize(kLevels);
         for (int v = 0; v < kLevels; ++v) lut[c][v] = curve[c](v / static_cast<double>(kLevels - 1));
     }
+    const SrgbTable* const encode = sizeof(T_) == 1 ? &srgb_table() : nullptr;
     each_part<T_>(img.rgb.size(), [&](size_t from, size_t to) {
         for (size_t i = from; i < to; i += 3) {
             const double l[3] = {lut[0][img.rgb[i]], lut[1][img.rgb[i + 1]], lut[2][img.rgb[i + 2]]};
-            for (int r = 0; r < 3; ++r) img.rgb[i + r] = srgb_encode<T_>(T[r][0] * l[0] + T[r][1] * l[1] + T[r][2] * l[2]);
+            for (int r = 0; r < 3; ++r) {
+                const double v = T[r][0] * l[0] + T[r][1] * l[1] + T[r][2] * l[2];
+                if constexpr (sizeof(T_) == 1) img.rgb[i + r] = (*encode)(v);
+                else img.rgb[i + r] = srgb_encode<T_>(v);
+            }
         }
     });
     return true;

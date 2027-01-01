@@ -86,6 +86,7 @@ struct EngineSlot {
     }
     cudaStream_t s_dit = nullptr, s_vae = nullptr;
     cudaEvent_t ev[3][6] = {};  // per set: encode begins, ends; predict begins, ends; decode begins, ends
+    uint64_t no_pipe_until = 0;  // GetTickCount64: its memory was not free; not asked for again before this
     // For the adapters' runs (srup_engine_set_adapter) when the engine's own VAE is TAEF1: the official one, and its
     // bytes, which `weights` counts too.
     std::unique_ptr<Vae> color_vae;
@@ -460,7 +461,7 @@ bool prepare_memory(srup_engine& e, EngineSlot& sl, const Job& job, srup_attenti
     const uint64_t extra = (sl.ran ? 0 : run_extra_bytes(fused)) + (job.finer() ? FinisherOnCard::table_bytes() : 0);
     constexpr uint64_t kGrowth = 64 * (1ull << 20);  // below this, an allocation is not a growth worth checking
     auto held = [&] { return mem_stats(sl.device).current - sl.weights - other_bytes(sl.device); };
-    bool pipe = pipeline && g.tiling != Tiling::Whole;
+    bool pipe = pipeline && g.tiling != Tiling::Whole && GetTickCount64() >= sl.no_pipe_until;
     if (pipe) {
         const uint64_t want = plan_device_bytes(e, g, fused, attention, true, lora) + extra, have = held();
         if (want > have + kGrowth) {  // it will grow: a colouriser's cached working memory goes first
@@ -469,6 +470,7 @@ bool prepare_memory(srup_engine& e, EngineSlot& sl, const Job& job, srup_attenti
                 require_or_drop_spare(e, sl, want - have);
             } catch (const DeviceOutOfMemory&) {
                 pipe = false;  // one stage at a time needs less
+                sl.no_pipe_until = GetTickCount64() + 5000;  // the check takes 40 ms: not for every picture or video frame
             }
         }
     }
