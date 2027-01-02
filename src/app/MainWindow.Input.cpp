@@ -157,6 +157,8 @@ namespace winrt::SRUpscale::implementation
             ToggleAfterOnly();
             return true;
         }
+        for (auto const& element : Media::VisualTreeHelper::FindElementsInHostCoordinates(at, EjectButton()))
+            if (element == EjectButton()) return CloseShown(), true;
         if (m_touchPanelOpen && get_self<implementation::TouchPane>(TouchPanelView())->RightClickAt(at)) return true;
         auto list = QueueList();
         if (list.Visibility() != Visibility::Visible) return false;

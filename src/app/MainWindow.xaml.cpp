@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "ContextMenu.h"
 #include "MainWindow.xaml.h"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
@@ -109,6 +110,10 @@ namespace winrt::SRUpscale::implementation
         QueueMenu().Closed([this](auto const&, auto const&) { OnQueueMenuClosed(); });
         QueueList().AddHandler(UIElement::PointerMovedEvent(),
                                box_value(Input::PointerEventHandler(this, &MainWindow::OnQueuePointerMoved)), true);
+        OnRightRelease(EjectButton(), [this](Input::PointerRoutedEventArgs const& e) {
+            e.Handled(true);
+            CloseShown();
+        });
         QueueList().AddHandler(UIElement::PointerReleasedEvent(),
                                box_value(Input::PointerEventHandler(this, &MainWindow::OnQueuePointerReleased)), true);
         QueueList().AddHandler(UIElement::ContextRequestedEvent(),

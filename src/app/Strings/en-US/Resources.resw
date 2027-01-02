@@ -222,7 +222,7 @@
   <data name="DropCaptionAdd" xml:space="preserve"><value>Add to queue</value></data>
   <data name="DropCaptionOpen" xml:space="preserve"><value>Open</value></data>
   <data name="EjectButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Eject model</value></data>
-  <data name="EjectButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Unload the model and free graphics and system memory</value></data>
+  <data name="EjectButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Left click: eject model. Right click: close photo</value></data>
   <data name="EmptyHintAdministrator" xml:space="preserve"><value>Running as administrator: Windows blocks dropping files here. Use Open.</value></data>
   <data name="EmptyHintText" xml:space="preserve"><value>Drop images, videos or folders here, or use Open.</value></data>
   <data name="EngineMissingMessage" xml:space="preserve"><value>srupengine.dll is not in the program folder. Copy the whole SR Upscale folder again.</value></data>

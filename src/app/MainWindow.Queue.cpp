@@ -365,7 +365,8 @@ namespace winrt::SRUpscale::implementation
         // A single video with a job is listed too: its row has Continue and Discard.
         bool const videoJob = std::any_of(m_queue.Items().begin(), m_queue.Items().end(),
                                           [](QueueItem const& q) { return q.kind == ItemKind::Video && !q.video.jobFile.empty(); });
-        QueuePanel().Visibility(n > 1 || skipped > 0 || videoJob ? Visibility::Visible : Visibility::Collapsed);
+        if (n != 1) m_listKept = false;
+        QueuePanel().Visibility(n > 1 || m_listKept || skipped > 0 || videoJob ? Visibility::Visible : Visibility::Collapsed);
         EmptyHint().Visibility(n == 0 ? Visibility::Visible : Visibility::Collapsed);
         ApplyPaneGroupRule(); // the Stills and Videos groups follow the kinds of item in the queue
     }
@@ -662,7 +663,13 @@ namespace winrt::SRUpscale::implementation
         BeforeTouchLoss({.only = id}, [this, id] { RemoveNow(id); });
     }
 
-    void MainWindow::RemoveNow(uint64_t id)
+    // A right click on Eject. Closes the photo that is shown: it leaves the list and its memory, and the viewer stays empty until another one is asked for. Asks nothing.
+    void MainWindow::CloseShown()
+    {
+        if (m_current) RemoveNow(m_current, false);
+    }
+
+    void MainWindow::RemoveNow(uint64_t id, bool next)
     {
         auto const& items = m_queue.Items();
         auto it = std::find_if(items.begin(), items.end(), [&](QueueItem const& q) { return q.id == id; });
@@ -686,10 +693,12 @@ namespace winrt::SRUpscale::implementation
         {
             m_redrawnShown = nullptr; // (ShowItem cannot see that it is another photo)
             m_current = 0;
-            if (!items.empty()) m_current = items[std::min(index, items.size() - 1)].id; // the next row, or the new last
+            m_listKept = !next && !items.empty();
+            if (next && !items.empty()) m_current = items[std::min(index, items.size() - 1)].id; // the next row, or the new last
         }
         RefreshQueueRows();
         ShowItem(m_current);
+        if (!m_current && !m_running && !m_videoRunning) RunStatusText().Text(L""); // it spoke of the photo that is gone
         UpdateQueueSummary();
         FocusQueue();
     }

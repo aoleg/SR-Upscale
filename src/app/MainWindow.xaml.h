@@ -1064,7 +1064,9 @@ namespace winrt::SRUpscale::implementation
         static bool EngineStochastic() { return false; }
         uint64_t SelectedItemId();
         void RemoveItem(uint64_t id); // asks before an unsaved touch-up is lost
-        void RemoveNow(uint64_t id);
+        void CloseShown();
+        void RemoveNow(uint64_t id, bool next = true); // next: the file after it is shown
+        bool m_listKept = false; // of one file, too: another one was closed and this one is not shown
         void ClearAll(bool asked = false); // asked: the touch-ups that are lost by it were named too
         size_t UnsavedHere() const; // results that are only in memory
         winrt::fire_and_forget AskToClear();
