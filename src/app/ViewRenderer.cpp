@@ -105,6 +105,8 @@ namespace srup_app
         DropLate(false); // (their bitmaps are of this device)
         m_pass = nullptr;
         m_passFailed = false;
+        m_lookPass = nullptr;
+        m_lookFailed = false;
         m_streamBeforeBitmap = nullptr;
         m_streamAfterBitmap = nullptr;
         m_streamBeforeUploaded = m_streamAfterUploaded = nullptr;
@@ -1615,6 +1617,19 @@ namespace srup_app
         m_ctx->PopAxisAlignedClip();
     }
 
+    // Direct2D has sent off all of the frame.
+    void ViewRenderer::DrawLook(ViewState const& v, D2D1_RECT_F const& after)
+    {
+        if (!m_lookPass && !m_lookFailed) m_lookFailed = !(m_lookPass = LookPass::Make(m_d3d.get()));
+        winrt::com_ptr<ID3D11Texture2D> target;
+        if (m_lookFailed || FAILED(m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), target.put_void()))) return;
+        m_ctx->SetTarget(nullptr);
+        double const w = v.imageW * v.zoom, h = v.imageH * v.zoom;
+        D3D11_RECT const part{LONG(std::lround(std::max(double(after.left), v.ox))), LONG(std::lround(std::max(double(after.top), v.oy))), LONG(std::lround(std::min(double(after.right), v.ox + w))),
+                              LONG(std::lround(std::min(double(after.bottom), v.oy + h)))};
+        if (!m_lookPass->Draw(target.get(), {v.ox, v.oy, w, h}, part, m_look)) m_lookFailed = true;
+    }
+
     bool ViewRenderer::ReadTarget(HostImage& out)
     {
         winrt::com_ptr<ID2D1Bitmap1> copy;
@@ -1735,6 +1750,9 @@ namespace srup_app
         double const t1 = Now();
         HRESULT hr = m_ctx->EndDraw();
         m_stats.endMs = Now() - t1;
+        if (m_lookLeaves && !m_stateFrom) SetLook({});
+        if (SUCCEEDED(hr) && m_look && content && !m_streamBefore && HasImage(v)) DrawLook(v, afterPart(D2D1::RectF(0, 0, float(m_width), float(m_height)), float(dividerX)));
+        else if (!m_look && m_lookPass) m_lookPass->Forget();
         if (HostImage* const shot = std::exchange(m_shot, nullptr); shot && (FAILED(hr) || !ReadTarget(*shot))) *shot = {};
         double const t2 = Now();
         if (SUCCEEDED(hr)) hr = m_swapChain->Present(1, 0);

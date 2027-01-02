@@ -67,6 +67,7 @@ namespace winrt::SRUpscale::implementation
             m_stepTimer.Tick([weak = get_weak()](auto const&, auto const&) {
                 auto self = weak.get();
                 if (!self) return;
+                if (self->m_slider.held && self->m_slider.mouse && !LeftButtonDown()) self->SliderLetGo(); // nobody has told of its end
                 if (LeftButtonDown() || self->m_slider.held) self->StartStepTimer(); // a slider held still is still on its way
                 else self->SettleSteps();
             });
@@ -152,6 +153,7 @@ namespace winrt::SRUpscale::implementation
         ReleaseColorizer();
         UpdateViewerGeometry();
         UpdateSizesText();
+        if (LookTakes()) return OnColorStepsChanged(); // only Recover tones
         DropStaleJobs();
         OnColorStepsChanged();
         OnJobOptionsChanged();

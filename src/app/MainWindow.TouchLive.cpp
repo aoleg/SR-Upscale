@@ -134,6 +134,7 @@ namespace winrt::SRUpscale::implementation
     // Another photo, or none.
     void MainWindow::ClearTouchView()
     {
+        ForgetLook();
         m_touchShow.Clear();
         m_veil.Clear();
         if (m_masksAsked.stop) *m_masksAsked.stop = true;
@@ -172,6 +173,7 @@ namespace winrt::SRUpscale::implementation
         m_standIn = std::move(picture);
         m_standInRegion = region;
         m_standInFirst = first;
+        m_standInMade = made;
         bool const under = m_standIn && !first; // PaintTouch
         m_touchShow.UnderIs(under ? made.sliders : nullptr, under && made.laid);
         m_touchShow.StandInIs(std::move(made));
@@ -315,6 +317,11 @@ namespace winrt::SRUpscale::implementation
         SettleMoving(TouchChange::Release);
         SettleSteps();
         m_heldSlider = StepName::None;
+        if (std::exchange(m_look.due, false)) // Recover tones
+        {
+            m_look.letGo = true;
+            return OnJobOptionsChanged();
+        }
         PreviewAfterFrame(); // also when it is back where it was: the tiles were stopped
     }
 

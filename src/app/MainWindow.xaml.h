@@ -657,6 +657,57 @@ namespace winrt::SRUpscale::implementation
         void UpdateToneUi(); // Recover tones: its controls, and why they are off
         void UpdateSmallFacesUi(); // Small face fix: the same (MainWindow.SmallFaces.cpp)
         void OnToneStrengthChanged(); // Highlights or Shadows: other tiles, a moment after the last change
+        // Recover tones on screen while it changes (MainWindow.LiveLook.cpp).
+        enum class LookNext
+        {
+            No,    // it cannot
+            Same,  // it stands where it did
+            Comes, // once the small pictures are there
+            Shows
+        };
+        enum class LookKind { Highlights, Shadows, Tones }; // Tones: the switch
+        void SetupLook();
+        void ForgetLook();
+        void LookEnds(bool laid = false);
+        std::wstring LookRest(srup_app::UpscaleOptions o, LookKind kind) const;
+        static double LookPlace(LookKind kind, srup_app::UpscaleOptions const& o);
+        srup_app::Engine::Fields LookFields() const;
+        std::wstring LookMapsKey(LookKind kind) const;
+        bool LookHolds() const;
+        bool LookKept() const;
+        std::optional<double> LookShown(LookKind kind) const;
+        void PrepareLook(LookKind kind);
+        void LookReady(std::wstring const& key, std::shared_ptr<srup_app::LookMaps const> maps);
+        LookNext LookMoves();
+        bool LookSlides();
+        bool LookTakes();
+        std::shared_ptr<srup_app::ImagePyramid const> LookBelow() const;
+        void LookLaid(uint64_t number, std::shared_ptr<srup_app::ImagePyramid const> const& after, std::shared_ptr<srup_app::ImagePyramid> const& made,
+                      std::shared_ptr<srup_app::ImagePyramid const> const& below, std::shared_ptr<srup_app::ImagePyramid> const& madeBelow);
+        srup_app::SerialWorker& LookWorker();
+        struct
+        {
+            bool on = false;             // the card changes what is on screen, ...
+            LookKind kind = LookKind::Highlights; // ... for this control, ...
+            srup_app::PhotoLook look;    // ... like this, ...
+            std::wstring rest;           // ... with the other settings as they were (LookRest)
+            std::shared_ptr<srup_app::LookMaps const> maps;
+            std::wstring mapsKey;        // of which photo they are, or are to be
+            bool making = false;
+            bool wanted = false;         // it has moved since
+            bool due = false;            // other tiles are wanted once the pointer is up, or the small pictures are there, ...
+            bool letGo = false;          // ... and then at once
+            std::wstring kept;           // LookRest() of a picture that was changed here
+            LookKind keptKind = LookKind::Highlights;
+            srup_app::UpscaleOptions keptOptions; // what it has
+            uint64_t number = 0;
+        } m_look;
+        bool m_lookPasses = false;
+        bool m_toneSwitched = false; // Recover tones, and its adapter is still to come or go
+        LookKind m_lookHovers = LookKind::Highlights;
+        std::shared_ptr<std::atomic<uint64_t>> m_lookNewest = std::make_shared<std::atomic<uint64_t>>(0);
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_lookHover{nullptr};
+        std::unique_ptr<srup_app::SerialWorker> m_lookWorker;
         void OnColorStepsChanged(); // another choice in Recover tones or Restore colors
         void EnsureColorEstimate(uint64_t id);
         void EstimateColors(uint64_t id); // the colour models' part of it
@@ -1620,6 +1671,7 @@ namespace winrt::SRUpscale::implementation
         // What is on screen of it (SetStandIn), and which part of it lies over the photo's; `first`: it is the result of 16x's first pass.
         std::shared_ptr<srup_app::ImagePyramid const> m_standIn;
         srup_app::SourceRect m_standInRegion;
+        srup_app::TouchMade m_standInMade;
         bool m_standInFirst = false;
         struct StandInWork
         {

@@ -3001,6 +3001,7 @@ namespace winrt::SRUpscale::implementation
 
     void MainWindow::SyncAfterTiles()
     {
+        if (LookHolds()) return;
         SkinStep const skin = SkinShown(m_current, PostBeforeSkin(m_current, false));
         UpdateSkinNote();
         SyncAfterSource();
@@ -3012,6 +3013,7 @@ namespace winrt::SRUpscale::implementation
         uint64_t jobId = 0;
         double sharpen = o.sharpen;
         std::wstring looks;
+        bool laid = false; // what is on screen was changed for Recover tones, and its tiles are to come
         QueueItem const* item = m_queue.Find(m_current);
         if (m_image && item && HasImage(m_view))
         {
@@ -3028,15 +3030,17 @@ namespace winrt::SRUpscale::implementation
             }
             if (work) signature += work->base + L"|" + std::to_wstring(work->family);
             base = signature;
+            laid = LookKept() && place == m_afterPlace;
+            if (laid && !work && signature == place) return void(m_afterWhole = false);
             if (work) signature += L"|" + std::to_wstring(jobId = work->job->Id());
             // Its own job is still being made: soon, or after an adapter's pass, and until then only another touch-up leaves the picture as it is.
-            if (work && JobWaits(*work) && m_after && place == m_afterPlace && (base == m_afterBase || fromFile || (InputsReady(m_current, *work) && !work->healFailed)))
+            if (work && JobWaits(*work) && m_after && place == m_afterPlace && (base == m_afterBase || fromFile || laid || (InputsReady(m_current, *work) && !work->healFailed)))
             {
                 m_afterWhole = false;
                 return;
             }
             // The same for what is redrawn of it, a moment later: without that the new detail would go and come again.
-            if (work && LayerComes(*work) && m_after && place == m_afterPlace && base == m_afterBase)
+            if (work && LayerComes(*work) && m_after && place == m_afterPlace && (base == m_afterBase || laid))
             {
                 m_afterWhole = false;
                 return;
@@ -3102,8 +3106,8 @@ namespace winrt::SRUpscale::implementation
             return ComposeStale(m_current);
         }
         // The first change of a photo whose tiles were given back: the file stays on screen, and every tile takes its place as it comes.
-        if (fromFile && work && !whole && !work->first && m_patchesDue == 0 && o.colorFix != ColorFix::AdaIN && (colors.empty() || colors == L",c") &&
-            m_afterSignature == m_afterBase + operationsNow)
+        if ((fromFile || laid) && work && !whole && !work->first && m_patchesDue == 0 && o.colorFix != ColorFix::AdaIN && (colors.empty() || colors == L",c") &&
+            (laid || m_afterSignature == m_afterBase + operationsNow))
         {
             AfterIsWhole(false);
             for (int32_t i = 0; i < work->job->Grid().tile_count; ++i) m_afterStale.insert(i);
@@ -3165,7 +3169,7 @@ namespace winrt::SRUpscale::implementation
             if (m_afterWhole) m_afterJob = work->job;
             return;
         }
-        ResyncAfter(keep || whole, recolor && !soft);
+        ResyncAfter(keep || whole || laid, recolor && !soft);
     }
 
     void MainWindow::ResyncAfter(bool keepShown, bool recolor)
@@ -3796,13 +3800,16 @@ namespace winrt::SRUpscale::implementation
     // Scale, Creativity, Seed, pre-resize, Recover tones, the model or an engine choice changed: the tiles no longer apply.
     void MainWindow::OnJobOptionsChanged()
     {
+        if (LookTakes()) return NoteStep(); // Recover tones: what is on screen first
+        if (std::exchange(m_toneSwitched, false)) DropStaleJobs(), OnColorStepsChanged();
         RenewTrueSize();
         DropStaleJobs();
         SyncAfter();
         UpdateSeedUsed();
         UpdateRunEstimate();
         UpdateUpscaleUi();
-        RequestPreview();
+        if (std::exchange(m_look.letGo, false)) PreviewAfterFrame();
+        else RequestPreview();
         NoteStep();
     }
 

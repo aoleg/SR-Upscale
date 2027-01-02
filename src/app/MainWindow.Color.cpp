@@ -1193,6 +1193,7 @@ namespace winrt::SRUpscale::implementation
         QueueItem const* item = m_queue.Find(m_current);
         auto it = m_work.find(m_current);
         UpscaleOptions const o = OptionsFor(m_current);
+        if (LookHolds()) return;
         TouchStatePtr const shown = ShownTouch(), settled = TouchOf(m_current);
         std::shared_ptr<ImagePyramid const> const second = it != m_work.end() && it->second.key == JobKey() ? it->second.firstView : nullptr; // of 16x
         std::shared_ptr<ImagePyramid const> const source = second ? second : m_image;

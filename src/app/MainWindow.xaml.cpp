@@ -568,8 +568,7 @@ namespace winrt::SRUpscale::implementation
     // colorizer takes away.
     void MainWindow::OnToneChanged()
     {
-        DropStaleJobs();
-        OnColorStepsChanged();
+        m_toneSwitched = true;
         OnJobOptionsChanged();
     }
 
@@ -689,7 +688,10 @@ namespace winrt::SRUpscale::implementation
         else if (slider == ToneShadowsSlider()) o.toneShadows = SnapToStep(v, 0, 1.5, 0.05);
         SyncValueControls();
         if (slider == CreativitySlider()) OnJobOptionsChanged();
-        else if (slider == ToneHighlightsSlider() || slider == ToneShadowsSlider()) OnToneStrengthChanged();
+        else if (slider == ToneHighlightsSlider() || slider == ToneShadowsSlider())
+        {
+            if (!LookSlides()) OnToneStrengthChanged(), LookMoves();
+        }
         else
         {
             OnPostOptionsChanged();
@@ -721,7 +723,7 @@ namespace winrt::SRUpscale::implementation
             if (auto self = weak.get()) self->SyncValueControls();
         });
         if (box == CreativityValueBox()) OnJobOptionsChanged();
-        else if (box == ToneHighlightsValueBox() || box == ToneShadowsValueBox()) OnToneStrengthChanged();
+        else if (box == ToneHighlightsValueBox() || box == ToneShadowsValueBox()) OnToneStrengthChanged(), LookMoves();
         else
         {
             OnPostOptionsChanged();

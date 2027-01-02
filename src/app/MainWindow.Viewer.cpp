@@ -95,6 +95,7 @@ namespace winrt::SRUpscale::implementation
         {
             SetupTouchView();
             SetupAdjust();
+            SetupLook();
             SetupTools();
         }
         // A right-click shows the upscaled side alone, the next one both again. The release answers it wherever the mouse moved

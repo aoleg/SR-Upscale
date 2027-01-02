@@ -25,6 +25,7 @@
 #include "CardPace.h"
 #include "ImageDecode.h"
 #include "LatePart.h"
+#include "LookPass.h"
 #include "Sizes.h"
 #include "SliderPass.h"
 #include "Beside.h"
@@ -114,6 +115,10 @@ namespace srup_app
         // Whether it is taken now, and whether in the last frame of this drag the processor had the larger part all the same (strokes).
         bool MovesOnCard() const { return m_way.ask && !m_passFailed && m_cardPace.Card(); }
         bool MostByProcessor() const { return m_beside; }
+        // The upscaled side with other brightness and colors (LiveLook.h), all of it as it is drawn, for each frame until this is called with none.
+        void SetLook(PhotoLook look) { m_look = std::move(look), m_lookLeaves = false; }
+        void LeaveLook() { m_lookLeaves = true; } // with the frame in which the pictures set just now are seen: until then those before are
+        bool CanLook() const { return !m_lookFailed && !m_software; }
         // A slider is about to move: the next frame makes ready what the first move would wait for.
         void PrepareMove() { m_prepare = true; }
         // Nothing else is to be done: the same is made ready ahead, as far as there is room, so that the first move of a drag waits for nothing.
@@ -388,6 +393,11 @@ namespace srup_app
         bool m_moving = false, m_down = false;
         std::vector<Piece> m_pieces;
         Adjusting m_adjust;
+        void DrawLook(ViewState const& view, D2D1_RECT_F const& after);
+        PhotoLook m_look;
+        bool m_lookLeaves = false;
+        std::unique_ptr<LookPass> m_lookPass;
+        bool m_lookFailed = false; // until there is another device
         double m_patience = 100;
         double m_stateFrom = 0; // since then something waits to change as one
         bool m_finding = false; // DrawLayer draws nothing, it only finds the pieces
