@@ -14,4 +14,9 @@ namespace srup_app
     // has BlurReach more above and below where there are any. `out`: the whole blurred picture's.
     int32_t BlurReach(double sigma);
     void BlurRows(FloatImage const& image, int32_t top, int32_t height, int32_t y0, int32_t y1, double sigma, std::vector<uint8_t>& out);
+
+    // 16x: the colors drift with every pass. What is broader in them than this many pixels of the result is held at the photo's (srup_color_hold.sigma).
+    constexpr float kSixteenHold = 48;
+    // The a* and the b* plane of a picture with 8 bits, w x h each (CIELAB, D65).
+    std::vector<float> LabColors(uint8_t const* rgb, int32_t w, int32_t h);
 }

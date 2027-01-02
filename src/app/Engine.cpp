@@ -219,10 +219,16 @@ namespace srup_app
     {
         srup_color_hold hold{};
         m_api.srup_color_hold_init(&hold);
-        hold.ab = held ? held->data() : paint.planes.data();
-        hold.width = paint.width;
-        hold.height = paint.height;
         if (tiles) hold.sigma = tiles->numbers[0], hold.gain = tiles->numbers[1];
+        return HoldColors(held ? *held : paint.planes, paint.width, paint.height, hold.sigma, hold.gain);
+    }
+
+    EngineError EngineJob::HoldColors(std::vector<float> const& ab, int32_t w, int32_t h, float sigma, float gain)
+    {
+        srup_color_hold hold{};
+        m_api.srup_color_hold_init(&hold);
+        hold.ab = ab.data(), hold.width = w, hold.height = h;
+        hold.sigma = sigma, hold.gain = gain;
         EngineError const e = CaptureError(m_api, m_api.srup_job_hold_colors(m_job, &hold));
         if (e.Ok()) m_holdReach = int32_t(std::ceil(2.5f * hold.sigma)) + 32;
         return e;

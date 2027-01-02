@@ -1706,7 +1706,7 @@ SmallFacesJob small_faces_job(const Opts& o, srup_engine* eng, srup_job* job, co
     return f;
 }
 
-// --twice (not in the help): 16x as the application makes it, "photo", or "even" as it did before its blur followed the photo. --twice-save <path without an ending>:
+// --twice (not in the help): 16x as the application makes it, "photo", or "even" as it did before its blur followed the photo and its colors were held. --twice-save <path without an ending>:
 // the picture between the passes as .png, and the blur as .safetensors, one value for 8 x 8 pixels.
 void check_twice(const Opts& o) {
     if (!o.has("twice")) {
@@ -1714,7 +1714,7 @@ void check_twice(const Opts& o) {
         return;
     }
     if (o.get("twice") != "photo" && o.get("twice") != "even") throw UsageError("--twice is photo or even", false);
-    if (true_size_asked(o) || o.has("ultra") || o.has("scale") || o.has("output-size")) throw UsageError("--twice goes with no other size", false);
+    if (o.has("ultra") || o.has("scale") || o.has("output-size")) throw UsageError("--twice goes with no other size", false);
 }
 
 // The blur before the second pass of 16x. `rgb`: the first result, and then the picture for the second pass; `floats`, where there are any: the same before it was rounded.
@@ -1802,6 +1802,17 @@ JobOwner second_pass(const Opts& o, srup_engine* eng, const Prepared& p, int32_t
     }
     srup_job* job = nullptr;
     api_check(srup_job_create(img, &js, &job), "job of the second pass");
+    if (follows) {
+        const srup_image* photo = p.healed ? p.healed.get() : p.img.get();
+        srup_color_hold hold;
+        srup_color_hold_init(&hold);
+        hold.width = srup_image_width(photo), hold.height = srup_image_height(photo);
+        std::vector<uint8_t> colors;  // of a painted photo those of the first result
+        if (p.hold) colors = srup_app::ResizeRgb8(rgb.data(), W, H, {0, 0, double(W), double(H)}, hold.width, hold.height);
+        const std::vector<float> ab = srup_app::LabColors(p.hold ? colors.data() : srup_image_rgb8(photo), hold.width, hold.height);
+        hold.ab = ab.data(), hold.sigma = srup_app::kSixteenHold, hold.gain = 1;
+        api_check(srup_job_hold_colors(job, &hold), "hold the colors");
+    }
     std::printf("between the passes: %.0f ms\n", (whole.seconds() - faces_s) * 1e3), std::fflush(stdout);
     return {job, srup_job_destroy};
 }
@@ -2075,7 +2086,7 @@ UpscaleResult upscale_picture(const Opts& o, srup_engine* eng, bool auto_tiling,
                 srup_job_settings a{};
                 a.size = sizeof a;
                 api_check(srup_job_get_settings(p.job.get(), &a), "settings");
-                options = "\"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(a.creativity) + ", \"blur\": 1" + (p.twice == "photo" ? ", \"blur_follows_photo\": true" : "") + "}" +
+                options = "\"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(a.creativity) + ", \"blur\": 1" + (p.twice == "photo" ? ", \"blur_follows_photo\": true, \"colors_held\": " + std::to_string(static_cast<int>(srup_app::kSixteenHold)) : "") + "}" +
                           (options.empty() ? "" : ", ") + options;
             }
             if (p.sized) options = srup_app::InputSizeJson(p.sized->sizes, p.sized->measure, p.sized->file, p.sized->input, p.sized->by_true_size) + (options.empty() ? "" : ", ") + options;

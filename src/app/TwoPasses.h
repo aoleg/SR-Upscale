@@ -28,6 +28,7 @@ namespace srup_app
     {
         int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; nothing is blurred then
         PixelSize result;
+        float hold = 0;       // the colors of the result are held at those of the photo, of an edited one at the first result's (srup_color_hold.sigma); 0: they are not
         bool follows = false; // the blur of 16x: kBetweenBlur where the photo is sharp, more where it is soft; else that everywhere
     };
     // Where such a blur is worked out: on `device`, once the card is opened there; without one, or when that fails, on a processor.

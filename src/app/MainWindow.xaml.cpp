@@ -663,7 +663,7 @@ namespace winrt::SRUpscale::implementation
         auto tag = unbox_value<hstring>(sender.as<FrameworkElement>().Tag());
         auto& o = Ctx().settings.options;
         o.twice = tag == L"16" && !o.twice; // a second click: back to the scale before, or to Auto
-        o.evenBlur = false;
+        o.evenBlur = o.looseColors = false;
         if (tag != L"16") o.scaleAuto = false, o.scale = tag == L"1" ? 1 : tag == L"4" ? 4 : 2;
         m_scaleNote.clear();
         UpdateScaleButtons();

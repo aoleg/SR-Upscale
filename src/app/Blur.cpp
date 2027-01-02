@@ -72,4 +72,23 @@ namespace srup_app
         // Cut first: what lies past white must not make what is around it lighter.
         Blur([&](int32_t y) { return image.Row(y - top); }, [](float v) { return std::clamp(v, 0.0f, 1.0f) * 255.0f; }, image.w, height, y0, y1, sigma, out);
     }
+
+    std::vector<float> LabColors(uint8_t const* rgb, int32_t w, int32_t h)
+    {
+        size_t const n = size_t(w) * h;
+        std::vector<float> ab(2 * n);
+        double linear[256];
+        for (int i = 0; i < 256; ++i) linear[i] = i / 255.0 > 0.04045 ? std::pow((i / 255.0 + 0.055) / 1.055, 2.4) : i / 255.0 / 12.92;
+        ParallelFor(h, [&](int32_t y0, int32_t y1) {
+            auto const root = [](double v) { return v > 0.008856 ? std::cbrt(v) : 7.787 * v + 16.0 / 116.0; };
+            for (size_t i = size_t(y0) * w; i < size_t(y1) * w; ++i)
+            {
+                double const r = linear[rgb[3 * i]], g = linear[rgb[3 * i + 1]], b = linear[rgb[3 * i + 2]];
+                double const y = root(0.212671 * r + 0.715160 * g + 0.072169 * b);
+                ab[i] = float(500 * (root((0.412453 * r + 0.357580 * g + 0.180423 * b) / 0.950456) - y));
+                ab[n + i] = float(200 * (y - root((0.019334 * r + 0.119193 * g + 0.950227 * b) / 1.088754)));
+            }
+        });
+        return ab;
+    }
 }

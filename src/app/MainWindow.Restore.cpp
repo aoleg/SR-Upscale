@@ -218,7 +218,7 @@ namespace winrt::SRUpscale::implementation
         {
             s.options.creativity = r.options.creativity;
             s.options.twice = r.options.twice;
-            s.options.evenBlur = r.options.evenBlur;
+            s.options.evenBlur = r.options.evenBlur, s.options.looseColors = r.options.looseColors;
             if (!r.options.twice) s.options.scale = r.options.scale; // 16x: what it goes back to stays
             OutputSettings const was = std::exchange(s.options.output, r.options.output);
             if (r.options.output.mode != OutputMode::Area) s.options.output.area = was.area;

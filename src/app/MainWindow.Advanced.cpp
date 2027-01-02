@@ -26,7 +26,7 @@ namespace winrt::SRUpscale::implementation
     {
         UpscaleOptions o = Resolved(id, Asked(Simple(id)), Simple(id));
         o.ultra = UltraOn(id, o);
-        o.evenBlur = o.evenBlur && o.twice && m_dropped.count(id) > 0; // of the opened picture alone
+        if (!o.twice || m_dropped.count(id) == 0) o.evenBlur = o.looseColors = false; // of the opened picture alone
         return o;
     }
 

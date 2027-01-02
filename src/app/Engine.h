@@ -138,6 +138,8 @@ namespace srup_app
         std::string const& UpscaleAdapter() const { return m_upscaleAdapter; }
         // `held`: colors to hold them at instead of that paint's own, two planes of the same size (TouchedPicture).
         EngineError HoldColors(AdapterFields const& paint, srup_adapter_info const* tiles, std::vector<float> const* held = nullptr);
+        // The same at any two planes, a* and b*, of the size w x h (srup_color_hold).
+        EngineError HoldColors(std::vector<float> const& ab, int32_t w, int32_t h, float sigma, float gain);
         // The colors laid on by hand (srup_job_hold_hints), after that: of the photo this job is made of, or the first of two passes. Set
         // right after Create too; Hints: the ones set, or nullptr.
         EngineError HoldHints(std::shared_ptr<TouchHints const> hints);

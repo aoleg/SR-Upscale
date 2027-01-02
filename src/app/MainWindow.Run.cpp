@@ -94,7 +94,7 @@ namespace winrt::SRUpscale::implementation
 
         // The application's options in the record (engine API section 5: its own JSON object, stored as given).
         std::string OptionsJson(UpscaleOptions const& o, std::string const& inputJson, InputPlan const* plan, std::string const& toneJson,
-                                std::string const& colorJson, std::string const& colorizeJson, PixelSize back, EngineJob const* first, bool evenBlur, std::string const& sizeJson, std::string const& touchJson,
+                                std::string const& colorJson, std::string const& colorizeJson, PixelSize back, EngineJob const* first, bool evenBlur, bool looseColors, std::string const& sizeJson, std::string const& touchJson,
                                 std::string const& facesJson, std::string const& ultraJson)
         {
             bool const automatic = o.resize.mode == ResizeMode::Auto && plan && plan->automatic;
@@ -110,7 +110,7 @@ namespace winrt::SRUpscale::implementation
                             (sizeJson.empty() ? std::string() : ", " + sizeJson) +
                             // 16x: what came before the upscale the record tells of (its "upscale" has the second pass)
                             (first ? ", \"first_pass\": {\"scale\": 4, \"creativity\": " + std::to_string(o.creativity) + ", \"blur\": " + Number(kBetweenBlur) +
-                                         (first && !evenBlur ? ", \"blur_follows_photo\": true" : "") +
+                                         (!evenBlur ? ", \"blur_follows_photo\": true" : "") + (!looseColors ? ", \"colors_held\": " + Number(kSixteenHold) : std::string()) +
                                          ", \"tiling\": \"" + TilingRecordName(first->Grid().tiling) + "\"" +
                                          (first->UpscaleAdapter().empty() ? std::string() : ", \"adapter\": \"" + first->UpscaleAdapter() + "\"") + "}"
                                    : std::string()) +
@@ -212,7 +212,7 @@ namespace winrt::SRUpscale::implementation
         bool const same = video || (s.tiling == Tiling::FittedTiles && !(model && model->info.variant == SRUP_VARIANT_FLASH));
         Tiling const tiling = same ? Tiling::Fitted : s.tiling;
         // Auto: the scale comes from each picture's placement and the mode has its own Creativity.
-        std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.twice && !video ? 16 : o.scale)) + (o.evenBlur && !video ? L" even|" : L"|") +
+        std::wstring k = s.model + L"|" + (automatic ? std::wstring(L"a") : std::to_wstring(o.twice && !video ? 16 : o.scale)) + (o.evenBlur && !video ? L" even" : L"") + (o.looseColors && !video ? L" loose|" : L"|") +
                          std::to_wstring(automatic ? o.buckets.creativity : o.creativity) + L"|" + std::to_wstring(EngineStochastic() ? o.seed : 0) + L"|" +
                          std::to_wstring(s.overlap) + L"|" + std::to_wstring(int(tiling)) + L"|" + std::to_wstring(int(JobAttention())) + L"|" + (s.int8Fused ? L"f" : L"d") + L"|v" + std::to_wstring(int(s.vaePrecision));
         auto const& items = m_queue.Items();
@@ -1324,7 +1324,7 @@ namespace winrt::SRUpscale::implementation
             srup_grid const& g = w.job->Grid();
             pass = {g.shrink, {uint32_t(g.output_width), uint32_t(g.output_height)}};
         }
-        else pass.follows = !w.options.evenBlur;
+        else pass.follows = !w.options.evenBlur, pass.hold = w.options.looseColors ? 0 : kSixteenHold;
         BetweenOn on;
         on.card = m_softCard;
         if (m_modelState == ModelState::Loaded) on.device = ColorizeDevice(), on.releases = m_softCard ? m_softCard->Releases() : 0; // (else it does not go onto a card for this)
@@ -2296,7 +2296,7 @@ namespace winrt::SRUpscale::implementation
         SmallFaces const* const smallFaces = facesDrawn ? &*facesDrawn : facesFound && facesFound->heads.empty() ? facesFound.get() : nullptr;
         Adapters::Entry const* const lines = LinesBy(id);
         std::string const inputJson = InputSizeJson(o, MeasureOf(id).value_or(TrueSizeMeasure{}), sourceSize, inputSize, PlanFor(id, sourceSize, w.options).byTrueSize);
-        std::string const options = OptionsJson(o, inputJson, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, IsUltra(w) ? nullptr : w.first.get(), w.options.evenBlur, sizeJson,
+        std::string const options = OptionsJson(o, inputJson, automatic ? &w.plan : nullptr, toneJson, colorJson, colorizeJson, back, IsUltra(w) ? nullptr : w.first.get(), w.options.evenBlur, w.options.looseColors, sizeJson,
                                                 w.touch ? TouchRecordJson(w.touch->touch, sourceSize, !w.touch->wishes ? std::string() : lines ? std::string(lines->info.id) : std::string(IdOf(w.strokesId))) : std::string(),
                                                 IsUltra(w) ? std::string() : SmallFacesEntry(o.smallFaces && item->kind == ItemKind::Picture && SmallFacesHere(id), smallFaces, lies ? lies->FacesRebuilt() : 0, lies ? lies->SoftHeads() : nullptr),
                                                 IsUltra(w) ? UltraRecord(w) : std::string());

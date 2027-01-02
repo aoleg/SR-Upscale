@@ -202,12 +202,22 @@ namespace srup_app
             }
             lap(byProcessor ? "blurred by a processor, and shown" : "blurred and shown");
             EngineImage const input = EngineImageFromPixels(api, w, h, SRUP_FORMAT_RGB8, rgb.data(), size_t(w) * 3, error);
+            std::vector<float> ab; // the colors to keep
+            int32_t aw = 0, ah = 0;
+            if (pass.hold > 0)
+            {
+                srup_image const* const photo = first->Image().get();
+                aw = api.srup_image_width(photo), ah = api.srup_image_height(photo);
+                // Painted or colored anew they are not the photo's any more: those of the first result.
+                ab = first->Edited() ? LabColors(ResizeRgb8(rgb.data(), w, h, {0, 0, double(w), double(h)}, aw, ah).data(), aw, ah) : LabColors(api.srup_image_rgb8(photo), aw, ah);
+            }
             std::vector<uint8_t>().swap(rgb);
             std::shared_ptr<EngineJob> job;
             if (input && pass.shrink) job = EngineJob::CreateFiner(api, input, js, int32_t(pass.result.w), int32_t(pass.result.h), pass.shrink, error, first);
             else if (input) job = EngineJob::Create(api, input, js, error, first, first->Chooser(), like != nullptr);
             lap("made");
-            if (job) error = job->HoldHints(first->Hints()); // the first result has their colors; this pass may weaken them again
+            if (job && !ab.empty()) error = job->HoldColors(ab, aw, ah, pass.hold, 1);
+            if (job && error.Ok()) error = job->HoldHints(first->Hints()); // the first result has their colors; this pass may weaken them again
             return error.Ok() ? job : nullptr;
         }
         catch (std::bad_alloc const&)
