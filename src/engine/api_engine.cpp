@@ -62,6 +62,7 @@ struct TileBuffers {
 struct EngineSlot {
     int device = 0;
     std::string name;  // the device's name, for messages
+    bool turing = false;  // compute capability 7.5 (RTX 20 series; or SRUP_TEST_TURING in a dev build)
     std::unique_ptr<Upscaler> up;
     std::atomic<bool> lost{false};
     bool ran = false;  // a run has computed a tile (the first run loads further kernels)
@@ -343,7 +344,24 @@ namespace {
 // Of the upscaler alone: the networks beside it (add_other_bytes) come and go while it loads.
 size_t own_bytes(int device) { return mem_stats(device).current - other_bytes(device); }
 
-AttentionKind resolve_attention(srup_attention a, std::string* name) {
+srup_attention effective_attention_setting(srup_attention a, bool turing) {
+    if (turing && a != SRUP_ATTENTION_NAIVE) return SRUP_ATTENTION_INT8;
+    return a;
+}
+
+AttentionKind resolve_attention(srup_attention a, bool turing, std::string* name) {
+    if (turing) {
+        if (a == SRUP_ATTENTION_NAIVE) {
+            *name = "naive";
+            return AttentionKind::Naive;
+        }
+        if (a >= SRUP_ATTENTION_DEFAULT && a <= SRUP_ATTENTION_INT8) {
+            if (!have_int8_attention()) throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this build has no INT8 attention");
+            *name = "int8";
+            return AttentionKind::Int8;
+        }
+        throw ApiError(SRUP_E_INVALID_ARGUMENT, "unknown attention kernel");
+    }
     switch (a) {
         case SRUP_ATTENTION_DEFAULT:
 #ifdef SRUP_HAVE_FLASH2
@@ -455,6 +473,7 @@ void require_or_drop_spare(srup_engine& e, EngineSlot& sl, uint64_t bytes) {
 // asked for, a tiled plan, and its extra memory free; otherwise the stages run one at a time, with the pipeline's
 // memory freed. Then allocates the first tile's buffers.
 bool prepare_memory(srup_engine& e, EngineSlot& sl, const Job& job, srup_attention attention, bool pipeline) {
+    attention = effective_attention_setting(attention, sl.turing);
     const Grid& g = job.work();
     const bool fused = e.int8 == 1;
     const bool lora = tile_use(job) == AdapterUse::Tiles && e.upscale && e.upscale->info.form == AdapterForm::Lora;
@@ -505,9 +524,10 @@ void free_scratch(EngineSlot& sl) {
 // fits beside it, so that a batch does not allocate it anew for every picture; otherwise it goes.
 void prepare_adapter_memory(srup_engine& e, EngineSlot& sl, int w, int h) {
     const bool fused = e.int8 == 1;
+    const srup_attention att = effective_attention_setting(SRUP_ATTENTION_DEFAULT, sl.turing);
     constexpr uint64_t kGrowth = 64 * (1ull << 20);
     auto fits = [&](bool pipeline) {
-        const uint64_t want = adapter_scratch_bytes(fused, w, h, pipeline) + (sl.ran ? 0 : run_extra_bytes(fused));
+        const uint64_t want = adapter_scratch_bytes(fused, w, h, pipeline, att) + (sl.ran ? 0 : run_extra_bytes(fused));
         const uint64_t have = mem_stats(sl.device).current - sl.weights - other_bytes(sl.device);
         if (want <= have + kGrowth) return;
         trim_others(sl.device);
@@ -1108,8 +1128,8 @@ void load_slots_parallel(std::vector<std::unique_ptr<EngineSlot>>& slots, const 
 
 // Several devices: the calling thread hands out the tiles (next_tile and on_tile run only here), each device computes
 // one tile at a time on a worker thread of its own (tile_dispatch.h).
-void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, float t, AttentionKind att,
-                    const std::string& att_name, CancelFlag cf) {
+void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, float t, const std::string& att_name,
+                    CancelFlag cf) {
     Job& J = *job->job;
     const Grid& g = J.grid();
     const srup_job_settings& s = J.settings();
@@ -1129,7 +1149,8 @@ void run_on_devices(srup_engine& e, srup_job* job, const srup_run_options& o, fl
             gates[k] = std::make_unique<GrowthGate>(sl.device);
             SpillGuard spill_guard;
             pipelined[k] = prepare_memory(e, sl, J, s.attention, o.tile_pipeline != 0 && !J.before());
-            sl.up->transformer()->set_attention(att);
+            std::string slot_att_name;
+            sl.up->transformer()->set_attention(resolve_attention(s.attention, sl.turing, &slot_att_name));
             sl.up->vae()->set_exact_input(s.exact_input != 0);
         } catch (const CudaError& ce) {
             if (is_sticky_cuda_error(ce.code())) sl.lost = true, e.lost = true;
@@ -1568,6 +1589,7 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         if (dc != SRUP_OK) throw ApiError(dc, srup_last_error_message());
         const bool several = e->slots.size() > 1;
         if (several && n == 0) throw ApiError(SRUP_E_NO_DEVICE, "no CUDA device");
+        bool any_turing = false;
         for (auto& s : e->slots) {
             // one device: as in API version 1; a list of several: every entry must be a supported device
             if (s->device < 0 || s->device >= n)
@@ -1578,12 +1600,17 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
             const srup_status ds = srup_device_get_info(s->device, &di);
             if (ds != SRUP_OK) throw ApiError(ds, srup_last_error_message());
             s->name = di.name;
-            if (!di.supported)
+            if (!di.supported) {
+                const bool no_tc = di.cc_major == 7 && di.cc_minor == 5;
                 throw ApiError(several ? SRUP_E_INVALID_ARGUMENT : SRUP_E_DEVICE_UNSUPPORTED,
                                (several ? "GPU " + std::to_string(s->device) + ": " : std::string()) +
                                    std::string(di.name) + " (compute capability " + std::to_string(di.cc_major) +
                                    "." + std::to_string(di.cc_minor) +
-                                   ") is older than the minimum, 8.6 (RTX 30 series)");
+                                   (no_tc ? ") has no tensor cores (requires RTX 20 series or newer)"
+                                          : ") is older than the minimum, 7.5 (RTX 20 series)"));
+            }
+            s->turing = device_is_turing(s->device);
+            any_turing = any_turing || s->turing;
         }
 
         const bool int8_file = e->tinfo.precision == SRUP_PRECISION_INT8_CONVROT;
@@ -1593,6 +1620,22 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         plan.path = o.int8 == SRUP_INT8_DEQUANT ? Int8Path::Dequant : Int8Path::Fused;
         plan.vae_precision = o.vae_precision == SRUP_VAE_BF16 ? VaePrecision::Bf16 : VaePrecision::Fp16;
         if (e->vinfo.vae_layout == SRUP_VAE_TAEF1) plan.vae_precision = VaePrecision::Bf16;  // TAEF1 runs in BF16
+        if (any_turing) {
+            if (!int8_file)
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                               "RTX 20 series GPUs support only the INT8 4B model; BF16 models are not supported");
+            if (plan.path == Int8Path::Dequant)
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                               "RTX 20 series GPUs require fused INT8 (--int8 fused); dequantized BF16 weights are not supported");
+            if (e->tinfo.variant == SRUP_VARIANT_FLASH)
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                               "RTX 20 series GPUs currently support only the 4B INT8 model (Flash / 2B is not supported yet)");
+            if (e->vinfo.vae_layout == SRUP_VAE_TAEF1)
+                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
+                               "RTX 20 series GPUs do not support the Fast VAE (TAEF1); use the standard Flux VAE");
+            // BF16 VAE convolutions are not built for RTX 20; use FP16 automatically (including from saved settings).
+            plan.vae_precision = VaePrecision::Fp16;
+        }
         e->vae_precision = plan.vae_precision == VaePrecision::Bf16 ? SRUP_VAE_BF16 : SRUP_VAE_FP16;
         if (plan.path == Int8Path::Fused && int8_file && !have_w8a8())
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, "this build has no fused INT8 kernels; use SRUP_INT8_DEQUANT");
@@ -1853,7 +1896,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
             throw ApiError(SRUP_E_UNSUPPORTED_SETTING, ex.what());
         }
         std::string att_name;
-        const AttentionKind att = resolve_attention(s.attention, &att_name);
+        const AttentionKind att = resolve_attention(s.attention, e->slots[0]->turing, &att_name);
         check_upscale_adapter(J, *e);
         for (Job* const job_of : {&J, J.before()}) {
             if (!job_of) continue;
@@ -1870,7 +1913,7 @@ srup_status srup_engine_run(srup_engine* e, srup_job* job, const srup_run_option
 
         require_system_commit();
         if (e->slots.size() > 1) {
-            run_on_devices(*e, job, o, t, att, att_name, cf);
+            run_on_devices(*e, job, o, t, att_name, cf);
             return SRUP_OK;
         }
         EngineSlot& sl = *e->slots[0];
@@ -2138,7 +2181,7 @@ void adapter_run(srup_engine* e, bool colorizing, srup_cancel* cancel, Size&& si
         // always the same way, whatever the last upscale was asked for
         std::string name;
         Vae& vae = sl.color_vae ? *sl.color_vae : *sl.up->vae();
-        sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, &name));
+        sl.up->transformer()->set_attention(resolve_attention(SRUP_ATTENTION_DEFAULT, sl.turing, &name));
         vae.set_exact_input(false);
         if constexpr (std::is_same_v<decltype(fn(sl, vae, gate)), bool>) {
             if (fn(sl, vae, gate)) sl.ran = true;

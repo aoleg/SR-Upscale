@@ -88,10 +88,20 @@ __device__ __forceinline__ void row_stats(const float (&v)[kVirtWarps][kPer], in
                 }
             }
     }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     emin = __reduce_min_sync(full, emin);
     emax = __reduce_max_sync(full, emax);
     special = __reduce_or_sync(full, special);
     subnormal = __reduce_or_sync(full, subnormal);
+#else
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        emin = min(emin, __shfl_xor_sync(full, emin, o));
+        emax = max(emax, __shfl_xor_sync(full, emax, o));
+    }
+    special = __any_sync(full, special != 0u) ? 1u : 0u;
+    subnormal = __any_sync(full, subnormal != 0u) ? 1u : 0u;
+#endif
 
     double sum = 0.0;
     bool exact = false;

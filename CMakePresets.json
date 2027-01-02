@@ -9,7 +9,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_COMPILER": "cl",
-        "CMAKE_CUDA_ARCHITECTURES": "86;89;120",
+        "CMAKE_CUDA_ARCHITECTURES": "75-real;86;89;120",
         "SRUP_RELEASE_DIR": "${sourceDir}/RELEASE",
         "SRUP_TEST_SWITCHES": "OFF",
         "SRUP_OLD_COLOR": "OFF"

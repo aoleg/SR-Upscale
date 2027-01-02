@@ -126,17 +126,7 @@ using HNnLarge = Tc<RowMajor, f16_t, 128, 128, 64, 64, 64, 64, 3, StreamK, f16_t
 
 }  // namespace
 
-Gemm::Gemm(size_t workspace_bytes) {
-    if (workspace_bytes) workspace_.alloc(workspace_bytes);
-}
-
-void Gemm::run(const GemmDesc& d, cudaStream_t stream, void* workspace, size_t workspace_bytes) {
-    if (d.M == 0 || d.N == 0) return;
-    SRUP_REQUIRE(d.beta == 0.0f, "gemm: beta must be 0");
-    SRUP_REQUIRE(!(d.bias && d.out != OutType::BF16), "gemm: bias epilogue only with BF16 output");
-    SRUP_REQUIRE(!(d.bias && d.batch > 1), "gemm: no bias in a batched GEMM");
-    void* ws = workspace ? workspace : workspace_.get();
-    const size_t wsb = workspace ? workspace_bytes : workspace_.bytes();
+void gemm_run_sm80(const GemmDesc& d, void* ws, size_t wsb, cudaStream_t stream) {
     if (d.in == InType::F32) {
         SRUP_REQUIRE(!d.trans_b && d.out == OutType::F32 && !d.bias, "gemm: float32 inputs need [K,N] B, F32 output");
         SimtF32::run(d, ws, wsb, stream);
@@ -170,8 +160,8 @@ void Gemm::run(const GemmDesc& d, cudaStream_t stream, void* workspace, size_t w
     else DP128x128::run(d, ws, wsb, stream, "TN");
 }
 
-bool cutlass_linear(LinearBackend b, const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int M, int N, int K,
-                    void* ws, size_t ws_bytes, cudaStream_t s) {
+bool cutlass_linear_sm80(LinearBackend b, const bf16* X, const bf16* W, const bf16* bias, bf16* Y, int M, int N, int K,
+                         void* ws, size_t ws_bytes, cudaStream_t s) {
     GemmDesc d;
     d.M = M, d.N = N, d.K = K, d.A = X, d.lda = K, d.B = W, d.ldb = K, d.trans_b = true, d.C = Y, d.ldc = N;
     d.bias = bias;

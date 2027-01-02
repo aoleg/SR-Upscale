@@ -328,7 +328,7 @@ typedef struct srup_device_info {
     int32_t cc_major, cc_minor;
     uint64_t total_bytes;
     uint8_t luid[8];   /* adapter LUID, to match a DXGI adapter */
-    int32_t supported; /* compute capability 8.6 or newer */
+    int32_t supported; /* RTX 20 (compute capability 7.5 with tensor cores) or newer */
     uint8_t uuid[16];  /* the device's UUID: stays the same across restarts and device order (to remember a choice) */
 } srup_device_info;
 /* Device queries create no CUDA context. Indices are CUDA's (CUDA_DEVICE_ORDER, CUDA_VISIBLE_DEVICES apply). */

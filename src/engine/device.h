@@ -38,6 +38,10 @@ size_t dedicated_free_bytes();
 bool card_free_bytes(int device, uint64_t* bytes);
 // False in a dev build run with SRUP_TEST_NO_MEMORY_CHECK set: the dedicated-memory checks are off (tests).
 bool memory_checks_enabled();
+// True when the CUDA device is Turing (compute capability 7.5, RTX 20 series), or when SRUP_TEST_TURING is set in a
+// build with SRUP_TEST_SWITCHES=ON (never in a release build).
+bool device_is_turing(int device);
+bool current_device_is_turing();
 // The device's DXGI budget minus usage for this process, signed; works before a CUDA context exists. False if
 // DXGI cannot say.
 bool dedicated_slack(long long* slack);

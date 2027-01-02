@@ -21,7 +21,7 @@ namespace srup_app
         int32_t index = 0;        // CUDA index
         std::string name;         // UTF-8, e.g. "NVIDIA GeForce RTX 5060 Ti"
         std::string uuid;         // 32 lowercase hex characters
-        bool supported = false;   // compute capability 8.6 or newer
+        bool supported = false;   // RTX 20 series (compute capability 7.5 with tensor cores) or newer
         uint64_t totalBytes = 0;  // dedicated memory
     };
 

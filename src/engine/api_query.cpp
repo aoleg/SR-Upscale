@@ -616,7 +616,7 @@ srup_status srup_device_get_info(int32_t index, srup_device_info* out) {
         std::memcpy(r.luid, p.luid, sizeof r.luid);
         static_assert(sizeof r.uuid == sizeof p.uuid.bytes, "the device UUID is 16 bytes");
         std::memcpy(r.uuid, p.uuid.bytes, sizeof r.uuid);
-        r.supported = device_supported(p.major, p.minor) ? 1 : 0;
+        r.supported = device_supported(p.major, p.minor, p.name) ? 1 : 0;
         write_struct(out, r);
         return SRUP_OK;
     });

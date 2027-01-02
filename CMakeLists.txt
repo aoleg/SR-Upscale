@@ -1,10 +1,9 @@
 cmake_minimum_required(VERSION 3.26)
 
-# RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0), unless the configure names its own (a preset, -D or CUDAARCHS). Set before
-# project(), which otherwise fills in the CUDA compiler's own default (sm_52 before CUDA 13, sm_75 from it), on which
-# the FlashAttention and INT8 kernels do not build.
+# RTX 20 (7.5), RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0), unless the configure names its own (a preset, -D or
+# CUDAARCHS). Set before project(), which otherwise fills in the CUDA compiler's own default.
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
-    set(CMAKE_CUDA_ARCHITECTURES 86 89 120)
+    set(CMAKE_CUDA_ARCHITECTURES 75-real 86 89 120)
 endif()
 
 project(SRUpscale VERSION 0.5.3 LANGUAGES CXX CUDA)
@@ -21,7 +20,7 @@ option(SRUP_CONVROT_FAST "With SRUP_INT8: comfy-kitchen's fast ConvRot quantizer
 
 find_package(CUDAToolkit 12.8 REQUIRED)
 
-set(SRUP_THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+set(SRUP_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/third_party" CACHE PATH "Folder holding the third_party submodules")
 set(CUTLASS_DIR ${SRUP_THIRD_PARTY}/cutlass)
 if(NOT EXISTS ${CUTLASS_DIR}/include/cutlass/cutlass.h)
     message(FATAL_ERROR "CUTLASS not found. Run: git submodule update --init third_party/cutlass third_party/flash-attention third_party/comfy-kitchen third_party/libwebp")

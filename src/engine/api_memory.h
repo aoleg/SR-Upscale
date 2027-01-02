@@ -27,7 +27,8 @@ uint64_t shape_device_bytes(const Grid& g);
 // The same for a colour run with an adapter (adapter_colorize.h), whose largest pass is w x h pixels: the official VAE
 // and the transformer with the adapter beside its weights, the run's own buffers, and an upscale's per-tile buffers,
 // which stay. pipeline: the two arenas are apart already (a pipelined upscale left them so).
-uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline = false);
+uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline = false,
+                               srup_attention attention = SRUP_ATTENTION_DEFAULT);
 // Device bytes of an adapter's weights as Transformer::set_adapter allocates them.
 uint64_t adapter_weight_bytes(const SafeTensors& st);
 // The same for a whole picture of W x H input pixels at this scale through the Flash pipeline (flash_pipeline.h):
@@ -52,7 +53,8 @@ uint64_t run_extra_bytes(bool fused);
 uint64_t device_margin_bytes();
 // A job's input copy and its full tile cache.
 uint64_t job_host_bytes(const Grid& g);
-// RTX 30 or newer: compute capability 8.6 or higher.
-bool device_supported(int major, int minor);
+// RTX 20 (compute capability 7.5 with "RTX" in the device name, excluding tensor-core-less GTX 16 / MX / T-series)
+// or RTX 30 and newer (compute capability 8.6 or higher).
+bool device_supported(int major, int minor, const char* name = nullptr);
 
 }  // namespace srup

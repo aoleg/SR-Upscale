@@ -1,6 +1,7 @@
 #include "api_memory.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "dit.h"
 #include "flash_pipeline.h"
@@ -139,9 +140,9 @@ uint64_t shape_device_bytes(const Grid& g) {
     return b;
 }
 
-uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline) {
+uint64_t adapter_scratch_bytes(bool fused, int w, int h, bool pipeline, srup_attention attention) {
     const uint64_t P = static_cast<uint64_t>(w) * h;
-    const uint64_t tr = transformer_lease_bytes(fused, SRUP_ATTENTION_DEFAULT, w, h, true);
+    const uint64_t tr = transformer_lease_bytes(fused, attention, w, h, true);
     const uint64_t vae = vae_lease_bytes(false, w, h);
     // the run's own buffers (the picture in and out in float32, four latents), then what an upscale's tiles hold
     return (pipeline ? vae + tr : std::max(vae, tr)) + 2 * 3 * P * 4 + 16 * (P / 64) * (2 + 4 + 4 + 4) + kGnScratch +
@@ -197,6 +198,9 @@ uint64_t job_host_bytes(const Grid& g) {
     return input + g.total_pixels() * 3 * 2;
 }
 
-bool device_supported(int major, int minor) { return major > 8 || (major == 8 && minor >= 6); }
+bool device_supported(int major, int minor, const char* name) {
+    if (major > 8 || (major == 8 && minor >= 6)) return true;
+    return major == 7 && minor == 5 && name != nullptr && std::strstr(name, "RTX") != nullptr;
+}
 
 }  // namespace srup

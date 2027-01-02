@@ -412,7 +412,7 @@ void conv2d_f16(const Conv2dArgs& a, cudaStream_t stream) {
 }
 }  // namespace
 
-ConvLaunchShape conv2d_launch_shape(const Conv2dArgs& a) {
+ConvLaunchShape conv2d_launch_shape_sm80(const Conv2dArgs& a) {
     if (a.f16) return launch_shape_f16(a);
     ConvLaunchShape r;
     if (a.res || a.res32) {
@@ -426,7 +426,7 @@ ConvLaunchShape conv2d_launch_shape(const Conv2dArgs& a) {
     return r;
 }
 
-void upconv2x_bf16(const UpConv2xArgs& a, cudaStream_t stream) {
+void upconv2x_bf16_sm80(const UpConv2xArgs& a, cudaStream_t stream) {
     SRUP_REQUIRE(a.Cin % 8 == 0 && a.Cout % 8 == 0 && a.bias, "upconv2x: Cin and Cout must be multiples of 8, bias needed");
     cutlass::Status st = a.f16 ? try_run_up<HUpOpt256>(a, stream) : try_run_up<UpOpt>(a, stream);
     if (st != cutlass::Status::kSuccess && a.f16) st = try_run_up<HUpOpt>(a, stream);
@@ -438,7 +438,7 @@ void upconv2x_bf16(const UpConv2xArgs& a, cudaStream_t stream) {
     SRUP_CHECK_LAUNCH();
 }
 
-void conv2d_bf16(const Conv2dArgs& a, cudaStream_t stream) {
+void conv2d_bf16_sm80(const Conv2dArgs& a, cudaStream_t stream) {
     SRUP_REQUIRE(a.C % 8 == 0 && a.K % 8 == 0, "conv2d: C and K must be multiples of 8");
     if (a.f16) {
         conv2d_f16(a, stream);

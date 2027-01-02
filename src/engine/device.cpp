@@ -265,6 +265,31 @@ bool memory_checks_enabled() {
 #endif
 }
 
+bool device_is_turing(int device) {
+#ifdef SRUP_TEST_SWITCHES  // dev builds only: lets an RTX 5090 run the sm_75 PTX path end to end
+    wchar_t v[8];
+    if (GetEnvironmentVariableW(L"SRUP_TEST_TURING", v, 8) > 0 && v[0] != L'0') return true;
+#endif
+    static std::atomic<int> cached[kStatDevices];  // 0 = unknown, 1 = no, 2 = yes
+    const bool cacheable = device >= 0 && device < kStatDevices;
+    if (cacheable) {
+        const int c = cached[device].load(std::memory_order_relaxed);
+        if (c != 0) return c == 2;
+    }
+    int major = 0, minor = 0;
+    const bool ok = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device) == cudaSuccess &&
+                    cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device) == cudaSuccess;
+    if (!ok) {
+        cudaGetLastError();
+        return false;
+    }
+    const bool turing = major == 7 && minor == 5;
+    if (cacheable) cached[device].store(turing ? 2 : 1, std::memory_order_relaxed);
+    return turing;
+}
+
+bool current_device_is_turing() { return device_is_turing(current_device()); }
+
 namespace {
 // The current device's DXGI local-segment budget minus usage, signed (cudaMemGetInfo stops at 0); false if unknown.
 bool dxgi_slack(long long* slack) {

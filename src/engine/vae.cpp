@@ -443,9 +443,10 @@ int Vae::band_rows(const Conv2dArgs& a, int H, int P, size_t in_row_bytes) const
     // One band when the whole prepared input fits the band budget; otherwise the band height whose launches add
     // up to the fewest waves of threadblocks (ties: fewer bands), so that banding costs no partial waves.
     if (static_cast<size_t>(H) * in_row_bytes <= kBandBytes) return P;
-    if (a.f16) {
+    if (a.f16 && !current_device_is_turing()) {
         // The FP16 kernels' waves differ from BF16's; their band is never taller than the BF16 kernels' choice, so
-        // that the band buffers, and the activation peak, do not grow with the precision.
+        // that the band buffers, and the activation peak, do not grow with the precision. (On RTX 20, BF16 conv
+        // kernels are not built, and band_rows_for still respects kBandBytes.)
         Conv2dArgs b = a;
         b.f16 = false;
         const int rows_bf16 = band_rows(b, H, P, in_row_bytes);

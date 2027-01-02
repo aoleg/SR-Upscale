@@ -90,7 +90,10 @@ void print_gpu() {
         di.size = sizeof di;
         const bool supported = srup_device_get_info(i, &di) == SRUP_OK && di.supported;
         std::printf("GPU %d: %s, compute capability %d.%d, %.1f GiB%s\n", i, p.name, p.major, p.minor,
-                    p.totalGlobalMem / 1073741824.0, supported ? "" : ", not supported (compute capability below 8.6)");
+                    p.totalGlobalMem / 1073741824.0,
+                    supported ? ""
+                    : (p.major == 7 && p.minor == 5) ? ", not supported (no tensor cores; requires RTX 20 series or newer)"
+                                                     : ", not supported (requires RTX 20 series or newer)");
     }
 }
 
@@ -105,7 +108,7 @@ std::vector<int> parse_gpu_list(const std::string& s) {
             di.size = sizeof di;
             if (srup_device_get_info(i, &di) == SRUP_OK && di.supported) v.push_back(i);
         }
-        if (v.empty()) throw std::runtime_error("--gpu all: no supported CUDA device (compute capability 8.6 or newer)");
+        if (v.empty()) throw std::runtime_error("--gpu all: no supported CUDA device (RTX 20 series or newer)");
         return v;
     }
     size_t p = 0;
@@ -442,8 +445,9 @@ void apply_gemm_option(const Opts& o) {
     if (g != "cutlass") std::printf("gemm: %s for the transformer's linear layers\n", g.c_str());
 }
 
-// --attention default: FlashAttention-2 when built (owner's decision, 2026-12-16), else the reference's kernel
+// --attention default: INT8 on RTX 20 (sm_75), FlashAttention-2 when built on RTX 30+, else the reference's kernel
 const char* default_attention() {
+    if (current_device_is_turing()) return "int8";
 #ifdef SRUP_HAVE_FLASH2
     return "flash2";
 #else
