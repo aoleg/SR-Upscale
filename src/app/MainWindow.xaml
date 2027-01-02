@@ -669,6 +669,11 @@
                             </Canvas>
                         </ControlTemplate>
                     </Grid.Resources>
+                    <!-- The line with the zoom is under the photo, not over it: Fit shows all of it. -->
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <SwapChainPanel x:Name="ViewerPanel" x:Uid="ViewerPanel" IsTabStop="True" UseSystemFocusVisuals="True" />
                     <!-- What each side of the divider shows. A click on either swaps them (Settings.h: afterOnLeft). -->
                     <Border x:Name="BeforeLabel" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="4"
@@ -687,7 +692,7 @@
                     <TextBlock x:Name="ViewerMessage" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                                TextAlignment="Center" MaxWidth="360" Style="{StaticResource BodyTextBlockStyle}" IsHitTestVisible="False"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
-                    <Grid x:Name="ViewerBottomBar" VerticalAlignment="Bottom" Padding="10,6,10,6" ColumnSpacing="8"
+                    <Grid x:Name="ViewerBottomBar" Grid.Row="1" Padding="10,6,10,6" ColumnSpacing="8"
                           Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
