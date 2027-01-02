@@ -1185,6 +1185,7 @@
   <data name="TrueSizeTip" xml:space="preserve"><value>For soft scans: shrinks the photo to its real detail, then upscales it.</value></data>
   <data name="TrueSizeShare" xml:space="preserve"><value>{0} %</value></data>
   <data name="TrueSizeSharp" xml:space="preserve"><value>Already sharp</value></data>
+  <data name="TrueSizeSmall" xml:space="preserve"><value>Too small to shrink</value></data>
   <data name="TrueSizeSoft" xml:space="preserve"><value>Soft scan</value></data>
   <data name="TrueSizeSoftTip" xml:space="preserve"><value>True size may help.</value></data>
   <data name="TrueSizeKeepLabel.Text" xml:space="preserve"><value>Shrink to (%)</value></data>

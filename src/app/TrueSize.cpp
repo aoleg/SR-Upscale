@@ -321,9 +321,12 @@ namespace srup_app
         p.input = photo;
         bool const byHand = share > 0;
         if (!byHand && measure.edges < tuning.leastEdges) return p; // Unknown
-        double const wanted = byHand ? share : measure.share;
         p.why = TrueSizeWhy::Sharp;
-        if (wanted >= (byHand ? 1.0 : tuning.limit) || photo.w == 0 || photo.h == 0) return p;
+        if (photo.w == 0 || photo.h == 0) return p;
+        double wanted = byHand ? share : tuning.times * measure.share;
+        if (wanted >= (byHand ? 1.0 : tuning.limit)) return p;
+        if (!byHand) wanted = std::max(wanted, double(tuning.tile) / std::min(photo.w, photo.h));
+        if (!byHand && wanted >= tuning.limit) return p.why = TrueSizeWhy::Small, p;
         p.why = TrueSizeWhy::Active;
         p.share = wanted;
         auto const side = [&](uint32_t n) { return std::max(1u, uint32_t(std::lround(n * wanted))); };

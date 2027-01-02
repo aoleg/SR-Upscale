@@ -297,8 +297,8 @@ namespace winrt::SRUpscale::implementation
         if (on && photo && off.empty())
         {
             if (keep > 0) shown = keep;
-            else if (measure && plan.sized.Active()) shown = std::round(measure->share * 100);
-            else if (measure && plan.sized.why == TrueSizeWhy::Sharp) shown = 100;
+            else if (measure && plan.sized.Active()) shown = std::round(plan.sized.share * 100);
+            else if (measure && plan.sized.why != TrueSizeWhy::Unknown) shown = 100;
         }
         TrueSizeKeepRow().Visibility(on ? Visibility::Visible : Visibility::Collapsed);
         double const now = TrueSizeKeepBox().Value();
@@ -323,7 +323,7 @@ namespace winrt::SRUpscale::implementation
                 if (soft) text = Str(L"TrueSizeSoft");
             }
             else if (plan.sized.Active() || keep > 0) text = StrF(L"TrueSizeShare", {std::to_wstring(std::lround(plan.sized.share * 100))});
-            else text = Str(plan.sized.why == TrueSizeWhy::Sharp ? L"TrueSizeSharp" : L"TrueSizeFailed");
+            else text = Str(plan.sized.why == TrueSizeWhy::Sharp ? L"TrueSizeSharp" : plan.sized.why == TrueSizeWhy::Small ? L"TrueSizeSmall" : L"TrueSizeFailed");
         }
         TrueSizeText().Text(text);
         ToolTipService::SetToolTip(TrueSizeText(), soft ? box_value(Str(L"TrueSizeSoftTip")) : nullptr);

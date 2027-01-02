@@ -16,7 +16,9 @@ namespace srup_app
     // What may still be tuned, all in one place.
     struct TrueSizeTuning
     {
-        double limit = 0.6;          // a measured share of this or more: the photo is sharp enough and stays as it is
+        double times = 2;            // so many times the measured share is kept: the model copes with blur, and small letters stay whole
+        double limit = 0.9;          // where that much would be kept, the photo stays as it is
+        int32_t tile = 224;          // the shorter side keeps this at least: one tile at 4x
         int32_t leastEdges = 60;     // with fewer edges than this nothing is known
     };
 
@@ -42,6 +44,7 @@ namespace srup_app
     {
         Active,
         Sharp,       // the photo holds what it shows
+        Small,       // less would be left than a tile
         Unknown,     // too few edges to say
     };
     struct TrueSizePlan
