@@ -1623,13 +1623,10 @@ srup_status srup_engine_load(const srup_engine_options* opt, srup_cancel* cancel
         if (any_turing) {
             if (!int8_file)
                 throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
-                               "RTX 20 series GPUs support only the INT8 4B model; BF16 models are not supported");
+                               "RTX 20 series GPUs support only INT8 models (4B and Flash 2B); BF16 models are not supported");
             if (plan.path == Int8Path::Dequant)
                 throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
                                "RTX 20 series GPUs require fused INT8 (--int8 fused); dequantized BF16 weights are not supported");
-            if (e->tinfo.variant == SRUP_VARIANT_FLASH)
-                throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
-                               "RTX 20 series GPUs currently support only the 4B INT8 model (Flash / 2B is not supported yet)");
             if (e->vinfo.vae_layout == SRUP_VAE_TAEF1)
                 throw ApiError(SRUP_E_UNSUPPORTED_SETTING,
                                "RTX 20 series GPUs do not support the Fast VAE (TAEF1); use the standard Flux VAE");

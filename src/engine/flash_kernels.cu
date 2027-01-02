@@ -220,6 +220,22 @@ __device__ __forceinline__ void ldsm_x4_t(uint32_t addr, uint32_t& r0, uint32_t&
                  : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3)
                  : "r"(addr));
 }
+__device__ __forceinline__ uint4 stage_mma16(uint4 v) {
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
+    return v;
+#else
+    auto cvt = [](uint32_t raw) -> uint32_t {
+        __nv_bfloat162 b;
+        *reinterpret_cast<uint32_t*>(&b) = raw;
+        float2 f = __bfloat1622float2(b);
+        f.x = fminf(fmaxf(f.x, -65504.0f), 65504.0f);
+        f.y = fminf(fmaxf(f.y, -65504.0f), 65504.0f);
+        __half2 h = __floats2half2_rn(f.x, f.y);
+        return *reinterpret_cast<uint32_t*>(&h);
+    };
+    return make_uint4(cvt(v.x), cvt(v.y), cvt(v.z), cvt(v.w));
+#endif
+}
 __device__ __forceinline__ void mma16816(float (&d)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     asm volatile(
@@ -228,16 +244,24 @@ __device__ __forceinline__ void mma16816(float (&d)[4], const uint32_t (&a)[4], 
         : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 #else
-    (void)d;
-    (void)a;
-    (void)b0;
-    (void)b1;
-    __trap();
+    asm volatile(
+        "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0, %1, %2, %3}, {%4, %5}, {%6}, {%0, %1, %2, %3};\n"
+        : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+        : "r"(a[0]), "r"(a[1]), "r"(b0));
+    asm volatile(
+        "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0, %1, %2, %3}, {%4, %5}, {%6}, {%0, %1, %2, %3};\n"
+        : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+        : "r"(a[2]), "r"(a[3]), "r"(b1));
 #endif
 }
-__device__ __forceinline__ uint32_t pack_bf16(float lo, float hi) {
+__device__ __forceinline__ uint32_t pack_prob(float lo, float hi) {
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi);
     return *reinterpret_cast<uint32_t*>(&v);
+#else
+    __half2 v = __floats2half2_rn(lo, hi);
+    return *reinterpret_cast<uint32_t*>(&v);
+#endif
 }
 
 __global__ void __launch_bounds__(fna::kWarps * 32)
@@ -266,7 +290,8 @@ __global__ void __launch_bounds__(fna::kWarps * 32)
         const int r = e / 16, c = e % 16;
         const int qi = qi0 + r / kPatch, qj = qj0 + r % kPatch;
         uint4 val = make_uint4(0, 0, 0, 0);
-        if (qi < h && qj < w) val = *reinterpret_cast<const uint4*>(q + static_cast<size_t>(qi * w + qj) * ld + hoff + c * 8);
+        if (qi < h && qj < w)
+            val = stage_mma16(*reinterpret_cast<const uint4*>(q + static_cast<size_t>(qi * w + qj) * ld + hoff + c * 8));
         *reinterpret_cast<uint4*>(Ksm + swz(r, c)) = val;
     }
     __syncthreads();
@@ -299,8 +324,8 @@ __global__ void __launch_bounds__(fna::kWarps * 32)
             uint4 kv = make_uint4(0, 0, 0, 0), vv = make_uint4(0, 0, 0, 0);
             if (u < nkeys) {
                 const size_t tok = static_cast<size_t>(kr0 + u / C) * w + kc0 + u % C;
-                kv = *reinterpret_cast<const uint4*>(k + tok * ld + hoff + c * 8);
-                vv = *reinterpret_cast<const uint4*>(v + tok * ld + hoff + c * 8);
+                kv = stage_mma16(*reinterpret_cast<const uint4*>(k + tok * ld + hoff + c * 8));
+                vv = stage_mma16(*reinterpret_cast<const uint4*>(v + tok * ld + hoff + c * 8));
             }
             *reinterpret_cast<uint4*>(Ksm + swz(r, c)) = kv;
             *reinterpret_cast<uint4*>(Vsm + swz(r, c)) = vv;
@@ -358,10 +383,10 @@ __global__ void __launch_bounds__(fna::kWarps * 32)
         // O += P V: P's A fragments come straight from the score registers
         for (int kb = 0; kb < 4; ++kb) {
             uint32_t pa[4];
-            pa[0] = pack_bf16(s[2 * kb][0], s[2 * kb][1]);
-            pa[1] = pack_bf16(s[2 * kb][2], s[2 * kb][3]);
-            pa[2] = pack_bf16(s[2 * kb + 1][0], s[2 * kb + 1][1]);
-            pa[3] = pack_bf16(s[2 * kb + 1][2], s[2 * kb + 1][3]);
+            pa[0] = pack_prob(s[2 * kb][0], s[2 * kb][1]);
+            pa[1] = pack_prob(s[2 * kb][2], s[2 * kb][3]);
+            pa[2] = pack_prob(s[2 * kb + 1][0], s[2 * kb + 1][1]);
+            pa[3] = pack_prob(s[2 * kb + 1][2], s[2 * kb + 1][3]);
             const int vrow = kb * 16 + (lane % 8) + ((lane / 8) & 1) * 8;
             for (int dp = 0; dp < 8; ++dp) {
                 uint32_t b0, b1, b2, b3;
