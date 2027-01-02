@@ -6,6 +6,7 @@
 
 #include "AppContext.h"
 #include "OutputSize.h"
+#include "SignalHashes.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -358,7 +359,7 @@ namespace winrt::SRUpscale::implementation
             colorOther = std::wstring(StrF(L"MsgColorOther", {to_hstring(colorMade), to_hstring(s.options.colorModel)}));
         // An update can put a new version of a signal in the place of the old one, under its id. (Under 2 MB; a style's 300 MB are not read here.)
         else if (Adapters::Entry const* const now = m_adapters ? m_adapters->Find(colorMade) : nullptr;
-                 now && now->Signal() && s.options.colorRestore != ColorRestoreMode::Never && !r.colorSha256.empty() && r.colorSha256 != m_adapters->Sha256(now->path))
+                 now && now->Signal() && s.options.colorRestore != ColorRestoreMode::Never && !r.colorSha256.empty() && !SameSignalFile(r.colorSha256, m_adapters->Sha256(now->path)))
             colorOther = std::wstring(StrF(L"MsgColorNewer", {to_hstring(now->info.name)}));
         // The drawn seed, never -1 (UI design 6.1); a seed that changes no pixels is not taken from the record.
         if (!EngineStochastic()) s.options.seed = seed;

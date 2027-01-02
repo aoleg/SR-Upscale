@@ -220,6 +220,7 @@
     <ClInclude Include="FaceRules.h" />
     <ClInclude Include="Blur.h" />
     <ClInclude Include="TrueSize.h" />
+    <ClInclude Include="SignalHashes.h" />
     <ClInclude Include="SmallFaces.h" />
     <ClInclude Include="SoftParts.h" />
     <ClInclude Include="SoftCard.h" />

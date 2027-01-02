@@ -450,7 +450,7 @@ namespace winrt::SRUpscale::implementation
         // Rebuilt only when the entries change: this runs from the list's own SelectionChanged, and taking the
         // ComboBoxItem being selected out of the list there brings XAML down (0xc000027b).
         std::wstring key;
-        for (auto const& r : rows) key += std::wstring(r.text) + (r.enabled ? L"|1|" : L"|0|");
+        for (auto const& r : rows) key += std::wstring(r.text) + (r.enabled ? L"|1|" : L"|0|") + std::wstring(r.tip) + L"|";
         if (key != m_colorListKey)
         {
             m_colorListKey = key;
@@ -553,7 +553,8 @@ namespace winrt::SRUpscale::implementation
         ToneDownloadLink().Content(box_value(later ? StrF(L"ToneDownloadLater", {to_hstring(later->id)}) : Str(L"ColorDownloadKandinsky")));
         ToneDownloadLink().Visibility(!installed || later ? Visibility::Visible : Visibility::Collapsed);
         Adapters::Entry const* const tone = InstalledTone();
-        hstring const tip = tone ? StrF(L"ToneTipAdapter", {Str(L"ToneTip"), to_hstring(tone->info.id)}) : Str(L"ToneTip");
+        hstring const does = tone && *tone->info.description ? to_hstring(tone->info.description) : Str(L"ToneTip"); // what its file says
+        hstring const tip = tone ? StrF(L"ToneTipAdapter", {std::wstring(does), to_hstring(tone->info.id)}) : does;
         ToolTipService::SetToolTip(ToneRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(ToneSwitch(), tip);
         m_loading = was;
