@@ -23,15 +23,12 @@ namespace srup_app
 {
     constexpr double kBetweenBlur = 1.0;      // sigma in pixels of the first result
     constexpr float kSecondTimestep = 0.134f; // of the second pass, whatever Creativity says: a little below 0's (0.17)
-    // The second pass, and the blur before it. As it stands: that of 16x. True size has its own (TrueSizeTuning).
+    // The second pass. As it stands: that of 16x.
     struct SecondPass
     {
-        int32_t scale = 4;
-        double blur = kBetweenBlur;
-        float timestep = kSecondTimestep;
-        int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; `scale`, `blur` and `timestep` are not used then
+        int32_t shrink = 0; // the last pass of Ultra upscale (EngineJob::CreateFiner), at `result`; nothing is blurred then
         PixelSize result;
-        bool follows = false; // the blur is that of 16x now, `blur` where the photo is sharp, more where it is soft
+        bool follows = false; // the blur of 16x: kBetweenBlur where the photo is sharp, more where it is soft; else that everywhere
     };
     // Where such a blur is worked out: on `device`, once the card is opened there; without one, or when that fails, on a processor.
     struct BetweenOn

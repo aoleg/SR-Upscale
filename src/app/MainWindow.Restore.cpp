@@ -34,9 +34,6 @@ namespace winrt::SRUpscale::implementation
             int32_t const scale = r.options.twice || r.ultra ? 4 : std::max(1, r.options.scale), by = r.options.twice ? 16 : std::max(1, r.options.scale);
             srup_grid g{};
             g.size = sizeof(g);
-            if (r.trueInput.w > 0)
-                return Ctx().engine.srup_grid_compute_ex &&
-                       Ctx().engine.srup_grid_compute_ex(int32_t(r.trueInput.w), int32_t(r.trueInput.h), 4, kMinOverlap, SRUP_TILING_AREA, &g) == SRUP_OK && g.tile_count == 1;
             return Ctx().engine.srup_grid_compute_ex &&
                    Ctx().engine.srup_grid_compute_ex(r.outputWidth / by, r.outputHeight / by, scale, kMinOverlap, SRUP_TILING_AREA, &g) == SRUP_OK && g.tile_count == 1;
         }
@@ -228,7 +225,9 @@ namespace winrt::SRUpscale::implementation
             if (!r.options.output.Numbered() || r.options.output.mode == OutputMode::Area) s.options.output.pixels = was.pixels;
             s.options.scaleAuto = false; // the scale that was used
             s.options.trueSize = r.options.trueSize;
+            s.options.resize = InputFor(r, s.options.resize);
         }
+        else s.options.resize.mode = ResizeMode::Auto, s.options.buckets = r.options.buckets;
         LoadOptionsToUi();
         std::wstring modelNote;
         if (int32_t const match = ModelOf(r); match >= 0 && match != ModelCombo().SelectedIndex()) ModelCombo().SelectedIndex(match); // loads it (OnModelChanged)
@@ -242,7 +241,7 @@ namespace winrt::SRUpscale::implementation
         // Shown as the result of these settings only when nothing but them has made it.
         bool const more = NeedsAdvanced(r);
         m_restoreOffer = more ? id : 0;
-        bool const otherChain = !more && OtherTrueSize(r), same = !more && !otherChain && !UnevenTiles(r, OneTile(r)) && TilingOf(r, s.tiling, OneTile(r)) == s.tiling &&
+        bool const otherInput = !more && OtherInput(r), same = !more && !otherInput && !UnevenTiles(r, OneTile(r)) && TilingOf(r, s.tiling, OneTile(r)) == s.tiling &&
                           (!r.hasOverlap || std::abs(SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05) - s.overlap) < 1e-6) &&
                           (r.vaePrecision == "fp16") == (s.vaePrecision == VaePrecision::Fp16);
         // (Else the key stays: a new row has none, and one that was here before fits its file again with Advanced on.)
@@ -258,7 +257,7 @@ namespace winrt::SRUpscale::implementation
 
         QueueItem const* item = m_queue.Find(id);
         std::wstring text = std::wstring(StrF(item && item->viewOnly ? L"MsgResultSimpleAlone" : L"MsgResultSimple", {FileNameOnly(d.path)})) + modelNote;
-        if (otherChain) text += Str(L"MsgTrueSizeOther");
+        if (otherInput) text += Str(L"MsgInputOther");
         std::vector<std::pair<hstring, std::function<void()>>> actions;
         if (more)
         {
@@ -334,10 +333,10 @@ namespace winrt::SRUpscale::implementation
             s.options.trueSize = before.trueSize;
         }
         else s.options.buckets = before.buckets; // and the other way round: such a record has no settings of the mode
-        // The number of the other kind of size stays; and of Input size what True size leaves out, for when it is switched off.
+        // The number of the other kind of size stays.
         if (r.options.output.mode != OutputMode::Area) s.options.output.area = before.output.area;
         if (!r.options.output.Numbered() || r.options.output.mode == OutputMode::Area) s.options.output.pixels = before.output.pixels;
-        if (s.options.trueSize && before.resize.mode != ResizeMode::Auto) s.options.resize = before.resize;
+        s.options.resize = InputFor(r, before.resize);
         if (r.options.twice) s.options.scale = before.scale; // 16x: what it goes back to
         // Where no small faces are rebuilt (1x, Ultra upscale): that the picture has none says nothing of the switch.
         if ((r.ultra || !FacesAt(r.FirstScale())) && !r.smallFaces) s.options.smallFaces = before.smallFaces;
@@ -377,8 +376,8 @@ namespace winrt::SRUpscale::implementation
         if (r.hasOverlap) s.overlap = SnapToStep(r.overlap, MinOverlap(s.tiling), 0.75, 0.05);
         bool const uneven = UnevenTiles(r, OneTile(r));
         if (uneven) tilingNote += Str(L"MsgTilesUneven");
-        bool const otherChain = OtherTrueSize(r);
-        if (otherChain) tilingNote += Str(L"MsgTrueSizeOther");
+        bool const otherInput = OtherInput(r);
+        if (otherInput) tilingNote += Str(L"MsgInputOther");
 
         // The VAE's precision, which changes the pixels too: set before the model is chosen, so that a load uses it.
         VaePrecision const vaePrecision = r.vaePrecision == "fp16" ? VaePrecision::Fp16 : VaePrecision::Bf16;
@@ -455,7 +454,7 @@ namespace winrt::SRUpscale::implementation
         // row's result: a file already queued can have another one). Not when another tone adapter or color model is used now, or
         // when its tiles were joined as they came: those made now would not go with the file's.
         if (QueueItem* item = m_queue.Find(id); item && item->state == ItemState::Saved && SamePath(item->outputPath, d.path))
-            item->resultOutput = s.options.output, item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven && !otherChain ? JobKey(id) : std::wstring();
+            item->resultOutput = s.options.output, item->resultKey = toneOther.empty() && colorOther.empty() && touchNote.empty() && sameStrokes && !uneven && !otherInput ? JobKey(id) : std::wstring();
         Ctx().Save();
         UpdateViewerGeometry();
         UpdateSizesText();

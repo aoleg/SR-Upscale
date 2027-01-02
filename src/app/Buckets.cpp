@@ -304,18 +304,19 @@ namespace srup_app
         InputPlan plan;
         if (o.resize.mode != ResizeMode::Auto)
         {
-            plan.region = SourceRegion(source, o.resize);
+            plan.region = {0, 0, double(source.w), double(source.h)};
             plan.input = PreResize(source, o.resize);
+            if (o.trueSize && sized)
+            {
+                plan.sized = *sized;
+                plan.byTrueSize = sized->Active() && double(sized->input.w) * sized->input.h < double(plan.input.w) * plan.input.h;
+                if (plan.byTrueSize) plan.input = sized->input;
+            }
             plan.twice = o.twice;
             plan.second = o.twice ? 4 : 0;
             plan.scale = o.twice ? 4 : o.scale;
             plan.modelOutput = Upscaled(plan.input, o.twice ? 16 : o.scale);
             plan.result = plan.modelOutput;
-            if (o.resize.mode == ResizeMode::TrueSize && sized)
-            {
-                plan.sized = *sized;
-                if (sized->Active()) plan.input = sized->input, plan.scale = 4, plan.second = sized->second, plan.modelOutput = sized->made, plan.result = sized->result;
-            }
             return plan;
         }
         plan.automatic = true;

@@ -20,10 +20,8 @@ namespace srup_app
     enum class ColorFix { None = 0, Wavelet = 1, AdaIN = 2 };
     enum class SharpenMethod { Bilateral = 0, Unsharp = 1, Deconvolution = 2, HighPass = 3, Wavelet = 4 };
     // Auto: "Auto (training buckets)", each picture cropped and sized for its training bucket (Buckets.h).
-    // TrueSize: in effect only (MainWindow::InEffect); the setting is UpscaleOptions::trueSize.
-    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6, TrueSize = 7 };
-    enum class FitMode { Proportional = 0, Stretch = 1, Crop = 2 };
-    enum class ResizeCondition { Always = 0, OnlyIfLarger = 1, OnlyIfSmaller = 2 };
+    // TrueSize: only in old settings files; it is UpscaleOptions::trueSize.
+    enum class ResizeMode { None = 0, Width = 1, Height = 2, WidthAndHeight = 3, LongestSide = 4, ShortestSide = 5, Auto = 6, TrueSize = 7, Area = 8 }; // the order of the list: kInputModes
     enum class OutputLocation { BesideImage = 0, Folder = 1, TreeCopy = 2 }; // TreeCopy: TreeCopy.h
     enum class OutputFormat { Png = 0, Jpeg = 1, Webp = 2 }; // the result file type (JPEG: 4:4:4; WebP: lossless)
     // "Restore colors" (ColorRestore.h): when the colour model's correction of a faded print is applied after the model.
@@ -61,14 +59,13 @@ namespace srup_app
         bool operator==(OutputSettings const&) const = default;
     };
 
-    // The pre-resize settings (AGSoft's set, UI design section 3.3).
+    // "Input size" (InputSize.h): the most that goes into the model.
     struct ResizeSettings
     {
         ResizeMode mode = ResizeMode::None;
-        int32_t width = 1024;
+        int32_t width = 1024; // and of the longest and the shortest side
         int32_t height = 1024;
-        FitMode fit = FitMode::Proportional;
-        ResizeCondition condition = ResizeCondition::OnlyIfLarger;
+        int32_t area = 0;     // as many pixels as a square with this side; 0: not chosen yet
         double keep = 0; // True size: percent of the side length, set by hand; 0: as measured. Each photo's own (MainWindow::m_trueKeep), never saved
         bool operator==(ResizeSettings const&) const = default;
     };
@@ -132,7 +129,7 @@ namespace srup_app
         ResizeSettings resize;
         OutputSettings output;   // the last step, after Sharpen; not in Auto (training buckets)
         bool scaleAuto = false;  // Auto of Scale, with a size that has a number: MainWindow::InEffect puts each photo's own into `scale`
-        bool trueSize = false;   // True size (TrueSize.h): `resize` is not used then
+        bool trueSize = false;   // True size (TrueSize.h)
         BucketSettings buckets; // with resize.mode Auto
         bool operator==(UpscaleOptions const&) const = default;
     };
@@ -179,7 +176,6 @@ namespace srup_app
         std::wstring model; // the selected checkpoint's full path
         UpscaleOptions options;
         int32_t filesInParallel = 2; // 1..8
-        bool resizeExpanded = false;
         // The options pane's groups (PaneGroups.h): open or closed as last left; at the first start Stills open.
         bool stillsOpen = true;
         bool videosOpen = false;

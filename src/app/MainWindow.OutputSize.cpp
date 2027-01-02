@@ -1,11 +1,12 @@
-// Output size (OutputSize.h) in the window: the last step of what is saved and copied. And Auto of Scale, which gives each photo the scale that reaches it.
+// The sizes in the window: Input size (InputSize.h), the most that goes in; Output size (OutputSize.h), the last step of what is saved and copied; and Auto
+// of Scale, which gives each photo the scale that reaches it.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
-#include <set>
-
 #include "AppContext.h"
+#include "Gpus.h"
 #include "ImageInfo.h"
+#include "InputSize.h"
 #include "OutputSize.h"
 
 using namespace winrt;
@@ -27,21 +28,21 @@ namespace winrt::SRUpscale::implementation
     UpscaleOptions MainWindow::Resolved(uint64_t id, UpscaleOptions o, bool simple) const
     {
         if (o.resize.mode == ResizeMode::Auto) o.output.mode = OutputMode::Upscaled, o.trueSize = false; // (the result is its bucket)
-        else if (o.trueSize) o.resize.mode = ResizeMode::TrueSize;
         o = WithTrueSize(id, std::move(o), simple);
         if (!o.scaleAuto || id == 0 || IsVideo(id)) return o;
         auto const known = m_sizeById.find(id);
-        o.scale = known == m_sizeById.end() ? 0 : ScaleFor(known->second, o); // 0: not known yet (PrepareJob waits for it)
+        o.scale = known == m_sizeById.end() ? 0 : ScaleFor(id, known->second, o); // 0: not known yet (PrepareJob waits for it)
         return o;
     }
 
-    int32_t MainWindow::ScaleFor(PixelSize source, UpscaleOptions const& o) const
+    // With True size this is right once the photo is measured: PrepareJob waits for that.
+    int32_t MainWindow::ScaleFor(uint64_t id, PixelSize source, UpscaleOptions const& o) const
     {
         int32_t can = 0;
         ModelFile const* const model = SelectedModel();
         for (int32_t const scale : {1, 2, 4})
             if (!model || SupportsScale(model->info, scale)) can |= scale;
-        return source.w == 0 ? 4 : PickScale(PreResize(source, o.resize), o.output, can);
+        return source.w == 0 ? 4 : PickScale(PlanFor(id, source, o).input, o.output, can);
     }
 
     void MainWindow::ReadSizeFirst(uint64_t id, std::function<void(bool)> then)
@@ -63,29 +64,96 @@ namespace winrt::SRUpscale::implementation
 
     PixelSize MainWindow::SavedSize(ItemWork const& w, OutputSettings const& out)
     {
-        if (w.automatic || !w.job) return {};
+        if (w.automatic || !w.job || !w.source) return {};
         srup_grid const &g = w.job->Grid(), &in = FirstJob(w)->Grid();
-        PixelSize const made{uint32_t(g.output_width), uint32_t(g.output_height)};
-        PixelSize to;
-        if (w.sized.Active()) to = Least(TrueSizeResult(w.sized, w.options.scale, out), made);
-        else if (w.source && out.mode != OutputMode::Upscaled)
-        {
-            EngineApi const& api = Ctx().engine;
-            PixelSize const source{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
-            to = out.mode == OutputMode::Original ? OriginalSize(source, w.options.resize)
-                                                  : OutputOf(source, w.options.resize, out, {uint32_t(in.width), uint32_t(in.height)}, w.options.twice ? 16 : w.options.scale);
-        }
+        EngineApi const& api = Ctx().engine;
+        PixelSize const made{uint32_t(g.output_width), uint32_t(g.output_height)}, source{uint32_t(api.srup_image_width(w.source.get())), uint32_t(api.srup_image_height(w.source.get()))};
+        PixelSize const to = OutputOf(source, out, {uint32_t(in.width), uint32_t(in.height)}, w.options.twice ? 16 : w.options.scale);
         return to == made ? PixelSize{} : to;
     }
 
     PixelSize MainWindow::SavedSize(InputPlan const& plan, PixelSize source, UpscaleOptions const& o)
     {
         if (plan.automatic || o.output.mode == OutputMode::Upscaled) return {};
-        if (plan.sized.Active()) return Least(TrueSizeResult(plan.sized, o.scale, o.output), plan.modelOutput);
-        return o.output.mode == OutputMode::Original ? OriginalSize(source, o.resize) : OutputOf(source, o.resize, o.output, plan.input, o.twice ? 16 : o.scale);
+        return OutputOf(source, o.output, plan.input, o.twice ? 16 : o.scale);
     }
 
     // ---- on screen ---------------------------------------------------------------------------------------------
+
+    void MainWindow::UpdateInputUi()
+    {
+        bool const was = std::exchange(m_loading, true);
+        auto const& r = Ctx().settings.options.resize;
+        InputSizeCombo().SelectedIndex(static_cast<int32_t>(std::find(std::begin(kInputModes), std::end(kInputModes), r.mode) - std::begin(kInputModes)));
+        bool const both = r.mode == ResizeMode::WidthAndHeight, one = InputLimited(r) && !both, area = r.mode == ResizeMode::Area;
+        InputSizeBox().Visibility(one ? Visibility::Visible : Visibility::Collapsed);
+        Grid::SetColumnSpan(InputSizeCombo(), one ? 1 : 2); // side by side
+        InputBothRow().Visibility(both ? Visibility::Visible : Visibility::Collapsed);
+        // What is being typed stays while something else brings the panel up to date.
+        auto const show = [](NumberBox const& box, int32_t n) {
+            if (box.Value() != n) box.Value(n);
+        };
+        if (one)
+        {
+            InputSizeBox().Minimum(area ? kLeastLimit : 16);
+            InputSizeBox().Maximum(area ? kMostLimit : 65536);
+            show(InputSizeBox(), area ? r.area : r.mode == ResizeMode::Height ? r.height : r.width);
+            ToolTipService::SetToolTip(InputSizeBox(), area ? box_value(Str(L"OutputAreaTip")) : nullptr);
+            Automation::AutomationProperties::SetHelpText(InputSizeBox(), area ? Str(L"OutputAreaTip") : hstring());
+        }
+        if (both) show(InputWidthBox(), r.width), show(InputHeightBox(), r.height);
+        hstring const tip = Str(L"InputSizeTip");
+        ToolTipService::SetToolTip(InputSizeRow(), box_value(tip));
+        Automation::AutomationProperties::SetHelpText(InputSizeCombo(), tip);
+        m_loading = was;
+    }
+
+    // Under the row: what goes in, where that is less than the file, whoever decided it. (Training buckets crop.)
+    void MainWindow::ShowInput(QueueItem const* item, PixelSize source, InputPlan const& plan)
+    {
+        hstring text;
+        if (item && source.w && item->kind == ItemKind::Picture && !item->viewOnly && !plan.automatic && plan.input != source)
+        {
+            UpscaleOptions const o = StillOptions(item->id);
+            auto const dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
+            if (!o.trueSize || o.resize.keep > 0 || MeasureOf(item->id)) text = StrF(L"InputSizeLess", {dim(source), dim(plan.input)}); // (else not before the photo is measured)
+        }
+        if (InputSizeText().Text() != text) InputSizeText().Text(text);
+        InputSizeText().Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
+
+    int32_t MainWindow::FirstArea() const
+    {
+        uint64_t card = 0;
+        for (int32_t const index : ChosenGpus().devices)
+            for (GpuInfo const& g : m_gpus)
+                if (g.index == index && (card == 0 || g.totalBytes < card)) card = g.totalBytes;
+        return AutoLimit(card, ReadHostMemory().total);
+    }
+
+    int32_t MainWindow::TakeSize(NumberBox const& box, NumberBoxValueChangedEventArgs const& e, int32_t was, SizeKind kind, bool print)
+    {
+        double const v = e.NewValue();
+        int32_t const arrow = std::isfinite(v) ? SizeArrow(e.OldValue(), v) : 0;
+        int32_t const n = arrow ? NextSize(kind, print, was, arrow > 0) : std::isfinite(v) ? static_cast<int32_t>(std::clamp(std::round(v), box.Minimum(), box.Maximum())) : was;
+        bool const loading = std::exchange(m_loading, true);
+        if (v != n) box.Value(n);
+        m_loading = loading;
+        return n;
+    }
+
+    void MainWindow::OnInputSizeChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
+    {
+        if (m_loading) return;
+        auto& r = Ctx().settings.options.resize;
+        bool const second = box == InputHeightBox();
+        int32_t& field = r.mode == ResizeMode::Area ? r.area : second || r.mode == ResizeMode::Height ? r.height : r.width;
+        int32_t const to = TakeSize(box, e, field, r.mode != ResizeMode::WidthAndHeight ? SizeKindOf(r.mode) : second ? SizeKind::Short : SizeKind::Long, false);
+        if (std::exchange(field, to) == to) return;
+        UpdateResizeUi();
+        UpdateSmallFacesUi();
+        OnJobOptionsChanged();
+    }
 
     void MainWindow::UpdateOutputUi()
     {
@@ -99,29 +167,14 @@ namespace winrt::SRUpscale::implementation
         ToolTipService::SetToolTip(OutputSizeRow(), box_value(tip));
         Automation::AutomationProperties::SetHelpText(OutputModeCombo(), tip);
         OutputNumberRow().Visibility(o.output.Numbered() ? Visibility::Visible : Visibility::Collapsed);
-        OutputNumberCombo().IsEnabled(!buckets);
+        OutputNumberBox().IsEnabled(!buckets);
         ScaleAutoButton().IsEnabled(!buckets);
         ScaleAutoButton().IsChecked(o.scaleAuto && !o.twice && o.output.Numbered() && !buckets);
 
-        static constexpr int32_t kSides[] = {1920, 2560, 3840, 7680}, kAreas[] = {1024, 1536, 2048, 4096};
-        // A number of one's own is a row too: before the box is on screen, it keeps no text that is none of its rows.
-        std::set<int32_t> list(std::begin(area ? kAreas : kSides), std::end(area ? kAreas : kSides));
-        list.insert(o.output.Number());
-        std::vector<winrt::Windows::Foundation::IInspectable> rows;
-        for (int32_t const n : list) rows.push_back(box_value(to_hstring(n)));
-        auto const items = OutputNumberCombo().Items();
-        bool same = items.Size() == rows.size();
-        for (uint32_t i = 0; same && i < rows.size(); ++i) same = unbox_value_or<hstring>(items.GetAt(i), L"") == unbox_value<hstring>(rows[i]);
-        if (!same) items.ReplaceAll(rows);
         // What is being typed stays while something else brings the panel up to date.
-        if (int32_t const n = o.output.Number(); std::exchange(m_outputShown, n) != n || !same || !m_outputBox)
-        {
-            OutputNumberCombo().SelectedIndex(int32_t(std::distance(list.begin(), list.find(n))));
-            OutputNumberCombo().Text(to_hstring(n));
-            if (m_outputBox && m_outputBox.Text() != to_hstring(n)) m_outputBox.Text(to_hstring(n));
-        }
-        ToolTipService::SetToolTip(OutputNumberCombo(), area ? box_value(Str(L"OutputAreaTip")) : nullptr);
-        Automation::AutomationProperties::SetHelpText(OutputNumberCombo(), area ? Str(L"OutputAreaTip") : hstring());
+        if (int32_t const n = o.output.Number(); OutputNumberBox().Value() != n) OutputNumberBox().Value(n);
+        ToolTipService::SetToolTip(OutputNumberBox(), area ? box_value(Str(L"OutputAreaTip")) : nullptr);
+        Automation::AutomationProperties::SetHelpText(OutputNumberBox(), area ? Str(L"OutputAreaTip") : hstring());
         m_loading = was;
     }
 
@@ -133,14 +186,13 @@ namespace winrt::SRUpscale::implementation
         if (o.scaleAuto) UpdateSmallFacesUi(); // each photo has its own scale
         hstring text, more;
         // (with True size not before the photo is measured)
-        if (sized && !(o.resize.mode == ResizeMode::TrueSize && !MeasureOf(item->id) && o.resize.keep <= 0))
+        if ((sized || (photo && o.output.mode == OutputMode::Original)) && !(o.trueSize && !MeasureOf(item->id) && o.resize.keep <= 0))
         {
-            PixelSize const saved = SavedSize(plan, source, o), to = OutputTarget(source, o.resize, o.output);
-            bool const reached = plan.sized.Active() ? saved.w >= to.w && saved.h >= to.h : Reaches(plan.input, o.twice ? 16 : o.scale, o.output);
-            if (!reached)
+            PixelSize const saved = SavedSize(plan, source, o);
+            if (sized ? !Reaches(plan.input, o.twice ? 16 : o.scale, o.output) : saved != source)
             {
                 text = StrF(L"OutputOnly", {std::to_wstring(saved.w) + L" x " + std::to_wstring(saved.h)});
-                if (o.scale < 4 && !o.twice && !o.scaleAuto) more = Str(L"OutputOnlyTip");
+                if (sized && o.scale < 4 && !o.twice && !o.scaleAuto) more = Str(L"OutputOnlyTip");
             }
         }
         OutputText().Text(text);
@@ -165,58 +217,15 @@ namespace winrt::SRUpscale::implementation
         OnJobOptionsChanged();
     }
 
-    void MainWindow::SetOutputNumber(double n)
+    void MainWindow::OnOutputNumberChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
     {
+        if (m_loading) return;
         auto& out = Ctx().settings.options.output;
         int32_t& field = out.mode == OutputMode::Area ? out.area : out.pixels;
-        int32_t const to = std::isfinite(n) && n > 0 ? static_cast<int32_t>(std::clamp(std::round(n), 16.0, 65536.0)) : field;
-        bool const same = std::exchange(field, to) == to;
-        m_outputShown = 0; // the box too: what was typed may be out of range, or no number
+        int32_t const to = TakeSize(box, e, field, SizeKindOf(out.mode), true);
+        if (std::exchange(field, to) == to) return;
         UpdateResizeUi();
-        if (same) return;
         UpdateSmallFacesUi();
         OnJobOptionsChanged();
-    }
-
-    void MainWindow::OnOutputNumberPicked(IInspectable const&, SelectionChangedEventArgs const&)
-    {
-        if (m_loading) return;
-        // Later: the list is in the middle of its own change.
-        if (auto const picked = OutputNumberCombo().SelectedItem())
-            DispatcherQueue().TryEnqueue([weak = get_weak(), text = unbox_value_or<hstring>(picked, L"")] {
-                if (auto self = weak.get(); self && !self->m_closing) self->SetOutputNumber(std::wcstod(text.c_str(), nullptr));
-            });
-    }
-
-    void MainWindow::OnOutputNumberTyped(ComboBox const&, ComboBoxTextSubmittedEventArgs const& e)
-    {
-        e.Handled(true); // it does not become a row
-        if (m_loading) return;
-        DispatcherQueue().TryEnqueue([weak = get_weak(), text = e.Text()] {
-            if (auto self = weak.get(); self && !self->m_closing) self->SetOutputNumber(std::wcstod(text.c_str(), nullptr));
-        });
-    }
-
-    // The combo box does not always tell what was typed (no TextSubmitted, and its Text stays): its text box is read itself, on Enter and when it is left.
-    void MainWindow::OnOutputNumberFocus(IInspectable const&, RoutedEventArgs const& e)
-    {
-        auto const box = e.OriginalSource().try_as<TextBox>();
-        if (!box || box == m_outputBox) return;
-        m_outputBox = box;
-        box.LostFocus([weak = get_weak()](auto&&, auto&&) {
-            if (auto self = weak.get(); self && !self->m_closing && !self->OutputNumberCombo().IsDropDownOpen()) self->TakeTypedOutput();
-        });
-        box.PreviewKeyDown([weak = get_weak()](auto&&, Input::KeyRoutedEventArgs const& key) {
-            if (auto self = weak.get(); self && !self->m_closing && key.Key() == winrt::Windows::System::VirtualKey::Enter) self->TakeTypedOutput();
-        });
-    }
-
-    // What is still being typed counts, as in the other boxes.
-    void MainWindow::TakeTypedOutput()
-    {
-        auto const& out = Ctx().settings.options.output;
-        if (m_loading || !m_outputBox || !out.Numbered() || !OutputNumberCombo().IsEnabled()) return;
-        hstring const text = m_outputBox.Text();
-        if (!text.empty() && text != to_hstring(out.Number())) SetOutputNumber(std::wcstod(text.c_str(), nullptr));
     }
 }

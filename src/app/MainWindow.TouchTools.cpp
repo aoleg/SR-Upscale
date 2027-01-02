@@ -105,12 +105,7 @@ namespace winrt::SRUpscale::implementation
         if (made) return AskedScale(w->second);
         UpscaleOptions const o = InEffect(m_current);
         if (o.resize.mode == ResizeMode::Auto) return 0;
-        if (o.resize.mode == ResizeMode::TrueSize) // at 4x if it shrinks the photo, which the measure tells
-        {
-            auto const known = m_sizeById.find(m_current);
-            if (known == m_sizeById.end() || known->second.w == 0 || (!MeasureOf(m_current) && KeepOf(m_current) <= 0)) return 0;
-            return PlanFor(m_current, known->second, o).sized.Active() ? 4 : o.scale;
-        }
+        if (o.scaleAuto && o.trueSize && o.resize.keep <= 0 && !MeasureOf(m_current)) return 0; // it goes by what goes in
         return Twice(m_current) ? 4 : o.scale;
     }
 

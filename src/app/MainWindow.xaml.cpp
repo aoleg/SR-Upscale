@@ -274,12 +274,6 @@ namespace winrt::SRUpscale::implementation
         ColorInputCombo().SelectedIndex(static_cast<int32_t>(o.colorInput));
         SkinTonesCombo().SelectedIndex(static_cast<int32_t>(o.skinTones));
         UpdateSmallFacesUi();
-        ResizeModeCombo().SelectedIndex(static_cast<int32_t>(o.resize.mode));
-        ResizeWidthBox().Value(o.resize.width);
-        ResizeHeightBox().Value(o.resize.height);
-        ResizeFitCombo().SelectedIndex(static_cast<int32_t>(o.resize.fit));
-        ResizeConditionCombo().SelectedIndex(static_cast<int32_t>(o.resize.condition));
-        ResizeExpander().IsExpanded(s.resizeExpanded);
         VideosGroup().IsExpanded(s.videosOpen);
         StillsGroup().IsExpanded(s.stillsOpen);
         VideoQualityCombo().SelectedIndex(static_cast<int32_t>(s.video.quality));
@@ -643,7 +637,7 @@ namespace winrt::SRUpscale::implementation
     }
 
     // The scale buttons: the selected one, and those the model can do. Auto (training buckets) sets the scale of each
-    // picture itself: the buttons are greyed out with a note. 16x stands apart: 4x twice, for the pictures open now only.
+    // picture itself: the buttons are greyed out, and the tooltip says why. 16x stands apart: 4x twice, for the pictures open now only.
     void MainWindow::UpdateScaleButtons()
     {
         auto const& o = Ctx().settings.options;
@@ -660,7 +654,7 @@ namespace winrt::SRUpscale::implementation
         Scale16Button().IsChecked(!automatic && o.twice);
         ScaleAutoButton().IsChecked(picked);
         Scale16Button().IsEnabled(Scale4Button().IsEnabled());
-        ScaleAutoNote().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
+        ToolTipService::SetToolTip(ScaleRow(), box_value(Str(automatic ? L"ScaleByBuckets" : L"ScaleTip")));
         UpdatePaneSummaries();
     }
 
@@ -939,10 +933,12 @@ namespace winrt::SRUpscale::implementation
             else OnColorStepsChanged();
             return;
         }
-        else if (combo == ResizeModeCombo())
+        else if (combo == InputSizeCombo())
         {
             bool const was = o.resize.mode == ResizeMode::Auto;
-            o.resize.mode = static_cast<ResizeMode>(i);
+            o.resize.mode = kInputModes[i];
+            if (o.resize.mode == ResizeMode::Area && o.resize.area == 0) o.resize.area = FirstArea();
+            UpdateSmallFacesUi();
             // Entering or leaving Auto: its Creativity and Sharpen off, or the ordinary values back.
             if (was != (o.resize.mode == ResizeMode::Auto))
             {
@@ -957,8 +953,6 @@ namespace winrt::SRUpscale::implementation
             UpdateScaleButtons(); // Auto is there for a size with a number
             UpdateSmallFacesUi();
         }
-        else if (combo == ResizeFitCombo()) o.resize.fit = static_cast<FitMode>(i);
-        else if (combo == ResizeConditionCombo()) o.resize.condition = static_cast<ResizeCondition>(i);
         UpdateResizeUi();
         if (combo == SharpenMethodCombo() || combo == ColorFixCombo() || combo == SkinTonesCombo()) OnPostOptionsChanged(true);
         else OnJobOptionsChanged();
@@ -995,68 +989,11 @@ namespace winrt::SRUpscale::implementation
         });
     }
 
-    void MainWindow::OnResizeNumberChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)
-    {
-        if (m_loading) return;
-        auto& r = Ctx().settings.options.resize;
-        double v = e.NewValue();
-        int32_t& field = box == ResizeWidthBox() ? r.width : r.height;
-        if (!std::isfinite(v))
-        {
-            box.Value(field);
-            return;
-        }
-        field = std::clamp(static_cast<int32_t>(std::lround(v)), 16, 65536);
-        UpdateResizeUi();
-        OnJobOptionsChanged();
-    }
-
     void MainWindow::UpdateResizeUi()
     {
-        auto const& r = Ctx().settings.options.resize;
-        auto const& b = Ctx().settings.options.buckets;
-        bool const automatic = r.mode == ResizeMode::Auto;
-        bool none = r.mode == ResizeMode::None || automatic; // Auto: the width, height, fit and condition do not apply
-        bool side = r.mode == ResizeMode::LongestSide || r.mode == ResizeMode::ShortestSide;
-        // Fields that do not apply are hidden (UI design 3.3).
-        ResizeWidthBox().Visibility(r.mode == ResizeMode::Width || r.mode == ResizeMode::WidthAndHeight || side ? Visibility::Visible : Visibility::Collapsed);
-        ResizeWidthBox().Header(box_value(side ? Str(L"ResizeSideHeader") : Str(L"ResizeWidthHeader")));
-        ResizeHeightBox().Visibility(r.mode == ResizeMode::Height || r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
-        ResizeFitCombo().Visibility(r.mode == ResizeMode::WidthAndHeight ? Visibility::Visible : Visibility::Collapsed);
-        ResizeConditionCombo().Visibility(none ? Visibility::Collapsed : Visibility::Visible);
-
-        std::wstring state;
-        switch (r.mode)
-        {
-        case ResizeMode::None: state = Str(L"ResizeStateNone"); break;
-        case ResizeMode::Width: state = StrF(L"ResizeStateWidth", {std::to_wstring(r.width)}); break;
-        case ResizeMode::Height: state = StrF(L"ResizeStateHeight", {std::to_wstring(r.height)}); break;
-        case ResizeMode::WidthAndHeight: state = StrF(L"ResizeStateBoth", {std::to_wstring(r.width), std::to_wstring(r.height)}); break;
-        case ResizeMode::LongestSide: state = StrF(L"ResizeStateLongest", {std::to_wstring(r.width)}); break;
-        case ResizeMode::ShortestSide: state = StrF(L"ResizeStateShortest", {std::to_wstring(r.width)}); break;
-        case ResizeMode::Auto: state = StrF(L"ResizeStateAuto", {std::to_wstring(b.resolution)}); break;
-        }
-        // True size sets the size that goes in: what is set here waits until it is off.
-        bool const sized = Ctx().settings.options.trueSize && !automatic;
-        if (sized) state = Str(L"ResizeStateTrueSize");
-        ResizeExpander().IsEnabled(!sized);
-        ResizeStateText().Text(state);
-        ResizeAutoSummary().Visibility(automatic ? Visibility::Visible : Visibility::Collapsed);
-        if (automatic)
-            ResizeAutoSummary().Text(StrF(L"ResizeAutoSummary", {std::wstring(Str(b.trainer == Trainer::Musubi ? L"TrainerMusubi/Content" : L"TrainerAiToolkit/Content")),
-                                                                  std::to_wstring(b.resolution)}));
+        UpdateInputUi();
         UpdateOutputUi();
         UpdateSizesText();
-    }
-
-    void MainWindow::OnResizeExpanding(Expander const&, ExpanderExpandingEventArgs const&)
-    {
-        if (!m_loading) Ctx().settings.resizeExpanded = true;
-    }
-
-    void MainWindow::OnResizeCollapsed(Expander const&, ExpanderCollapsedEventArgs const&)
-    {
-        if (!m_loading) Ctx().settings.resizeExpanded = false;
     }
 
     void MainWindow::OnParallelChanged(NumberBox const& box, NumberBoxValueChangedEventArgs const& e)

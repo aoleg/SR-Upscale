@@ -235,7 +235,7 @@
                                 </Grid>
                             </Expander.Header>
                             <StackPanel Spacing="6" Padding="0,4,0,10">
-                                <Grid x:Uid="ScaleRow" ColumnSpacing="8">
+                                <Grid x:Name="ScaleRow" ColumnSpacing="8" Background="Transparent">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
@@ -248,8 +248,41 @@
                                         <ToggleButton x:Name="Scale16Button" x:Uid="Scale16Button" Content="16x" Tag="16" Click="OnScaleClick" MinWidth="44" Padding="8,5,8,6" Margin="8,0,0,0" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock x:Name="ScaleAutoNote" x:Uid="ScaleAutoNote" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
+
+                                <Grid x:Name="InputSizeRow" ColumnSpacing="8" Background="Transparent">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Uid="InputSizeLabel" VerticalAlignment="Center" />
+                                    <!-- In the order of kInputModes (InputSize.h) -->
+                                    <ComboBox x:Name="InputSizeCombo" x:Uid="InputSizeCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                                        <ComboBoxItem x:Uid="ResizeNone" />
+                                        <ComboBoxItem x:Uid="ResizeArea" />
+                                        <ComboBoxItem x:Uid="ResizeLongestSide" />
+                                        <ComboBoxItem x:Uid="ResizeShortestSide" />
+                                        <ComboBoxItem x:Uid="ResizeWidth" />
+                                        <ComboBoxItem x:Uid="ResizeHeight" />
+                                        <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
+                                        <ComboBoxItem x:Uid="ResizeAuto" />
+                                    </ComboBox>
+                                    <!-- SmallChange of the size boxes: kSizeArrow (InputSize.h) -->
+                                    <NumberBox x:Name="InputSizeBox" x:Uid="InputSizeBox" Grid.Column="2" Minimum="16" Maximum="65536" SmallChange="0.25" LargeChange="0.25"
+                                               SpinButtonPlacementMode="Compact" Visibility="Collapsed" ValueChanged="OnInputSizeChanged" />
+                                </Grid>
+                                <Grid x:Name="InputBothRow" ColumnSpacing="8" Margin="116,0,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <NumberBox x:Name="InputWidthBox" x:Uid="InputWidthBox" Minimum="16" Maximum="65536" SmallChange="0.25" LargeChange="0.25"
+                                               SpinButtonPlacementMode="Compact" ValueChanged="OnInputSizeChanged" />
+                                    <NumberBox x:Name="InputHeightBox" x:Uid="InputHeightBox" Grid.Column="1" Minimum="16" Maximum="65536" SmallChange="0.25" LargeChange="0.25"
+                                               SpinButtonPlacementMode="Compact" ValueChanged="OnInputSizeChanged" />
+                                </Grid>
+                                <TextBlock x:Name="InputSizeText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                                           AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="116,-4,0,0" />
 
                                 <Grid x:Name="TrueSizeRow" ColumnSpacing="8" Background="Transparent">
                                     <Grid.ColumnDefinitions>
@@ -283,8 +316,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="OutputNumberCombo" x:Uid="OutputNumberCombo" IsEditable="True" HorizontalAlignment="Stretch"
-                                              SelectionChanged="OnOutputNumberPicked" TextSubmitted="OnOutputNumberTyped" GotFocus="OnOutputNumberFocus" />
+                                    <NumberBox x:Name="OutputNumberBox" x:Uid="OutputNumberBox" Minimum="16" Maximum="65536" SmallChange="0.25" LargeChange="0.25"
+                                               SpinButtonPlacementMode="Compact" ValueChanged="OnOutputNumberChanged" />
                                     <ToggleButton x:Name="ScaleAutoButton" x:Uid="ScaleAutoButton" Grid.Column="1" Click="OnScaleAutoClick" MinWidth="42" Padding="8,5,8,6" />
                                 </Grid>
                                 <TextBlock x:Name="OutputText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
@@ -523,50 +556,6 @@
                                         <NumberBox x:Name="TrueSizeKeepBox" x:Uid="TrueSizeKeepBox" Grid.Column="1" Minimum="5" Maximum="100" SmallChange="1" LargeChange="5"
                                                    SpinButtonPlacementMode="Compact" ValueChanged="OnTrueSizeKeepChanged" />
                                     </Grid>
-
-                                    <Expander x:Name="ResizeExpander" x:Uid="ResizeExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                              Margin="0,6,0,0" Expanding="OnResizeExpanding" Collapsed="OnResizeCollapsed">
-                                        <Expander.Header>
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock x:Uid="ResizeHeader" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="ResizeStateText" Grid.Column="1" VerticalAlignment="Center"
-                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </Grid>
-                                        </Expander.Header>
-                                        <StackPanel Spacing="8">
-                                            <ComboBox x:Name="ResizeModeCombo" x:Uid="ResizeModeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                                <ComboBoxItem x:Uid="ResizeNone" />
-                                                <ComboBoxItem x:Uid="ResizeWidth" />
-                                                <ComboBoxItem x:Uid="ResizeHeight" />
-                                                <ComboBoxItem x:Uid="ResizeWidthAndHeight" />
-                                                <ComboBoxItem x:Uid="ResizeLongestSide" />
-                                                <ComboBoxItem x:Uid="ResizeShortestSide" />
-                                                <ComboBoxItem x:Uid="ResizeAuto" />
-                                            </ComboBox>
-                                            <TextBlock x:Name="ResizeAutoSummary" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <NumberBox x:Name="ResizeWidthBox" x:Uid="ResizeWidthBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
-                                                       SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
-                                            <NumberBox x:Name="ResizeHeightBox" x:Uid="ResizeHeightBox" Minimum="16" Maximum="65536" SmallChange="1" LargeChange="64"
-                                                       SpinButtonPlacementMode="Compact" ValueChanged="OnResizeNumberChanged" />
-                                            <ComboBox x:Name="ResizeFitCombo" x:Uid="ResizeFitCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                                <ComboBoxItem x:Uid="FitProportional" />
-                                                <ComboBoxItem x:Uid="FitStretch" />
-                                                <ComboBoxItem x:Uid="FitCrop" />
-                                            </ComboBox>
-                                            <ComboBox x:Name="ResizeConditionCombo" x:Uid="ResizeConditionCombo" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
-                                                <ComboBoxItem x:Uid="ConditionAlways" />
-                                                <ComboBoxItem x:Uid="ConditionOnlyIfLarger" />
-                                                <ComboBoxItem x:Uid="ConditionOnlyIfSmaller" />
-                                            </ComboBox>
-                                            <TextBlock x:Name="ResizeResultText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        </StackPanel>
-                                    </Expander>
 
                                     <Grid x:Uid="ParallelRow" ColumnSpacing="8" Margin="0,6,0,0">
                                         <Grid.ColumnDefinitions>

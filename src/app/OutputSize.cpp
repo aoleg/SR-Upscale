@@ -1,7 +1,5 @@
 #include "OutputSize.h"
 
-#include "TrueSize.h"
-
 #include <algorithm>
 #include <cmath>
 
@@ -28,14 +26,10 @@ namespace srup_app
         constexpr char const* kModes[] = {"upscaled", "original", "longest_side", "shortest_side", "width", "height", "area"};
     }
 
-    PixelSize OutputTarget(PixelSize source, ResizeSettings const& r, OutputSettings const& out)
+    PixelSize OutputTarget(PixelSize source, OutputSettings const& out)
     {
-        if (!out.Numbered() || r.mode == ResizeMode::Auto || source.w == 0 || source.h == 0) return {};
-        SourceRect const region = SourceRegion(source, r);
-        // Stretched, the photo has another shape
-        if (r.mode == ResizeMode::WidthAndHeight && r.fit == FitMode::Stretch)
-            if (PixelSize const in = PreResize(source, r); in != source) return Shaped(in.w, in.h, out);
-        return Shaped(region.w, region.h, out);
+        if (out.mode == OutputMode::Original) return source;
+        return source.w && source.h ? Shaped(source.w, source.h, out) : PixelSize{};
     }
 
     bool Reaches(PixelSize input, int32_t scale, OutputSettings const& out)
@@ -57,9 +51,9 @@ namespace srup_app
         }
     }
 
-    PixelSize OutputOf(PixelSize source, ResizeSettings const& r, OutputSettings const& out, PixelSize input, int32_t scale)
+    PixelSize OutputOf(PixelSize source, OutputSettings const& out, PixelSize input, int32_t scale)
     {
-        PixelSize const made = Upscaled(input, scale), target = OutputTarget(source, r, out);
+        PixelSize const made = Upscaled(input, scale), target = OutputTarget(source, out);
         return target.w == 0 || !Reaches(input, scale, out) ? made : Least(target, made); // (the other side can come out a pixel short: never enlarged)
     }
 
@@ -73,18 +67,6 @@ namespace srup_app
             last = scale;
         }
         return last;
-    }
-
-    PixelSize TrueSizeAim(PixelSize photo, int32_t scale, OutputSettings const& out)
-    {
-        return out.Numbered() && photo.w && photo.h ? OutputOf(photo, {}, out, photo, scale) : PixelSize{};
-    }
-
-    PixelSize TrueSizeResult(TrueSizePlan const& plan, int32_t scale, OutputSettings const& out)
-    {
-        PixelSize const aim = TrueSizeAim(plan.photo, scale, out), full = Least(Upscaled(plan.photo, scale), plan.made);
-        if (aim.w) return Least(aim, plan.made);
-        return out.mode == OutputMode::Original ? Least(plan.photo, full) : full;
     }
 
     char const* OutputModeKey(OutputMode mode) { return kModes[std::clamp(static_cast<int>(mode), 0, 6)]; }

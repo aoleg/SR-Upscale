@@ -1,6 +1,7 @@
 #include "Ultra.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace srup_app
 {
@@ -18,23 +19,27 @@ namespace srup_app
         return o;
     }
 
-    UltraPlan PlanUltra(PixelSize photo, int32_t scale, TrueSizePlan const& sized)
+    UltraPlan PlanUltra(PixelSize input, int32_t scale)
     {
-        uint32_t smaller = 4 / uint32_t(std::clamp(scale, 1, 4));
-        PixelSize const made = sized.Active() ? sized.made : Upscaled(photo, 4); // (its sides are multiples of 4 either way)
-        if (sized.Active()) // what it makes can be a little less than 4x: then no more than leaves enough, and the rest when it is saved
-        {
-            PixelSize const asked = Upscaled(sized.photo, scale);
-            while (smaller > 1 && (made.w / smaller < asked.w || made.h / smaller < asked.h)) smaller /= 2;
-        }
+        uint32_t const smaller = 4 / uint32_t(std::clamp(scale, 1, 4));
+        PixelSize const made = Upscaled(input, 4);
         return {{made.w / smaller, made.h / smaller}, 2 * int32_t(smaller)};
     }
 
-    std::string UltraJson(UltraPlan const& plan, int32_t scale, TrueSizePlan const& sized, TrueSizeFirst const& first)
+    static std::string FirstPassJson(FirstPass const& first)
     {
-        std::string j = "\"ultra\": {\"recipe\": " + std::to_string(kUltraRecipe) + ", \"scale\": " + std::to_string(scale) + ", \"shrink\": " + std::to_string(plan.shrink);
-        if (!sized.Active()) j += ", \"first\": " + FirstPassJson(first);
-        return j + "}";
+        // The tiles as the engine's own record names them.
+        char const* const tiling = first.tiling == SRUP_TILING_WHOLE ? "whole" : first.tiling == SRUP_TILING_GRID1024 ? "grid1024" : first.tiling == SRUP_TILING_FITTED ? "fitted-896-1152" : "fitted-area-2";
+        char buf[64];
+        if (first.timestep > 0) std::snprintf(buf, sizeof buf, ", \"t\": %.6g", first.timestep);
+        else std::snprintf(buf, sizeof buf, ", \"creativity\": %d", first.creativity);
+        return std::string("{\"scale\": 4") + buf + ", \"tiling\": \"" + tiling + "\"" + (first.adapter.empty() ? "" : ", \"adapter\": \"" + first.adapter + "\"") + "}";
+    }
+
+    std::string UltraJson(UltraPlan const& plan, int32_t scale, FirstPass const& first)
+    {
+        return "\"ultra\": {\"recipe\": " + std::to_string(kUltraRecipe) + ", \"scale\": " + std::to_string(scale) + ", \"shrink\": " + std::to_string(plan.shrink) +
+               ", \"first\": " + FirstPassJson(first) + "}";
     }
 
     void LayGrain(FloatImage& image, std::vector<float> const& grain)

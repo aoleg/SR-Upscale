@@ -783,7 +783,7 @@ namespace winrt::SRUpscale::implementation
         }(std::move(path), id, weak, dispatcher);
     }
 
-    // The viewer's size line and the pre-resize result line in the options pane, for the current file.
+    // The viewer's size line and what the options pane says of the sizes, for the current file.
     void MainWindow::UpdateSizesText()
     {
         ChainResult(m_current);
@@ -794,7 +794,6 @@ namespace winrt::SRUpscale::implementation
         if (!item)
         {
             ViewerSizeText().Text(L"");
-            ResizeResultText().Text(o.resize.mode == ResizeMode::None || o.resize.mode == ResizeMode::TrueSize ? L"" : Str(L"ResizeResultNoImage"));
             ShowTrueSize(nullptr, {}, {});
             return;
         }
@@ -812,27 +811,23 @@ namespace winrt::SRUpscale::implementation
             // A video that cannot be read says why on its row.
             ViewerSizeText().Text(item->kind == ItemKind::Video ? hstring(name) : StrF(L"ViewerUnreadable", {name}));
             ShowTrueSize(item, {}, {});
-            ResizeResultText().Text(L"");
             return;
         }
         if (item->viewOnly)
         {
             ViewerSizeText().Text(StrF(L"ViewerSizeResult", {name, std::to_wstring(src.w), std::to_wstring(src.h)}));
             ShowTrueSize(item, {}, {});
-            ResizeResultText().Text(L"");
             UpdateRunEstimate();
             return;
         }
         // Auto: once the picture is prepared, its measured plan (the recipe depends on its pixels).
         InputPlan plan = PlanFor(m_current, src, StillOptions(m_current));
         if (auto w = m_work.find(m_current); w != m_work.end() && w->second.automatic && w->second.key == JobKey()) plan = w->second.plan;
-        PixelSize const in = plan.input;
         PixelSize out = plan.result;
         // A video with processed frames: the output's size, at which its stills are shown too (MainWindow.Player.cpp).
         bool const videoOutput = item->kind == ItemKind::Video && (item->video.outWidth > 0 || (m_player && m_playerItem == m_current && m_player->AfterInfo()));
         if (item->kind == ItemKind::Video && item->video.outWidth > 0) out = {uint32_t(item->video.outWidth), uint32_t(item->video.outHeight)};
         else if (videoOutput) out = {uint32_t(m_player->AfterInfo()->width), uint32_t(m_player->AfterInfo()->height)};
-        auto dim = [](PixelSize p) { return std::to_wstring(p.w) + L" x " + std::to_wstring(p.h); };
         // Auto: a picture too small for the minimum tier has no result size.
         hstring sizes = plan.skipped ? StrF(L"ViewerSizeSkipped", {name, std::to_wstring(src.w), std::to_wstring(src.h)})
                                      : StrF(L"ViewerSizes", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::to_wstring(out.w), std::to_wstring(out.h)});
@@ -840,7 +835,7 @@ namespace winrt::SRUpscale::implementation
         {
             sizes = StrF(L"ViewerSizesBack", {std::wstring(sizes), std::to_wstring(back.w), std::to_wstring(back.h)});
         }
-        if (ShownOfResult() < 1 && !videoOutput) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(ShownOfResult() * 100))});
+        if (m_shownReduction < 1 && !videoOutput) sizes = StrF(L"ViewerReduced", {sizes, std::to_wstring(std::lround(m_shownReduction * 100))});
         // A video whose size cannot be made: no output size to name.
         if (item->kind == ItemKind::Video && !videoOutput && item->video.probed)
             sizes = StrF(L"ViewerSizesVideoUnavailable", {name, std::to_wstring(src.w), std::to_wstring(src.h), std::wstring(VideoModeLabel(item->video.mode))});
@@ -848,16 +843,6 @@ namespace winrt::SRUpscale::implementation
             if (std::wstring const model = VideoModelName(item->video); !model.empty()) sizes = StrF(L"ViewerSizesModel", {std::wstring(sizes), model});
         ViewerSizeText().Text(sizes);
         ShowTrueSize(item, src, plan);
-        if (o.resize.mode == ResizeMode::None || o.resize.mode == ResizeMode::TrueSize) ResizeResultText().Text(L"");
-        else if (plan.automatic)
-        {
-            // "Crop 1650 x 1100, into the model 896 x 597, result 1152 x 768" (or why it is skipped).
-            CropBox const& c = plan.placement.crop;
-            ResizeResultText().Text(plan.skipped ? StrF(L"SkippedTooSmall", {std::to_wstring(plan.placement.tier)})
-                                                 : StrF(L"ResizeResultAuto", {std::to_wstring(c.width) + L" x " + std::to_wstring(c.height), dim(in), dim(out)}));
-        }
-        else if (in == src) ResizeResultText().Text(StrF(L"ResizeResultUnchanged", {dim(src), dim(out)}));
-        else ResizeResultText().Text(StrF(L"ResizeResult", {dim(src), dim(in), dim(out)}));
         UpdateRunEstimate();
     }
 }

@@ -6,6 +6,7 @@
 #include "Colorize.h"
 #include "Compose.h"
 #include "Buckets.h"
+#include "InputSize.h"
 #include "TrueSize.h"
 #include "TwoPasses.h"
 #include "Divider.h"
@@ -152,15 +153,11 @@ namespace winrt::SRUpscale::implementation
         void OnColorModelListClosed(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
         void OnColorDownloadRow(int32_t row);
         void OnTrueSizeKeepChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
-        void OnResizeNumberChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
-        void OnResizeExpanding(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderExpandingEventArgs const&);
-        void OnResizeCollapsed(Microsoft::UI::Xaml::Controls::Expander const&, Microsoft::UI::Xaml::Controls::ExpanderCollapsedEventArgs const&);
+        void OnInputSizeChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnParallelChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnTrueSizeToggled(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnScaleAutoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-        void OnOutputNumberPicked(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-        void OnOutputNumberTyped(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
-        void OnOutputNumberFocus(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnOutputNumberChanged(Microsoft::UI::Xaml::Controls::NumberBox const&, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const&);
         void OnUpscaleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
         // Viewer, messages, queue
@@ -348,19 +345,15 @@ namespace winrt::SRUpscale::implementation
         };
         struct Version
         {
-            srup_app::EngineImage input;               // after the pre-resize; the photo's own tones, whatever Recover tones does
+            srup_app::EngineImage input;               // after Input size and True size; the photo's own tones, whatever Recover tones does
             std::shared_ptr<srup_app::EngineJob> job;  // the tiles
             // 16x (TwoPasses.h): the first pass, the same job as 4x has; `job` is the second then, only planned until the first
             // has every tile (FirstWaits). Null otherwise.
             std::shared_ptr<srup_app::EngineJob> first;
             std::shared_ptr<srup_app::ImagePyramid const> firstView; // its result, shown where the second pass has no tile yet
-            srup_app::SecondPass pass;                               // what the second is: that of 16x, or of True size
-            srup_app::TrueSizePlan sized;                            // True size: what the photo was reduced to, if it was
             bool secondFailed = false;                               // the second job could not be made: not again by itself
             std::shared_ptr<srup_app::EngineJob> before;             // after a stroke, until the second job is made: the one before, for its tiles
-            // Ultra upscale (Ultra.h; MainWindow.Ultra.cpp): `job` is its last pass, made of `first`; or of `middle`, True size's own second pass (`pass`), which
-            // is planned, and has its `middleBefore`, as `job` is and has.
-            std::shared_ptr<srup_app::EngineJob> middle, middleBefore;
+            // (Ultra upscale, Ultra.h and MainWindow.Ultra.cpp: the same, `job` is its last pass.)
             // Recover tones comes before the upscale. The job is made for the adapter `toneId` ("": none); until that has made
             // its pass, `toned` is empty, and the job says only which tiles there will be: none is computed (JobWaits). Then
             // HealJob makes the job anew, of the photo as `input` shows it (PhotoEdits.h) with `toned` laid on as far as `options` say.
@@ -516,11 +509,6 @@ namespace winrt::SRUpscale::implementation
             std::shared_ptr<std::vector<uint8_t> const> alpha;
         };
         // True size (MainWindow.TrueSize.cpp; TrueSize.h).
-        struct TrueSized
-        {
-            srup_app::TrueSizeMeasure measure;
-            srup_app::TrueSizePlan plan;
-        };
         static bool MeasureInto(srup_app::EngineImage const& photo, srup_app::TrueSizeMeasure& measure, srup_app::EngineError& error); // on a worker thread
         // The options with this photo's own Keep, or without True size where it is not used: 16x, a video, Flash, a signal that draws photos anew.
         srup_app::UpscaleOptions WithTrueSize(uint64_t id, srup_app::UpscaleOptions o, bool simple) const;
@@ -528,35 +516,36 @@ namespace winrt::SRUpscale::implementation
         std::optional<srup_app::TrueSizeMeasure> MeasureOf(uint64_t id) const;
         srup_app::InputPlan PlanFor(uint64_t id, srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // PlanInput with what is known of the photo
         int32_t SecondScale(uint64_t id) const; // of the file's second pass, 0 for none
-        std::string TrueSizeRecord(uint64_t id, Version const& v, srup_app::OutputSettings const& out) const;
-        static std::wstring ChainText(srup_app::TrueSizePlan const& p); // of ChainPart
         double KeepOf(uint64_t id) const;
         void SetKeep(uint64_t id, double percent);
         void ShowTrueSize(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // the switch, what it says, and the box
         bool WantsMeasure(uint64_t id) const; // on, or it may help
-        std::wstring ChainPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKeyBase: the passes of True size
+        std::wstring InputPart(uint64_t id, srup_app::UpscaleOptions const& o) const; // of JobKeyBase: what Input size and True size leave
         void ChainResult(uint64_t id);
-        std::wstring Chained(std::wstring key, uint64_t id, srup_app::UpscaleOptions const& o) const; // ... put in once they are known
+        std::wstring Chained(std::wstring key, uint64_t id, srup_app::UpscaleOptions const& o) const; // ... put in once it is known
         void MeasureLater(uint64_t id, bool soon = false); // where no job is to come that would
         void MeasureRun(bool anew);                        // the files of the run that wait
         void TakeMeasure(uint64_t id, std::wstring const& path, srup_app::TrueSizeMeasure const& measure);
         void RenewTrueSize(); // its texts, the Keep box and the viewer's shape, after a change of anything it depends on
         void TakeTypedKeep();
+        void MeasureFirst(uint64_t id, std::function<void(bool)> then); // and then PrepareJob
 
         // Output size and Auto of Scale (MainWindow.OutputSize.cpp; OutputSize.h).
         srup_app::UpscaleOptions Asked(bool simple) const; // the settings, with what Advanced hides or without, and 16x off with Auto
         srup_app::UpscaleOptions Resolved(uint64_t id, srup_app::UpscaleOptions o, bool simple) const; // Asked, as it is for this photo
-        int32_t ScaleFor(srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // what Auto picks
+        int32_t ScaleFor(uint64_t id, srup_app::PixelSize source, srup_app::UpscaleOptions const& o) const; // what Auto picks
         void ReadSizeFirst(uint64_t id, std::function<void(bool)> then); // and then PrepareJob
         static srup_app::PixelSize SavedSize(ItemWork const& w, srup_app::OutputSettings const& out); // what the model's output is reduced to at the end; 0: it is not
         static srup_app::PixelSize SavedSize(srup_app::InputPlan const& plan, srup_app::PixelSize source, srup_app::UpscaleOptions const& o); // the same before there is any
         void UpdateOutputUi();
         void ShowOutput(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // whether the size is reached, and what Auto picks
-        void SetOutputNumber(double n);
-        void TakeTypedOutput();
+        // What a change of a size box comes to: the number typed, or the next one where it was an arrow.
+        int32_t TakeSize(winrt::Microsoft::UI::Xaml::Controls::NumberBox const& box, winrt::Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const& e, int32_t was, srup_app::SizeKind kind, bool print);
+        void UpdateInputUi();
+        void ShowInput(srup_app::QueueItem const* item, srup_app::PixelSize source, srup_app::InputPlan const& plan); // what goes in, where it is less than the file
+        int32_t FirstArea() const;
         void ForgetSize(uint64_t id);
         void ForgetSizes();
-        double ShownOfResult() const { return m_shownReduction / m_resultReduction; } // the reduction as the user sees it
         std::wstring JobKey() const { return JobKey(m_current); }
         std::wstring JobKey(uint64_t id) const; // id: the file it is for (a video's still has its frame in it)
         std::wstring JobKey(uint64_t id, srup_app::UpscaleOptions const& o) const;
@@ -607,17 +596,17 @@ namespace winrt::SRUpscale::implementation
         bool Twice(uint64_t id) const { return StillOptions(id).twice; }
         static bool FirstWaits(Version const& v) { return v.first && v.job && v.job->IsPlanned(); }
         // The job whose tiles come next, or are the last: with FirstWaits the one before the next that is only planned.
-        static std::shared_ptr<srup_app::EngineJob> const& NextJob(Version const& v) { return !FirstWaits(v) ? v.job : v.middle && !v.middle->IsPlanned() ? v.middle : v.first; }
+        static std::shared_ptr<srup_app::EngineJob> const& NextJob(Version const& v) { return FirstWaits(v) ? v.first : v.job; }
         static bool Whole(srup_app::EngineJob const& job) { return !job.IsPlanned() && job.TilesDone() == job.Grid().tile_count; }
         // The job whose result a colour adapter colours, and the one made of the picture itself: of 16x the first pass.
         static std::shared_ptr<srup_app::EngineJob> const& FirstJob(Version const& v) { return v.first ? v.first : v.job; }
-        static int32_t TileCount(Version const& v) { return v.job->Grid().tile_count + (v.first ? v.first->Grid().tile_count : 0) + (v.middle ? v.middle->Grid().tile_count : 0); }
-        static int32_t TilesHeld(Version const& v) { return v.job->TilesDone() + (v.first ? v.first->TilesDone() : 0) + (v.middle ? v.middle->TilesDone() : 0); }
+        static int32_t TileCount(Version const& v) { return v.job->Grid().tile_count + (v.first ? v.first->Grid().tile_count : 0); }
+        static int32_t TilesHeld(Version const& v) { return v.job->TilesDone() + (v.first ? v.first->TilesDone() : 0); }
         // The passes after `first`, planned; false: `v` stays as it is. `like`: with the tiling of this one.
         static bool PlanPasses(Version& v, std::shared_ptr<srup_app::EngineJob> const& first, srup_app::EngineError& error, srup_app::EngineJob const* like = nullptr);
         // Ultra upscale (MainWindow.Ultra.cpp).
         static bool IsUltra(Version const& v) { return v.job && v.job->IsFiner(); }
-        static int32_t AskedScale(Version const& v) { return IsUltra(v) && !v.sized.Active() ? v.options.scale : FirstJob(v)->Grid().scale; } // what is redrawn goes by it
+        static int32_t AskedScale(Version const& v) { return IsUltra(v) ? v.options.scale : FirstJob(v)->Grid().scale; } // what is redrawn goes by it
         static std::wstring FirstBase(Version const& v); // its `base`, as an upscale without Ultra has it that has the same first pass
         bool UltraOn(uint64_t id, srup_app::UpscaleOptions const& o) const; // whether the upscale of this file is one now: under way, or finished and shown
         winrt::hstring UltraOff() const;   // why there can be none of the photo shown; empty: there can
@@ -659,7 +648,7 @@ namespace winrt::SRUpscale::implementation
         void OnJobPrepared(uint64_t id, std::wstring const& key, srup_app::EngineImage source, srup_app::EngineImage input,
                            std::shared_ptr<srup_app::EngineJob> job, int64_t seed, srup_app::UpscaleOptions const& options, srup_app::EngineError const& error,
                            std::shared_ptr<AutoPrepared const> automatic, std::shared_ptr<srup_app::ColorEstimates const> colors,
-                           std::shared_ptr<ColorizePrepared const> colorize, std::shared_ptr<TrueSized const> sized);
+                           std::shared_ptr<ColorizePrepared const> colorize, std::shared_ptr<srup_app::TrueSizeMeasure const> sized);
         // Restore colors: the colour models of res\color\ (loaded on the CPU once the engine is there), the group's
         // controls, the estimate of a prepared file made in the background when it is missing, and the operations
         // after the model for one file (its colour transform included).
@@ -1263,8 +1252,6 @@ namespace winrt::SRUpscale::implementation
         std::unordered_map<uint64_t, TouchResult> m_touchResults;
         std::unordered_map<uint64_t, TouchWritten> m_touchWriting; // by the number of the write
         std::unordered_map<uint64_t, srup_app::OutputSettings> m_outputWriting; // the same
-        winrt::Microsoft::UI::Xaml::Controls::TextBox m_outputBox{nullptr}; // the part of OutputNumberCombo that is typed into; none before it had the focus
-        int32_t m_outputShown = 0; // the number OutputNumberCombo was last given
         bool TouchToRun(srup_app::QueueItem const& item) const;
         bool TouchDiffers(srup_app::QueueItem const& item) const; // the same, whatever the Advanced button says
         // Of the picture shown: tiles of its touch-ups before this one, for undo and redo. Goes with the earlier versions.
@@ -1758,7 +1745,6 @@ namespace winrt::SRUpscale::implementation
         uint64_t m_imageId = 0;
         std::shared_ptr<std::atomic<uint64_t>> m_decodeGeneration = std::make_shared<std::atomic<uint64_t>>(0);
         double m_shownReduction = 1;              // below 1 when the output is over what a graphics card shows in one piece
-        double m_resultReduction = 1;             // True size: the part of it that the saved picture has, too
         winrt::com_ptr<BeforeAfterDivider> m_divider;
         bool m_holdBefore = false;                // B held: the "before" side everywhere
         bool m_afterOnly = false;                 // the "after" side everywhere, after a right-click (ToggleAfterOnly)

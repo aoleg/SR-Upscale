@@ -1,4 +1,6 @@
 #include "Restore.h"
+#include "Buckets.h"
+#include "InputSize.h"
 #include "SmallFaces.h"
 #include "OutputSize.h"
 #include "TrueSize.h"
@@ -296,26 +298,15 @@ namespace srup_app
         r.evenTones = root.Path({"upscale", "even_tones"}) != nullptr;
         if (JsonValue const* first = root.Path({"options", "first_pass", "tiling"}); first && first->type == JsonValue::Type::String)
             r.tilingName = StringOr(first);
-        // True size: the same, and the scale is the one that was asked for. (What was measured is measured again, and comes out the same.)
+        r.sourceSize = {uint32_t(IntIn(NumberOr(root.Path({"source", "width"}), 0), 0, 1 << 20)), uint32_t(IntIn(NumberOr(root.Path({"source", "height"}), 0), 0, 1 << 20))};
+        // True size until 0.5.3, which had an entry of its own: the same, and the scale is the one that was asked for.
         if (JsonValue const* sized = root.Path({"options", "true_size"}); sized && sized->type == JsonValue::Type::Object && sized->Find("scale"))
         {
             o.scale = int32_t(IntIn(NumberOr(sized->Find("scale"), o.scale), INT32_MIN, INT32_MAX));
             o.creativity = int32_t(IntIn(NumberOr(sized->Path({"first", "creativity"}), UpscaleOptions{}.creativity), INT32_MIN, INT32_MAX));
             if (std::string const tiling = StringOr(sized->Path({"first", "tiling"})); !tiling.empty()) r.tilingName = tiling;
-            o.resize.mode = ResizeMode::TrueSize;
+            o.trueSize = r.sizedEarlier = true;
             if (JsonValue const* by = sized->Find("by_hand"); by && by->type == JsonValue::Type::Bool && by->boolean) o.resize.keep = NumberOr(sized->Find(sized->Find("asked") ? "asked" : "keep"), 0) * 100;
-            r.trueSecond = int32_t(IntIn(NumberOr(sized->Path({"second", "scale"}), 0), 0, 4));
-            r.trueShare = NumberOr(sized->Find("keep"), 0);
-            r.trueFirstTimestep = NumberOr(sized->Path({"first", "t"}), 0);
-            r.trueBlur = NumberOr(sized->Path({"second", "blur"}), 0);
-            r.trueTimestep = NumberOr(sized->Path({"second", "t"}), 0);
-            auto const pair = [&](char const* name) {
-                JsonValue const* const in = sized->Find(name);
-                if (!in || in->type != JsonValue::Type::Array || in->items.size() != 2) return PixelSize{};
-                return PixelSize{uint32_t(IntIn(NumberOr(&in->items[0], 0), 0, 1 << 20)), uint32_t(IntIn(NumberOr(&in->items[1], 0), 0, 1 << 20))};
-            };
-            r.trueInput = pair("input");
-            r.truePhoto = pair("photo"), r.trueAim = pair("aim");
         }
         // Ultra upscale: "upscale" tells of its last pass. With True size the entry above has the first one's settings.
         if (JsonValue const* ultra = root.Path({"options", "ultra"}); ultra && ultra->type == JsonValue::Type::Object)
@@ -395,7 +386,7 @@ namespace srup_app
         }
         if (JsonValue const* rs = root.Path({"options", "resize"}); rs && StringOr(rs->Find("mode")) == "true_size")
         {
-            o.resize.mode = ResizeMode::TrueSize;
+            o.trueSize = true;
             if (o.resize.keep <= 0) o.resize.keep = NumberOr(rs->Find("keep"), 0); // only when set by hand
         }
         else if (rs)
@@ -407,13 +398,19 @@ namespace srup_app
                             : mode == "longest_side"     ? ResizeMode::LongestSide
                             : mode == "shortest_side"    ? ResizeMode::ShortestSide
                             : mode == "auto"             ? ResizeMode::Auto
+                            : mode == "area"             ? ResizeMode::Area
                                                          : ResizeMode::None;
             o.resize.width = int32_t(IntIn(NumberOr(rs->Find("width"), o.resize.width), INT32_MIN, INT32_MAX));
             o.resize.height = int32_t(IntIn(NumberOr(rs->Find("height"), o.resize.height), INT32_MIN, INT32_MAX));
-            std::string const fit = StringOr(rs->Find("fit"), "proportional");
-            o.resize.fit = fit == "stretch" ? FitMode::Stretch : fit == "crop" ? FitMode::Crop : FitMode::Proportional;
-            std::string const cond = StringOr(rs->Find("condition"), "only_if_larger");
-            o.resize.condition = cond == "always" ? ResizeCondition::Always : cond == "only_if_smaller" ? ResizeCondition::OnlyIfSmaller : ResizeCondition::OnlyIfLarger;
+            o.resize.area = int32_t(IntIn(NumberOr(rs->Find("area"), 0), INT32_MIN, INT32_MAX));
+            r.inputSize = {uint32_t(IntIn(NumberOr(rs->Find("result_width"), 0), 0, 1 << 20)), uint32_t(IntIn(NumberOr(rs->Find("result_height"), 0), 0, 1 << 20))};
+            if (JsonValue const* const sized = rs->Find("true_size"); sized && sized->type == JsonValue::Type::Bool && sized->boolean)
+            {
+                o.trueSize = true;
+                o.resize.keep = NumberOr(rs->Find("keep"), 0);
+                r.measure.share = std::clamp(NumberOr(rs->Find("measured"), 1), 0.0, 1.0);
+                r.measure.edges = int32_t(IntIn(NumberOr(rs->Find("edges"), 0), 0, INT32_MAX));
+            }
             if (o.resize.mode == ResizeMode::Auto)
             {
                 // Auto (training buckets): the mode's settings; the picture's own placement is information only.
@@ -467,25 +464,37 @@ namespace srup_app
     bool UnevenTiles(RecordSettings const& r, bool oneTile)
     {
         // (Of 16x the second pass has many, whatever the first one had. True size is younger than the photo's brightness: without the entry there was one tile.)
-        return !r.evenTones && !r.ultra && r.trueInput.w == 0 && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
+        return !r.evenTones && !r.ultra && !r.sizedEarlier && r.modelVariant != "Flash" && r.tilingName.rfind("fitted-area", 0) == 0 && (r.options.twice || !oneTile);
     }
 
-    bool OtherTrueSize(RecordSettings const& r)
+    bool OtherInput(RecordSettings const& r)
     {
-        if (r.trueInput.w == 0 || !(r.trueShare > 0)) return false;
-        // The chain goes by the share and the scale alone. One that was measured must also be one that is reduced at all.
-        bool const ultra = r.ultra && r.ultraRecipe > 1; // its passes are those of 4x
-        bool const aimed = !ultra && r.truePhoto.w && r.truePhoto.h && r.trueAim.w && r.trueAim.h;
-        TrueSizePlan const now = PlanTrueSize(aimed ? r.truePhoto : PixelSize{1000, 1000}, ultra ? 4 : r.options.scale, {}, r.trueShare, {}, aimed ? r.trueAim : PixelSize{});
-        bool const kept = r.options.resize.keep <= 0 && r.trueShare >= TrueSizeTuning{}.limit;
-        return kept || r.trueFirstTimestep > 0 || now.second != r.trueSecond || std::abs(now.blur - r.trueBlur) > 1e-3 || std::abs(now.timestep - r.trueTimestep) > 1e-3 || std::abs(now.share - r.trueShare) > 1e-4;
+        if (r.automatic || !r.sourceSize.w || !r.sourceSize.h) return false;
+        if (r.sizedEarlier) return true;
+        TrueSizePlan const sized = PlanTrueSize(r.sourceSize, r.measure, r.options.resize.keep / 100);
+        PixelSize const now = PlanInput(r.sourceSize, r.options, {}, &sized).input, was = r.inputSize.w ? r.inputSize : r.sourceSize;
+        auto const other = [](uint32_t a, uint32_t b) { return std::max(a, b) - std::min(a, b) > 1; };
+        return other(now.w, was.w) || other(now.h, was.h);
+    }
+
+    ResizeSettings InputFor(RecordSettings const& r, ResizeSettings const& now)
+    {
+        ResizeSettings to = r.options.resize;
+        to.keep = 0;
+        if (r.automatic) return to;
+        if (now.mode != ResizeMode::Auto && r.sourceSize.w && PreResize(r.sourceSize, now) == PreResize(r.sourceSize, to)) return now;
+        // The numbers that were not used stay.
+        if (to.mode != ResizeMode::Area) to.area = now.area;
+        if (!InputLimited(to) || to.mode == ResizeMode::Area || to.mode == ResizeMode::Height) to.width = now.width;
+        if (to.mode != ResizeMode::Height && to.mode != ResizeMode::WidthAndHeight) to.height = now.height;
+        return to;
     }
 
     bool NeedsAdvanced(RecordSettings const& r)
     {
         UpscaleOptions const& o = r.options;
         bool const sharpened = o.sharpen > 0 && std::abs(o.sharpen - UpscaleOptions{}.sharpen) > 1e-6;
-        return r.automatic || o.resize.mode != ResizeMode::None || o.resize.keep > 0 || o.fidelity > 0 || sharpened || o.colorFix != ColorFix::None ||
+        return o.resize.keep > 0 || o.fidelity > 0 || sharpened || o.colorFix != ColorFix::None ||
                (o.skinTones != SkinTones::Off && (o.skinTones != SkinTones::Auto || r.skinCorrected)) ||
                (o.colorRestore != ColorRestoreMode::Never && r.colorWeight != 0) || (o.tone && (o.toneHighlights > 0 || o.toneShadows > 0)) ||
                r.touch.unread || !r.touch.touch.Empty() || (r.smallFaces && (!r.smallFaces->heads.empty() || !r.smallFaces->soft.heads.empty()));

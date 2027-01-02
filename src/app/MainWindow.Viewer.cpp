@@ -378,7 +378,7 @@ namespace winrt::SRUpscale::implementation
             // A result shown on its own is not upscaled again: it is displayed at its own size (UI design 6.2).
             SourceRect region{0, 0, double(src.w), double(src.h)};
             PixelSize out = src, input;
-            double limit = 1.0, ofResult = 1.0;
+            double limit = 1.0;
             bool automatic = false, sized = false;
             if (!viewOnly)
             {
@@ -397,8 +397,7 @@ namespace winrt::SRUpscale::implementation
                     if (out.w == 0) out = plan.result; // skipped: nothing to show on the "after" side
                     limit = double(std::max(plan.result.w, plan.result.h)) / std::max(out.w, out.h);
                 }
-                sized = o.resize.mode == ResizeMode::TrueSize;
-                if (plan.sized.Active()) limit = ofResult = double(std::max(plan.result.w, plan.result.h)) / std::max(out.w, out.h); // shown as large as it is saved
+                sized = o.trueSize;
                 // A still of a video: the whole frame, shown at the video's output size as its processed frames are
                 // (MainWindow.Player.cpp; the output's own once there is one, else the size planned for its mode). Its job
                 // makes the frame as the video's job does, not at the Stills scale: the reduction is from the job's
@@ -420,7 +419,6 @@ namespace winrt::SRUpscale::implementation
                 }
             }
             m_shownReduction = std::min({1.0, kMaxShown / std::max(out.w, out.h), limit});
-            m_resultReduction = ofResult;
             double const dw = std::max(1.0, std::round(out.w * m_shownReduction)), dh = std::max(1.0, std::round(out.h * m_shownReduction));
             bool const samePart = region.x == m_shownRegion.x && region.y == m_shownRegion.y && region.w == m_shownRegion.w && region.h == m_shownRegion.h;
             bool const sameSize = dw == m_view.imageW && dh == m_view.imageH;
@@ -448,7 +446,7 @@ namespace winrt::SRUpscale::implementation
         }
         else
         {
-            m_shownReduction = m_resultReduction = 1;
+            m_shownReduction = 1;
             LeaveStroke();
             PlaceTouch({}, {});
             SetImage(m_view, 0, 0);
@@ -468,7 +466,7 @@ namespace winrt::SRUpscale::implementation
         FitButton().IsChecked(shown && m_view.fit);
         ActualButton().IsChecked(shown && std::abs(m_view.zoom - 1) < 1e-6);
         // A video's stills count in the video's output pixels, as its processed frames do (MainWindow.Player.cpp).
-        double const reduction = m_playerItem != 0 && m_playerItem == m_current ? 1.0 : ShownOfResult();
+        double const reduction = m_playerItem != 0 && m_playerItem == m_current ? 1.0 : m_shownReduction;
         std::wstring percent = shown ? std::to_wstring(std::lround(m_view.zoom * reduction * 100)) : L"";
         ZoomText().Text(shown ? hstring(percent + L" %") : hstring());
         Automation::AutomationProperties::SetItemStatus(

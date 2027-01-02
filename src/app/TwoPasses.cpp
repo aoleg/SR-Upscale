@@ -119,10 +119,10 @@ namespace srup_app
             api.srup_job_settings_init(&js);
             error = CaptureError(api, api.srup_job_get_settings(first->Get(), &js));
             if (!error.Ok()) return {};
-            js.scale = pass.scale;
+            js.scale = 4;
             js.creativity = 0;
             js.upscale_adapter[0] = 0; // a painted photo has its colours by now
-            js.timestep = pass.shrink ? UltraTimestep(api.srup_get_timesteps) : BakedOrNone(api, transformer, pass.timestep);
+            js.timestep = pass.shrink ? UltraTimestep(api.srup_get_timesteps) : BakedOrNone(api, transformer, kSecondTimestep);
             if (like) js.tiling = like->Grid().tiling;
             int32_t const w = first->Grid().output_width, h = first->Grid().output_height;
             int32_t seen = 1;
@@ -147,7 +147,7 @@ namespace srup_app
                 if (processor) byProcessor = true;
                 return e;
             };
-            int32_t const reach = pass.follows ? kBetweenReach : pass.blur > 0 ? BlurReach(pass.blur) : 0;
+            int32_t const reach = pass.follows ? kBetweenReach : pass.shrink ? 0 : BlurReach(kBetweenBlur);
             std::mutex lock;
             EngineError failed;
             auto const begun = std::chrono::steady_clock::now();
@@ -167,7 +167,7 @@ namespace srup_app
                             if (failed.Ok()) failed = e;
                         }
                     }
-                    else if (pass.blur > 0) BlurRows(image, top, h, y0, y1, pass.blur, rgb);
+                    else if (!pass.shrink) BlurRows(image, top, h, y0, y1, kBetweenBlur, rgb);
                     else
                         for (int32_t y = y0; y < y1; ++y) std::transform(image.Row(y - top), image.Row(y - top) + size_t(w) * 3, rgb.begin() + size_t(y) * w * 3, [](float v) { return ToByte(v); });
                     for (int32_t y = y0; shown && y < y1; ++y)
@@ -197,7 +197,7 @@ namespace srup_app
                 else
                 {
                     if (view) show();
-                    if (pass.blur > 0) rgb = BlurRgb8(rgb, w, h, pass.blur);
+                    if (!pass.shrink) rgb = BlurRgb8(rgb, w, h, kBetweenBlur);
                 }
             }
             lap(byProcessor ? "blurred by a processor, and shown" : "blurred and shown");

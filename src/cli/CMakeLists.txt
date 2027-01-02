@@ -2,12 +2,12 @@
 # ResultNames.cpp: the application's rules for naming results, so that a batch (--out-dir) names them alike;
 # Grey.cpp: its measure of black-and-white photos (--grey auto);
 # SmallFaces.cpp and those it is made of: --small-faces, the last two lines for the reader of JSON in Restore.cpp and the strokes in Redraw.cpp;
-# TrueSize.cpp, Blur.cpp: --true-size; Ultra.cpp: --ultra; OutputSize.cpp: --output-size, --scale auto
+# InputSize.cpp, TrueSize.cpp: --max-input, --true-size; Blur.cpp: between two passes; Ultra.cpp: --ultra; OutputSize.cpp: --output-size, --scale auto
 set(_app_sources ResultNames Grey
     SmallFaces SoftParts SoftCard TileJoin SoftSteps SoftLayer FaceFinish FaceFinder FaceRules FaceLanes FaceLanes8 Redraw LayBack Buckets
     Restore Settings Gpus TouchRecord TouchPanel
     TouchUp ImageOps Sizes
-    TrueSize Ultra Blur OutputSize)
+    InputSize TrueSize Ultra Blur OutputSize)
 list(TRANSFORM _app_sources PREPEND ${CMAKE_SOURCE_DIR}/src/app/)
 list(TRANSFORM _app_sources APPEND .cpp)
 add_executable(srupscale main.cpp small_faces.cpp video_cmd.cpp video_models.cpp ${_app_sources} srupscale.rc srupscale-cli.manifest)

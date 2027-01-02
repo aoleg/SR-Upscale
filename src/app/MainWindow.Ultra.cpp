@@ -106,7 +106,7 @@ namespace winrt::SRUpscale::implementation
     double MainWindow::SecondsToCome(Version const& v) const
     {
         double s = 0;
-        for (std::shared_ptr<EngineJob> const& job : {v.first, v.middle, v.job})
+        for (std::shared_ptr<EngineJob> const& job : {v.first, v.job})
             if (job) s += UltraSeconds(job->Grid(), job->TilesToCome());
         return s;
     }
@@ -148,7 +148,6 @@ namespace winrt::SRUpscale::implementation
                     least = least.value_or(0) + UltraSeconds(g, g.tile_count);
             };
             add(plan.input, plan.scale);
-            if (plan.second) add(Upscaled(plan.input, 4), plan.second);
             srup_grid g{};
             g.size = sizeof(g);
             if (Ctx().engine.srup_grid_compute_finer(int32_t(plan.modelOutput.w), int32_t(plan.modelOutput.h), plan.shrink, Ctx().settings.overlap, &g) == SRUP_OK)
@@ -280,7 +279,7 @@ namespace winrt::SRUpscale::implementation
         api.srup_job_settings_init(&first);
         api.srup_job_get_settings(FirstJob(v)->Get(), &first);
         srup_grid const& g = FirstJob(v)->Grid();
-        return UltraJson(PlanUltra({uint32_t(g.width), uint32_t(g.height)}, v.options.scale, v.sized), v.options.scale, v.sized,
+        return UltraJson(PlanUltra({uint32_t(g.width), uint32_t(g.height)}, v.options.scale), v.options.scale,
                          {first.timestep, first.creativity, g.tiling, first.upscale_adapter});
     }
 }

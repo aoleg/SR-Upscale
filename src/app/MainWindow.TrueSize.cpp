@@ -1,5 +1,5 @@
-// True size (TrueSize.h) in the window: each photo is measured once, reduced to the detail it holds, and upscaled from there in one pass or two. The two
-// are those of 16x (TwoPasses.h) with values of their own; what goes by Version::first, Version::pass and InputPlan::second fits both.
+// True size (TrueSize.h) in the window: each photo is measured once, and what goes into the model is the photo reduced to the detail it holds, or to Input
+// size where that is smaller (InputSize.h).
 #include "pch.h"
 #include "MainWindow.xaml.h"
 
@@ -7,6 +7,8 @@
 #include "OutputSize.h"
 #include "TouchPane.xaml.h"
 #include "Ultra.h"
+
+#include <optional>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -86,7 +88,7 @@ namespace winrt::SRUpscale::implementation
         }(get_weak(), DispatcherQueue(), id, item->path, work == m_work.end() ? nullptr : work->second.source);
     }
 
-    // The files of a run, one after another while the card works, so that the time left counts both passes of those that get two. One that is prepared
+    // The files of a run, one after another while the card works, so that the time left counts the tiles they will have. One that is prepared
     // meanwhile has its measure from there.
     void MainWindow::MeasureRun(bool anew)
     {
@@ -97,7 +99,7 @@ namespace winrt::SRUpscale::implementation
             QueueItem const* const item = m_queue.Find(id);
             if (!item || item->state != ItemState::Waiting || m_measureTried.contains(id) || MeasureOf(id) || KeepOf(id) > 0) continue;
             if (auto const w = m_work.find(id); w != m_work.end() && (w->second.preparing || w->second.job)) continue;
-            if (StillOptions(id).resize.mode != ResizeMode::TrueSize) continue;
+            if (!StillOptions(id).trueSize) continue;
             m_measureTried.insert(id);
             [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring path, uint64_t generation) -> fire_and_forget {
                 co_await resume_background();
@@ -114,6 +116,26 @@ namespace winrt::SRUpscale::implementation
             }(get_weak(), DispatcherQueue(), id, item->path, m_runGeneration);
             return;
         }
+    }
+
+    void MainWindow::MeasureFirst(uint64_t id, std::function<void(bool)> then)
+    {
+        QueueItem const* const item = m_queue.Find(id);
+        auto const w = m_work.find(id);
+        [](weak_ref<MainWindow> weak, Microsoft::UI::Dispatching::DispatcherQueue dispatcher, uint64_t id, std::wstring path, EngineImage photo, std::function<void(bool)> then) -> fire_and_forget {
+            co_await resume_background();
+            TrueSizeMeasure measure;
+            EngineError error;
+            if (!photo) photo = LoadEngineImage(Ctx().engine, path, error);
+            bool const ok = photo && MeasureInto(photo, measure, error);
+            dispatcher.TryEnqueue([weak, id, path, measure, ok, then = std::move(then)]() mutable {
+                auto const self = weak.get();
+                if (!self || self->m_closing) return;
+                if (ok) self->TakeMeasure(id, path, measure);
+                else self->m_unmeasured = id;
+                self->PrepareJob(id, std::move(then));
+            });
+        }(get_weak(), DispatcherQueue(), id, item->path, w == m_work.end() ? nullptr : w->second.source, std::move(then));
     }
 
     void MainWindow::TakeMeasure(uint64_t id, std::wstring const& path, TrueSizeMeasure const& measure)
@@ -187,51 +209,41 @@ namespace winrt::SRUpscale::implementation
 
     UpscaleOptions MainWindow::WithTrueSize(uint64_t id, UpscaleOptions o, bool simple) const
     {
-        o.resize.keep = 0;
-        if (o.resize.mode != ResizeMode::TrueSize) return o;
-        if (TrueSizeOff(id, o).empty()) o.resize.keep = simple ? 0 : KeepOf(id); // (the box is one that Advanced hides)
-        else o.resize.mode = ResizeMode::None;
+        o.trueSize = o.trueSize && TrueSizeOff(id, o).empty();
+        o.resize.keep = o.trueSize && !simple ? KeepOf(id) : 0; // (the box is one that Advanced hides)
         return o;
     }
 
     InputPlan MainWindow::PlanFor(uint64_t id, PixelSize source, UpscaleOptions const& o) const
     {
-        auto const measure = o.resize.mode == ResizeMode::TrueSize ? MeasureOf(id) : std::nullopt;
-        double const keep = o.resize.keep;
-        InputPlan plan;
-        if (o.resize.mode != ResizeMode::TrueSize || (!measure && keep <= 0)) plan = PlanInput(source, o);
-        else
-        {
-            UpscaleOptions const passes = o.ultra ? BeforeUltra(o) : o;
-            TrueSizePlan const sized = PlanTrueSize(source, passes.scale, measure.value_or(TrueSizeMeasure{}), keep / 100, {}, TrueSizeAim(source, passes.scale, passes.output));
-            plan = PlanInput(source, o, {}, &sized);
-            if (sized.Active() && o.output.Numbered() && !o.ultra) plan.result = Least(Upscaled(source, o.scale), sized.made); // what is shown: only the file is smaller
-        }
+        auto const measure = o.trueSize ? MeasureOf(id) : std::nullopt;
+        std::optional<TrueSizePlan> sized;
+        if (measure || o.resize.keep > 0) sized = PlanTrueSize(source, measure.value_or(TrueSizeMeasure{}), o.resize.keep / 100);
+        InputPlan plan = PlanInput(source, o, {}, sized ? &*sized : nullptr);
         if (o.ultra)
         {
-            UltraPlan const ultra = PlanUltra(plan.input, o.scale, plan.sized);
+            UltraPlan const ultra = PlanUltra(plan.input, o.scale);
             plan.scale = 4;
-            plan.modelOutput = ultra.result;
-            plan.result = Least(Upscaled(plan.sized.Active() ? source : plan.input, o.scale), ultra.result);
+            plan.modelOutput = plan.result = ultra.result;
             plan.shrink = ultra.shrink;
         }
         return plan;
     }
 
-    // The passes themselves, not the size that is asked of them: with another size that takes the same ones the upscale stays.
-    std::wstring MainWindow::ChainPart(uint64_t id, UpscaleOptions const& asked) const
+    // What goes in, not the settings: with others that leave as much the upscale stays.
+    std::wstring MainWindow::InputPart(uint64_t id, UpscaleOptions const& o) const
     {
-        UpscaleOptions const o = asked.ultra ? BeforeUltra(asked) : asked;
+        if (o.resize.mode == ResizeMode::Auto || (!o.trueSize && !InputLimited(o.resize))) return {};
         auto const known = m_sizeById.find(id);
-        auto const measure = MeasureOf(id);
-        if (known == m_sizeById.end() || (!measure && o.resize.keep <= 0)) return L"|c?";
-        return ChainText(PlanTrueSize(known->second, o.scale, measure.value_or(TrueSizeMeasure{}), o.resize.keep / 100, {}, TrueSizeAim(known->second, o.scale, o.output)));
+        if (known == m_sizeById.end() || (o.trueSize && o.resize.keep <= 0 && !MeasureOf(id))) return L"|c?";
+        PixelSize const input = PlanFor(id, known->second, o).input;
+        return input == known->second ? std::wstring() : L"|c" + std::to_wstring(input.w) + L"x" + std::to_wstring(input.h);
     }
 
     std::wstring MainWindow::Chained(std::wstring key, uint64_t id, UpscaleOptions const& o) const
     {
-        size_t const at = o.resize.mode == ResizeMode::TrueSize ? key.find(L"|c?") : std::wstring::npos;
-        return at == std::wstring::npos ? key : key.replace(at, 3, ChainPart(id, o));
+        size_t const at = key.find(L"|c?");
+        return at == std::wstring::npos ? key : key.replace(at, 3, InputPart(id, o));
     }
 
     // The same for the file of a result that was opened before its photo was measured.
@@ -242,10 +254,8 @@ namespace winrt::SRUpscale::implementation
 
     int32_t MainWindow::SecondScale(uint64_t id) const
     {
-        if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && it->second.key == JobKey(id)) return it->second.first ? it->second.pass.scale : 0;
-        if (Twice(id) || StillOptions(id).ultra) return 4;
-        auto const known = m_sizeById.find(id);
-        return known == m_sizeById.end() || known->second.w == 0 ? 0 : PlanFor(id, known->second, StillOptions(id)).second;
+        if (auto const it = m_work.find(id); it != m_work.end() && it->second.job && it->second.key == JobKey(id)) return it->second.first ? 4 : 0;
+        return Twice(id) || StillOptions(id).ultra ? 4 : 0;
     }
 
     double MainWindow::SecondsPerTile(srup_grid const& last, srup_grid const& first) const
@@ -262,28 +272,11 @@ namespace winrt::SRUpscale::implementation
         return it != m_work.end() && it->second.job && it->second.first ? SecondsPerTile(it->second.job->Grid(), it->second.first->Grid()) : SecondsPerTile(JobScale(id));
     }
 
-    // ---- the result --------------------------------------------------------------------------------------------
-
-    std::string MainWindow::TrueSizeRecord(uint64_t id, Version const& v, OutputSettings const& out) const
-    {
-        if (!v.sized.Active()) return {};
-        TrueSizePlan sized = v.sized; // the size asked for can have changed since, with the same passes
-        sized.aim = TrueSizeAim(sized.photo, v.options.scale, out);
-        sized.result = sized.aim.w ? Least(sized.aim, sized.made) : Least(Upscaled(sized.photo, v.options.scale), sized.made);
-        srup_job_settings first{}, last{};
-        EngineApi const& api = Ctx().engine;
-        api.srup_job_settings_init(&first);
-        api.srup_job_settings_init(&last);
-        api.srup_job_get_settings(FirstJob(v)->Get(), &first);
-        api.srup_job_get_settings((v.middle ? v.middle : v.job)->Get(), &last);
-        return TrueSizeJson(sized, MeasureOf(id).value_or(TrueSizeMeasure{}), v.options.scale, v.options.resize.keep > 0, {first.timestep, first.creativity, FirstJob(v)->Grid().tiling, first.upscale_adapter},
-                            last.timestep);
-    }
-
     // ---- on screen ---------------------------------------------------------------------------------------------
 
     void MainWindow::ShowTrueSize(QueueItem const* item, PixelSize source, InputPlan const& plan)
     {
+        ShowInput(item, source, plan);
         ShowOutput(item, source, plan);
         auto const& s = Ctx().settings;
         UpscaleOptions const o = Asked(!s.advanced);
@@ -326,7 +319,7 @@ namespace winrt::SRUpscale::implementation
             }
             else if (!on)
             {
-                soft = measure && PlanTrueSize(source, std::max(1, plan.scale), *measure).Active();
+                soft = measure && PlanTrueSize(source, *measure).Active();
                 if (soft) text = Str(L"TrueSizeSoft");
             }
             else if (plan.sized.Active() || keep > 0) text = StrF(L"TrueSizeShare", {std::to_wstring(std::lround(plan.sized.share * 100))});
@@ -339,7 +332,7 @@ namespace winrt::SRUpscale::implementation
     // As TouchPane::TakeTypedValue, before another photo is shown: the number is this one's.
     void MainWindow::TakeTypedKeep()
     {
-        TakeTypedOutput();
+        for (NumberBox const& box : {OutputNumberBox(), InputSizeBox(), InputWidthBox(), InputHeightBox()}) TouchPane::TakeTyped(box);
         if (Ctx().settings.options.trueSize && TrueSizeKeepBox().IsEnabled()) TouchPane::TakeTyped(TrueSizeKeepBox());
     }
 

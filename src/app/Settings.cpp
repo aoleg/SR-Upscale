@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include "Gpus.h"
+#include "InputSize.h"
 #include "OldColor.h"
 #include "OutputSize.h"
 #include "ResultNames.h"
@@ -106,7 +107,6 @@ namespace srup_app
         o.skinTones = SkinTones::Off;
         o.smallFaces = false;
         o.tone = false;
-        o.resize.mode = ResizeMode::None;
         return o;
     }
 
@@ -119,6 +119,10 @@ namespace srup_app
         to.output = from.output;
         to.scaleAuto = from.scaleAuto;
         to.trueSize = from.trueSize;
+        double const keep = to.resize.keep; // (its box is hidden then)
+        to.resize = from.resize;
+        to.resize.keep = keep;
+        to.buckets = from.buckets;
         to.seed = from.seed;
     }
 
@@ -147,7 +151,7 @@ namespace srup_app
             if (id->size() > 63 || id->find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos)
                 id->clear();
         auto& r = options.resize;
-        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 7) r.mode = ResizeMode::None;
+        if (static_cast<int>(r.mode) < 0 || static_cast<int>(r.mode) > 8) r.mode = ResizeMode::None;
         if (r.mode == ResizeMode::TrueSize) r.mode = ResizeMode::None, options.trueSize = true;
         if (static_cast<int>(options.output.mode) < 0 || static_cast<int>(options.output.mode) > 6) options.output.mode = OutputMode::Upscaled;
         options.output.pixels = std::clamp(options.output.pixels, 16, 65536);
@@ -163,8 +167,7 @@ namespace srup_app
         if (bk.faithful != FaithfulSize::Reduced && bk.faithful != FaithfulSize::Full) bk.faithful = FaithfulSize::Reduced;
         bk.slider = std::clamp(bk.slider, 0, 2);
         bk.creativity = std::clamp(bk.creativity, 0, 8);
-        if (static_cast<int>(r.fit) < 0 || static_cast<int>(r.fit) > 2) r.fit = FitMode::Proportional;
-        if (static_cast<int>(r.condition) < 0 || static_cast<int>(r.condition) > 2) r.condition = ResizeCondition::OnlyIfLarger;
+        r.area = r.area > 0 ? std::clamp(r.area, kLeastLimit, kMostLimit) : r.mode == ResizeMode::Area ? kLeastAuto : 0;
         r.width = std::clamp(r.width, 16, 65536);
         r.height = std::clamp(r.height, 16, 65536);
         filesInParallel = std::clamp(filesInParallel, 1, 8);
@@ -267,13 +270,9 @@ namespace srup_app
             case ResizeMode::LongestSide: return "longest_side";
             case ResizeMode::ShortestSide: return "shortest_side";
             case ResizeMode::Auto: return "auto";
+            case ResizeMode::Area: return "area";
             default: return "none";
             }
-        }
-        const char* FitName(FitMode f) { return f == FitMode::Stretch ? "stretch" : f == FitMode::Crop ? "crop" : "proportional"; }
-        const char* ConditionName(ResizeCondition c)
-        {
-            return c == ResizeCondition::Always ? "always" : c == ResizeCondition::OnlyIfSmaller ? "only_if_smaller" : "only_if_larger";
         }
 
         template <class E, size_t N>
@@ -290,15 +289,13 @@ namespace srup_app
         const char* kColorFix[] = {"none", "wavelet", "adain"};
         const char* kColorRestore[] = {"never", "auto", "always"};
         const char* kSharpen[] = {"bilateral", "unsharp", "deconvolution", "highpass", "wavelet"};
-        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto", "true_size"};
+        const char* kResize[] = {"none", "width", "height", "width_and_height", "longest_side", "shortest_side", "auto", "true_size", "area"};
         const char* kTrainer[] = {"ai_toolkit", "musubi_tuner"};
         const char* kTooSmall[] = {"lower_tier", "x4_then_lower_tier"};
         const char* kFaithful[] = {"reduced", "full"};
         const char* kTiling[] = {"fitted", "grid1024", "fitted_tiles", "fitted_896"};
         const char* kSliderWay[] = {"automatic", "processor", "card"};
         const char* kVaePrecision[] = {"fp16", "bf16"}; // as the record names them (srup_vae_precision_name)
-        const char* kFit[] = {"proportional", "stretch", "crop"};
-        const char* kCondition[] = {"always", "only_if_larger", "only_if_smaller"};
         const char* kOutputFormat[] = {"png", "jpeg", "webp"};
         const char* kVideoCodec[] = {"h264", "h265"};
         const char* kVideoContainer[] = {"auto", "mp4", "mkv"};
@@ -346,14 +343,12 @@ namespace srup_app
         kv("resize_mode", ResizeName(s.options.resize.mode));
         ki("resize_width", s.options.resize.width);
         ki("resize_height", s.options.resize.height);
-        kv("resize_fit", FitName(s.options.resize.fit));
-        kv("resize_condition", ConditionName(s.options.resize.condition));
+        ki("resize_area", s.options.resize.area);
         kv("output_size", OutputModeKey(s.options.output.mode));
         ki("output_pixels", s.options.output.pixels);
         ki("output_area", s.options.output.area);
         kb("scale_auto", s.options.scaleAuto);
         kb("true_size", s.options.trueSize);
-        kb("resize_expanded", s.resizeExpanded);
         kb("stills_open", s.stillsOpen);
         kb("videos_open", s.videosOpen);
         kv("bucket_trainer", kTrainer[std::clamp(static_cast<int>(s.options.buckets.trainer), 0, 1)]);
@@ -427,6 +422,7 @@ namespace srup_app
         Settings s;
         bool overlapKnown = false;
         bool sizesKnown = false, earlierBack = false; // "resize_back" of 0.5 and before
+        bool inputKnown = false, earlierEnlarges = false; // "resize_condition" of 0.5.3 and before
         double earlierOverlap = 0.25; // "overlap", written by every version before 0.4.1: 0.25 was its default, not a choice
         if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
             static_cast<unsigned char>(text[2]) == 0xBF)
@@ -475,15 +471,14 @@ namespace srup_app
             else if (key == "resize_mode") ParseEnum(v, s.options.resize.mode, kResize);
             else if (key == "resize_width" && ParseInt(v, i)) s.options.resize.width = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "resize_height" && ParseInt(v, i)) s.options.resize.height = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
-            else if (key == "resize_fit") ParseEnum(v, s.options.resize.fit, kFit);
-            else if (key == "resize_condition") ParseEnum(v, s.options.resize.condition, kCondition);
+            else if (key == "resize_area" && ParseInt(v, i)) inputKnown = true, s.options.resize.area = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
+            else if (key == "resize_condition") earlierEnlarges = v == "only_if_smaller";
             else if (key == "resize_back") b(earlierBack);
             else if (key == "output_size") sizesKnown = true, ParseOutputMode(v, s.options.output.mode);
             else if (key == "output_pixels" && ParseInt(v, i)) s.options.output.pixels = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "output_area" && ParseInt(v, i)) s.options.output.area = static_cast<int32_t>(std::clamp<int64_t>(i, 0, 1 << 20));
             else if (key == "scale_auto") b(s.options.scaleAuto);
             else if (key == "true_size") b(s.options.trueSize);
-            else if (key == "resize_expanded") b(s.resizeExpanded);
             else if (key == "stills_open") b(s.stillsOpen);
             else if (key == "videos_open") b(s.videosOpen);
             else if (key == "bucket_trainer") ParseEnum(v, s.options.buckets.trainer, kTrainer);
@@ -576,6 +571,8 @@ namespace srup_app
         // Until 0.5 these two were among what Advanced hides: with it off they had no effect, and an update does not switch them on.
         bool const earlierSize = s.options.resize.mode == ResizeMode::TrueSize;
         if (earlierSize) s.options.resize.mode = ResizeMode::None;
+        // Until 0.5.3 Input size was among them too, and could be for small photos only, which it enlarged.
+        if (!inputKnown && (!s.advanced || (earlierEnlarges && s.options.resize.mode != ResizeMode::Auto))) s.options.resize.mode = ResizeMode::None;
         if (!sizesKnown && s.advanced)
         {
             if (earlierSize) s.options.trueSize = true;

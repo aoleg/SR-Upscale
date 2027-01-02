@@ -10,22 +10,14 @@
 
 namespace srup_app
 {
-    struct TrueSizePlan;
-
-    // What is asked for, in the shape of what the result shows of the photo; {}: no size of its own (As upscaled), or the mode of Input size has one
-    // (training buckets). Same as original is OriginalSize.
-    PixelSize OutputTarget(PixelSize source, ResizeSettings const& r, OutputSettings const& out);
+    // What is asked for, in the photo's shape; {}: no size of its own (As upscaled). `source`: the file's size.
+    PixelSize OutputTarget(PixelSize source, OutputSettings const& out);
     // Whether an upscale of `input` by `scale` is as large as asked for. One of the sizes with a number.
     bool Reaches(PixelSize input, int32_t scale, OutputSettings const& out);
     // The size saved, of a result that is `input` times `scale`: as asked for, or that of the upscale where this is smaller.
-    PixelSize OutputOf(PixelSize source, ResizeSettings const& r, OutputSettings const& out, PixelSize input, int32_t scale);
+    PixelSize OutputOf(PixelSize source, OutputSettings const& out, PixelSize input, int32_t scale);
     // Auto: the smallest scale that reaches the size, else the largest there is. `can`: which of 1x, 2x, 4x the model has, as bits 1, 2 and 4.
     int32_t PickScale(PixelSize input, OutputSettings const& out, int32_t can);
-
-    // With True size, what its passes are to reach: the size asked for, but no more than `scale` times the photo. {}: no size with a number.
-    PixelSize TrueSizeAim(PixelSize photo, int32_t scale, OutputSettings const& out);
-    // The size saved where True size has made the photo smaller.
-    PixelSize TrueSizeResult(TrueSizePlan const& plan, int32_t scale, OutputSettings const& out);
 
     inline PixelSize Least(PixelSize a, PixelSize b) { return {a.w < b.w ? a.w : b.w, a.h < b.h ? a.h : b.h}; }
 

@@ -82,7 +82,7 @@ namespace srup_app
                                                  bool keepTiling = false);
         // The second pass until there is a first result to make it of: its grid, and no tile. `like`: with the tiling of this one.
         // `scale`: the second pass's; 4 for 16x.
-        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr, int32_t scale = 4);
+        static std::shared_ptr<EngineJob> Planned(std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like = nullptr);
         // The last pass of Ultra upscale (Ultra.h; srup_job_create_finer): `image`, the result of `first`, drawn once more, `shrink` times finer than the
         // `width` x `height` it comes out at. And its plan, until `first` has a result.
         static std::shared_ptr<EngineJob> CreateFiner(EngineApi const& api, EngineImage image, srup_job_settings settings, int32_t width, int32_t height, int32_t shrink,

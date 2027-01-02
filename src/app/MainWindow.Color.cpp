@@ -901,7 +901,6 @@ namespace winrt::SRUpscale::implementation
                 if (otherInput && id == m_current) m_undoTiles->Replace(*healing->job, taken, FirstBase(w));
                 if (id == m_current) m_touchLineJob = taken.before.empty() && taken.kept.empty() ? 0 : job->Id();
                 if (otherInput && w.first && !w.job->IsPlanned()) w.before = w.job;
-                if (otherInput && w.middle && !w.middle->IsPlanned()) w.middleBefore = w.middle;
                 TouchNote("the job is there: " + std::to_string(taken.before.size()) + " tiles from the one before, " + std::to_string(taken.kept.size()) + " from undo, " + std::to_string(taken.alike) + " nearly as before, of " +
                           std::to_string(job->Grid().tile_count) + ", to compute " + std::to_string(int(job->Share() * 100)) + " %");
                 if (job->Crowded()) NoteTilesInstead("Other programs hold too much graphics memory for one pass: the picture is made in tiles.");
@@ -922,7 +921,6 @@ namespace winrt::SRUpscale::implementation
                     {
                         if (w.before && id == m_current) StepAfter(*w.job, *w.before, *passes.job, {}); // what is on screen waits for the second one
                         w.job = passes.job;
-                        w.middle = passes.middle;
                         w.firstView = nullptr;
                         w.second = nullptr;
                         w.secondFailed = false;

@@ -137,7 +137,7 @@ namespace winrt::SRUpscale::implementation
     // Whether the second pass of 16x was made with other detail than the first one's result has now.
     bool MainWindow::SecondStale(ItemWork& w)
     {
-        if (!w.first || (w.middle ? w.middle : w.job)->IsPlanned() || w.secondOf == w.redrawn) return false;
+        if (!w.first || w.job->IsPlanned() || w.secondOf == w.redrawn) return false;
         if (!RedrawLayer::Differ(w.secondOf.get(), w.redrawn.get(), *w.first).empty()) return true;
         w.secondOf = w.redrawn;
         return false;
@@ -302,7 +302,6 @@ namespace winrt::SRUpscale::implementation
         ItemWork& w = m_work[id];
         EngineError none;
         Version passes = w;
-        if (w.middle && !w.middle->IsPlanned()) passes.middleBefore = w.middle;
         if (!PlanPasses(passes, w.first, none, w.job.get())) // no memory, told from outside of here
         {
             w.redrawFailed = RedrawWishOf(id);
@@ -320,8 +319,6 @@ namespace winrt::SRUpscale::implementation
             if (id == m_current) StepAfter(*w.before, *w.before, *passes.job, {});
         }
         w.job = passes.job;
-        w.middle = passes.middle;
-        w.middleBefore = passes.middleBefore;
         w.firstView = nullptr;
         w.second = nullptr;
         w.secondFailed = false; // (`secondOf` stays that of `before`: MakeSecond compares it)

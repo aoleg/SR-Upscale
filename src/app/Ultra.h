@@ -7,7 +7,8 @@
 #include "ImageOps.h"
 #include "Settings.h"
 #include "Sizes.h"
-#include "TrueSize.h"
+
+#include "srup.h"
 
 #include <string>
 
@@ -18,18 +19,23 @@ namespace srup_app
     float UltraTimestep(TimestepsFn list); // of the last pass, whatever Creativity says: that of the last one at 4x; 0: there is none
     struct UltraPlan
     {
-        PixelSize result;    // of the last pass: the 4x picture, or a half or a quarter of it. Where True size makes the photo smaller it can be a little larger than what is asked for
+        PixelSize result;    // of the last pass: the 4x picture, or a half or a quarter of it
         int32_t shrink = 2;  // the last pass works at so many times that
         bool operator==(UltraPlan const&) const = default;
     };
     // What the passes before the last one go by: 4x, and no size of its own.
     UpscaleOptions BeforeUltra(UpscaleOptions o);
-    // photo: as it is upscaled, after Resize before. sized: what True size does with BeforeUltra; with a photo it makes smaller, the passes before are its own.
-    UltraPlan PlanUltra(PixelSize photo, int32_t scale, TrueSizePlan const& sized);
+    UltraPlan PlanUltra(PixelSize input, int32_t scale); // input: what goes into the first pass
 
-    // What a result's record says of it, "ultra": {...}: the scale asked for and, without True size, the first pass. The rest of the record tells of
-    // the last pass.
-    std::string UltraJson(UltraPlan const& plan, int32_t scale, TrueSizePlan const& sized, TrueSizeFirst const& first);
+    // What a result's record says of it, "ultra": {...}: the scale asked for and the first pass. The rest of the record tells of the last pass.
+    struct FirstPass
+    {
+        float timestep = 0; // 0: of `creativity`
+        int32_t creativity = 0;
+        srup_tiling tiling = SRUP_TILING_AREA;
+        std::string adapter;
+    };
+    std::string UltraJson(UltraPlan const& plan, int32_t scale, FirstPass const& first);
 
     // The grain of the last pass onto its picture (SRUP_LAYER_GRAIN, of the same pixels).
     void LayGrain(FloatImage& image, std::vector<float> const& grain);

@@ -134,10 +134,11 @@ namespace srup_app
         PixelSize input;         // what goes into the model
         int32_t scale = 2;
         bool twice = false;      // 16x: `scale` (4) twice
-        int32_t second = 0;      // the scale of a second pass: 4 for 16x, 2 or 4 with True size; 0: there is none
+        int32_t second = 0;      // the scale of a second pass: 4 for 16x; 0: there is none
         PixelSize modelOutput;   // input times scale, or times 16
-        PixelSize result;        // the saved size: the bucket in Auto, what was asked for with True size, else the model's output
+        PixelSize result;        // the bucket in Auto, else the model's output
         TrueSizePlan sized;      // True size, once the photo is measured
+        bool byTrueSize = false; // `input` is what that leaves, and Input size would leave more
         int32_t shrink = 0;      // Ultra upscale: a last pass, so many times finer than `result` (UltraPlan); `scale` and `second` are of those before it
         // Auto only.
         Placement placement;

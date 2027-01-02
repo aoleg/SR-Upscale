@@ -64,82 +64,59 @@ namespace winrt::SRUpscale::implementation
         srup_grid const& g = v.job->Grid();
         // (16x after a stroke: nearly all tiles come from the second pass before it, and are in memory)
         int32_t const lacks = v.job->IsPlanned() && v.before && v.before->Grid().tile_count == g.tile_count ? g.tile_count - v.before->TilesDone() : v.job->TilesToCome();
-        uint64_t const picture = IsUltra(v) && v.job->IsPlanned() ? 2 * PictureBytes((v.middle ? v.middle : v.first)->Grid()) : 0; // twice while it is made
+        uint64_t const picture = IsUltra(v) && v.job->IsPlanned() ? 2 * PictureBytes(v.first->Grid()) : 0; // twice while it is made
         return TileBytes(g, lacks) + (v.job->IsPlanned() ? InputBytes(g) : 0) + picture +
                (v.first ? TileBytes(v.first->Grid(), v.first->TilesToCome()) : 0) +
-               (v.middle ? TileBytes(v.middle->Grid(), v.middle->TilesToCome()) + (v.middle->IsPlanned() ? InputBytes(v.middle->Grid()) : 0) : 0) +
                SavedBytes(uint64_t(g.output_width) * uint64_t(g.output_height));
     }
 
     bool MainWindow::PlanPasses(Version& v, std::shared_ptr<EngineJob> const& first, EngineError& error, EngineJob const* like)
     {
-        std::shared_ptr<EngineJob> middle, last;
+        std::shared_ptr<EngineJob> last;
         if (v.options.ultra)
         {
-            if (v.sized.second && !(middle = EngineJob::Planned(first, error, v.middleBefore.get(), v.pass.scale))) return false;
             srup_grid const& g = first->Grid();
-            UltraPlan const ultra = PlanUltra({uint32_t(g.width), uint32_t(g.height)}, v.options.scale, v.sized);
-            last = EngineJob::PlannedFiner(middle ? middle : first, int32_t(ultra.result.w), int32_t(ultra.result.h), ultra.shrink, error);
+            UltraPlan const ultra = PlanUltra({uint32_t(g.width), uint32_t(g.height)}, v.options.scale);
+            last = EngineJob::PlannedFiner(first, int32_t(ultra.result.w), int32_t(ultra.result.h), ultra.shrink, error);
         }
-        else last = EngineJob::Planned(first, error, like, v.pass.scale);
+        else last = EngineJob::Planned(first, error, like);
         if (!last) return false;
         v.first = first;
-        v.middle = std::move(middle);
         v.job = std::move(last);
         return true;
     }
 
-    std::wstring MainWindow::ChainText(TrueSizePlan const& p)
-    {
-        return p.Active() ? L"|c" + std::to_wstring(p.input.w) + L"x" + std::to_wstring(p.input.h) + L"x" + std::to_wstring(p.second) : std::wstring(L"|c");
-    }
-
-    // 16x is made of the 4x upscale with the same settings: one goes on where the other is. So is Ultra upscale at any scale, or of both passes of True size
-    // at 4x. `to`: what `v` is to be an upscale of.
+    // 16x is made of the 4x upscale with the same settings: one goes on where the other is. So is Ultra upscale at any scale.
+    // `to`: what `v` is to be an upscale of.
     bool MainWindow::Convert(Version& v, UpscaleOptions const& to, std::wstring const& key, std::wstring const& base)
     {
         if (!v.job) return false;
-        bool const ultra = IsUltra(v), reduced = v.sized.Active();
+        bool const ultra = IsUltra(v);
         if (to.ultra != ultra)
         {
-            // (what is asked for in pixels can make True size take other passes than these)
-            if (reduced && base.find(ChainText(v.sized)) == std::wstring::npos) return false;
             if (to.ultra)
             {
-                if (reduced ? v.options.scale != 4 : v.first || v.job->Grid().scale != 4) return false;
+                if (v.first || v.job->Grid().scale != 4) return false;
                 UpscaleOptions const was = std::exchange(v.options, to);
-                std::shared_ptr<EngineJob> const second = v.first ? v.job : nullptr, secondBefore = v.first ? v.before : nullptr;
-                v.middleBefore = secondBefore;
                 EngineError e;
-                std::shared_ptr<EngineJob> const passed = v.first ? v.first : v.job;
-                if (!PlanPasses(v, passed, e)) return v.options = was, false;
-                if (second && !second->IsPlanned())
-                {
-                    srup_grid const g = v.job->Grid();
-                    std::shared_ptr<EngineJob> const last = EngineJob::PlannedFiner(second, g.output_width, g.output_height, g.shrink, e);
-                    if (!last) return v.options = was, false;
-                    v.middle = second;
-                    v.job = last;
-                }
-                else if (!second) v.secondOf = nullptr;
-                v.before = nullptr;
+                if (std::shared_ptr<EngineJob> const passed = v.job; !PlanPasses(v, passed, e)) return v.options = was, false;
             }
             else
             {
                 if (to.scale != 4 || to.twice) return false;
-                v.job = v.middle ? std::exchange(v.middle, nullptr) : std::exchange(v.first, nullptr);
-                v.before = std::exchange(v.middleBefore, nullptr);
+                v.job = std::exchange(v.first, nullptr);
                 v.firstView = nullptr;
-                if (!v.first) v.secondOf = nullptr;
                 v.options = to;
             }
+            v.secondOf = nullptr;
+            v.before = nullptr;
             v.secondFailed = false;
             v.key = key;
             v.base = base;
             v.family = v.job->Id();
             return true;
         }
-        if (ultra || reduced || to.twice == bool(v.first)) return false;
+        if (ultra || to.twice == bool(v.first)) return false;
         if (to.twice)
         {
             EngineError e;
@@ -156,8 +133,6 @@ namespace winrt::SRUpscale::implementation
         v.secondOf = nullptr;
         v.before = nullptr;
         v.options.twice = to.twice;
-        v.pass = {};
-        v.sized = {};
         v.key = key;
         v.base = base;
         v.family = v.job->Id();
@@ -191,12 +166,11 @@ namespace winrt::SRUpscale::implementation
             o.twice = twice, o.ultra = ultra, o.scale = scale;
             pairs.push_back(o);
         };
-        bool const whole = asked.resize.mode != ResizeMode::Auto && asked.resize.mode != ResizeMode::TrueSize;
         if (asked.ultra) pair(false, false, 4);
-        else
+        else if (asked.twice || (asked.scale == 4 && asked.resize.mode != ResizeMode::Auto))
         {
-            if (asked.twice || (asked.scale == 4 && whole)) pair(!asked.twice, false, 4);
-            if (!asked.twice && asked.scale == 4 && asked.resize.mode != ResizeMode::Auto) pair(false, true, 4);
+            pair(!asked.twice, false, 4);
+            if (!asked.twice) pair(false, true, 4);
         }
         std::wstring const base = JobKeyBase(id);
         TouchStatePtr const touch = TouchOf(id);
@@ -216,8 +190,6 @@ namespace winrt::SRUpscale::implementation
             w.healing.reset();
             w.second.reset();
             w.before.reset();
-            w.middle.reset();
-            w.middleBefore.reset();
             w.input.reset();
             w.touchPicture.reset();
             w.redrawn.reset();
@@ -271,7 +243,6 @@ namespace winrt::SRUpscale::implementation
             {
                 // It has the passes of the photo as it is now, and the Ultra from before the last strokes the tiles that these leave as they are.
                 if (made.job->IsPlanned()) made.before = v.job->IsPlanned() ? v.before : v.job;
-                if (made.middle && made.middle->IsPlanned() && !made.middleBefore) made.middleBefore = v.middle && !v.middle->IsPlanned() ? v.middle : v.middleBefore;
                 if (!made.secondOf) made.secondOf = v.secondOf;
                 v = std::move(made);
             }
@@ -283,7 +254,7 @@ namespace winrt::SRUpscale::implementation
                 if (!v.soft && FirstJob(v) == FirstJob(*other)) v.soft = other->soft;
             }
             // The one taken has all of it. (Not of the 4x upscale beside an Ultra: that one is wanted for itself, with its small faces.)
-            bool const has = asked.ultra ? false : asked.twice || (other->job->IsPlanned() && !other->before && (!other->middle || other->middle->IsPlanned()));
+            bool const has = asked.ultra ? false : asked.twice || (other->job->IsPlanned() && !other->before);
             if (SameTouch(v.touch, other->touch) && has) w.kept.erase(other);
         }
         if (back)
@@ -342,7 +313,7 @@ namespace winrt::SRUpscale::implementation
         auto it = m_work.find(m_current);
         std::shared_ptr<EngineJob> const job = m_afterJob.lock();
         // of this picture, not of the one shown before it
-        auto of = [&](Version const& v) { return v.job == job || v.first == job || v.middle == job; };
+        auto of = [&](Version const& v) { return v.job == job || v.first == job; };
         if (it == m_work.end() || (!of(it->second) && std::none_of(it->second.kept.begin(), it->second.kept.end(), of))) return;
         if (!PartThere(it->second, m_afterPart)) return; // the same settings, whose colours have just been finished
         std::erase_if(m_sides, [&](AfterSide const& s) { return s.signature == m_afterSignature; });
@@ -471,7 +442,7 @@ namespace winrt::SRUpscale::implementation
                 ++it;
                 continue;
             }
-            for (EngineJob const* const job : {w.job.get(), w.first.get(), w.middle.get()})
+            for (EngineJob const* const job : {w.job.get(), w.first.get()})
                 if (job) free += TileBytes(job->Grid(), job->TilesDone()) + (job->IsPlanned() ? 0 : InputBytes(job->Grid()));
             item->tileDone = 0;
             it = m_work.erase(it);
@@ -523,8 +494,8 @@ namespace winrt::SRUpscale::implementation
             while (!w.kept.empty() && free < wanted)
             {
                 Version const& v = w.kept.front();
-                auto const has = [](Version const& of, std::shared_ptr<EngineJob> const& job) { return job == of.job || job == of.first || job == of.middle; };
-                for (std::shared_ptr<EngineJob> const& job : {v.job, v.first, v.middle, v.before, v.middleBefore})
+                auto const has = [](Version const& of, std::shared_ptr<EngineJob> const& job) { return job == of.job || job == of.first; };
+                for (std::shared_ptr<EngineJob> const& job : {v.job, v.first, v.before})
                 {
                     if (!job || job->IsPlanned() || has(w, job) || std::any_of(w.kept.begin() + 1, w.kept.end(), [&](Version const& o) { return has(o, job); })) continue;
                     free += TileBytes(job->Grid(), job->TilesDone()) + InputBytes(job->Grid()) + (job->IsFiner() ? PictureBytes(job->First()->Grid()) : 0);
